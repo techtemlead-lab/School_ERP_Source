@@ -1,0 +1,642 @@
+<?php
+// config/exam_blank_sheet_helper.php - Exam Attendance & Marks Entry Blank Sheets (4+4 BD Govt & Private Templates)
+require_once __DIR__ . '/branding_policy.php';
+require_once __DIR__ . '/seat_card_helper.php';
+
+if (!function_exists('ebs_e')) {
+    function ebs_e($v): string
+    {
+        return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8');
+    }
+}
+
+if (!function_exists('ebs_attendance_templates')) {
+    function ebs_attendance_templates(): array
+    {
+        return [
+            'govt_board' => [
+                'name'  => 'Govt. / Board Official',
+                'badge' => 'সরকারি / বোর্ড স্ট্যান্ডার্ড',
+                'ori'   => 'portrait',
+                'desc'  => 'রোল, আইডি, উত্তরপত্র/OMR সিরিয়াল, শিক্ষার্থী স্বাক্ষর, মন্তব্য ও হল সামারি বক্স',
+            ],
+            'private_matrix' => [
+                'name'  => 'Multi-Subject Schedule Matrix',
+                'badge' => 'প্রাইভেট / ইংলিশ মিডিয়াম',
+                'ori'   => 'landscape',
+                'desc'  => 'Exam Routine থেকে অটো সব বিষয় ও তারিখ নিয়ে এক পাতায় পুরো পরীক্ষার হাজিরা শিট',
+            ],
+            'photo_verify' => [
+                'name'  => 'Photo Verification Sheet',
+                'badge' => 'ক্যাডেট / টপ প্রাইভেট স্টাইল',
+                'ori'   => 'portrait',
+                'desc'  => 'প্রতিটি শিক্ষার্থীর ছবিসহ প্রক্সি-প্রতিরোধী প্রিমিয়াম হাজিরা শিট',
+            ],
+            'compact_clean' => [
+                'name'  => 'Compact Eco Print',
+                'badge' => 'কমপ্যাক্ট ও কালি-সাশ্রয়ী',
+                'ori'   => 'portrait',
+                'desc'  => 'প্রতি A4 পাতায় ৩৫–৪০ জন শিক্ষার্থীর সাশ্রয়ী ও পরিচ্ছন্ন হাজিরা শিট',
+            ],
+        ];
+    }
+}
+
+if (!function_exists('ebs_marks_templates')) {
+    function ebs_marks_templates(): array
+    {
+        return [
+            'nctb_board' => [
+                'name'  => 'NCTB / Board Breakdown',
+                'badge' => 'সরকারি / বোর্ড স্ট্যান্ডার্ড',
+                'ori'   => 'portrait',
+                'desc'  => 'CQ / Written, MCQ, Practical / CA, Total ও Grade কলামসহ পূর্ণাঙ্গ নম্বর ফর্দ',
+            ],
+            'private_ca' => [
+                'name'  => 'Private / Continuous Assessment',
+                'badge' => 'প্রাইভেট / ইংলিশ মিডিয়াম',
+                'ori'   => 'portrait',
+                'desc'  => 'CT / SBA, Written, Oral / Practical ও Total কলামসহ আধুনিক ফরম্যাট',
+            ],
+            'main_words' => [
+                'name'  => 'Official Mark Foil (Figure & Words)',
+                'badge' => 'অঙ্কে ও কথায় নম্বর ফর্দ',
+                'ori'   => 'portrait',
+                'desc'  => 'প্রাপ্ত নম্বর অঙ্কে (In Figure) ও কথায় (In Words) লেখার নিরাপদ অফিশিয়াল ফর্দ',
+            ],
+            'dual_compact' => [
+                'name'  => 'Dual-Column High Capacity',
+                'badge' => '২-কলাম সাশ্রয়ী (৫০+ শিক্ষার্থী)',
+                'ori'   => 'portrait',
+                'desc'  => 'পাশাপাশি ২ কলামে বড় ক্লাসের ৫০+ শিক্ষার্থীর নম্বর এন্ট্রি এক পাতায়',
+            ],
+        ];
+    }
+}
+
+if (!function_exists('ebs_resolve_institute')) {
+    function ebs_resolve_institute(PDO $pdo, array $institute, ?array $branch, ?int $branch_id): array
+    {
+        $S = ac_load_settings($pdo, $branch_id, 'general');
+        $br = is_array($branch) ? $branch : [];
+
+        $inst_name = trim((string) ($S['custom_institute_name'] ?? ''))
+            ?: (trim((string) ($br['branch_name'] ?? '')) ?: trim((string) ($institute['institute_name'] ?? 'School Name')));
+
+        $custom_slogan = trim((string) ($S['custom_slogan'] ?? ''));
+        $slogan = $custom_slogan !== '' ? $custom_slogan : trim((string) ($institute['slogan'] ?? ''));
+
+        $custom_logo = trim((string) ($S['logo_path'] ?? ''));
+        $logo = ac_asset_url($custom_logo !== '' ? $custom_logo : ($institute['logo_path'] ?? ''));
+
+        $br_addr_parts = array_filter([
+            trim((string) ($br['address'] ?? '')),
+            trim((string) ($br['city'] ?? '')),
+        ], static fn($v) => $v !== '');
+        $br_addr = implode(', ', $br_addr_parts);
+        $br_zip = trim((string) ($br['zip_code'] ?? ''));
+        if ($br_addr !== '' && $br_zip !== '') {
+            $br_addr .= '-' . $br_zip;
+        }
+        $custom_addr = trim((string) ($S['custom_address'] ?? ''));
+        $address = $custom_addr !== '' ? $custom_addr : $br_addr;
+        if (!isset($S['address_english_only']) || !empty($S['address_english_only'])) {
+            $address = ac_address_to_english($address);
+        }
+
+        $phone_raw = trim((string) ($S['custom_phone'] ?? ''))
+            ?: (trim((string) ($br['phone'] ?? '')) ?: trim((string) ($institute['phone_number'] ?? '')));
+        $phone = ac_format_phone($phone_raw);
+
+        $email = trim((string) ($S['custom_email'] ?? ''))
+            ?: (trim((string) ($br['email'] ?? '')) ?: trim((string) ($institute['email'] ?? '')));
+
+        $web_raw = trim((string) ($S['custom_website'] ?? '')) ?: trim((string) ($institute['website'] ?? ''));
+        $website = ac_format_website($web_raw);
+
+        $eiin = trim((string) ($S['custom_eiin'] ?? '')) ?: trim((string) ($institute['eiin_no'] ?? ''));
+
+        $principal_label = trim((string) ($S['sig_principal_label'] ?? ''));
+        if ($principal_label === '') {
+            try {
+                $ers = $pdo->query("SELECT right_signature FROM exam_result_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
+                $principal_label = trim((string) ($ers['right_signature'] ?? ''));
+            } catch (Throwable $e) {
+                $principal_label = '';
+            }
+        }
+        if ($principal_label === '') {
+            $principal_label = 'Principal / Exam Controller';
+        }
+
+        return [
+            'name'            => $inst_name,
+            'slogan'          => $slogan,
+            'slogan_position' => (($S['slogan_position'] ?? 'below') === 'above') ? 'above' : 'below',
+            'logo'            => $logo,
+            'address'         => $address,
+            'phone'           => $phone,
+            'email'           => $email,
+            'website'         => $website,
+            'eiin'            => $eiin,
+            'principal_label' => $principal_label,
+        ];
+    }
+}
+
+if (!function_exists('ebs_picker_css')) {
+    function ebs_picker_css(): string
+    {
+        return <<<'CSS'
+<style>
+.ebs-tpl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.ebs-tpl-opt { position: relative; display: block; margin: 0; cursor: pointer; }
+.ebs-tpl-opt input[type="radio"] { position: absolute; opacity: 0; pointer-events: none; }
+.ebs-tpl-card {
+    border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 11px 13px; background: #fff;
+    height: 100%; transition: all .15s ease; display: flex; flex-direction: column; gap: 4px;
+}
+.ebs-tpl-opt:hover .ebs-tpl-card { border-color: #3b82f6; background: #f8fafc; }
+.ebs-tpl-opt input[type="radio"]:checked + .ebs-tpl-card {
+    border-color: #1e3a8a; background: #eff6ff; box-shadow: 0 0 0 2px rgba(30, 58, 138, 0.16);
+}
+.ebs-tpl-title { font-weight: 700; font-size: 13.5px; color: #0f172a; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.ebs-tpl-badge { display: inline-block; font-size: 10.5px; font-weight: 600; color: #1e3a8a; background: #dbeafe; border-radius: 999px; padding: 1px 8px; width: fit-content; }
+.ebs-tpl-desc { font-size: 11.5px; color: #475569; line-height: 1.35; margin-top: 2px; }
+</style>
+CSS;
+    }
+}
+
+if (!function_exists('ebs_css')) {
+    function ebs_css(string $paper = 'A4', string $ori = 'portrait'): string
+    {
+        $p = in_array($paper, ['A4', 'Legal', 'Letter'], true) ? $paper : 'A4';
+        $o = ($ori === 'landscape') ? 'landscape' : 'portrait';
+        $max_w = ($o === 'landscape')
+            ? ($p === 'Legal' ? '355mm' : ($p === 'Letter' ? '279mm' : '297mm'))
+            : ($p === 'Legal' ? '216mm' : ($p === 'Letter' ? '216mm' : '210mm'));
+
+        return '<style>'
+            . '@page { size: ' . $p . ' ' . $o . '; margin: 9mm 10mm; }'
+            . <<<'CSS'
+@media print {
+    .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer, .sidebar-overlay { display: none !important; }
+    html, body { background: #fff !important; margin: 0 !important; padding: 0 !important; height: auto !important; overflow: visible !important; }
+    .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; width: 100% !important; min-height: 0 !important; padding: 0 !important; }
+    .content-body { padding: 0 !important; margin: 0 !important; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .ebs-sheet {
+        max-width: 100% !important; width: 100% !important; margin: 0 !important;
+        padding: 0 !important; border: none !important; box-shadow: none !important; border-radius: 0 !important;
+    }
+    .ebs-tbl thead { display: table-header-group; }
+    .ebs-tbl tr { break-inside: avoid; page-break-inside: avoid; }
+    .ebs-summary-box, .ebs-sig-grid, .ebs-foot { break-inside: avoid; page-break-inside: avoid; }
+}
+.ebs-sheet {
+    background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 18px 20px;
+    margin: 0 auto 24px; box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    font-family: 'Segoe UI', 'Noto Sans Bengali', Arial, sans-serif; color: #111827; box-sizing: border-box;
+}
+.ebs-head {
+    display: flex; align-items: center; gap: 12px; padding-bottom: 8px;
+    border-bottom: 2px solid #1e3a8a; margin-bottom: 8px;
+}
+.ebs-logo { width: 58px; height: 58px; flex: 0 0 58px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.ebs-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.ebs-logo span {
+    width: 48px; height: 48px; border-radius: 50%; border: 2px solid #1e3a8a; color: #1e3a8a;
+    font-weight: 800; font-size: 20px; display: flex; align-items: center; justify-content: center;
+}
+.ebs-inst { flex: 1; min-width: 0; text-align: center; }
+.ebs-inst-name { font-size: 18px; font-weight: 800; color: #0f172a; line-height: 1.2; }
+.ebs-inst-slogan { font-size: 10.5px; font-style: italic; color: #475569; line-height: 1.25; }
+.ebs-inst-addr { font-size: 10.5px; color: #334155; margin-top: 1px; line-height: 1.25; }
+.ebs-inst-contact { font-size: 10px; color: #1e293b; margin-top: 1px; }
+.ebs-head-side { flex: 0 0 92px; text-align: right; font-size: 9.5px; color: #334155; line-height: 1.3; }
+.ebs-eiin-pill {
+    display: inline-block; border: 1px solid #cbd5e1; background: #f8fafc;
+    border-radius: 4px; padding: 3px 6px; font-weight: 700; color: #1e3a8a; font-size: 9.5px;
+}
+.ebs-banner-wrap { text-align: center; margin: 6px 0 8px; }
+.ebs-banner {
+    display: inline-block; background: #1e3a8a; color: #fff; font-weight: 800;
+    font-size: 12.5px; letter-spacing: .3px; padding: 4px 18px; border-radius: 4px; text-transform: uppercase;
+}
+.ebs-tpl-govt_board .ebs-banner,
+.ebs-tpl-nctb_board .ebs-banner,
+.ebs-tpl-main_words .ebs-banner {
+    background: #f8fafc; color: #0f172a; border: 1.6px solid #1e293b; border-radius: 2px;
+}
+.ebs-meta-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 4px 10px;
+    background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px;
+    padding: 6px 10px; margin-bottom: 10px; font-size: 10.8px;
+}
+.ebs-meta-item { min-width: 0; line-height: 1.3; }
+.ebs-meta-item span { color: #475569; font-weight: 600; }
+.ebs-meta-item strong { color: #0f172a; }
+.ebs-tbl { width: 100%; border-collapse: collapse; font-size: 11px; background: #fff; margin-bottom: 10px; }
+.ebs-tbl th, .ebs-tbl td { border: 1px solid #64748b; padding: 5px 7px; vertical-align: middle; line-height: 1.25; }
+.ebs-tbl thead th { background: #e2e8f0; color: #0f172a; font-weight: 700; text-align: center; font-size: 10.5px; }
+.ebs-tbl tbody tr:nth-child(even) td { background: #fafafa; }
+.ebs-tc { text-align: center; }
+.ebs-tr { text-align: right; }
+.ebs-sign-box { height: 24px; }
+.ebs-photo {
+    width: 30px; height: 36px; object-fit: cover; border: 1px solid #94a3b8; border-radius: 3px;
+    display: inline-block; vertical-align: middle; background: #f8fafc;
+}
+.ebs-photo-empty {
+    width: 30px; height: 36px; border: 1px dashed #cbd5e1; border-radius: 3px; display: inline-flex;
+    align-items: center; justify-content: center; font-size: 8px; color: #94a3b8; background: #f8fafc;
+}
+.ebs-tpl-compact_clean .ebs-tbl th,
+.ebs-tpl-compact_clean .ebs-tbl td { padding: 2.8px 5px; font-size: 9.8px; }
+.ebs-tpl-compact_clean .ebs-sign-box { height: 17px; }
+.ebs-tpl-private_matrix .ebs-tbl th,
+.ebs-tpl-private_matrix .ebs-tbl td { padding: 3.5px 4px; font-size: 9.6px; }
+.ebs-dual-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; margin-bottom: 10px; }
+.ebs-dual-grid .ebs-tbl { margin-bottom: 0; font-size: 9.8px; }
+.ebs-dual-grid .ebs-tbl th,
+.ebs-dual-grid .ebs-tbl td { padding: 3px 4px; }
+.ebs-summary-box {
+    display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center;
+    background: #f8fafc; border: 1px solid #94a3b8; border-radius: 4px;
+    padding: 6px 12px; margin-bottom: 18px; font-size: 10.5px;
+}
+.ebs-sum-line { display: inline-flex; align-items: center; gap: 6px; }
+.ebs-fill-blank { display: inline-block; min-width: 56px; border-bottom: 1px dashed #475569; height: 13px; }
+.ebs-sig-grid { display: grid; gap: 24px; margin-top: 20px; margin-bottom: 12px; align-items: end; }
+.ebs-sig-grid.cols-2 { grid-template-columns: repeat(2, 1fr); }
+.ebs-sig-grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
+.ebs-sig-item { text-align: center; font-size: 10.5px; color: #1e293b; }
+.ebs-sig-line { border-top: 1.2px solid #111827; padding-top: 4px; font-weight: 700; margin-top: 26px; }
+.ebs-sig-sub { font-size: 9.2px; color: #475569; margin-top: 1px; }
+.ebs-foot {
+    border-top: 1px solid #cbd5e1; padding-top: 5px; margin-top: 6px;
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; font-size: 9px; color: #475569;
+}
+.ebs-foot-right { text-align: right; line-height: 1.1; }
+.ebs-pow-lbl { font-size: 7.5px; font-style: italic; color: #64748b; }
+.ebs-pow-logo { height: 14px; width: auto; display: block; margin: 1px 0 1px auto; }
+.ebs-pow-url { font-size: 8px; font-weight: 600; color: #16285B; }
+/* Grayscale B&W print mode */
+.ebs-sheet.ebs-gray img { filter: grayscale(100%); -webkit-filter: grayscale(100%); }
+.ebs-sheet.ebs-gray .ebs-head { border-bottom-color: #111827 !important; }
+.ebs-sheet.ebs-gray .ebs-logo span,
+.ebs-sheet.ebs-gray .ebs-eiin-pill,
+.ebs-sheet.ebs-gray .ebs-pow-url { color: #111827 !important; border-color: #111827 !important; }
+.ebs-sheet.ebs-gray .ebs-banner { background: #f3f4f6 !important; color: #111827 !important; border: 1.5px solid #111827 !important; }
+.ebs-sheet.ebs-gray .ebs-tbl thead th { background: #e5e7eb !important; color: #111827 !important; }
+.ebs-sheet.ebs-gray .ebs-tbl th,
+.ebs-sheet.ebs-gray .ebs-tbl td { border-color: #374151 !important; }
+</style>
+CSS
+            . '<style>.ebs-sheet { max-width: ' . $max_w . '; }</style>';
+    }
+}
+
+if (!function_exists('ebs_render_header')) {
+    function ebs_render_header(array $inst, string $badge_title, array $meta_items): string
+    {
+        $contact = [];
+        if ($inst['phone'] !== '') { $contact[] = 'Phone: ' . ebs_e($inst['phone']); }
+        if ($inst['email'] !== '') { $contact[] = 'Email: ' . ebs_e($inst['email']); }
+        if ($inst['website'] !== '') { $contact[] = 'Web: ' . ebs_e($inst['website']); }
+        $slogan_above = (($inst['slogan_position'] ?? 'below') === 'above');
+
+        ob_start(); ?>
+        <div class="ebs-head">
+            <div class="ebs-logo">
+                <?php if ($inst['logo'] !== ''): ?>
+                    <img src="<?php echo ebs_e($inst['logo']); ?>" alt="Logo">
+                <?php else: ?>
+                    <span><?php echo ebs_e(mb_substr($inst['name'] !== '' ? $inst['name'] : 'S', 0, 1)); ?></span>
+                <?php endif; ?>
+            </div>
+            <div class="ebs-inst">
+                <?php if ($slogan_above && $inst['slogan'] !== ''): ?><div class="ebs-inst-slogan"><?php echo ebs_e($inst['slogan']); ?></div><?php endif; ?>
+                <div class="ebs-inst-name"><?php echo ebs_e($inst['name']); ?></div>
+                <?php if (!$slogan_above && $inst['slogan'] !== ''): ?><div class="ebs-inst-slogan"><?php echo ebs_e($inst['slogan']); ?></div><?php endif; ?>
+                <?php if ($inst['address'] !== ''): ?><div class="ebs-inst-addr"><?php echo ebs_e($inst['address']); ?></div><?php endif; ?>
+                <?php if ($contact): ?><div class="ebs-inst-contact"><?php echo implode(' &nbsp;|&nbsp; ', $contact); ?></div><?php endif; ?>
+            </div>
+            <div class="ebs-head-side">
+                <?php if ($inst['eiin'] !== ''): ?>
+                    <div class="ebs-eiin-pill">EIIN: <?php echo ebs_e($inst['eiin']); ?></div>
+                <?php endif; ?>
+            </div>
+        </div>
+        <div class="ebs-banner-wrap"><span class="ebs-banner"><?php echo ebs_e($badge_title); ?></span></div>
+        <div class="ebs-meta-grid">
+            <?php foreach ($meta_items as [$mlbl, $mval]): ?>
+                <div class="ebs-meta-item"><span><?php echo ebs_e($mlbl); ?>:</span> <strong><?php echo ebs_e($mval); ?></strong></div>
+            <?php endforeach; ?>
+        </div>
+        <?php
+        return ob_get_clean();
+    }
+}
+
+if (!function_exists('ebs_render_footer')) {
+    function ebs_render_footer(array $inst, bool $show_powered): string
+    {
+        ob_start(); ?>
+        <div class="ebs-foot">
+            <div>
+                <div>Printing Date: <strong><?php echo date('d-m-Y'); ?></strong></div>
+                <?php if ($inst['name'] !== ''): ?>
+                    <div style="font-style:italic;">Official Exam Document &bull; <?php echo ebs_e($inst['name']); ?></div>
+                <?php endif; ?>
+            </div>
+            <?php if ($show_powered): ?>
+            <div class="ebs-foot-right">
+                <div class="ebs-pow-lbl">Powered by</div>
+                <img class="ebs-pow-logo" src="../assets/techteam-logo.svg" alt="TechTeam">
+                <div class="ebs-pow-url">techteamlead.com</div>
+            </div>
+            <?php endif; ?>
+        </div>
+        <?php
+        return ob_get_clean();
+    }
+}
+
+if (!function_exists('ebs_render_attendance_sheet')) {
+    /**
+     * Renders any of the 4 Attendance Blank Sheet templates (`govt_board`, `private_matrix`, `photo_verify`, `compact_clean`).
+     */
+    function ebs_render_attendance_sheet(array $ctx): string
+    {
+        $tpls = ebs_attendance_templates();
+        $tpl = isset($tpls[$ctx['template'] ?? '']) ? (string) $ctx['template'] : 'govt_board';
+        $inst = $ctx['inst'];
+        $students = is_array($ctx['students'] ?? null) ? $ctx['students'] : [];
+        $routine_cols = is_array($ctx['routine_cols'] ?? null) ? $ctx['routine_cols'] : [];
+        $gray_cls = (($ctx['color_mode'] ?? 'color') === 'grayscale') ? ' ebs-gray' : '';
+        $show_powered = erp_branding_resolve_show('attendance_blank_sheet', !array_key_exists('show_powered_by', $ctx) || !empty($ctx['show_powered_by']));
+
+        $meta = [
+            ['Session', $ctx['session_name'] ?? '-'],
+            ['Class',   $ctx['class_name'] ?? '-'],
+            ['Shift',   $ctx['shift_name'] ?? '-'],
+            ['Section', $ctx['section_name'] ?? '-'],
+        ];
+        if (!empty($ctx['group_name'])) { $meta[] = ['Group', $ctx['group_name']]; }
+        if (!empty($ctx['room_no']))    { $meta[] = ['Room / Hall', $ctx['room_no']]; }
+        if (!empty($ctx['exam_date']))  { $meta[] = ['Exam Date', $ctx['exam_date']]; }
+        if ($tpl === 'govt_board')      { $meta[] = ['Subject Code', '________________']; }
+
+        $title = 'Exam Attendance Blank Sheet : ' . ($ctx['term_name'] ?? '')
+            . (!empty($ctx['part_name']) ? ' (' . $ctx['part_name'] . ')' : '')
+            . ' - ' . ($ctx['session_name'] ?? date('Y'));
+
+        if ($tpl === 'private_matrix' && !$routine_cols) {
+            for ($i = 1; $i <= 6; $i++) {
+                $routine_cols[] = ['subject' => 'Sub ' . $i, 'date' => '___/___'];
+            }
+        }
+
+        ob_start(); ?>
+        <div class="ebs-sheet ebs-tpl-<?php echo ebs_e($tpl) . $gray_cls; ?>">
+            <?php echo ebs_render_header($inst, $title, $meta); ?>
+
+            <?php if (!$students): ?>
+                <p class="text-muted text-center py-4 mb-0">নির্বাচিত ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি।</p>
+            <?php else: ?>
+                <table class="ebs-tbl">
+                    <thead>
+                        <tr>
+                            <th style="width:42px;">Sl.</th>
+                            <th style="width:70px;">Roll</th>
+                            <th style="width:110px;">Student ID</th>
+                            <?php if ($tpl === 'photo_verify'): ?>
+                                <th style="width:46px;">Photo</th>
+                            <?php endif; ?>
+                            <th style="text-align:left;">Student Name</th>
+                            <?php if ($tpl === 'govt_board'): ?>
+                                <th style="width:140px;">Answer Script / OMR Sl.</th>
+                                <th style="width:145px;">Student Signature</th>
+                                <th style="width:95px;">Remarks (P/A)</th>
+                            <?php elseif ($tpl === 'private_matrix'): ?>
+                                <?php foreach ($routine_cols as $rc): ?>
+                                    <th style="min-width:68px;">
+                                        <div><?php echo ebs_e($rc['subject']); ?></div>
+                                        <?php if (!empty($rc['date'])): ?><div style="font-weight:500;font-size:8.5px;color:#475569;"><?php echo ebs_e($rc['date']); ?></div><?php endif; ?>
+                                    </th>
+                                <?php endforeach; ?>
+                            <?php elseif ($tpl === 'photo_verify'): ?>
+                                <th style="width:155px;">Student Signature</th>
+                                <th style="width:95px;">Status (P/A)</th>
+                            <?php else: ?>
+                                <th style="width:140px;">Student Signature</th>
+                                <th style="width:90px;">Status (P/A)</th>
+                            <?php endif; ?>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php $srl = 1; foreach ($students as $stu): ?>
+                            <?php $ph = ac_asset_url($stu['photo_path'] ?? ''); ?>
+                            <tr>
+                                <td class="ebs-tc"><?php echo $srl++; ?></td>
+                                <td class="ebs-tc fw-bold"><?php echo ebs_e($stu['roll_no']); ?></td>
+                                <td class="ebs-tc text-primary fw-semibold"><?php echo ebs_e($stu['student_id']); ?></td>
+                                <?php if ($tpl === 'photo_verify'): ?>
+                                    <td class="ebs-tc">
+                                        <?php if ($ph !== ''): ?><img class="ebs-photo" src="<?php echo ebs_e($ph); ?>" alt="Photo">
+                                        <?php else: ?><span class="ebs-photo-empty">Photo</span><?php endif; ?>
+                                    </td>
+                                <?php endif; ?>
+                                <td><?php echo ebs_e($stu['name_en']); ?></td>
+                                <?php if ($tpl === 'govt_board'): ?>
+                                    <td>&nbsp;</td>
+                                    <td class="ebs-sign-box">&nbsp;</td>
+                                    <td>&nbsp;</td>
+                                <?php elseif ($tpl === 'private_matrix'): ?>
+                                    <?php foreach ($routine_cols as $_rc): ?>
+                                        <td>&nbsp;</td>
+                                    <?php endforeach; ?>
+                                <?php else: ?>
+                                    <td class="ebs-sign-box">&nbsp;</td>
+                                    <td>&nbsp;</td>
+                                <?php endif; ?>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+
+                <div class="ebs-summary-box">
+                    <span class="ebs-sum-line"><strong>Total Enrolled:</strong> <?php echo count($students); ?></span>
+                    <span class="ebs-sum-line"><strong>Total Present:</strong> <span class="ebs-fill-blank"></span></span>
+                    <span class="ebs-sum-line"><strong>Total Absent:</strong> <span class="ebs-fill-blank"></span></span>
+                    <span class="ebs-sum-line"><strong>Answer Scripts Collected:</strong> <span class="ebs-fill-blank"></span></span>
+                </div>
+
+                <div class="ebs-sig-grid cols-2">
+                    <div class="ebs-sig-item">
+                        <div class="ebs-sig-line">Invigilator Signature</div>
+                        <div class="ebs-sig-sub">Name &amp; Date: _______________________</div>
+                    </div>
+                    <div class="ebs-sig-item">
+                        <div class="ebs-sig-line"><?php echo ebs_e($inst['principal_label']); ?></div>
+                        <div class="ebs-sig-sub">Seal &amp; Date</div>
+                    </div>
+                </div>
+            <?php endif; ?>
+
+            <?php echo ebs_render_footer($inst, $show_powered); ?>
+        </div>
+        <?php
+        return ob_get_clean();
+    }
+}
+
+if (!function_exists('ebs_render_marks_sheet')) {
+    /**
+     * Renders any of the 4 Marks Entry Blank Sheet templates (`nctb_board`, `private_ca`, `main_words`, `dual_compact`).
+     */
+    function ebs_render_marks_sheet(array $ctx): string
+    {
+        $tpls = ebs_marks_templates();
+        $tpl = isset($tpls[$ctx['template'] ?? '']) ? (string) $ctx['template'] : 'nctb_board';
+        $inst = $ctx['inst'];
+        $students = is_array($ctx['students'] ?? null) ? $ctx['students'] : [];
+        $gray_cls = (($ctx['color_mode'] ?? 'color') === 'grayscale') ? ' ebs-gray' : '';
+        $show_powered = erp_branding_resolve_show('marks_blank_sheet', !array_key_exists('show_powered_by', $ctx) || !empty($ctx['show_powered_by']));
+
+        $fm_str = ($ctx['full_marks'] ?? null) !== null ? rtrim(rtrim(number_format((float) $ctx['full_marks'], 2), '0'), '.') : '_____';
+        $pm_str = ($ctx['pass_marks'] ?? null) !== null ? rtrim(rtrim(number_format((float) $ctx['pass_marks'], 2), '0'), '.') : '_____';
+        $sub_disp = ($ctx['subject_name'] ?? '-') . (!empty($ctx['subject_code']) ? ' (' . $ctx['subject_code'] . ')' : '');
+
+        $meta = [
+            ['Session',    $ctx['session_name'] ?? '-'],
+            ['Class',      $ctx['class_name'] ?? '-'],
+            ['Shift',      $ctx['shift_name'] ?? '-'],
+            ['Section',    $ctx['section_name'] ?? '-'],
+            ['Subject',    $sub_disp],
+            ['Full Marks', $fm_str . ' (Pass: ' . $pm_str . ')'],
+        ];
+        if (!empty($ctx['group_name']))    { $meta[] = ['Group', $ctx['group_name']]; }
+        if (!empty($ctx['examiner_name'])) { $meta[] = ['Examiner', $ctx['examiner_name']]; }
+        if (!empty($ctx['exam_date']))     { $meta[] = ['Exam Date', $ctx['exam_date']]; }
+
+        $title = 'Marks Entry Blank Sheet : ' . ($ctx['term_name'] ?? '')
+            . (!empty($ctx['part_name']) ? ' (' . $ctx['part_name'] . ')' : '')
+            . ' - ' . ($ctx['session_name'] ?? date('Y'));
+
+        ob_start(); ?>
+        <div class="ebs-sheet ebs-tpl-<?php echo ebs_e($tpl) . $gray_cls; ?>">
+            <?php echo ebs_render_header($inst, $title, $meta); ?>
+
+            <?php if (!$students): ?>
+                <p class="text-muted text-center py-4 mb-0">নির্বাচিত ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি।</p>
+            <?php else: ?>
+                <?php if ($tpl === 'dual_compact'): ?>
+                    <?php
+                    $half = (int) ceil(count($students) / 2);
+                    $chunks = [array_slice($students, 0, $half, true), array_slice($students, $half, null, true)];
+                    $srl = 1;
+                    ?>
+                    <div class="ebs-dual-grid">
+                        <?php foreach ($chunks as $chunk): ?>
+                        <table class="ebs-tbl">
+                            <thead>
+                                <tr>
+                                    <th style="width:32px;">Sl.</th>
+                                    <th style="width:46px;">Roll</th>
+                                    <th style="width:82px;">ID</th>
+                                    <th style="text-align:left;">Student Name</th>
+                                    <th style="width:66px;">Marks (<?php echo ebs_e($fm_str); ?>)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($chunk as $stu): ?>
+                                <tr>
+                                    <td class="ebs-tc"><?php echo $srl++; ?></td>
+                                    <td class="ebs-tc fw-bold"><?php echo ebs_e($stu['roll_no']); ?></td>
+                                    <td class="ebs-tc"><?php echo ebs_e($stu['student_id']); ?></td>
+                                    <td><?php echo ebs_e($stu['name_en']); ?></td>
+                                    <td>&nbsp;</td>
+                                </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                        <?php endforeach; ?>
+                    </div>
+                <?php else: ?>
+                    <table class="ebs-tbl">
+                        <thead>
+                            <tr>
+                                <th style="width:42px;">Sl.</th>
+                                <th style="width:64px;">Roll</th>
+                                <th style="width:105px;">Student ID</th>
+                                <th style="text-align:left;">Student Name</th>
+                                <?php if ($tpl === 'nctb_board'): ?>
+                                    <th style="width:82px;">CQ / Written</th>
+                                    <th style="width:70px;">MCQ</th>
+                                    <th style="width:80px;">Practical / CA</th>
+                                    <th style="width:85px;">Total (<?php echo ebs_e($fm_str); ?>)</th>
+                                    <th style="width:76px;">Grade / Rem.</th>
+                                <?php elseif ($tpl === 'private_ca'): ?>
+                                    <th style="width:80px;">CT / SBA</th>
+                                    <th style="width:92px;">Written / Term</th>
+                                    <th style="width:80px;">Oral / Prac.</th>
+                                    <th style="width:85px;">Total (<?php echo ebs_e($fm_str); ?>)</th>
+                                    <th style="width:76px;">Remarks</th>
+                                <?php else: ?>
+                                    <th style="width:110px;">Marks (In Figure)<br><small>(<?php echo ebs_e($fm_str); ?>)</small></th>
+                                    <th style="width:210px;">Marks (In Words)</th>
+                                    <th style="width:80px;">Remarks</th>
+                                <?php endif; ?>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php $srl = 1; foreach ($students as $stu): ?>
+                            <tr>
+                                <td class="ebs-tc"><?php echo $srl++; ?></td>
+                                <td class="ebs-tc fw-bold"><?php echo ebs_e($stu['roll_no']); ?></td>
+                                <td class="ebs-tc text-primary fw-semibold"><?php echo ebs_e($stu['student_id']); ?></td>
+                                <td><?php echo ebs_e($stu['name_en']); ?></td>
+                                <?php if ($tpl === 'main_words'): ?>
+                                    <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
+                                <?php else: ?>
+                                    <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
+                                <?php endif; ?>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                <?php endif; ?>
+
+                <div class="ebs-summary-box">
+                    <span class="ebs-sum-line"><strong>Total Enrolled:</strong> <?php echo count($students); ?></span>
+                    <span class="ebs-sum-line"><strong>Scripts Evaluated:</strong> <span class="ebs-fill-blank"></span></span>
+                    <span class="ebs-sum-line"><strong>Absent:</strong> <span class="ebs-fill-blank"></span></span>
+                    <span class="ebs-sum-line"><strong>Passed:</strong> <span class="ebs-fill-blank"></span></span>
+                    <span class="ebs-sum-line"><strong>Failed:</strong> <span class="ebs-fill-blank"></span></span>
+                </div>
+
+                <div class="ebs-sig-grid cols-3">
+                    <div class="ebs-sig-item">
+                        <div class="ebs-sig-line">Subject Examiner</div>
+                        <div class="ebs-sig-sub"><?php echo !empty($ctx['examiner_name']) ? ebs_e($ctx['examiner_name']) : 'Name & Date'; ?></div>
+                    </div>
+                    <div class="ebs-sig-item">
+                        <div class="ebs-sig-line">Head Examiner / Tabulator</div>
+                        <div class="ebs-sig-sub">Signature &amp; Date</div>
+                    </div>
+                    <div class="ebs-sig-item">
+                        <div class="ebs-sig-line"><?php echo ebs_e($inst['principal_label']); ?></div>
+                        <div class="ebs-sig-sub">Seal &amp; Date</div>
+                    </div>
+                </div>
+            <?php endif; ?>
+
+            <?php echo ebs_render_footer($inst, $show_powered); ?>
+        </div>
+        <?php
+        return ob_get_clean();
+    }
+}
