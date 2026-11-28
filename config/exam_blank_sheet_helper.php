@@ -386,8 +386,15 @@ if (!function_exists('ebs_render_attendance_sheet')) {
         ];
         if (!empty($ctx['group_name'])) { $meta[] = ['Group', $ctx['group_name']]; }
         if (!empty($ctx['room_no']))    { $meta[] = ['Room / Hall', $ctx['room_no']]; }
-        if (!empty($ctx['exam_date']))  { $meta[] = ['Exam Date', $ctx['exam_date']]; }
-        if ($tpl === 'govt_board')      { $meta[] = ['Subject Code', '________________']; }
+        if ($tpl !== 'private_matrix') {
+            $sub_lbl = !empty($ctx['subject_name'])
+                ? ($ctx['subject_name'] . (!empty($ctx['subject_code']) ? ' (' . $ctx['subject_code'] . ')' : ''))
+                : '______________________';
+            $meta[] = ['Subject', $sub_lbl];
+            $meta[] = ['Exam Date', !empty($ctx['exam_date']) ? $ctx['exam_date'] : '___ / ___ / 20___'];
+        } elseif (!empty($ctx['exam_date'])) {
+            $meta[] = ['Exam Date', $ctx['exam_date']];
+        }
 
         $title = 'Exam Attendance Blank Sheet : ' . ($ctx['term_name'] ?? '')
             . (!empty($ctx['part_name']) ? ' (' . $ctx['part_name'] . ')' : '')

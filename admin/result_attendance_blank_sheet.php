@@ -61,6 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
         'section_id' => $f_section_id,
         'term_id'    => $f_term_id,
         'part_id'    => (int) ($_POST['part_id'] ?? 0),
+        'subject_id' => (int) ($_POST['subject_id'] ?? 0),
         'room_no'    => trim((string) ($_POST['room_no'] ?? '')),
         'exam_date'  => trim((string) ($_POST['exam_date'] ?? '')),
     ];
@@ -104,6 +105,7 @@ $classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes 
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
 $sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
 $groups   = $pdo->query("SELECT id, group_name, class_id FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
+$subjects = $pdo->query("SELECT id, subject_name, class_id FROM academic_subjects WHERE status = 'Active' ORDER BY sort_order ASC, id ASC")->fetchAll();
 $terms    = $current_session_id
     ? $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC")
     : null;
@@ -174,6 +176,16 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
     $sess_s = $pdo->prepare("SELECT session_name FROM academic_sessions WHERE id = ?");
     $sess_s->execute([$g['session_id']]);
     $sheet_session_name = $sess_s->fetchColumn() ?: date('Y');
+
+    $subject_name = '';
+    $subject_code = '';
+    if (!empty($g['subject_id'])) {
+        $subs = $pdo->prepare("SELECT subject_name, subject_code FROM academic_subjects WHERE id = ?");
+        $subs->execute([$g['subject_id']]);
+        $sub_row = $subs->fetch(PDO::FETCH_ASSOC) ?: [];
+        $subject_name = trim((string) ($sub_row['subject_name'] ?? ''));
+        $subject_code = trim((string) ($sub_row['subject_code'] ?? ''));
+    }
 
     // Exam Routine থেকে Multi-Subject Schedule Matrix কলাম লোড
     $routine_cols = [];
@@ -260,6 +272,8 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
         'group_name'      => $group_name,
         'term_name'       => $term_name,
         'part_name'       => $part_name,
+        'subject_name'    => $subject_name,
+        'subject_code'    => $subject_code,
         'room_no'         => trim((string) ($g['room_no'] ?? '')),
         'exam_date'       => trim((string) ($g['exam_date'] ?? '')),
         'color_mode'      => $opt_col,
@@ -355,6 +369,15 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                     <input type="text" name="room_no" class="form-control form-control-sm" placeholder="যেমন: 101" value="<?php echo babv($prev_g['room_no'] ?? ''); ?>">
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Subject (ঐচ্ছিক)</label>
+                    <select name="subject_id" id="babSubjectSelect" class="form-select form-select-sm">
+                        <option value="0">-- হাতে লেখার জন্য ফাঁকা (Blank) --</option>
+                        <?php foreach ($subjects as $sub): ?>
+                            <option value="<?php echo (int) $sub['id']; ?>" data-class="<?php echo (int) $sub['class_id']; ?>" <?php echo (int) ($prev_g['subject_id'] ?? 0) === (int) $sub['id'] ? 'selected' : ''; ?>><?php echo babv($sub['subject_name']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Exam Date (ঐচ্ছিক)</label>
                     <input type="text" name="exam_date" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['exam_date'] ?? ''); ?>">
                 </div>
@@ -423,6 +446,17 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
             });
             if (grpSelect.value && Array.from(grpSelect.options).find(o => o.value === grpSelect.value)?.hidden) {
                 grpSelect.value = '0';
+            }
+
+            const subSelect = document.getElementById('babSubjectSelect');
+            if (subSelect) {
+                Array.from(subSelect.options).forEach(opt => {
+                    if (!opt.value || opt.value === '0') { opt.hidden = false; return; }
+                    opt.hidden = !!classId && opt.dataset.class !== classId;
+                });
+                if (subSelect.value && Array.from(subSelect.options).find(o => o.value === subSelect.value)?.hidden) {
+                    subSelect.value = '0';
+                }
             }
         }
         filterBabDependents();
