@@ -1,7 +1,9 @@
 <?php
 // admin/result_marks_entry_blank_sheet.php - Result Module > Result Reports > Marks Entry Blank Sheet
-// Session/Class/Group/Shift/Section/Term/Part/Subject ফিল্টার দিয়ে সাবমিট করলে একটা প্রিন্টযোগ্য
-// ফাঁকা মার্ক এন্ট্রি শিট আসে (Sl./ID/Name/Roll/Main Exam) — পরীক্ষকের হাতে মার্ক বসানোর জন্য।
+// ৪টি বাংলাদেশি সরকারি/প্রাইভেট স্ট্যান্ডার্ড টেম্পলেট (NCTB CQ/MCQ/Practical, Private CA/CT,
+// Figure & Words Mark Foil, Dual-Column High Capacity) ও লাইভ প্রিভিউ/প্রিন্ট কন্ট্রোলসহ নম্বর ফর্দ।
+
+require_once __DIR__ . '/../config/exam_blank_sheet_helper.php';
 
 function mbv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -11,21 +13,22 @@ unset($_SESSION['mb_err']);
 $current_session = $pdo->query("SELECT * FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
 $current_session_id = $current_session ? (int) $current_session['id'] : 0;
 
-$institute = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
+$institute = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch() ?: [];
 $fr_bid2 = branch_current_id();
 if ($fr_bid2 !== null) {
     $branch_stmt2 = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
     $branch_stmt2->execute([$fr_bid2]);
-    $branch = $branch_stmt2->fetch();
+    $branch = $branch_stmt2->fetch() ?: null;
 } else {
-    $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
+    $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch() ?: null;
 }
-$addr_line = $branch ? ($branch['address'] . ', ' . $branch['city'] . '-' . $branch['zip_code']) : '';
-$inst_display_name = ($branch['branch_name'] ?? null) ?: ($institute['institute_name'] ?? '');
-$inst_phone = $branch['phone'] ?? ($institute['phone_number'] ?? '');
+
+$marks_templates = ebs_marks_templates();
+$brand_pol       = erp_branding_surface_policy('marks_blank_sheet');
+$can_pow_tog     = ($brand_pol === 'allow');
 
 // -----------------------------------------------------------
-// POST: ফর্ম সাবমিট -> ফিল্টার সেশনে রেখে output ভিউতে রিডাইরেক্ট
+// POST: ফর্ম সাবমিট -> ফিল্টার ও টেম্পলেট সেশনে রেখে output ভিউতে রিডাইরেক্ট
 // -----------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'])) {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
@@ -47,19 +50,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
         exit();
     }
 
+    $tpl_in   = (string) ($_POST['template'] ?? 'nctb_board');
+    $paper_in = (string) ($_POST['paper_size'] ?? 'A4');
+    $col_in   = (($_POST['color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color';
+
     $_SESSION['mb_generate'] = [
-        'session_id' => $f_session_id,
-        'class_id'   => $f_class_id,
-        'group_id'   => (int) ($_POST['group_id'] ?? 0),
-        'shift_id'   => $f_shift_id,
-        'section_id' => $f_section_id,
-        'term_id'    => $f_term_id,
-        'part_id'    => (int) ($_POST['part_id'] ?? 0),
-        'subject_id' => $f_subject_id,
+        'session_id'    => $f_session_id,
+        'class_id'      => $f_class_id,
+        'group_id'      => (int) ($_POST['group_id'] ?? 0),
+        'shift_id'      => $f_shift_id,
+        'section_id'    => $f_section_id,
+        'term_id'       => $f_term_id,
+        'part_id'       => (int) ($_POST['part_id'] ?? 0),
+        'subject_id'    => $f_subject_id,
+        'examiner_name' => trim((string) ($_POST['examiner_name'] ?? '')),
+        'exam_date'     => trim((string) ($_POST['exam_date'] ?? '')),
+    ];
+    $_SESSION['mb_opts'] = [
+        'template'        => isset($marks_templates[$tpl_in]) ? $tpl_in : 'nctb_board',
+        'paper'           => in_array($paper_in, ['A4', 'Legal', 'Letter'], true) ? $paper_in : 'A4',
+        'ori'             => 'auto',
+        'color_mode'      => $col_in,
+        'show_powered_by' => 1,
     ];
     header('Location: index.php?page=result_marks_entry_blank_sheet&view=output');
     exit();
 }
+
+$mb_opts = is_array($_SESSION['mb_opts'] ?? null) ? $_SESSION['mb_opts'] : [];
+$opt_tpl = isset($_GET['template']) && isset($marks_templates[$_GET['template']])
+    ? (string) $_GET['template']
+    : (isset($marks_templates[$mb_opts['template'] ?? '']) ? (string) $mb_opts['template'] : 'nctb_board');
+$opt_paper = isset($_GET['paper_size']) && in_array($_GET['paper_size'], ['A4', 'Legal', 'Letter'], true)
+    ? (string) $_GET['paper_size']
+    : (in_array($mb_opts['paper'] ?? '', ['A4', 'Legal', 'Letter'], true) ? (string) $mb_opts['paper'] : 'A4');
+$opt_ori = isset($_GET['ori']) && in_array($_GET['ori'], ['auto', 'portrait', 'landscape'], true)
+    ? (string) $_GET['ori']
+    : (in_array($mb_opts['ori'] ?? '', ['auto', 'portrait', 'landscape'], true) ? (string) $mb_opts['ori'] : 'auto');
+$opt_col = isset($_GET['color_mode'])
+    ? (($_GET['color_mode'] === 'grayscale') ? 'grayscale' : 'color')
+    : ((($mb_opts['color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color');
+$opt_pow = $can_pow_tog
+    ? (isset($_GET['show_powered_by']) ? (!empty($_GET['show_powered_by']) ? 1 : 0) : (!array_key_exists('show_powered_by', $mb_opts) || !empty($mb_opts['show_powered_by']) ? 1 : 0))
+    : 1;
+$_SESSION['mb_opts'] = [
+    'template'        => $opt_tpl,
+    'paper'           => $opt_paper,
+    'ori'             => $opt_ori,
+    'color_mode'      => $opt_col,
+    'show_powered_by' => $opt_pow,
+];
 
 $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
 $classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
@@ -77,14 +117,12 @@ $parts = $current_session_id
 if ($parts) { $parts->execute([$current_session_id]); $parts = $parts->fetchAll(); } else { $parts = []; }
 
 $view = $_GET['view'] ?? 'config';
+$prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] : [];
 ?>
 
 <?php if ($view === 'output'): ?>
     <?php
-    // ================= OUTPUT VIEW: ফাঁকা মার্ক এন্ট্রি শিট =================
-    $g = $_SESSION['mb_generate'] ?? [];
-    unset($_SESSION['mb_generate']);
-
+    $g = $prev_g;
     if (!$g) {
         header('Location: index.php?page=result_marks_entry_blank_sheet');
         exit();
@@ -96,11 +134,13 @@ $view = $_GET['view'] ?? 'config';
     branch_apply_filter($where, $params, 'students.branch_id');
 
     $sql = "SELECT students.student_id, students.roll_no, students.name_en,
-                   academic_classes.class_name, academic_shifts.shift_name, academic_sections.section_name
+                   academic_classes.class_name, academic_shifts.shift_name, academic_sections.section_name,
+                   academic_groups.group_name
             FROM students
             LEFT JOIN academic_classes ON academic_classes.id = students.class_id
             LEFT JOIN academic_shifts ON academic_shifts.id = students.shift_id
             LEFT JOIN academic_sections ON academic_sections.id = students.section_id
+            LEFT JOIN academic_groups ON academic_groups.id = students.group_id
             WHERE " . implode(' AND ', $where) . "
             ORDER BY (students.roll_no + 0) ASC, students.roll_no ASC";
     $stmt = $pdo->prepare($sql);
@@ -108,18 +148,18 @@ $view = $_GET['view'] ?? 'config';
     $students = $stmt->fetchAll();
 
     $head = $students[0] ?? null;
-    $class_name   = $head['class_name'] ?? '-';
-    $shift_name   = $head['shift_name'] ?? '-';
-    $section_name = $head['section_name'] ?? '-';
+    $class_name   = $head['class_name'] ?? '';
+    $shift_name   = $head['shift_name'] ?? '';
+    $section_name = $head['section_name'] ?? '';
+    if ($class_name === '')   { $cs = $pdo->prepare("SELECT class_name FROM academic_classes WHERE id = ?");     $cs->execute([$g['class_id']]);   $class_name   = $cs->fetchColumn() ?: '-'; }
+    if ($shift_name === '')   { $ss = $pdo->prepare("SELECT shift_name FROM academic_shifts WHERE id = ?");      $ss->execute([$g['shift_id']]);   $shift_name   = $ss->fetchColumn() ?: '-'; }
+    if ($section_name === '') { $sc = $pdo->prepare("SELECT section_name FROM academic_sections WHERE id = ?"); $sc->execute([$g['section_id']]); $section_name = $sc->fetchColumn() ?: '-'; }
 
-    if (!$head) {
-        // কোনো স্টুডেন্ট না পেলেও ফিল্টার-লেবেল দেখানোর জন্য নাম আলাদাভাবে লুকআপ
-        $cs = $pdo->prepare("SELECT class_name FROM academic_classes WHERE id = ?"); $cs->execute([$g['class_id']]);
-        $class_name = $cs->fetchColumn() ?: '-';
-        $ss = $pdo->prepare("SELECT shift_name FROM academic_shifts WHERE id = ?"); $ss->execute([$g['shift_id']]);
-        $shift_name = $ss->fetchColumn() ?: '-';
-        $secs = $pdo->prepare("SELECT section_name FROM academic_sections WHERE id = ?"); $secs->execute([$g['section_id']]);
-        $section_name = $secs->fetchColumn() ?: '-';
+    $group_name = '';
+    if (!empty($g['group_id'])) {
+        $gs = $pdo->prepare("SELECT group_name FROM academic_groups WHERE id = ?");
+        $gs->execute([$g['group_id']]);
+        $group_name = $gs->fetchColumn() ?: '';
     }
 
     $term_name = '';
@@ -135,191 +175,255 @@ $view = $_GET['view'] ?? 'config';
         $part_name = $ps->fetchColumn() ?: '';
     }
     $subject_name = '';
+    $subject_code = '';
+    $subject_full_marks = null;
     if (!empty($g['subject_id'])) {
-        $subs = $pdo->prepare("SELECT subject_name FROM academic_subjects WHERE id = ?");
+        $subs = $pdo->prepare("SELECT subject_name, subject_code, full_marks FROM academic_subjects WHERE id = ?");
         $subs->execute([$g['subject_id']]);
-        $subject_name = $subs->fetchColumn() ?: '';
+        $sub_row = $subs->fetch(PDO::FETCH_ASSOC) ?: [];
+        $subject_name = trim((string) ($sub_row['subject_name'] ?? ''));
+        $subject_code = trim((string) ($sub_row['subject_code'] ?? ''));
+        if (isset($sub_row['full_marks']) && $sub_row['full_marks'] !== null && $sub_row['full_marks'] !== '') {
+            $subject_full_marks = (float) $sub_row['full_marks'];
+        }
     }
 
-    // exam_assign_subjects থেকে ঐ Term/Part/Subject কম্বিনেশনের Full Mark (Main Exam) আনা হচ্ছে, থাকলে
-    $full_mark_exam = null;
+    // exam_assign_subjects থেকে Full Marks এবং Pass Marks লোড
+    $full_marks = $subject_full_marks;
+    $pass_marks = null;
     if (!empty($g['term_id']) && !empty($g['subject_id'])) {
-        $fm_stmt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE term_id = ? AND part_id = ? AND subject_id = ? LIMIT 1");
-        $fm_stmt->execute([$g['term_id'], (int) ($g['part_id'] ?? 0), $g['subject_id']]);
-        $fm_val = $fm_stmt->fetchColumn();
-        if ($fm_val !== false && $fm_val !== null) { $full_mark_exam = (float) $fm_val; }
+        try {
+            $fm_stmt = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE term_id = ? AND part_id = ? AND subject_id = ? LIMIT 1");
+            $fm_stmt->execute([$g['term_id'], (int) ($g['part_id'] ?? 0), $g['subject_id']]);
+            $fm_row = $fm_stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$fm_row && empty($g['part_id'])) {
+                $fm_stmt2 = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE term_id = ? AND subject_id = ? LIMIT 1");
+                $fm_stmt2->execute([$g['term_id'], $g['subject_id']]);
+                $fm_row = $fm_stmt2->fetch(PDO::FETCH_ASSOC);
+            }
+            if ($fm_row) {
+                $cand_fm = ($fm_row['full_mark_exam'] ?? null) ?: ($fm_row['full_mark_subject'] ?? null);
+                if ($cand_fm !== null) { $full_marks = (float) $cand_fm; }
+                if (isset($fm_row['pass_mark_exam']) && $fm_row['pass_mark_exam'] !== null) {
+                    $pass_marks = (float) $fm_row['pass_mark_exam'];
+                }
+            }
+        } catch (Throwable $e) {
+            // exam_assign_subjects না থাকলে বিষয়ভিত্তিক পূর্ণমান ব্যবহার
+        }
     }
-    $main_exam_label = 'Main Exam' . ($full_mark_exam !== null ? ' (' . rtrim(rtrim(number_format($full_mark_exam, 2), '0'), '.') . ')' : '');
 
-    $sheet_session_name = '';
     $sess_s = $pdo->prepare("SELECT session_name FROM academic_sessions WHERE id = ?");
     $sess_s->execute([$g['session_id']]);
     $sheet_session_name = $sess_s->fetchColumn() ?: date('Y');
+
+    $eff_ori = ($opt_ori === 'auto') ? ($marks_templates[$opt_tpl]['ori'] ?? 'portrait') : $opt_ori;
+    $inst_ctx = ebs_resolve_institute($pdo, $institute, $branch, $fr_bid2);
     ?>
-    <?php require_once __DIR__ . '/employee_attendance_common.php'; ea_print_css('portrait'); ?>
-    <style>
-        
-        .mbb-header { text-align: center; margin-bottom: 10px; }
-        .mbb-header h4 { font-weight: bold; color: #1e3a8a; margin-bottom: 4px; }
-        .mbb-header .addr { color: #444; font-size: 13px; margin-bottom: 2px; }
-        .mbb-header .phone { font-size: 13px; margin-bottom: 2px; }
-        .mbb-header .web { color: #2563eb; font-size: 13px; margin-bottom: 8px; }
-        .mbb-header .meta { font-size: 14px; margin-bottom: 2px; }
-        .mbb-header .subject-meta { font-size: 14px; margin-bottom: 10px; font-weight: 600; }
-        .mbb-badge {
-            display: inline-block; font-weight: bold; font-size: 14px; border: 1.5px solid #333;
-            border-radius: 3px; padding: 5px 20px; margin-bottom: 14px;
-        }
-        .mbb-mark-cell { min-width: 130px; }
-    </style>
+    <?php echo ebs_css($opt_paper, $eff_ori); ?>
 
-    <div class="no-print d-flex justify-content-between align-items-center mb-3">
-        <a href="index.php?page=result_marks_entry_blank_sheet" class="btn btn-secondary"><i class="fa-solid fa-arrow-left"></i> Back</a>
-        <?php ea_print_controls('portrait', false); ?>
+    <div class="no-print card-custom py-2 px-3 mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <a href="index.php?page=result_marks_entry_blank_sheet" class="btn btn-secondary btn-sm"><i class="fa-solid fa-arrow-left me-1"></i> Back</a>
+        <form method="GET" class="d-flex align-items-center gap-2 flex-wrap">
+            <input type="hidden" name="page" value="result_marks_entry_blank_sheet">
+            <input type="hidden" name="view" value="output">
+            <label class="small fw-bold mb-0">Template:</label>
+            <select name="template" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+                <?php foreach ($marks_templates as $tk => $tmeta): ?>
+                    <option value="<?php echo mbv($tk); ?>"<?php echo $opt_tpl === $tk ? ' selected' : ''; ?>><?php echo mbv($tmeta['name']); ?> (<?php echo mbv($tmeta['badge']); ?>)</option>
+                <?php endforeach; ?>
+            </select>
+            <select name="paper_size" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Paper Size">
+                <?php foreach (['A4', 'Legal', 'Letter'] as $ps): ?>
+                    <option value="<?php echo $ps; ?>"<?php echo $opt_paper === $ps ? ' selected' : ''; ?>><?php echo $ps; ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select name="ori" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Orientation">
+                <option value="auto"<?php echo $opt_ori === 'auto' ? ' selected' : ''; ?>>Auto (<?php echo ucfirst($marks_templates[$opt_tpl]['ori'] ?? 'portrait'); ?>)</option>
+                <option value="portrait"<?php echo $opt_ori === 'portrait' ? ' selected' : ''; ?>>Portrait</option>
+                <option value="landscape"<?php echo $opt_ori === 'landscape' ? ' selected' : ''; ?>>Landscape</option>
+            </select>
+            <select name="color_mode" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Color Mode">
+                <option value="color"<?php echo $opt_col === 'color' ? ' selected' : ''; ?>>Color</option>
+                <option value="grayscale"<?php echo $opt_col === 'grayscale' ? ' selected' : ''; ?>>Grayscale (B&amp;W)</option>
+            </select>
+            <?php if ($can_pow_tog): ?>
+                <select name="show_powered_by" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Powered by TechTeam">
+                    <option value="1"<?php echo $opt_pow === 1 ? ' selected' : ''; ?>>Powered by: ON</option>
+                    <option value="0"<?php echo $opt_pow === 0 ? ' selected' : ''; ?>>Powered by: OFF</option>
+                </select>
+            <?php elseif ($brand_pol === 'force_on'): ?>
+                <span class="badge bg-light text-secondary border"><i class="fa-solid fa-lock me-1"></i>Powered by: Locked ON</span>
+            <?php endif; ?>
+            <button type="button" class="btn btn-primary btn-sm fw-bold px-3" style="background:#1e3a8a;" onclick="window.print()">
+                <i class="fa-solid fa-print me-1"></i> Print / Save PDF
+            </button>
+        </form>
     </div>
 
-    <div class="card-custom">
-        <div class="mbb-header">
-            <h4><?php echo mbv($inst_display_name); ?></h4>
-            <?php if ($addr_line !== ''): ?><p class="addr">(<?php echo mbv($addr_line); ?>)</p><?php endif; ?>
-            <?php if ($inst_phone !== ''): ?><p class="phone">Phone: <?php echo mbv($inst_phone); ?></p><?php endif; ?>
-            <?php if (!empty($institute['website'])): ?><p class="web"><?php echo htmlspecialchars((string) $institute['website']); ?></p><?php endif; ?>
-            <p class="meta">
-                Class : <?php echo mbv($class_name); ?>, Shift : <?php echo mbv($shift_name); ?>, Section : <?php echo mbv($section_name); ?>
-            </p>
-            <p class="subject-meta">Subject : <?php echo mbv($subject_name); ?></p>
-            <div class="mbb-badge">
-                Marks Entry Blank Sheet : <?php echo mbv($term_name); ?><?php echo $part_name !== '' ? ' (' . mbv($part_name) . ')' : ''; ?> - <?php echo mbv($sheet_session_name); ?>
-            </div>
-        </div>
-
-        <?php if (!$students): ?>
-            <p class="text-muted text-center mb-0">নির্বাচিত ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি।</p>
-        <?php else: ?>
-            <div class="table-responsive">
-                <table class="table table-bordered align-middle m-0">
-                    <thead class="table-light">
-                        <tr>
-                            <th style="width:60px;">Sl.</th>
-                            <th style="width:150px;">Student ID</th>
-                            <th>Name</th>
-                            <th style="width:90px;">Roll</th>
-                            <th class="mbb-mark-cell text-center">Student Signature</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php $srl = 1; foreach ($students as $stu): ?>
-                            <tr>
-                                <td><?php echo $srl++; ?></td>
-                                <td class="text-primary fw-bold"><?php echo mbv($stu['student_id']); ?></td>
-                                <td><?php echo mbv($stu['name_en']); ?></td>
-                                <td><?php echo mbv($stu['roll_no']); ?></td>
-                                <td class="mbb-mark-cell">&nbsp;</td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-        <?php endif; ?>
-    </div>
+    <?php echo ebs_render_marks_sheet([
+        'template'        => $opt_tpl,
+        'inst'            => $inst_ctx,
+        'students'        => $students,
+        'session_name'    => $sheet_session_name,
+        'class_name'      => $class_name,
+        'shift_name'      => $shift_name,
+        'section_name'    => $section_name,
+        'group_name'      => $group_name,
+        'term_name'       => $term_name,
+        'part_name'       => $part_name,
+        'subject_name'    => $subject_name,
+        'subject_code'    => $subject_code,
+        'full_marks'      => $full_marks,
+        'pass_marks'      => $pass_marks,
+        'examiner_name'   => trim((string) ($g['examiner_name'] ?? '')),
+        'exam_date'       => trim((string) ($g['exam_date'] ?? '')),
+        'color_mode'      => $opt_col,
+        'show_powered_by' => ($opt_pow === 1),
+    ]); ?>
 
 <?php else: ?>
     <!-- ================= CONFIG VIEW ================= -->
+    <?php echo ebs_picker_css(); ?>
     <div class="card-custom">
+        <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3 flex-wrap gap-2">
+            <div>
+                <h6 class="fw-bold mb-0"><i class="fa-solid fa-file-pen text-primary me-2"></i>Marks Entry Blank Sheet</h6>
+                <small class="text-muted">ফিল্টার ও NCTB/প্রাইভেট নম্বর ফর্দ টেম্পলেট নির্বাচন করুন — প্রিভিউ পেজ থেকেও সব টেম্পলেট যাচাই করে প্রিন্ট দিতে পারবেন।</small>
+            </div>
+            <?php if ($prev_g): ?>
+                <a href="index.php?page=result_marks_entry_blank_sheet&view=output" class="btn btn-outline-primary btn-sm fw-semibold">
+                    <i class="fa-solid fa-eye me-1"></i> সর্বশেষ প্রিভিউ দেখুন
+                </a>
+            <?php endif; ?>
+        </div>
+
         <?php if ($mb_err): ?><div class="alert alert-danger py-2"><?php echo mbv($mb_err); ?></div><?php endif; ?>
 
         <form method="POST" action="index.php?page=result_marks_entry_blank_sheet">
             <?php echo csrf_field(); ?>
-            <div class="row">
-                <div class="col-md-3">
-                    <div class="row mb-3 align-items-center">
-                        <label class="col-sm-5 col-form-label fw-bold text-end">Session <span class="text-danger">*</span></label>
-                        <div class="col-sm-7">
-                            <select name="session_id" class="form-select" required>
-                                <option value="">Select</option>
-                                <?php foreach ($sessions as $s): ?>
-                                    <option value="<?php echo (int) $s['id']; ?>" <?php echo (int) $s['id'] === $current_session_id ? 'selected' : ''; ?>><?php echo mbv($s['session_name']); ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-                    </div>
-                    <div class="row mb-3 align-items-center">
-                        <label class="col-sm-5 col-form-label fw-bold text-end">Section <span class="text-danger">*</span></label>
-                        <div class="col-sm-7">
-                            <select name="section_id" id="mbbSectionSelect" class="form-select" required disabled>
-                                <option value="">Select Class first</option>
-                                <?php foreach ($sections as $sec): ?><option value="<?php echo (int) $sec['id']; ?>" data-class="<?php echo (int) $sec['class_id']; ?>" data-shift="<?php echo (int) $sec['shift_id']; ?>" hidden><?php echo mbv($sec['section_name']); ?></option><?php endforeach; ?>
-                            </select>
-                        </div>
-                    </div>
+            <div class="row g-3 mb-4">
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Session <span class="text-danger">*</span></label>
+                    <select name="session_id" class="form-select form-select-sm" required>
+                        <option value="">Select Session</option>
+                        <?php foreach ($sessions as $s): ?>
+                            <?php $def_sid = !empty($prev_g['session_id']) ? (int) $prev_g['session_id'] : $current_session_id; ?>
+                            <option value="<?php echo (int) $s['id']; ?>" <?php echo (int) $s['id'] === $def_sid ? 'selected' : ''; ?>><?php echo mbv($s['session_name']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
-
-                <div class="col-md-3">
-                    <div class="row mb-3 align-items-center">
-                        <label class="col-sm-5 col-form-label fw-bold text-end">Class <span class="text-danger">*</span></label>
-                        <div class="col-sm-7">
-                            <select name="class_id" id="mbbClassSelect" class="form-select" required onchange="filterMbbDependents()">
-                                <option value="">Select</option>
-                                <?php foreach ($classes as $c): ?><option value="<?php echo (int) $c['id']; ?>"><?php echo mbv($c['class_name']); ?></option><?php endforeach; ?>
-                            </select>
-                        </div>
-                    </div>
-                    <div class="row mb-3 align-items-center">
-                        <label class="col-sm-5 col-form-label fw-bold text-end">Term <span class="text-danger">*</span></label>
-                        <div class="col-sm-7">
-                            <select name="term_id" class="form-select" required>
-                                <option value="">Select</option>
-                                <?php foreach ($terms as $t): ?><option value="<?php echo (int) $t['id']; ?>"><?php echo mbv($t['term_name']); ?></option><?php endforeach; ?>
-                            </select>
-                        </div>
-                    </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Class <span class="text-danger">*</span></label>
+                    <select name="class_id" id="mbbClassSelect" class="form-select form-select-sm" required onchange="filterMbbDependents()">
+                        <option value="">Select Class</option>
+                        <?php foreach ($classes as $c): ?>
+                            <option value="<?php echo (int) $c['id']; ?>" <?php echo (int) ($prev_g['class_id'] ?? 0) === (int) $c['id'] ? 'selected' : ''; ?>><?php echo mbv($c['class_name']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
-
-                <div class="col-md-3">
-                    <div class="row mb-3 align-items-center">
-                        <label class="col-sm-5 col-form-label fw-bold text-end">Group <span class="text-danger">*</span></label>
-                        <div class="col-sm-7">
-                            <select name="group_id" id="mbbGroupSelect" class="form-select" required>
-                                <option value="0">All Group</option>
-                                <?php foreach ($groups as $g): ?><option value="<?php echo (int) $g['id']; ?>" data-class="<?php echo (int) $g['class_id']; ?>"><?php echo mbv($g['group_name']); ?></option><?php endforeach; ?>
-                            </select>
-                        </div>
-                    </div>
-                    <div class="row mb-3 align-items-center">
-                        <label class="col-sm-5 col-form-label fw-bold text-end">Part</label>
-                        <div class="col-sm-7">
-                            <select name="part_id" class="form-select">
-                                <option value="">Select Exam Part</option>
-                                <?php foreach ($parts as $p): ?><option value="<?php echo (int) $p['id']; ?>"><?php echo mbv($p['part_name']); ?></option><?php endforeach; ?>
-                            </select>
-                        </div>
-                    </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Shift <span class="text-danger">*</span></label>
+                    <select name="shift_id" id="mbbShiftSelect" class="form-select form-select-sm" required onchange="filterMbbDependents()">
+                        <option value="">Select Shift</option>
+                        <?php foreach ($shifts as $sh): ?>
+                            <option value="<?php echo (int) $sh['id']; ?>" <?php echo (int) ($prev_g['shift_id'] ?? 0) === (int) $sh['id'] ? 'selected' : ''; ?>><?php echo mbv($sh['shift_name']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Section <span class="text-danger">*</span></label>
+                    <select name="section_id" id="mbbSectionSelect" class="form-select form-select-sm" required disabled>
+                        <option value="">Select Class first</option>
+                        <?php foreach ($sections as $sec): ?>
+                            <option value="<?php echo (int) $sec['id']; ?>" data-class="<?php echo (int) $sec['class_id']; ?>" data-shift="<?php echo (int) $sec['shift_id']; ?>" <?php echo (int) ($prev_g['section_id'] ?? 0) === (int) $sec['id'] ? 'selected' : ''; ?> hidden><?php echo mbv($sec['section_name']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Group <span class="text-danger">*</span></label>
+                    <select name="group_id" id="mbbGroupSelect" class="form-select form-select-sm" required>
+                        <option value="0">All Group</option>
+                        <?php foreach ($groups as $g): ?>
+                            <option value="<?php echo (int) $g['id']; ?>" data-class="<?php echo (int) $g['class_id']; ?>" <?php echo (int) ($prev_g['group_id'] ?? 0) === (int) $g['id'] ? 'selected' : ''; ?>><?php echo mbv($g['group_name']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Exam Term <span class="text-danger">*</span></label>
+                    <select name="term_id" class="form-select form-select-sm" required>
+                        <option value="">Select Term</option>
+                        <?php foreach ($terms as $t): ?>
+                            <option value="<?php echo (int) $t['id']; ?>" <?php echo (int) ($prev_g['term_id'] ?? 0) === (int) $t['id'] ? 'selected' : ''; ?>><?php echo mbv($t['term_name']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Exam Part</label>
+                    <select name="part_id" class="form-select form-select-sm">
+                        <option value="">Select Exam Part</option>
+                        <?php foreach ($parts as $p): ?>
+                            <option value="<?php echo (int) $p['id']; ?>" <?php echo (int) ($prev_g['part_id'] ?? 0) === (int) $p['id'] ? 'selected' : ''; ?>><?php echo mbv($p['part_name']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Subject <span class="text-danger">*</span></label>
+                    <select name="subject_id" id="mbbSubjectSelect" class="form-select form-select-sm" required>
+                        <option value="">Select Subject</option>
+                        <?php foreach ($subjects as $sub): ?>
+                            <option value="<?php echo (int) $sub['id']; ?>" data-class="<?php echo (int) $sub['class_id']; ?>" <?php echo (int) ($prev_g['subject_id'] ?? 0) === (int) $sub['id'] ? 'selected' : ''; ?>><?php echo mbv($sub['subject_name']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Examiner Name (ঐচ্ছিক)</label>
+                    <input type="text" name="examiner_name" class="form-control form-control-sm" placeholder="পরীক্ষকের নাম" value="<?php echo mbv($prev_g['examiner_name'] ?? ''); ?>">
+                </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Exam Date (ঐচ্ছিক)</label>
+                    <input type="text" name="exam_date" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="<?php echo mbv($prev_g['exam_date'] ?? ''); ?>">
+                </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Paper Size</label>
+                    <select name="paper_size" data-ss="off" class="form-select form-select-sm">
+                        <?php foreach (['A4', 'Legal', 'Letter'] as $ps): ?>
+                            <option value="<?php echo $ps; ?>"<?php echo $opt_paper === $ps ? ' selected' : ''; ?>><?php echo $ps; ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Print Mode</label>
+                    <select name="color_mode" data-ss="off" class="form-select form-select-sm">
+                        <option value="color"<?php echo $opt_col === 'color' ? ' selected' : ''; ?>>Color (রঙিন)</option>
+                        <option value="grayscale"<?php echo $opt_col === 'grayscale' ? ' selected' : ''; ?>>Grayscale (সাদা-কালো B&amp;W)</option>
+                    </select>
+                </div>
+            </div>
 
-                <div class="col-md-3">
-                    <div class="row mb-3 align-items-center">
-                        <label class="col-sm-5 col-form-label fw-bold text-end">Shift <span class="text-danger">*</span></label>
-                        <div class="col-sm-7">
-                            <select name="shift_id" id="mbbShiftSelect" class="form-select" required onchange="filterMbbDependents()">
-                                <option value="">Select</option>
-                                <?php foreach ($shifts as $sh): ?><option value="<?php echo (int) $sh['id']; ?>"><?php echo mbv($sh['shift_name']); ?></option><?php endforeach; ?>
-                            </select>
+            <div class="mb-4">
+                <label class="form-label fw-bold small mb-2">টেম্পলেট নির্বাচন করুন (বাংলাদেশ সরকারি / NCTB ও প্রাইভেট স্কুল ফরম্যাট)</label>
+                <div class="ebs-tpl-grid">
+                    <?php foreach ($marks_templates as $tk => $tmeta): ?>
+                    <label class="ebs-tpl-opt">
+                        <input type="radio" name="template" value="<?php echo mbv($tk); ?>"<?php echo $opt_tpl === $tk ? ' checked' : ''; ?>>
+                        <div class="ebs-tpl-card">
+                            <div class="ebs-tpl-title">
+                                <span><?php echo mbv($tmeta['name']); ?></span>
+                                <small class="text-muted"><?php echo ucfirst($tmeta['ori']); ?></small>
+                            </div>
+                            <span class="ebs-tpl-badge"><?php echo mbv($tmeta['badge']); ?></span>
+                            <div class="ebs-tpl-desc"><?php echo mbv($tmeta['desc']); ?></div>
                         </div>
-                    </div>
-                    <div class="row mb-3 align-items-center">
-                        <label class="col-sm-5 col-form-label fw-bold text-end">Subject <span class="text-danger">*</span></label>
-                        <div class="col-sm-7">
-                            <select name="subject_id" id="mbbSubjectSelect" class="form-select" required>
-                                <option value="">Select</option>
-                                <?php foreach ($subjects as $sub): ?><option value="<?php echo (int) $sub['id']; ?>" data-class="<?php echo (int) $sub['class_id']; ?>"><?php echo mbv($sub['subject_name']); ?></option><?php endforeach; ?>
-                            </select>
-                        </div>
-                    </div>
+                    </label>
+                    <?php endforeach; ?>
                 </div>
             </div>
 
             <div class="text-end">
-                <button type="submit" name="generate_blank_sheet" class="btn btn-primary px-5 fw-bold" style="background-color:#1e3a8a;">Submit</button>
+                <button type="submit" name="generate_blank_sheet" class="btn btn-primary px-5 fw-bold" style="background-color:#1e3a8a;">
+                    <i class="fa-solid fa-eye me-1"></i> Preview &amp; Generate
+                </button>
             </div>
         </form>
     </div>
@@ -344,7 +448,7 @@ $view = $_GET['view'] ?? 'config';
                 const shiftOk = !shiftId || !opt.dataset.shift || opt.dataset.shift === '0' || opt.dataset.shift === shiftId;
                 opt.hidden = !(classOk && shiftOk);
             });
-            secSelect.options[0].textContent = classId ? 'Select' : 'Select Class first';
+            secSelect.options[0].textContent = classId ? 'Select Section' : 'Select Class first';
             if (secSelect.value && Array.from(secSelect.options).find(o => o.value === secSelect.value)?.hidden) {
                 secSelect.value = '';
             }
