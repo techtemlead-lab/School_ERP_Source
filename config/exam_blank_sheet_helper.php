@@ -230,11 +230,11 @@ if (!function_exists('ebs_css')) {
     background: #f8fafc; color: #0f172a; border: 1.6px solid #1e293b; border-radius: 2px;
 }
 .ebs-meta-grid {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 4px 10px;
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px;
     background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px;
-    padding: 6px 10px; margin-bottom: 10px; font-size: 10.8px;
+    padding: 5px 10px; margin-bottom: 9px; font-size: 10.5px;
 }
-.ebs-meta-item { min-width: 0; line-height: 1.3; }
+.ebs-meta-item { white-space: nowrap; line-height: 1.35; }
 .ebs-meta-item span { color: #475569; font-weight: 600; }
 .ebs-meta-item strong { color: #0f172a; }
 .ebs-tbl { width: 100%; border-collapse: collapse; font-size: 11px; background: #fff; margin-bottom: 10px; }
@@ -392,8 +392,6 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                 : '______________________';
             $meta[] = ['Subject', $sub_lbl];
             $meta[] = ['Exam Date', !empty($ctx['exam_date']) ? $ctx['exam_date'] : '___ / ___ / 20___'];
-        } elseif (!empty($ctx['exam_date'])) {
-            $meta[] = ['Exam Date', $ctx['exam_date']];
         }
 
         $title = 'Exam Attendance Blank Sheet : ' . ($ctx['term_name'] ?? '')
@@ -429,9 +427,11 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                                 <th style="width:95px;">Remarks (P/A)</th>
                             <?php elseif ($tpl === 'private_matrix'): ?>
                                 <?php foreach ($routine_cols as $rc): ?>
-                                    <th style="min-width:68px;">
-                                        <div><?php echo ebs_e($rc['subject']); ?></div>
-                                        <?php if (!empty($rc['date'])): ?><div style="font-weight:500;font-size:8.5px;color:#475569;"><?php echo ebs_e($rc['date']); ?></div><?php endif; ?>
+                                    <th style="min-width:68px; text-align:center;">
+                                        <div style="font-weight:700;"><?php echo ebs_e($rc['subject']); ?></div>
+                                        <div style="font-weight:600;font-size:8.5px;color:#1e3a8a;margin-top:2px;">
+                                            <?php echo !empty($rc['date']) ? ebs_e($rc['date']) : '___/___'; ?>
+                                        </div>
                                     </th>
                                 <?php endforeach; ?>
                             <?php elseif ($tpl === 'photo_verify'): ?>

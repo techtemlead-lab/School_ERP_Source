@@ -226,6 +226,14 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
             $routine_cols[] = ['subject' => trim((string) ($rrow['subject_name'] ?? 'Sub')), 'date' => $d_lbl];
             if (count($routine_cols) >= 12) { break; }
         }
+        if (empty($routine_cols)) {
+            $csubs_st = $pdo->prepare("SELECT subject_name FROM academic_subjects WHERE class_id = ? AND status = 'Active' ORDER BY sort_order ASC, id ASC");
+            $csubs_st->execute([$g['class_id']]);
+            foreach ($csubs_st->fetchAll(PDO::FETCH_ASSOC) as $csrow) {
+                $routine_cols[] = ['subject' => trim((string) ($csrow['subject_name'] ?? 'Sub')), 'date' => ''];
+                if (count($routine_cols) >= 12) { break; }
+            }
+        }
     } catch (Throwable $e) {
         $routine_cols = [];
     }
@@ -409,9 +417,9 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <div class="col-lg-3 col-md-4 col-sm-6">
+                <div class="col-lg-3 col-md-4 col-sm-6" id="babExamDateWrap"<?php echo $opt_tpl === 'private_matrix' ? ' style="display:none;"' : ''; ?>>
                     <label class="form-label fw-bold small mb-1">Exam Date (ঐচ্ছিক)</label>
-                    <input type="text" name="exam_date" data-fp-format="d M Y" autocomplete="off" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['exam_date'] ?? ''); ?>">
+                    <input type="text" name="exam_date" id="babExamDateInput" data-fp-format="d M Y" autocomplete="off" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['exam_date'] ?? ''); ?>"<?php echo $opt_tpl === 'private_matrix' ? ' disabled' : ''; ?>>
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Paper Size</label>
@@ -487,10 +495,14 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
             const tplSel = document.getElementById('babTemplateSelect');
             const wrap = document.getElementById('babSubjectWrap');
             const subSel = document.getElementById('babSubjectSelect');
-            if (!tplSel || !wrap || !subSel) { return; }
+            const dateWrap = document.getElementById('babExamDateWrap');
+            const dateInput = document.getElementById('babExamDateInput');
+            if (!tplSel) { return; }
             const isMulti = tplSel.value === 'private_matrix';
-            wrap.style.display = isMulti ? 'none' : '';
-            subSel.disabled = isMulti;
+            if (wrap) { wrap.style.display = isMulti ? 'none' : ''; }
+            if (subSel) { subSel.disabled = isMulti; }
+            if (dateWrap) { dateWrap.style.display = isMulti ? 'none' : ''; }
+            if (dateInput) { dateInput.disabled = isMulti; }
         }
         filterBabDependents();
         toggleBabSubjectField();
