@@ -177,6 +177,13 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
     $sess_s->execute([$g['session_id']]);
     $sheet_session_name = $sess_s->fetchColumn() ?: date('Y');
 
+    $active_subject_id = isset($_GET['subject_id']) ? max(0, (int) $_GET['subject_id']) : (int) ($g['subject_id'] ?? 0);
+    $g['subject_id'] = $active_subject_id;
+    $_SESSION['bab_generate']['subject_id'] = $active_subject_id;
+    $out_sub_st = $pdo->prepare("SELECT id, subject_name FROM academic_subjects WHERE class_id = ? AND status = 'Active' ORDER BY sort_order ASC, id ASC");
+    $out_sub_st->execute([$g['class_id']]);
+    $out_subjects = $out_sub_st->fetchAll(PDO::FETCH_ASSOC);
+
     $subject_name = '';
     $subject_code = '';
     if (!empty($g['subject_id'])) {
@@ -239,6 +246,16 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                     <option value="<?php echo babv($tk); ?>"<?php echo $opt_tpl === $tk ? ' selected' : ''; ?>><?php echo babv($tmeta['name']); ?> (<?php echo babv($tmeta['badge']); ?>)</option>
                 <?php endforeach; ?>
             </select>
+            <?php if ($opt_tpl !== 'private_matrix'): ?>
+                <select name="subject_id" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Subject">
+                    <option value="0">-- Subject: Blank --</option>
+                    <?php foreach ($out_subjects as $osub): ?>
+                        <option value="<?php echo (int) $osub['id']; ?>"<?php echo $active_subject_id === (int) $osub['id'] ? ' selected' : ''; ?>><?php echo babv($osub['subject_name']); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            <?php else: ?>
+                <input type="hidden" name="subject_id" value="<?php echo (int) $active_subject_id; ?>">
+            <?php endif; ?>
             <select name="paper_size" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Paper Size">
                 <?php foreach (['A4', 'Legal', 'Letter'] as $ps): ?>
                     <option value="<?php echo $ps; ?>"<?php echo $opt_paper === $ps ? ' selected' : ''; ?>><?php echo $ps; ?></option>

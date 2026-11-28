@@ -174,6 +174,13 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
         $ps->execute([$g['part_id']]);
         $part_name = $ps->fetchColumn() ?: '';
     }
+    $active_subject_id = (isset($_GET['subject_id']) && (int) $_GET['subject_id'] > 0) ? (int) $_GET['subject_id'] : (int) ($g['subject_id'] ?? 0);
+    $g['subject_id'] = $active_subject_id;
+    $_SESSION['mb_generate']['subject_id'] = $active_subject_id;
+    $out_sub_st = $pdo->prepare("SELECT id, subject_name FROM academic_subjects WHERE class_id = ? AND status = 'Active' ORDER BY sort_order ASC, id ASC");
+    $out_sub_st->execute([$g['class_id']]);
+    $out_subjects = $out_sub_st->fetchAll(PDO::FETCH_ASSOC);
+
     $subject_name = '';
     $subject_code = '';
     $subject_full_marks = null;
@@ -238,6 +245,11 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
             <select name="template" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
                 <?php foreach ($marks_templates as $tk => $tmeta): ?>
                     <option value="<?php echo mbv($tk); ?>"<?php echo $opt_tpl === $tk ? ' selected' : ''; ?>><?php echo mbv($tmeta['name']); ?> (<?php echo mbv($tmeta['badge']); ?>)</option>
+                <?php endforeach; ?>
+            </select>
+            <select name="subject_id" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Subject">
+                <?php foreach ($out_subjects as $osub): ?>
+                    <option value="<?php echo (int) $osub['id']; ?>"<?php echo $active_subject_id === (int) $osub['id'] ? ' selected' : ''; ?>><?php echo mbv($osub['subject_name']); ?></option>
                 <?php endforeach; ?>
             </select>
             <select name="paper_size" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Paper Size">
