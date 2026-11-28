@@ -393,8 +393,16 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                     <input type="text" name="room_no" class="form-control form-control-sm" placeholder="যেমন: 101" value="<?php echo babv($prev_g['room_no'] ?? ''); ?>">
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Choose Template</label>
+                    <select name="template" id="babTemplateSelect" data-ss="off" class="form-select form-select-sm" onchange="toggleBabSubjectField()">
+                        <?php foreach ($att_templates as $tk => $tmeta): ?>
+                            <option value="<?php echo babv($tk); ?>"<?php echo $opt_tpl === $tk ? ' selected' : ''; ?>><?php echo babv($tmeta['name'] . ' — ' . $tmeta['badge']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-lg-3 col-md-4 col-sm-6" id="babSubjectWrap"<?php echo $opt_tpl === 'private_matrix' ? ' style="display:none;"' : ''; ?>>
                     <label class="form-label fw-bold small mb-1">Subject (ঐচ্ছিক)</label>
-                    <select name="subject_id" id="babSubjectSelect" class="form-select form-select-sm">
+                    <select name="subject_id" id="babSubjectSelect" class="form-select form-select-sm"<?php echo $opt_tpl === 'private_matrix' ? ' disabled' : ''; ?>>
                         <option value="0">-- হাতে লেখার জন্য ফাঁকা (Blank) --</option>
                         <?php foreach ($subjects as $sub): ?>
                             <option value="<?php echo (int) $sub['id']; ?>" data-class="<?php echo (int) $sub['class_id']; ?>" <?php echo (int) ($prev_g['subject_id'] ?? 0) === (int) $sub['id'] ? 'selected' : ''; ?>><?php echo babv($sub['subject_name']); ?></option>
@@ -418,14 +426,6 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                     <select name="color_mode" data-ss="off" class="form-select form-select-sm">
                         <option value="color"<?php echo $opt_col === 'color' ? ' selected' : ''; ?>>Color (রঙিন)</option>
                         <option value="grayscale"<?php echo $opt_col === 'grayscale' ? ' selected' : ''; ?>>Grayscale (সাদা-কালো B&amp;W)</option>
-                    </select>
-                </div>
-                <div class="col-lg-3 col-md-4 col-sm-6">
-                    <label class="form-label fw-bold small mb-1">Choose Template</label>
-                    <select name="template" data-ss="off" class="form-select form-select-sm">
-                        <?php foreach ($att_templates as $tk => $tmeta): ?>
-                            <option value="<?php echo babv($tk); ?>"<?php echo $opt_tpl === $tk ? ' selected' : ''; ?>><?php echo babv($tmeta['name'] . ' — ' . $tmeta['badge']); ?></option>
-                        <?php endforeach; ?>
                     </select>
                 </div>
             </div>
@@ -483,6 +483,16 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                 }
             }
         }
+        function toggleBabSubjectField() {
+            const tplSel = document.getElementById('babTemplateSelect');
+            const wrap = document.getElementById('babSubjectWrap');
+            const subSel = document.getElementById('babSubjectSelect');
+            if (!tplSel || !wrap || !subSel) { return; }
+            const isMulti = tplSel.value === 'private_matrix';
+            wrap.style.display = isMulti ? 'none' : '';
+            subSel.disabled = isMulti;
+        }
         filterBabDependents();
+        toggleBabSubjectField();
     </script>
 <?php endif; ?>
