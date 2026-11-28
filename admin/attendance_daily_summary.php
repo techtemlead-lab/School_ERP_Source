@@ -36,10 +36,11 @@ $f_section = (int) ($_GET['f_section'] ?? 0);
 $f_day     = trim($_GET['f_day'] ?? date('d-m-Y'));
 $submitted = isset($_GET['submit']);
 
-// Day ইনপুট dd-mm-yyyy ফরম্যাটে আসবে (স্ক্রিনশটের মতো), DB কোয়েরির জন্য Y-m-d বানানো
-$date_obj = DateTime::createFromFormat('d-m-Y', $f_day);
-if (!$date_obj) { $date_obj = new DateTime(); $f_day = $date_obj->format('d-m-Y'); }
+// Day ইনপুট yyyy-mm-dd বা dd-mm-yyyy যেকোনো ফরম্যাটে আসতে পারে, DB কোয়েরির জন্য Y-m-d বানানো
+$date_obj = DateTime::createFromFormat('Y-m-d', $f_day) ?: DateTime::createFromFormat('d-m-Y', $f_day);
+if (!$date_obj) { $date_obj = new DateTime(); }
 $date_str = $date_obj->format('Y-m-d');
+$f_day = $date_obj->format('d-m-Y');
 
 $sessions_list = $pdo->query("SELECT id, session_name FROM academic_sessions WHERE status = 'Active' ORDER BY id DESC")->fetchAll();
 $classes_list  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
@@ -199,7 +200,7 @@ $display_date = date('F j Y', strtotime($date_str));
             </div>
             <div class="col-md-4">
                 <label class="form-label fw-bold small">Day</label>
-                <input type="text" name="f_day" class="form-control" placeholder="dd-mm-yyyy" value="<?php echo ds_esc($f_day); ?>" onfocus="(this.type='date')" onblur="if(!this.value)this.type='text'">
+                <input type="date" name="f_day" class="form-control" value="<?php echo ds_esc($date_str); ?>">
             </div>
             <div class="col-md-4 d-flex align-items-end justify-content-end">
                 <button type="submit" class="btn btn-primary fw-bold px-4" style="background-color:#1e3a8a;">Submit</button>

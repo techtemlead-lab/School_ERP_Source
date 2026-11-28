@@ -411,7 +411,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Exam Date (ঐচ্ছিক)</label>
-                    <input type="text" name="exam_date" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['exam_date'] ?? ''); ?>">
+                    <input type="text" name="exam_date" data-fp-format="d M Y" autocomplete="off" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['exam_date'] ?? ''); ?>">
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Paper Size</label>

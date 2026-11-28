@@ -39,9 +39,10 @@ $f_shift = (int) ($_GET['f_shift'] ?? 0);
 $f_day   = trim($_GET['f_day'] ?? date('d-m-Y'));
 $submitted = isset($_GET['submit']);
 
-$date_obj = DateTime::createFromFormat('d-m-Y', $f_day);
-if (!$date_obj) { $date_obj = new DateTime(); $f_day = $date_obj->format('d-m-Y'); }
+$date_obj = DateTime::createFromFormat('Y-m-d', $f_day) ?: DateTime::createFromFormat('d-m-Y', $f_day);
+if (!$date_obj) { $date_obj = new DateTime(); }
 $date_str = $date_obj->format('Y-m-d');
+$f_day = $date_obj->format('d-m-Y');
 
 $types_list        = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'];
 $designations_list = $pdo->query("SELECT id, title FROM designations WHERE status = 'Active' ORDER BY title ASC")->fetchAll();
@@ -170,7 +171,7 @@ $display_date = date('F j Y', strtotime($date_str));
             </div>
             <div class="col-md-4">
                 <label class="form-label fw-bold small">Day</label>
-                <input type="text" name="f_day" class="form-control" placeholder="dd-mm-yyyy" value="<?php echo eds_esc($f_day); ?>" onfocus="(this.type='date')" onblur="if(!this.value)this.type='text'">
+                <input type="date" name="f_day" class="form-control" value="<?php echo eds_esc($date_str); ?>">
             </div>
             <div class="col-md-4 d-flex align-items-end justify-content-end">
                 <button type="submit" class="btn btn-primary fw-bold px-4" style="background-color:#1e3a8a;">Submit</button>

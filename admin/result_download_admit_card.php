@@ -660,7 +660,7 @@ $all_students = $rdac_stmt->fetchAll();
                     <div class="row mb-3 align-items-center">
                         <label class="col-sm-4 col-form-label fw-bold text-end">Exam Date</label>
                         <div class="col-sm-8">
-                            <input type="text" name="admission_exam_date" maxlength="150" class="form-control" placeholder="যেমন: 25 Dec 2026, 10:00 AM">
+                            <input type="text" name="admission_exam_date" data-fp-format="d M Y, h:i K" data-fp-time="1" autocomplete="off" maxlength="150" class="form-control" placeholder="যেমন: 25 Dec 2026, 10:00 AM">
                         </div>
                     </div>
                     <?php endif; ?>
@@ -704,7 +704,7 @@ $all_students = $rdac_stmt->fetchAll();
                     <div class="row mb-3 align-items-center">
                         <label class="col-sm-4 col-form-label fw-bold text-end">Result Date</label>
                         <div class="col-sm-8">
-                            <input type="text" name="admission_result_date" maxlength="150" class="form-control" placeholder="ঐচ্ছিক — যেমন: 28 Dec 2026">
+                            <input type="text" name="admission_result_date" data-fp-format="d M Y" autocomplete="off" maxlength="150" class="form-control" placeholder="ঐচ্ছিক — যেমন: 28 Dec 2026">
                         </div>
                     </div>
                 </div>

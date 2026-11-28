@@ -1424,7 +1424,19 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
         var valueDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
 
         function enhance(el) {
-            if (el._fp || el.hasAttribute('data-native-date') || el.type !== 'date') { return; }
+            if (el._fp || el.hasAttribute('data-native-date')) { return; }
+            if (el.hasAttribute('data-fp-format')) {
+                el._fp = flatpickr(el, {
+                    dateFormat: el.getAttribute('data-fp-format') || 'd M Y',
+                    enableTime: el.getAttribute('data-fp-time') === '1',
+                    time_24hr: false,
+                    allowInput: true,
+                    disableMobile: true,
+                    clickOpens: !el.readOnly
+                });
+                return;
+            }
+            if (el.type !== 'date') { return; }
             var busy = false;
             var fp = flatpickr(el, {
                 dateFormat: 'Y-m-d',          // সার্ভারে যা যায় (আগের মতোই)
@@ -1455,7 +1467,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
         }
 
         function run(root) {
-            (root.querySelectorAll ? root.querySelectorAll('input[type="date"]') : []).forEach(enhance);
+            (root.querySelectorAll ? root.querySelectorAll('input[type="date"], input[data-fp-format]') : []).forEach(enhance);
         }
         run(document);
         // পরে JS দিয়ে যোগ হওয়া (মোডাল/ডাইনামিক) date ফিল্ডও
@@ -1463,7 +1475,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             muts.forEach(function (m) {
                 m.addedNodes.forEach(function (n) {
                     if (n.nodeType !== 1) { return; }
-                    if (n.matches && n.matches('input[type="date"]')) { enhance(n); } else { run(n); }
+                    if (n.matches && n.matches('input[type="date"], input[data-fp-format]')) { enhance(n); } else { run(n); }
                 });
             });
         }).observe(document.body, { childList: true, subtree: true });
