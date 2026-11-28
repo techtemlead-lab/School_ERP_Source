@@ -284,7 +284,6 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
 
 <?php else: ?>
     <!-- ================= CONFIG VIEW ================= -->
-    <?php echo ebs_picker_css(); ?>
     <div class="card-custom">
         <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3 flex-wrap gap-2">
             <div>
@@ -399,24 +398,13 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
                         <option value="grayscale"<?php echo $opt_col === 'grayscale' ? ' selected' : ''; ?>>Grayscale (সাদা-কালো B&amp;W)</option>
                     </select>
                 </div>
-            </div>
-
-            <div class="mb-4">
-                <label class="form-label fw-bold small mb-2">টেম্পলেট নির্বাচন করুন (বাংলাদেশ সরকারি / NCTB ও প্রাইভেট স্কুল ফরম্যাট)</label>
-                <div class="ebs-tpl-grid">
-                    <?php foreach ($marks_templates as $tk => $tmeta): ?>
-                    <label class="ebs-tpl-opt">
-                        <input type="radio" name="template" value="<?php echo mbv($tk); ?>"<?php echo $opt_tpl === $tk ? ' checked' : ''; ?>>
-                        <div class="ebs-tpl-card">
-                            <div class="ebs-tpl-title">
-                                <span><?php echo mbv($tmeta['name']); ?></span>
-                                <small class="text-muted"><?php echo ucfirst($tmeta['ori']); ?></small>
-                            </div>
-                            <span class="ebs-tpl-badge"><?php echo mbv($tmeta['badge']); ?></span>
-                            <div class="ebs-tpl-desc"><?php echo mbv($tmeta['desc']); ?></div>
-                        </div>
-                    </label>
-                    <?php endforeach; ?>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Choose Template</label>
+                    <select name="template" data-ss="off" class="form-select form-select-sm">
+                        <?php foreach ($marks_templates as $tk => $tmeta): ?>
+                            <option value="<?php echo mbv($tk); ?>"<?php echo $opt_tpl === $tk ? ' selected' : ''; ?>><?php echo mbv($tmeta['name'] . ' — ' . $tmeta['badge']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
             </div>
 
