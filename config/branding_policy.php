@@ -21,6 +21,16 @@ if (!function_exists('erp_branding_surfaces')) {
                 'group' => 'Exam Seat Plan',
                 'desc'  => 'পরীক্ষার সিট প্ল্যান কার্ড',
             ],
+            'attendance_blank_sheet' => [
+                'label' => 'Exam Attendance Blank Sheet',
+                'group' => 'Result Reports',
+                'desc'  => 'পরীক্ষার হাজিরা ব্ল্যাংক শিট',
+            ],
+            'marks_blank_sheet' => [
+                'label' => 'Marks Entry Blank Sheet',
+                'group' => 'Result Reports',
+                'desc'  => 'নম্বর ফর্দ / মার্কস এন্ট্রি ব্ল্যাংক শিট',
+            ],
         ];
     }
 }
