@@ -132,7 +132,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
     if (!empty($g['group_id'])) { $where[] = 'students.group_id = ?'; $params[] = $g['group_id']; }
     branch_apply_filter($where, $params, 'students.branch_id');
 
-    $sql = "SELECT students.student_id, students.roll_no, students.name_en, students.photo_path,
+    $sql = "SELECT students.id, students.student_id, students.roll_no, students.name_en, students.photo_path, students.religion,
                    academic_classes.class_name, academic_shifts.shift_name, academic_sections.section_name,
                    academic_groups.group_name
             FROM students
@@ -185,6 +185,13 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
         $sub_row = $subs->fetch(PDO::FETCH_ASSOC) ?: [];
         $subject_name = trim((string) ($sub_row['subject_name'] ?? ''));
         $subject_code = trim((string) ($sub_row['subject_code'] ?? ''));
+        if ($students) {
+            require_once __DIR__ . '/../config/subject_religion.php';
+            $sub_rel = sr_subject_map($pdo, [(int) $g['subject_id']])[(int) $g['subject_id']] ?? '';
+            if ($sub_rel !== '') {
+                $students = array_values(array_filter($students, static fn($st) => sr_applicable($sub_rel, $st['religion'] ?? '')));
+            }
+        }
     }
 
     // Exam Routine থেকে Multi-Subject Schedule Matrix কলাম লোড

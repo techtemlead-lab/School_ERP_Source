@@ -133,7 +133,7 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
     if (!empty($g['group_id'])) { $where[] = 'students.group_id = ?'; $params[] = $g['group_id']; }
     branch_apply_filter($where, $params, 'students.branch_id');
 
-    $sql = "SELECT students.student_id, students.roll_no, students.name_en,
+    $sql = "SELECT students.id, students.student_id, students.roll_no, students.name_en, students.religion,
                    academic_classes.class_name, academic_shifts.shift_name, academic_sections.section_name,
                    academic_groups.group_name
             FROM students
@@ -186,6 +186,13 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
         if (isset($sub_row['full_marks']) && $sub_row['full_marks'] !== null && $sub_row['full_marks'] !== '') {
             $subject_full_marks = (float) $sub_row['full_marks'];
         }
+        if ($students) {
+            require_once __DIR__ . '/../config/subject_religion.php';
+            $sub_rel = sr_subject_map($pdo, [(int) $g['subject_id']])[(int) $g['subject_id']] ?? '';
+            if ($sub_rel !== '') {
+                $students = array_values(array_filter($students, static fn($st) => sr_applicable($sub_rel, $st['religion'] ?? '')));
+            }
+        }
     }
 
     // exam_assign_subjects থেকে Full Marks এবং Pass Marks লোড
@@ -193,12 +200,12 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
     $pass_marks = null;
     if (!empty($g['term_id']) && !empty($g['subject_id'])) {
         try {
-            $fm_stmt = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE term_id = ? AND part_id = ? AND subject_id = ? LIMIT 1");
-            $fm_stmt->execute([$g['term_id'], (int) ($g['part_id'] ?? 0), $g['subject_id']]);
+            $fm_stmt = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND part_id = ? AND subject_id = ? AND status = 'Active' LIMIT 1");
+            $fm_stmt->execute([$g['class_id'], $g['term_id'], (int) ($g['part_id'] ?? 0), $g['subject_id']]);
             $fm_row = $fm_stmt->fetch(PDO::FETCH_ASSOC);
             if (!$fm_row && empty($g['part_id'])) {
-                $fm_stmt2 = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE term_id = ? AND subject_id = ? LIMIT 1");
-                $fm_stmt2->execute([$g['term_id'], $g['subject_id']]);
+                $fm_stmt2 = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND subject_id = ? AND status = 'Active' LIMIT 1");
+                $fm_stmt2->execute([$g['class_id'], $g['term_id'], $g['subject_id']]);
                 $fm_row = $fm_stmt2->fetch(PDO::FETCH_ASSOC);
             }
             if ($fm_row) {
