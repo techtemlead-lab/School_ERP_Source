@@ -1,9 +1,13 @@
 <?php
 require_once __DIR__ . '/config/html_security.php';
 require_once __DIR__ . '/config/website_settings.php';
+require_once __DIR__ . '/config/website_templates.php';
 require_once __DIR__ . '/config/website_downloads.php';
 wd_ensure_schema($pdo);
 $ws = $ws ?? ws_get($pdo);
+$wtState = $wtState ?? wt_resolve_state($pdo);
+$gt_admission_on = sp_module_enabled('admission');
+$gt_custom_pal = !in_array($wtState['active_palette'] ?? 'default', ['default', 'forest_sage'], true);
 
 // website_theme_govt1.php - Website Module > Website Theme = "Govt Theme-1"
 // index.php থেকে include হয়।
@@ -108,10 +112,16 @@ $gt_banner_bg = !empty($inst['banner_path'])
 <link rel="icon" type="<?php echo $gt_fav_mime; ?>" href="<?php echo htmlspecialchars($inst['favicon_path']); ?>?v=<?php echo $gt_fav_ver; ?>">
 <?php endif; ?>
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style><?php echo wt_palette_css_vars($wtState); ?></style>
 <style>
   :root{
-    --blue:#2196c9; --blue-dark:#1a7ba8; --maroon:#7a2418; --red-arrow:#d63b1f;
-    --link-blue:#1a5fa8; --box-bg:#ececec; --page-bg:#ffffff; --border:#dcdcdc; --text:#222; --muted:#666;
+    --blue:<?php echo $gt_custom_pal ? 'var(--pub-primary)' : '#2196c9'; ?>;
+    --blue-dark:<?php echo $gt_custom_pal ? 'var(--pub-primary-dark)' : '#1a7ba8'; ?>;
+    --maroon:<?php echo $gt_custom_pal ? 'var(--pub-primary)' : '#7a2418'; ?>;
+    --red-arrow:<?php echo $gt_custom_pal ? 'var(--pub-accent)' : '#d63b1f'; ?>;
+    --link-blue:<?php echo $gt_custom_pal ? 'var(--pub-primary)' : '#1a5fa8'; ?>;
+    --box-bg:<?php echo $gt_custom_pal ? 'var(--pub-surface)' : '#ececec'; ?>;
+    --page-bg:#ffffff; --border:#dcdcdc; --text:#222; --muted:#555;
   }
   *{box-sizing:border-box;margin:0;padding:0;}
   body{font-family:'Hind Siliguri',sans-serif; color:var(--text); background:#fff; font-size:14px; line-height:1.6;}
@@ -120,7 +130,7 @@ $gt_banner_bg = !empty($inst['banner_path'])
   img{max-width:100%; display:block;}
   .wrap{max-width:1160px; margin:0 auto; position:relative; z-index:1;}
 
-  .gt-topbar{background:#125d82; color:#e6f4fa; font-size:12.5px; padding:6px 14px;}
+  .gt-topbar{background:<?php echo $gt_custom_pal ? 'var(--blue-dark)' : '#125d82'; ?>; color:#e6f4fa; font-size:12.5px; padding:6px 14px;}
   .gt-topbar .wrap{display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;}
   .gt-topbar a{color:#fff; font-weight:600;}
   .gt-topbar-links{display:flex; align-items:center; gap:12px; flex-wrap:wrap;}
@@ -269,7 +279,9 @@ $gt_banner_bg = !empty($inst['banner_path'])
       <li class="nav-item"><a href="news.php" class="nav-link"><?php echo t('nav_news'); ?></a></li>
       <li class="nav-item"><a href="gallery.php" class="nav-link"><?php echo t('nav_gallery'); ?></a></li>
       <li class="nav-item"><a href="careers.php" class="nav-link"><?php echo t('nav_career'); ?></a></li>
+      <?php if ($gt_admission_on): ?>
       <li class="nav-item"><a href="admission_form.php" class="nav-link" style="color:#b91c1c;"><?php echo t('admission_apply_btn'); ?></a></li>
+      <?php endif; ?>
       <li class="nav-item"><a href="contact.php" class="nav-link"><?php echo t('nav_contact'); ?></a></li>
     </ul>
   </div>
@@ -310,7 +322,7 @@ $gt_banner_bg = !empty($inst['banner_path'])
     </div>
     <?php endif; ?>
 
-    <?php if ($gt_breaking_news): ?>
+    <?php if ($gt_breaking_news && ($ws['breaking_news_position'] ?? 'above_hero') !== 'hidden'): ?>
     <div class="news-bar">
       <span class="label"><?php echo t('breaking_news_label'); ?></span>
       <span class="news-text"><?php echo implode('    •    ', array_map(fn($n) => htmlspecialchars($n['news_text']), $gt_breaking_news)); ?></span>
@@ -471,7 +483,9 @@ $gt_banner_bg = !empty($inst['banner_path'])
           <li><a href="result_statistics.php"><?php echo t('nav_result_stats'); ?></a></li>
           <li><a href="academics.php"><?php echo t('nav_syllabus_downloads'); ?></a></li>
           <li><a href="contact.php"><?php echo t('nav_contact'); ?></a></li>
+          <?php if ($gt_admission_on): ?>
           <li><a href="admission_form.php" class="highlight"><?php echo t('admission_apply_btn'); ?></a></li>
+          <?php endif; ?>
         </ul>
       </div>
     </div>
