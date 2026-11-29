@@ -6,12 +6,18 @@ if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_p
 // admin/print_admission_form.php - ভর্তি ফরম প্রিন্ট
 // - id প্যারামিটার ছাড়া ওপেন হলে (Sidebar > Admission Module > Print Admission Form): ফাঁকা ফরম টেমপ্লেট
 // - id প্যারামিটার সহ ওপেন হলে (Student List / Student Admission > Print বাটন): ওই শিক্ষার্থীর তথ্য ভরা ফরম
+require_once __DIR__ . '/../config/document_templates.php';
+require_once __DIR__ . '/../config/branding_policy.php';
+
 $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
 if (!$inst) {
     $inst = ['institute_name' => 'School Name', 'phone_number' => '', 'email' => '', 'logo_path' => null];
 }
 
 function pv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+
+$pf_layout = ($_GET['layout'] ?? 'classic') === 'modern_executive' ? 'modern_executive' : 'classic';
+$show_powered = erp_branding_resolve_show('certificate_suite', true);
 
 // institute address ফিল্ড আলাদা নেই institute_settings-এ, তাই branches টেবিলের প্রথম active branch থেকে ঠিকানা টানার চেষ্টা করা হচ্ছে
 $fr_bid2 = branch_current_id();
@@ -27,6 +33,9 @@ if ($fr_bid2 !== null) {
 $pf_id = (int) ($_GET['id'] ?? 0);
 $stu = null;
 if ($pf_id > 0) {
+    $pf_where = ['s.id = ?'];
+    $pf_params = [$pf_id];
+    branch_apply_filter($pf_where, $pf_params, 's.branch_id');
     $stmt = $pdo->prepare(
         "SELECT s.*, ses.session_name, sh.shift_name, c.class_name, c.medium_id,
                 m.medium_name, sec.section_name, g.group_name, pc.class_name AS prev_class_name
@@ -38,9 +47,9 @@ if ($pf_id > 0) {
          LEFT JOIN academic_sections sec ON sec.id = s.section_id
          LEFT JOIN academic_groups g ON g.id = s.group_id
          LEFT JOIN academic_classes pc ON pc.id = s.prev_class_id
-         WHERE s.id = ?"
+         WHERE " . implode(' AND ', $pf_where)
     );
-    $stmt->execute([$pf_id]);
+    $stmt->execute($pf_params);
     $stu = $stmt->fetch();
 }
 
@@ -87,20 +96,44 @@ function pf_check(string $label_en, string $label_bn, array $options, ?string $s
     .pf-checkbox-group { display: flex; gap: 15px; flex-wrap: wrap; }
     .pf-checkbox-group label { display: flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 13.5px; }
     .pf-signature { border-top: 1px solid #333; width: 200px; text-align: center; padding-top: 4px; font-size: 12px; }
+
+    /* --- Modern Executive Layout --- */
+    .print-form-wrap.tpl-modern_executive {
+        border: 1px solid #cbd5e1; border-top: 6px solid #1e3a8a; border-radius: 10px;
+        box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    }
+    .print-form-wrap.tpl-modern_executive .pf-section-title {
+        background: #eff6ff; color: #1e3a8a; border: none; border-left: 4px solid #1e3a8a; border-radius: 4px;
+    }
+    .print-form-wrap.tpl-modern_executive .pf-photo-box {
+        border-radius: 10px !important; border: 2px solid #1e3a8a !important; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+    }
+    .print-form-wrap.tpl-classic .pf-exec-only { display: none !important; }
+    .print-form-wrap.tpl-modern_executive .pf-classic-only { display: none !important; }
+    .pf-powered { margin-top: 14px; text-align: right; font-size: 10px; color: #64748b; }
 </style>
 
-<div class="no-print d-flex justify-content-between align-items-center mb-3">
-    <select id="pfLang" class="form-select" style="max-width: 220px;" onchange="switchPfLang()">
-        <option value="">Select Language</option>
-        <option value="en" selected>English</option>
-        <option value="bn">Bangla</option>
-    </select>
+<div class="no-print d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <div class="d-flex align-items-center gap-2">
+        <select id="pfLang" class="form-select" style="max-width: 190px;" onchange="switchPfLang()">
+            <option value="">Select Language</option>
+            <option value="en" selected>English</option>
+            <option value="bn">Bangla</option>
+        </select>
+        <select id="pfLayoutSelect" class="form-select" style="max-width: 220px;" onchange="switchPfLayout(this.value)">
+            <option value="classic" <?php echo $pf_layout === 'classic' ? 'selected' : ''; ?>>Classic Layout</option>
+            <option value="modern_executive" <?php echo $pf_layout === 'modern_executive' ? 'selected' : ''; ?>>Modern Executive (Pill + QR)</option>
+        </select>
+    </div>
     <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
 </div>
 
-<div class="print-form-wrap">
-    <div class="d-flex justify-content-between align-items-start">
-        <div style="width:90px;">
+<?php
+$pf_qr_payload = 'ADMF|' . ($stu ? ($stu['student_id'] ?? $pf_id) : 'BLANK') . '|S:' . $session_name;
+?>
+<div id="pfWrap" class="print-form-wrap tpl-<?php echo pv($pf_layout); ?>">
+    <div class="d-flex justify-content-between align-items-start gap-2">
+        <div style="width:95px;">
             <?php if (!empty($inst['logo_path'])): ?>
                 <img src="../<?php echo pv($inst['logo_path']); ?>" style="max-width:90px;max-height:90px;">
             <?php endif; ?>
@@ -114,15 +147,23 @@ function pf_check(string $label_en, string $label_bn, array $options, ?string $s
                 <?php if (!empty($inst['phone_number'])): ?>Mobile: <?php echo pv($inst['phone_number']); ?><?php endif; ?>
             </p>
         </div>
-        <?php if ($stu && !empty($stu['photo_path'])): ?>
-            <img src="../<?php echo pv($stu['photo_path']); ?>" style="width:100px;height:100px;object-fit:cover;border:1px solid #999;">
-        <?php else: ?>
-            <div style="width:100px;height:100px;border:1px solid #999;display:flex;align-items:center;justify-content:center;color:#999;font-size:12px;">Photo</div>
-        <?php endif; ?>
+        <div class="d-flex align-items-start gap-2">
+            <div class="pf-exec-only text-center">
+                <?php echo dt_qr_img($pf_qr_payload, 62); ?>
+            </div>
+            <?php if ($stu && !empty($stu['photo_path'])): ?>
+                <img src="../<?php echo pv($stu['photo_path']); ?>" class="pf-photo-box" style="width:100px;height:100px;object-fit:cover;border:1px solid #999;">
+            <?php else: ?>
+                <div class="pf-photo-box" style="width:100px;height:100px;border:1px solid #999;display:flex;align-items:center;justify-content:center;color:#999;font-size:12px;">Photo</div>
+            <?php endif; ?>
+        </div>
     </div>
 
     <div class="text-center mt-2 mb-3">
-        <span class="border px-3 py-1 d-inline-block" data-en="Admission Form for Session" data-bn="ভর্তি ফরম, শিক্ষাবর্ষ"> - <?php echo pv($session_name); ?></span>
+        <span class="pf-classic-only border px-3 py-1 d-inline-block" data-en="Admission Form for Session" data-bn="ভর্তি ফরম, শিক্ষাবর্ষ"> - <?php echo pv($session_name); ?></span>
+        <span class="pf-exec-only">
+            <?php echo dt_ribbon_badge('Admission Form — Session ' . $session_name, 'linear-gradient(135deg, #1d4ed8, #1e3a8a)'); ?>
+        </span>
     </div>
 
     <div class="pf-section-title" data-en="Academic Information (For office use only)" data-bn="একাডেমিক তথ্য (শুধু অফিসের ব্যবহারের জন্য)"></div>
@@ -214,14 +255,29 @@ function pf_check(string $label_en, string $label_bn, array $options, ?string $s
         <div class="pf-signature" data-en="Signature of Guardian" data-bn="অভিভাবকের স্বাক্ষর"></div>
         <div class="pf-signature" data-en="Signature of Teacher" data-bn="শিক্ষকের স্বাক্ষর"></div>
     </div>
+    <?php if ($show_powered): ?>
+        <div class="pf-powered">Powered by TechTeam</div>
+    <?php endif; ?>
 </div>
 
+<?php echo dt_qr_script(); ?>
 <script>
 function switchPfLang() {
     const lang = document.getElementById('pfLang').value || 'en';
     document.querySelectorAll('[data-en]').forEach(el => {
         el.textContent = el.dataset[lang] || el.dataset.en;
     });
+}
+function switchPfLayout(layout) {
+    const wrap = document.getElementById('pfWrap');
+    if (!wrap) return;
+    wrap.classList.remove('tpl-classic', 'tpl-modern_executive');
+    wrap.classList.add('tpl-' + (layout === 'modern_executive' ? 'modern_executive' : 'classic'));
+    try {
+        const u = new URL(window.location.href);
+        u.searchParams.set('layout', layout);
+        window.history.replaceState({}, '', u.toString());
+    } catch (e) {}
 }
 switchPfLang();
 </script>

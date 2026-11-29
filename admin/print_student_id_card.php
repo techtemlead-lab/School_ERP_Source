@@ -4,11 +4,32 @@ if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_p
     exit('Access denied.');
 }
 // admin/print_student_id_card.php - Print Students ID Card (কনফিগারেশন + টেমপ্লেট আপলোড + জেনারেট)
+require_once __DIR__ . '/../config/document_templates.php';
+require_once __DIR__ . '/../config/branding_policy.php';
+
 $idc_err = $_SESSION['idc_err'] ?? '';
 $idc_msg = $_SESSION['idc_msg'] ?? '';
 unset($_SESSION['idc_err'], $_SESSION['idc_msg']);
 
 function icv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+
+function idc_valid_templates(): array
+{
+    return [
+        'general'          => 'Classic Wave (Default)',
+        'modern_lanyard'   => 'Modern Lanyard (Curved Gradient & Pill)',
+        'executive_stripe' => 'Executive Stripe (Bold Accent & Emergency)',
+        'royal_crest'      => 'Royal Crest (Gold Trim & Watermark)',
+        'minimal_tech'     => 'Minimal Tech (High-Contrast & QR)',
+    ];
+}
+
+function idc_normalize_style(?string $style): string
+{
+    $s = trim((string) ($style ?? 'general'));
+    if ($s === 'classic_wave') { $s = 'general'; }
+    return array_key_exists($s, idc_valid_templates()) ? $s : 'general';
+}
 
 // -----------------------------------------------------------
 // টেবিল না থাকলে অটো-তৈরি (id_card_templates)
@@ -47,6 +68,8 @@ $pdo->exec(
         establishment VARCHAR(50) NULL,
         show_qr TINYINT(1) NOT NULL DEFAULT 0,
         qr_side VARCHAR(10) NOT NULL DEFAULT 'Back',
+        template_style VARCHAR(30) NOT NULL DEFAULT 'general',
+        show_powered_by TINYINT(1) NOT NULL DEFAULT 1,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
@@ -71,6 +94,8 @@ foreach ([
     'establishment' => 'VARCHAR(50) NULL',
     'show_qr' => 'TINYINT(1) NOT NULL DEFAULT 0',
     'qr_side' => "VARCHAR(10) NOT NULL DEFAULT 'Back'",
+    'template_style' => "VARCHAR(30) NOT NULL DEFAULT 'general'",
+    'show_powered_by' => 'TINYINT(1) NOT NULL DEFAULT 1',
 ] as $idc_col => $idc_def) {
     $idc_has = $pdo->query("SHOW COLUMNS FROM id_card_settings LIKE '$idc_col'")->fetch();
     if (!$idc_has) {
@@ -132,20 +157,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // ---- নতুন টেমপ্লেট আপলোড ----
     if (isset($_POST['upload_template'])) {
-        $tname = trim($_POST['template_name'] ?? '');
-        $tside = ($_POST['template_side'] ?? 'front') === 'back' ? 'back' : 'front';
-
-        if ($tname === '') {
-            $_SESSION['idc_err'] = 'টেমপ্লেটের নাম দিন।';
+        if (!perm_can_add($pdo, 'print_student_id_card')) {
+            $_SESSION['idc_err'] = 'আপনার টেমপ্লেট আপলোডের অনুমতি নেই।';
         } else {
-            $up = idc_handle_upload('template_image');
-            if (!$up['ok']) {
-                $_SESSION['idc_err'] = $up['error'];
+            $tname = trim($_POST['template_name'] ?? '');
+            $tside = ($_POST['template_side'] ?? 'front') === 'back' ? 'back' : 'front';
+
+            if ($tname === '') {
+                $_SESSION['idc_err'] = 'টেমপ্লেটের নাম দিন।';
             } else {
-                $pdo->prepare("INSERT INTO id_card_templates (name, side, image_path) VALUES (?, ?, ?)")
-                    ->execute([$tname, $tside, $up['path']]);
-                $_SESSION['idc_msg'] = 'নতুন টেমপ্লেট আপলোড করা হয়েছে।';
-                sec_log_activity($pdo, 'Print', 'Create', "ID Card টেমপ্লেট আপলোড করা হয়েছে: {$tname} ({$tside})");
+                $up = idc_handle_upload('template_image');
+                if (!$up['ok']) {
+                    $_SESSION['idc_err'] = $up['error'];
+                } else {
+                    $pdo->prepare("INSERT INTO id_card_templates (name, side, image_path) VALUES (?, ?, ?)")
+                        ->execute([$tname, $tside, $up['path']]);
+                    $_SESSION['idc_msg'] = 'নতুন টেমপ্লেট আপলোড করা হয়েছে।';
+                    sec_log_activity($pdo, 'Print', 'Create', "ID Card টেমপ্লেট আপলোড করা হয়েছে: {$tname} ({$tside})");
+                }
             }
         }
         header('Location: index.php?page=print_student_id_card');
@@ -154,17 +183,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // ---- টেমপ্লেট ডিলিট ----
     if (isset($_POST['delete_template'])) {
-        $tid = (int) ($_POST['id'] ?? 0);
-        $tstmt = $pdo->prepare("SELECT image_path FROM id_card_templates WHERE id = ?");
-        $tstmt->execute([$tid]);
-        $trow = $tstmt->fetch();
-        $pdo->prepare("DELETE FROM id_card_templates WHERE id = ?")->execute([$tid]);
-        if ($trow && !empty($trow['image_path'])) {
-            $abs = __DIR__ . '/../' . $trow['image_path'];
-            if (is_file($abs)) @unlink($abs);
+        if (!perm_can_delete($pdo, 'print_student_id_card')) {
+            $_SESSION['idc_err'] = 'আপনার টেমপ্লেট মুছে ফেলার অনুমতি নেই।';
+        } else {
+            $tid = (int) ($_POST['id'] ?? 0);
+            $tstmt = $pdo->prepare("SELECT image_path FROM id_card_templates WHERE id = ?");
+            $tstmt->execute([$tid]);
+            $trow = $tstmt->fetch();
+            $pdo->prepare("DELETE FROM id_card_templates WHERE id = ?")->execute([$tid]);
+            if ($trow && !empty($trow['image_path'])) {
+                $abs = __DIR__ . '/../' . $trow['image_path'];
+                if (is_file($abs)) @unlink($abs);
+            }
+            $_SESSION['idc_msg'] = 'টেমপ্লেট মুছে ফেলা হয়েছে।';
+            sec_log_activity($pdo, 'Print', 'Delete', "ID Card টেমপ্লেট মুছে ফেলা হয়েছে: #{$tid}");
         }
-        $_SESSION['idc_msg'] = 'টেমপ্লেট মুছে ফেলা হয়েছে।';
-        sec_log_activity($pdo, 'Print', 'Delete', "ID Card টেমপ্লেট মুছে ফেলা হয়েছে: #{$tid}");
         header('Location: index.php?page=print_student_id_card');
         exit();
     }
@@ -173,35 +206,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (isset($_POST['generate_cards'])) {
         $_SESSION['idc_generate'] = $_POST; // পরের ধাপে (print view) ব্যবহারের জন্য সেশনে রাখা হচ্ছে
 
-        // যা যা টগল/অপশন এবার সিলেক্ট করা হলো সেটা সেভ করে রাখা হচ্ছে, যাতে পরেরবার
-        // এই ফর্মে ফিরে এলে নিজে থেকে OFF হয়ে না যায় — যেটা ON করা হয়েছিল সেটা ON-ই থাকবে
-        $pdo->prepare(
-            "UPDATE id_card_settings SET
-                show_session = ?, show_class_section = ?, show_shift = ?, show_group = ?,
-                show_roll = ?, show_dob = ?, show_blood = ?, show_parent_photo = ?, show_parent_phone = ?,
-                front_part = ?, back_part = ?, orientation = ?, top_color = ?, bottom_color = ?, establishment = ?,
-                show_qr = ?, qr_side = ?
-             WHERE id = 1"
-        )->execute([
-            isset($_POST['show_session']) ? 1 : 0,
-            isset($_POST['show_class_section']) ? 1 : 0,
-            isset($_POST['show_shift']) ? 1 : 0,
-            isset($_POST['show_group']) ? 1 : 0,
-            isset($_POST['show_roll']) ? 1 : 0,
-            isset($_POST['show_dob']) ? 1 : 0,
-            isset($_POST['show_blood']) ? 1 : 0,
-            isset($_POST['show_parent_photo']) ? 1 : 0,
-            isset($_POST['show_parent_phone']) ? 1 : 0,
-            ($_POST['front_part'] ?? 'general') === 'general' ? 'general' : $_POST['front_part'],
-            ($_POST['back_part'] ?? 'general') === 'parents' ? 'parents' : 'general',
-            ($_POST['orientation'] ?? 'Portrait') === 'Landscape' ? 'Landscape' : 'Portrait',
-            trim($_POST['top_color'] ?? '#ef4444') ?: '#ef4444',
-            trim($_POST['bottom_color'] ?? '#1e293b') ?: '#1e293b',
-            trim($_POST['establishment'] ?? '') ?: null,
-            isset($_POST['show_qr']) ? 1 : 0,
-            ($_POST['qr_side'] ?? 'Back') === 'Front' ? 'Front' : 'Back',
-        ]);
-        sec_log_activity($pdo, 'Print', 'Update', 'ID Card সেটিংস আপডেট করা হয়েছে।');
+        // যা যা টগল/অপশন এবার সিলেক্ট করা হলো সেটা সেভ করে রাখা হচ্ছে (শুধু edit অনুমতি থাকলে)
+        if (perm_can_edit($pdo, 'print_student_id_card')) {
+            $tpl_style = idc_normalize_style($_POST['template_style'] ?? 'general');
+            $top_color = trim((string) ($_POST['top_color'] ?? '#ef4444'));
+            if (!preg_match('/^#[0-9a-fA-F]{6}$/', $top_color)) { $top_color = '#ef4444'; }
+            $bot_color = trim((string) ($_POST['bottom_color'] ?? '#1e293b'));
+            if (!preg_match('/^#[0-9a-fA-F]{6}$/', $bot_color)) { $bot_color = '#1e293b'; }
+            $show_pow = erp_branding_can_school_toggle('id_card')
+                ? (isset($_POST['show_powered_by']) ? 1 : 0)
+                : (int) ($idc_settings['show_powered_by'] ?? 1);
+
+            $pdo->prepare(
+                "UPDATE id_card_settings SET
+                    show_session = ?, show_class_section = ?, show_shift = ?, show_group = ?,
+                    show_roll = ?, show_dob = ?, show_blood = ?, show_parent_photo = ?, show_parent_phone = ?,
+                    front_part = ?, back_part = ?, orientation = ?, top_color = ?, bottom_color = ?, establishment = ?,
+                    show_qr = ?, qr_side = ?, template_style = ?, show_powered_by = ?
+                 WHERE id = 1"
+            )->execute([
+                isset($_POST['show_session']) ? 1 : 0,
+                isset($_POST['show_class_section']) ? 1 : 0,
+                isset($_POST['show_shift']) ? 1 : 0,
+                isset($_POST['show_group']) ? 1 : 0,
+                isset($_POST['show_roll']) ? 1 : 0,
+                isset($_POST['show_dob']) ? 1 : 0,
+                isset($_POST['show_blood']) ? 1 : 0,
+                isset($_POST['show_parent_photo']) ? 1 : 0,
+                isset($_POST['show_parent_phone']) ? 1 : 0,
+                ($_POST['front_part'] ?? 'general') === 'general' ? 'general' : 'general',
+                ($_POST['back_part'] ?? 'general') === 'parents' ? 'parents' : 'general',
+                ($_POST['orientation'] ?? 'Portrait') === 'Landscape' ? 'Landscape' : 'Portrait',
+                $top_color,
+                $bot_color,
+                trim($_POST['establishment'] ?? '') ?: null,
+                isset($_POST['show_qr']) ? 1 : 0,
+                ($_POST['qr_side'] ?? 'Back') === 'Front' ? 'Front' : 'Back',
+                $tpl_style,
+                $show_pow,
+            ]);
+            sec_log_activity($pdo, 'Print', 'Update', 'ID Card সেটিংস আপডেট করা হয়েছে।');
+        }
 
         header('Location: index.php?page=print_student_id_card&view=output');
         exit();
@@ -254,13 +299,18 @@ $view = $_GET['view'] ?? 'config';
     $g_student = (int) ($g['student_id_row'] ?? 0);
     $g_template_front = (int) ($g['template_front_id'] ?? 0);
     $g_template_back  = (int) ($g['template_back_id'] ?? 0);
-    $g_top_color    = $g['top_color'] ?? '#ef4444';
-    $g_bottom_color = $g['bottom_color'] ?? '#1e293b';
+    $g_top_color    = preg_match('/^#[0-9a-fA-F]{6}$/', (string) ($g['top_color'] ?? '')) ? $g['top_color'] : '#ef4444';
+    $g_bottom_color = preg_match('/^#[0-9a-fA-F]{6}$/', (string) ($g['bottom_color'] ?? '')) ? $g['bottom_color'] : '#1e293b';
     $g_establishment = icv($g['establishment'] ?? '');
     $g_validation_date = icv($g['validation_date'] ?? '');
     $g_orientation = ($g['orientation'] ?? 'Portrait') === 'Landscape' ? 'Landscape' : 'Portrait';
+    $g_tpl_style = idc_normalize_style($g['template_style'] ?? ($idc_settings['template_style'] ?? 'general'));
     $g_show_qr = isset($g['show_qr']);
     $g_qr_side = ($g['qr_side'] ?? 'Back') === 'Front' ? 'Front' : 'Back';
+    $school_pow = erp_branding_can_school_toggle('id_card')
+        ? (array_key_exists('show_powered_by', $g) ? !empty($g['show_powered_by']) : (!isset($idc_settings['show_powered_by']) || !empty($idc_settings['show_powered_by'])))
+        : (!isset($idc_settings['show_powered_by']) || !empty($idc_settings['show_powered_by']));
+    $show_powered = erp_branding_resolve_show('id_card', $school_pow);
 
     $toggles = [
         'show_session' => isset($g['show_session']), 'show_group' => isset($g['show_group']),
@@ -277,6 +327,7 @@ $view = $_GET['view'] ?? 'config';
     if ($g_section) { $where[] = 'students.section_id = ?'; $params[] = $g_section; }
     if ($g_shift)   { $where[] = 'students.shift_id = ?'; $params[] = $g_shift; }
     if ($g_student) { $where[] = 'students.id = ?'; $params[] = $g_student; }
+    branch_apply_filter($where, $params, 'students.branch_id');
 
     $sql = "SELECT students.*, academic_sessions.session_name, academic_classes.class_name,
                    academic_sections.section_name, academic_shifts.shift_name, academic_groups.group_name
@@ -304,7 +355,9 @@ $view = $_GET['view'] ?? 'config';
         $back_tpl = $ts2->fetch();
     }
     $g_back_part = ($g['back_part'] ?? 'general') === 'parents' ? 'parents' : 'general';
-    $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
+    $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch() ?: [];
+    $inst_name = (string) ($inst['institute_name'] ?? '');
+    $logo_src = dt_logo_src($inst['logo_path'] ?? '', '../');
     // ব্যাক পার্টের "In case of lost..." লাইনে দেখানোর জন্য ব্রাঞ্চের ঠিকানা —
     // institute_settings-এ আলাদা address ফিল্ড নেই, তাই branches টেবিল থেকে টানা হচ্ছে
     $idc_bid = branch_current_id();
@@ -319,65 +372,116 @@ $view = $_GET['view'] ?? 'config';
     <style>
         @media print {
             .no-print { display: none !important; }
-            /* এই সিস্টেমের মূল অ্যাপ শেল (sidebar/topbar/breadcrumb) প্রিন্টে সম্পূর্ণ হাইড,
-               নাহলে প্রথম পেজটা সাইডবারের জন্য ফাঁকা চলে যায় আর কার্ড একটার পর একটা
-               আলাদা পেজে চলে যায় */
             .sidebar, .sticky-top-area { display: none !important; }
             .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; }
             body { background: #fff !important; margin: 0 !important; }
             @page { size: A4; margin: 6mm; }
-            .idcard { margin: 3px !important; }
+            .idcard { margin: 2.5mm !important; box-shadow: none !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
             .idc-page-break { page-break-before: always; }
         }
-        /* Front আর Back — দুইটা আলাদা সেকশনে, একই ক্রমে, যাতে A4 পেজে যতগুলো কার্ড ধরে
-           ততগুলো একসাথে সাজিয়ে দেখানো যায় (এক কার্ডের জন্য এক পেজ নষ্ট না হয়) */
         .idc-section { text-align: center; }
         .idc-page-break { height: 0; }
+
+        /* CR80 Standard: 85.6mm x 54mm (Landscape) | 54mm x 85.6mm (Portrait) */
         .idcard {
-            width: 320px; height: 202px; border-radius: 10px; overflow: hidden; position: relative;
-            display: inline-block; margin: 6px; vertical-align: top; box-shadow: 0 0 4px rgba(0,0,0,0.3);
-            background-size: cover; background-position: center; font-family: Arial, sans-serif;
-            page-break-inside: avoid;
+            width: 85.6mm; height: 54mm; border-radius: 3mm; overflow: hidden; position: relative;
+            display: inline-flex; flex-direction: column; margin: 6px; vertical-align: top;
+            box-shadow: 0 2px 8px rgba(15,23,42,0.18); border: 0.4pt solid #cbd5e1;
+            background-color: #ffffff; background-size: cover; background-position: center;
+            font-family: 'Segoe UI', Arial, sans-serif; box-sizing: border-box;
+            page-break-inside: avoid; text-align: left;
         }
-        .idcard.idcard-portrait { width: 202px; height: 320px; }
-        .idcard.idcard-portrait .content { flex-direction: column; align-items: center; text-align: center; padding-top: 14px; }
-        .idcard.idcard-portrait .photo { margin: 0 auto; }
-        .idcard.idcard-portrait .info { text-align: center; width: 100%; }
-        .idcard .top-bar { height: 8px; <?php echo $g_top_color ? "background:{$g_top_color};" : ''; ?> }
-        .idcard .bottom-bar { height: 8px; position:absolute; bottom:0; left:0; right:0; <?php echo $g_bottom_color ? "background:{$g_bottom_color};" : ''; ?> }
+        .idcard.idcard-portrait { width: 54mm; height: 85.6mm; }
+
         .idc-watermark {
-            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            width: 68%; max-height: 68%; object-fit: contain; opacity: 0.14; z-index: 0; pointer-events: none;
+            position: absolute; top: 52%; left: 50%; transform: translate(-50%, -50%);
+            width: 62%; max-height: 62%; object-fit: contain; opacity: 0.11; z-index: 0; pointer-events: none;
         }
-        .idcard .header, .idcard .content, .idc-back-footer { position: relative; z-index: 1; }
-        .idcard .content { display: flex; padding: 10px; gap: 10px; }
-        .idcard .photo { width: 70px; height: 85px; object-fit: cover; border: 2px solid #fff; border-radius: 4px; background:#eee; flex-shrink: 0; }
-        .idcard .info { font-size: 11px; color: #111; line-height: 1.6; }
-        .idcard .info strong.idc-name { display: block; font-size: 13px; margin-bottom: 4px; text-align: center; }
-        .idcard .info-table { display: table; margin: 0 auto; }
+        .idcard .top-bar { height: 2.5mm; background: <?php echo icv($g_top_color); ?>; flex-shrink: 0; position: relative; z-index: 2; }
+        .idcard .bottom-bar { height: 2.2mm; background: <?php echo icv($g_bottom_color); ?>; flex-shrink: 0; margin-top: auto; position: relative; z-index: 2; }
+        .idcard .header { text-align: center; font-size: 7.8pt; font-weight: 800; padding: 1.5mm 2.5mm 0.8mm; color: #0f172a; line-height: 1.15; position: relative; z-index: 2; }
+        .idcard .content { display: flex; padding: 1.8mm 2.8mm; gap: 2.4mm; flex: 1; min-height: 0; position: relative; z-index: 2; align-items: flex-start; }
+        .idcard.idcard-portrait .content { flex-direction: column; align-items: center; text-align: center; padding: 1.5mm 2.5mm; gap: 1.4mm; }
+
+        .idcard .photo { width: 16.5mm; height: 20mm; object-fit: cover; border: 1.5px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.2); border-radius: 1.5mm; background: #e2e8f0; flex-shrink: 0; }
+        .idcard.idcard-portrait .photo { width: 17mm; height: 20mm; }
+        .idcard .info { font-size: 6.9pt; color: #1e293b; line-height: 1.32; flex: 1; min-width: 0; }
+        .idcard.idcard-portrait .info { width: 100%; }
+        .idcard .info strong.idc-name { display: block; font-size: 8.2pt; font-weight: 800; color: #0f172a; margin-bottom: 1mm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .idcard.idcard-portrait .info strong.idc-name { text-align: center; }
+
+        .idcard .info-table { display: table; width: 100%; }
+        .idcard.idcard-portrait .info-table { margin: 0 auto; width: auto; max-width: 100%; }
         .idcard .info-table .idc-row { display: table-row; }
         .idcard .info-table .idc-label,
         .idcard .info-table .idc-colon,
-        .idcard .info-table .idc-value { display: table-cell; vertical-align: top; padding: 1px 0; }
-        .idcard .info-table .idc-label { white-space: nowrap; padding-right: 6px; text-align: left; }
-        .idcard .info-table .idc-colon { white-space: nowrap; padding-right: 6px; text-align: left; }
-        .idcard .info-table .idc-value { text-align: left; }
-        .idcard .header { text-align:center; font-size:11px; font-weight:bold; padding-top:4px; }
-        .idcard.idcard-back .content { flex-direction: column; justify-content: flex-start; text-align: center; padding: 8px 14px 10px; height: 100%; box-sizing: border-box; }
-        .idcard.idcard-back .parent-photo-row { display: flex; gap: 10px; justify-content: center; margin-bottom: 6px; }
-        .idcard.idcard-back .parent-photo { width: 42px; height: 50px; object-fit: cover; border: 1px solid #fff; border-radius: 3px; background:#eee; flex-shrink:0; }
-        .idc-back-footer { text-align: center; margin-top: 12px; }
-        .idc-back-footer img { width: 26px; height: 26px; object-fit: contain; margin-bottom: 2px; }
-        .idc-back-footer .idc-lost-line { font-size: 9px; color: #444; padding: 0 6px; line-height: 1.35; }
-        .idc-back-footer .idc-lost-title { font-weight: bold; text-decoration: underline; margin-bottom: 2px; }
-        .idc-back-footer .idc-lost-inst { font-weight: bold; color: #111; font-size: 9.5px; }
-        .idc-back-footer .idc-web-link { color: #1d70b8; font-weight: bold; }
-        .idc-qr { position: absolute; bottom: 6px; right: 6px; width: 46px; height: 46px; background: #fff; padding: 2px; border-radius: 3px; z-index: 2; }
+        .idcard .info-table .idc-value { display: table-cell; vertical-align: top; padding: 0.2mm 0; }
+        .idcard .info-table .idc-label { white-space: nowrap; padding-right: 1mm; font-weight: 600; color: #475569; text-align: left; }
+        .idcard .info-table .idc-colon { white-space: nowrap; padding-right: 1mm; text-align: left; }
+        .idcard .info-table .idc-value { text-align: left; word-break: break-word; }
+
+        /* --- Design 2: Modern Lanyard --- */
+        .idcard.tpl-modern_lanyard .top-bar { display: none; }
+        .idcard.tpl-modern_lanyard .ml-hero {
+            background: linear-gradient(135deg, <?php echo icv($g_top_color); ?>, <?php echo icv($g_bottom_color); ?>);
+            color: #fff; padding: 2mm 2.8mm 2.4mm; text-align: center; position: relative; z-index: 2;
+            border-bottom-left-radius: 50% 2.5mm; border-bottom-right-radius: 50% 2.5mm;
+        }
+        .idcard.tpl-modern_lanyard .ml-hero .ml-inst { font-size: 7.5pt; font-weight: 800; line-height: 1.15; }
+        .idcard.tpl-modern_lanyard .ml-pill {
+            display: inline-block; background: rgba(255,255,255,0.22); color: #fff; border: 0.5pt solid rgba(255,255,255,0.5);
+            border-radius: 99px; font-size: 5.8pt; font-weight: 700; letter-spacing: 0.6px; padding: 0.3mm 2.2mm; margin-top: 0.6mm;
+        }
+        .idcard.tpl-modern_lanyard .photo { border-radius: 50%; width: 17mm; height: 17mm; border: 2px solid <?php echo icv($g_top_color); ?>; }
+
+        /* --- Design 3: Executive Stripe --- */
+        .idcard.tpl-executive_stripe .top-bar { display: none; }
+        .idcard.tpl-executive_stripe::before {
+            content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3.2mm;
+            background: <?php echo icv($g_top_color); ?>; z-index: 2;
+        }
+        .idcard.tpl-executive_stripe .header,
+        .idcard.tpl-executive_stripe .content { padding-left: 5mm; }
+        .idcard.tpl-executive_stripe .es-badge-row { display: flex; flex-wrap: wrap; gap: 1.2mm; margin-top: 1mm; justify-content: flex-start; }
+        .idcard.tpl-executive_stripe.idcard-portrait .es-badge-row { justify-content: center; }
+        .es-callout { display: inline-block; font-size: 6pt; font-weight: 700; padding: 0.3mm 1.6mm; border-radius: 1mm; background: #fee2e2; color: #991b1b; border: 0.4pt solid #fca5a5; }
+        .es-callout.es-emg { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+
+        /* --- Design 4: Royal Crest --- */
+        .idcard.tpl-royal_crest { border: 1.2pt solid #b45309; background: linear-gradient(180deg, #fffdf5 0%, #ffffff 100%); }
+        .idcard.tpl-royal_crest .top-bar { height: 1.5mm; background: linear-gradient(90deg, #b45309, #eab308, #b45309); }
+        .idcard.tpl-royal_crest .header { color: #78350f; border-bottom: 0.6pt solid #eab308; padding-bottom: 1mm; display: flex; align-items: center; justify-content: center; gap: 1.5mm; }
+        .idcard.tpl-royal_crest .header img.rc-crest { height: 4.5mm; width: auto; }
+        .idcard.tpl-royal_crest .rc-sig-strip { font-size: 5.8pt; color: #78350f; font-weight: 700; text-align: right; padding: 0.6mm 2.8mm 1mm; border-top: 0.4pt dashed #d97706; position: relative; z-index: 2; }
+        .idcard.tpl-royal_crest .bottom-bar { background: #78350f; height: 1.8mm; }
+
+        /* --- Design 5: Minimal Tech --- */
+        .idcard.tpl-minimal_tech { border: 1pt solid #0f172a; background: #ffffff; }
+        .idcard.tpl-minimal_tech .top-bar { height: 1.5mm; background: #0f172a; }
+        .idcard.tpl-minimal_tech .header { background: #0f172a; color: #f8fafc; padding: 1.4mm 2.5mm; text-align: left; display: flex; justify-content: space-between; align-items: center; }
+        .idcard.tpl-minimal_tech .mt-id-pill { background: <?php echo icv($g_top_color); ?>; color: #fff; font-size: 6.2pt; font-weight: 800; padding: 0.4mm 1.8mm; border-radius: 1mm; letter-spacing: 0.3px; }
+        .idcard.tpl-minimal_tech .bottom-bar { background: #0f172a; height: 1.5mm; }
+
+        /* --- Back Side & QR --- */
+        .idcard.idcard-back .content { flex-direction: column; justify-content: flex-start; text-align: center; padding: 2mm 3mm; gap: 1mm; }
+        .idcard.idcard-back .parent-photo-row { display: flex; gap: 2mm; justify-content: center; margin-bottom: 1mm; }
+        .idcard.idcard-back .parent-photo { width: 9mm; height: 10.5mm; object-fit: cover; border: 1px solid #cbd5e1; border-radius: 1mm; background: #eee; flex-shrink: 0; }
+        .idc-back-footer { text-align: center; margin-top: auto; padding-bottom: 1mm; position: relative; z-index: 2; }
+        .idc-back-footer img.idc-bf-logo { width: 5.5mm; height: 5.5mm; object-fit: contain; margin-bottom: 0.4mm; }
+        .idc-back-footer .idc-lost-line { font-size: 6pt; color: #475569; padding: 0 1.5mm; line-height: 1.25; }
+        .idc-back-footer .idc-lost-title { font-weight: 700; text-decoration: underline; margin-bottom: 0.3mm; color: #0f172a; }
+        .idc-back-footer .idc-lost-inst { font-weight: 700; color: #0f172a; font-size: 6.5pt; }
+        .idc-back-footer .idc-web-link { color: #1d4ed8; font-weight: 700; }
+        .idc-qr-wrap { position: absolute; bottom: 2.6mm; right: 2mm; z-index: 3; background: #fff; border-radius: 1mm; line-height: 0; }
+        .idc-pow { font-size: 5.2pt; color: #64748b; text-align: center; margin-top: 0.5mm; }
     </style>
 
     <div class="no-print d-flex justify-content-between align-items-center mb-3">
         <a href="index.php?page=print_student_id_card" class="btn btn-secondary"><i class="fa-solid fa-arrow-left"></i> Back</a>
-        <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
+        <div class="d-flex align-items-center gap-2">
+            <span class="badge bg-info text-dark">CR80 (85.6mm &times; 54mm) &bull; <?php echo icv(idc_valid_templates()[$g_tpl_style] ?? $g_tpl_style); ?></span>
+            <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
+        </div>
     </div>
 
     <?php if (!$students): ?>
@@ -385,23 +489,48 @@ $view = $_GET['view'] ?? 'config';
     <?php else: ?>
         <div class="no-print"><h6 class="text-muted mb-2">Front Side (সব স্টুডেন্ট)</h6></div>
         <div class="text-center idc-section">
-            <?php foreach ($students as $st): ?>
-                <div class="idcard<?php echo $g_orientation === 'Portrait' ? ' idcard-portrait' : ''; ?>" style="<?php echo $front_tpl ? "background-image:url('../{$front_tpl['image_path']}');" : 'background:#f0f9ff;border:1px solid #ccc;'; ?>">
+            <?php foreach ($students as $st):
+                $qr_payload = 'STU|' . ($st['student_id'] ?? '') . '|C:' . ($st['class_name'] ?? '') . '|S:' . ($st['session_name'] ?? '');
+                $emg_phone = trim((string) ($st['guardian_phone'] ?: ($st['father_phone'] ?: ($st['mobile'] ?? ''))));
+            ?>
+                <div class="idcard tpl-<?php echo icv($g_tpl_style); ?><?php echo $g_orientation === 'Portrait' ? ' idcard-portrait' : ''; ?>" style="<?php echo $front_tpl ? "background-image:url('../" . icv($front_tpl['image_path']) . "');" : ''; ?>">
                     <div class="top-bar"></div>
-                    <?php if (!empty($inst['logo_path'])): ?><img class="idc-watermark" src="../<?php echo icv($inst['logo_path']); ?>"><?php endif; ?>
-                    <div class="header"><?php echo icv($inst['institute_name'] ?? ''); ?></div>
+                    <?php if ($logo_src !== '' && ($g_tpl_style === 'royal_crest' || !$front_tpl)): ?>
+                        <img class="idc-watermark" src="<?php echo icv($logo_src); ?>" alt="">
+                    <?php endif; ?>
+
+                    <?php if ($g_tpl_style === 'modern_lanyard'): ?>
+                        <div class="ml-hero">
+                            <div class="ml-inst"><?php echo icv($inst_name); ?></div>
+                            <span class="ml-pill">STUDENT ID</span>
+                        </div>
+                    <?php elseif ($g_tpl_style === 'royal_crest'): ?>
+                        <div class="header">
+                            <?php if ($logo_src !== ''): ?><img class="rc-crest" src="<?php echo icv($logo_src); ?>" alt=""><?php endif; ?>
+                            <span><?php echo icv($inst_name); ?></span>
+                        </div>
+                    <?php elseif ($g_tpl_style === 'minimal_tech'): ?>
+                        <div class="header">
+                            <span style="max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><?php echo icv($inst_name); ?></span>
+                            <span class="mt-id-pill">ID: <?php echo icv($st['student_id']); ?></span>
+                        </div>
+                    <?php else: ?>
+                        <div class="header"><?php echo icv($inst_name); ?></div>
+                    <?php endif; ?>
+
                     <div class="content">
                         <?php if (!empty($st['photo_path'])): ?>
-                            <img class="photo" src="../<?php echo icv($st['photo_path']); ?>">
+                            <img class="photo" src="../<?php echo icv($st['photo_path']); ?>" alt="">
                         <?php else: ?>
-                            <div class="photo d-flex align-items-center justify-content-center text-muted">Photo</div>
+                            <div class="photo d-flex align-items-center justify-content-center text-muted" style="font-size:7pt;">Photo</div>
                         <?php endif; ?>
                         <div class="info">
                             <strong class="idc-name"><?php echo icv($st['name_en']); ?></strong>
                             <?php
-                            // ID/Class/Roll/Shift/... — লেবেল আর ভ্যালু টেবিলের মতো সারিবদ্ধভাবে (কোলন বরাবর
-                            // মেলানো) দেখানোর জন্য প্রতিটা সারি [লেবেল, ভ্যালু] আকারে জমা করা হচ্ছে
-                            $idc_rows = [['ID', $st['student_id']]];
+                            $idc_rows = [];
+                            if ($g_tpl_style !== 'minimal_tech') {
+                                $idc_rows[] = ['ID', $st['student_id']];
+                            }
                             if ($toggles['show_class_section']) {
                                 $idc_rows[] = ['Class', ($st['class_name'] ?? '-') . (!empty($st['section_name']) ? ' (' . $st['section_name'] . ')' : '')];
                             }
@@ -410,7 +539,9 @@ $view = $_GET['view'] ?? 'config';
                             if ($toggles['show_session']) { $idc_rows[] = ['Session', $st['session_name'] ?? '-']; }
                             if ($toggles['show_group'] && $st['group_name']) { $idc_rows[] = ['Group', $st['group_name']]; }
                             if ($toggles['show_dob'] && $st['dob']) { $idc_rows[] = ['DOB', $st['dob']]; }
-                            if ($toggles['show_blood'] && $st['blood_group']) { $idc_rows[] = ['Blood', $st['blood_group']]; }
+                            if ($toggles['show_blood'] && $st['blood_group'] && $g_tpl_style !== 'executive_stripe') {
+                                $idc_rows[] = ['Blood', $st['blood_group']];
+                            }
                             ?>
                             <div class="info-table">
                                 <?php foreach ($idc_rows as $idc_row): ?>
@@ -421,10 +552,21 @@ $view = $_GET['view'] ?? 'config';
                                     </div>
                                 <?php endforeach; ?>
                             </div>
+                            <?php if ($g_tpl_style === 'executive_stripe' && (!empty($st['blood_group']) || $emg_phone !== '')): ?>
+                                <div class="es-badge-row">
+                                    <?php if (!empty($st['blood_group'])): ?><span class="es-callout">Blood: <?php echo icv($st['blood_group']); ?></span><?php endif; ?>
+                                    <?php if ($emg_phone !== ''): ?><span class="es-callout es-emg">Emg: <?php echo icv($emg_phone); ?></span><?php endif; ?>
+                                </div>
+                            <?php endif; ?>
                         </div>
                     </div>
+
                     <?php if ($g_show_qr && $g_qr_side === 'Front'): ?>
-                        <div class="idc-qr" id="qr-front-<?php echo (int) $st['id']; ?>"></div>
+                        <div class="idc-qr-wrap"><?php echo dt_qr_img($qr_payload, 44); ?></div>
+                    <?php endif; ?>
+
+                    <?php if ($g_tpl_style === 'royal_crest'): ?>
+                        <div class="rc-sig-strip">Principal / Authority</div>
                     <?php endif; ?>
                     <div class="bottom-bar"></div>
                 </div>
@@ -434,24 +576,23 @@ $view = $_GET['view'] ?? 'config';
         <div class="idc-page-break"></div>
         <div class="no-print"><h6 class="text-muted mb-2 mt-3">Back Side (সব স্টুডেন্ট — একই ক্রমে, ফ্রন্টের সাথে মিলিয়ে ডাবল-সাইড প্রিন্ট করা যাবে)</h6></div>
         <div class="text-center idc-section">
-            <?php foreach ($students as $st): ?>
-                <div class="idcard idcard-back<?php echo $g_orientation === 'Portrait' ? ' idcard-portrait' : ''; ?>" style="<?php echo $back_tpl ? "background-image:url('../{$back_tpl['image_path']}');" : 'background:#f8fafc;border:1px solid #ccc;'; ?>">
+            <?php foreach ($students as $st):
+                $qr_payload = 'STU|' . ($st['student_id'] ?? '') . '|C:' . ($st['class_name'] ?? '') . '|S:' . ($st['session_name'] ?? '');
+            ?>
+                <div class="idcard idcard-back tpl-<?php echo icv($g_tpl_style); ?><?php echo $g_orientation === 'Portrait' ? ' idcard-portrait' : ''; ?>" style="<?php echo $back_tpl ? "background-image:url('../" . icv($back_tpl['image_path']) . "');" : 'background:#f8fafc;'; ?>">
                     <div class="top-bar"></div>
-                    <?php if (!empty($inst['logo_path'])): ?><img class="idc-watermark" src="../<?php echo icv($inst['logo_path']); ?>"><?php endif; ?>
+                    <?php if ($logo_src !== ''): ?><img class="idc-watermark" src="<?php echo icv($logo_src); ?>" alt=""><?php endif; ?>
                     <div class="content">
                         <?php if ($g_back_part === 'parents'): ?>
                             <div class="info">
                                 <?php if ($toggles['show_parent_photo'] && (!empty($st['father_photo_path']) || !empty($st['mother_photo_path']))): ?>
                                     <div class="parent-photo-row">
-                                        <?php if (!empty($st['father_photo_path'])): ?><img class="parent-photo" src="../<?php echo icv($st['father_photo_path']); ?>"><?php endif; ?>
-                                        <?php if (!empty($st['mother_photo_path'])): ?><img class="parent-photo" src="../<?php echo icv($st['mother_photo_path']); ?>"><?php endif; ?>
+                                        <?php if (!empty($st['father_photo_path'])): ?><img class="parent-photo" src="../<?php echo icv($st['father_photo_path']); ?>" alt=""><?php endif; ?>
+                                        <?php if (!empty($st['mother_photo_path'])): ?><img class="parent-photo" src="../<?php echo icv($st['mother_photo_path']); ?>" alt=""><?php endif; ?>
                                     </div>
                                 <?php endif; ?>
                                 <?php
-                                // Father/Mother/Guardian/Address — একই টেবিল-স্টাইলে (কোলন বরাবর মেলানো) দেখানোর জন্য
-                                $idc_back_rows = [
-                                    ['Father', $st['father_name'] ?? '-'],
-                                ];
+                                $idc_back_rows = [['Father', $st['father_name'] ?? '-']];
                                 if ($toggles['show_parent_phone']) { $idc_back_rows[] = ['Phone', $st['father_phone'] ?? '-']; }
                                 $idc_back_rows[] = ['Mother', $st['mother_name'] ?? '-'];
                                 if ($toggles['show_parent_phone']) { $idc_back_rows[] = ['Phone', $st['mother_phone'] ?? '-']; }
@@ -469,29 +610,32 @@ $view = $_GET['view'] ?? 'config';
                                 </div>
                             </div>
                         <?php else: ?>
-                            <div class="info">
-                                <?php if ($g_establishment): ?>Established: <?php echo $g_establishment; ?><br><?php endif; ?>
-                                <?php if ($g_validation_date): ?>Valid Until: <?php echo $g_validation_date; ?><br><?php endif; ?>
-                                <div class="mt-2" style="border-top:1px solid #999; padding-top:2px; width:140px; margin:6px auto 0;">Authority Signature</div>
+                            <div class="info" style="text-align:center;">
+                                <?php if ($g_establishment): ?><div>Established: <strong><?php echo $g_establishment; ?></strong></div><?php endif; ?>
+                                <?php if ($g_validation_date): ?><div>Valid Until: <strong><?php echo $g_validation_date; ?></strong></div><?php endif; ?>
+                                <div style="border-top:0.6pt solid #64748b; padding-top:0.8mm; width:30mm; margin:3mm auto 0; font-size:6.2pt; font-weight:700;">Authority Signature</div>
                             </div>
                         <?php endif; ?>
 
                         <div class="idc-back-footer">
-                            <?php if (!empty($inst['logo_path'])): ?><img src="../<?php echo icv($inst['logo_path']); ?>"><?php endif; ?>
+                            <?php if ($logo_src !== ''): ?><img class="idc-bf-logo" src="<?php echo icv($logo_src); ?>" alt=""><br><?php endif; ?>
                             <div class="idc-lost-line">
                                 <div class="idc-lost-title">In case of lost, please inform or return it to</div>
-                                <div class="idc-lost-inst"><?php echo icv($inst['institute_name'] ?? ''); ?><?php if (!empty($idc_branch['city'])): ?>, <?php echo icv($idc_branch['city']); ?><?php endif; ?></div>
+                                <div class="idc-lost-inst"><?php echo icv($inst_name); ?><?php if (!empty($idc_branch['city'])): ?>, <?php echo icv($idc_branch['city']); ?><?php endif; ?></div>
                                 <?php if (!empty($idc_branch['address'])): ?>
                                     <div><?php echo icv($idc_branch['address']); ?><?php if (!empty($idc_branch['city'])): ?>, <?php echo icv($idc_branch['city']); ?><?php endif; ?><?php if (!empty($idc_branch['zip_code'])): ?>, <?php echo icv($idc_branch['zip_code']); ?><?php endif; ?></div>
                                 <?php endif; ?>
                                 <?php if (!empty($inst['phone_number'])): ?><div>Phone: <?php echo icv($inst['phone_number']); ?></div><?php endif; ?>
-                                <div>Email: <?php echo !empty($inst['email']) ? icv($inst['email']) : ''; ?></div>
+                                <?php if (!empty($inst['email'])): ?><div>Email: <?php echo icv($inst['email']); ?></div><?php endif; ?>
                                 <?php if (!empty($inst['website'])): ?><div class="idc-web-link">Web: <?php echo icv($inst['website']); ?></div><?php endif; ?>
                             </div>
+                            <?php if ($show_powered): ?>
+                                <div class="idc-pow">Powered by TechTeam</div>
+                            <?php endif; ?>
                         </div>
                     </div>
                     <?php if ($g_show_qr && $g_qr_side === 'Back'): ?>
-                        <div class="idc-qr" id="qr-back-<?php echo (int) $st['id']; ?>"></div>
+                        <div class="idc-qr-wrap"><?php echo dt_qr_img($qr_payload, 44); ?></div>
                     <?php endif; ?>
                     <div class="bottom-bar"></div>
                 </div>
@@ -500,17 +644,7 @@ $view = $_GET['view'] ?? 'config';
     <?php endif; ?>
 
     <?php if ($g_show_qr && $students): ?>
-        <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-        <script>
-            <?php foreach ($students as $st): ?>
-                (function() {
-                    var el = document.getElementById('qr-<?php echo $g_qr_side === 'Front' ? 'front' : 'back'; ?>-<?php echo (int) $st['id']; ?>');
-                    if (el && window.QRCode) {
-                        new QRCode(el, { text: <?php echo json_encode((string) $st['student_id']); ?>, width: 42, height: 42 });
-                    }
-                })();
-            <?php endforeach; ?>
-        </script>
+        <?php echo dt_qr_script(); ?>
     <?php endif; ?>
 
 <?php else: ?>
@@ -651,27 +785,75 @@ $view = $_GET['view'] ?? 'config';
             </div>
 
             <div class="row mt-3 align-items-center">
-                <label class="col-sm-2 col-form-label fw-bold">Select ID Card Template (Front)</label>
+                <label class="col-sm-2 col-form-label fw-bold">Built-in CR80 Design</label>
                 <div class="col-sm-10">
-                    <div class="d-flex gap-3 flex-wrap">
+                    <?php $cur_tpl_style = idc_normalize_style($idc_settings['template_style'] ?? 'general'); ?>
+                    <div class="row g-2">
+                        <?php foreach (idc_valid_templates() as $tpl_key => $tpl_label): ?>
+                            <div class="col-6 col-md-4 col-lg-2">
+                                <input type="radio" class="btn-check" name="template_style" id="idcTpl_<?php echo icv($tpl_key); ?>" value="<?php echo icv($tpl_key); ?>" <?php echo $cur_tpl_style === $tpl_key ? 'checked' : ''; ?>>
+                                <label class="btn btn-outline-primary btn-sm w-100 h-100 d-flex align-items-center justify-content-center text-center" for="idcTpl_<?php echo icv($tpl_key); ?>"><?php echo icv($tpl_label); ?></label>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            </div>
+
+            <div class="row mt-3 align-items-center">
+                <label class="col-sm-2 col-form-label fw-bold">Custom Front Background</label>
+                <div class="col-sm-10">
+                    <div class="d-flex gap-3 flex-wrap align-items-center">
+                        <label class="text-center">
+                            <input type="radio" name="template_front_id" value="0" checked class="d-block mx-auto mb-1">
+                            <div style="width:110px;height:70px;border:2px dashed #cbd5e1;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:11px;color:#64748b;">Built-in Design</div>
+                            <div class="small text-muted">None (Built-in)</div>
+                        </label>
                         <?php if ($front_templates): foreach ($front_templates as $t): ?>
                             <label class="text-center">
                                 <input type="radio" name="template_front_id" value="<?php echo (int) $t['id']; ?>" class="d-block mx-auto mb-1">
                                 <img src="../<?php echo icv($t['image_path']); ?>" style="width:110px;height:70px;object-fit:cover;border:2px solid #ddd;border-radius:6px;">
                                 <div class="small text-muted"><?php echo icv($t['name']); ?></div>
                             </label>
-                        <?php endforeach; else: ?>
-                            <p class="text-muted small">কোনো Front টেমপ্লেট নাই — নিচে থেকে একটা আপলোড করুন।</p>
-                        <?php endif; ?>
+                        <?php endforeach; endif; ?>
                     </div>
                 </div>
             </div>
 
+            <?php if ($back_templates): ?>
+            <div class="row mt-3 align-items-center">
+                <label class="col-sm-2 col-form-label fw-bold">Custom Back Background</label>
+                <div class="col-sm-10">
+                    <div class="d-flex gap-3 flex-wrap align-items-center">
+                        <label class="text-center">
+                            <input type="radio" name="template_back_id" value="0" checked class="d-block mx-auto mb-1">
+                            <div style="width:110px;height:70px;border:2px dashed #cbd5e1;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:11px;color:#64748b;">Default Back</div>
+                            <div class="small text-muted">Default</div>
+                        </label>
+                        <?php foreach ($back_templates as $t): ?>
+                            <label class="text-center">
+                                <input type="radio" name="template_back_id" value="<?php echo (int) $t['id']; ?>" class="d-block mx-auto mb-1">
+                                <img src="../<?php echo icv($t['image_path']); ?>" style="width:110px;height:70px;object-fit:cover;border:2px solid #ddd;border-radius:6px;">
+                                <div class="small text-muted"><?php echo icv($t['name']); ?></div>
+                            </label>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            </div>
+            <?php endif; ?>
+
             <div class="row mt-3 align-items-center">
                 <label class="col-sm-2 col-form-label fw-bold">Top / Bottom Color</label>
-                <div class="col-sm-10 d-flex gap-3 align-items-center">
+                <div class="col-sm-10 d-flex gap-4 align-items-center flex-wrap">
                     <label>Top: <input type="color" name="top_color" value="<?php echo icv($idc_settings['top_color'] ?? '#ef4444'); ?>"></label>
                     <label>Bottom: <input type="color" name="bottom_color" value="<?php echo icv($idc_settings['bottom_color'] ?? '#1e293b'); ?>"></label>
+                    <?php
+                    $idc_pow_can = erp_branding_can_school_toggle('id_card');
+                    $idc_pow_eff = erp_branding_resolve_show('id_card', !isset($idc_settings['show_powered_by']) || !empty($idc_settings['show_powered_by']));
+                    ?>
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" name="show_powered_by" id="idcShowPowered" <?php echo $idc_pow_eff ? 'checked' : ''; ?> <?php echo !$idc_pow_can ? 'disabled' : ''; ?>>
+                        <label class="form-check-label small" for="idcShowPowered">Powered by TechTeam দেখাও<?php echo !$idc_pow_can ? ' (Locked)' : ''; ?></label>
+                    </div>
                 </div>
             </div>
 

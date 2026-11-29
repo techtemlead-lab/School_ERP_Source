@@ -4,7 +4,37 @@ if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_p
     exit('Access denied.');
 }
 // admin/print_student_testimonial.php - Print Student Testimonial (প্রত্যয়নপত্র)
+require_once __DIR__ . '/../config/document_templates.php';
+require_once __DIR__ . '/../config/branding_policy.php';
+
 function tsv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+
+function tst_pronouns(?string $gender): array
+{
+    $g = strtolower(trim((string) ($gender ?? '')));
+    if (in_array($g, ['female', 'f', 'girl', 'woman'], true)) {
+        return [
+            'title' => 'Ms.', 'relation' => 'daughter',
+            'subj' => 'she', 'Subj' => 'She',
+            'poss' => 'her', 'Poss' => 'Her', 'obj' => 'her',
+            'bn_title' => 'জনাবা', 'bn_stu' => 'ছাত্রী', 'bn_child' => 'কন্যা',
+        ];
+    }
+    if (in_array($g, ['male', 'm', 'boy', 'man'], true)) {
+        return [
+            'title' => 'Mr.', 'relation' => 'son',
+            'subj' => 'he', 'Subj' => 'He',
+            'poss' => 'his', 'Poss' => 'His', 'obj' => 'him',
+            'bn_title' => 'জনাব', 'bn_stu' => 'ছাত্র', 'bn_child' => 'পুত্র',
+        ];
+    }
+    return [
+        'title' => 'Mr./Ms.', 'relation' => 'son/daughter',
+        'subj' => 'he/she', 'Subj' => 'He/She',
+        'poss' => 'his/her', 'Poss' => 'His/Her', 'obj' => 'him/her',
+        'bn_title' => 'জনাব/জনাবা', 'bn_stu' => 'ছাত্র/ছাত্রী', 'bn_child' => 'সন্তান',
+    ];
+}
 
 // ব্রাউজারের Back বাটনে চাপলে যাতে bfcache থেকে পুরনো (ফর্মে ভরা/আগের আউটপুট)
 // পেজ না দেখিয়ে সার্ভার থেকে টাটকা/ফাঁকা পেজ রিলোড হয়, সেজন্য no-cache header
@@ -48,10 +78,21 @@ $pdo->exec(
         show_header TINYINT(1) NOT NULL DEFAULT 1,
         show_footer TINYINT(1) NOT NULL DEFAULT 1,
         orientation VARCHAR(10) NOT NULL DEFAULT 'portrait',
-        template_style VARCHAR(20) NOT NULL DEFAULT 'classic',
-        custom_template_path VARCHAR(255) NULL
+        template_style VARCHAR(40) NOT NULL DEFAULT 'classic',
+        custom_template_path VARCHAR(255) NULL,
+        show_powered_by TINYINT(1) NOT NULL DEFAULT 1
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
+try {
+    $tst_col = $pdo->query("SHOW COLUMNS FROM testimonial_settings LIKE 'template_style'")->fetch();
+    if ($tst_col && stripos((string) ($tst_col['Type'] ?? ''), 'varchar(40)') === false) {
+        $pdo->exec("ALTER TABLE testimonial_settings MODIFY COLUMN template_style VARCHAR(40) NOT NULL DEFAULT 'classic'");
+    }
+    $tst_pow_col = $pdo->query("SHOW COLUMNS FROM testimonial_settings LIKE 'show_powered_by'")->fetch();
+    if (!$tst_pow_col) {
+        $pdo->exec("ALTER TABLE testimonial_settings ADD COLUMN show_powered_by TINYINT(1) NOT NULL DEFAULT 1");
+    }
+} catch (Throwable $e) {}
 if (!$pdo->query("SELECT id FROM testimonial_settings WHERE id = 1")->fetch()) {
     $pdo->exec("INSERT INTO testimonial_settings (id) VALUES (1)");
 }
@@ -94,22 +135,29 @@ function tst_handle_template_upload(string $field): array
 
 // ---- সেটিংস সেভ (Header/Footer toggle, Orientation, Template select) ----
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_testimonial_settings'])) {
-    if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+    if (!perm_can_edit($pdo, 'print_student_testimonial')) {
+        $_SESSION['tst_err'] = 'আপনার টেস্টিমোনিয়াল সেটিংস পরিবর্তনের অনুমতি নেই।';
+    } elseif (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['tst_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
     } else {
         $tpl = $_POST['template_style'] ?? 'classic';
-        if (!in_array($tpl, ['classic', 'modern', 'elegant', 'custom'], true)) { $tpl = 'classic'; }
-        $existing = $pdo->query("SELECT custom_template_path FROM testimonial_settings WHERE id = 1")->fetch();
+        $allowed_tpls = ['classic', 'modern', 'elegant', 'institutional_ribbon', 'royal_guilloche', 'cambridge_serif', 'custom'];
+        if (!in_array($tpl, $allowed_tpls, true)) { $tpl = 'classic'; }
+        $existing = $pdo->query("SELECT custom_template_path, show_powered_by FROM testimonial_settings WHERE id = 1")->fetch();
         if ($tpl === 'custom' && empty($existing['custom_template_path'])) {
             $tpl = 'classic'; // কাস্টম টেমপ্লেট আপলোড না থাকলে custom সিলেক্ট করা যাবে না
         }
         $orientation = ($_POST['orientation'] ?? 'portrait') === 'landscape' ? 'landscape' : 'portrait';
-        $pdo->prepare("UPDATE testimonial_settings SET show_header = ?, show_footer = ?, orientation = ?, template_style = ? WHERE id = 1")
+        $show_pow = erp_branding_can_school_toggle('certificate_suite')
+            ? (isset($_POST['show_powered_by']) ? 1 : 0)
+            : (int) ($existing['show_powered_by'] ?? 1);
+        $pdo->prepare("UPDATE testimonial_settings SET show_header = ?, show_footer = ?, orientation = ?, template_style = ?, show_powered_by = ? WHERE id = 1")
             ->execute([
                 isset($_POST['show_header']) ? 1 : 0,
                 isset($_POST['show_footer']) ? 1 : 0,
                 $orientation,
                 $tpl,
+                $show_pow,
             ]);
         $_SESSION['tst_msg'] = 'টেস্টিমোনিয়াল সেটিংস সংরক্ষণ করা হয়েছে।';
         sec_log_activity($pdo, 'Print', 'Update', 'টেস্টিমোনিয়াল সেটিংস আপডেট করা হয়েছে।');
@@ -120,7 +168,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_testimonial_sett
 
 // ---- কাস্টম টেমপ্লেট আপলোড ----
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_testimonial_template'])) {
-    if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+    if (!perm_can_add($pdo, 'print_student_testimonial') && !perm_can_edit($pdo, 'print_student_testimonial')) {
+        $_SESSION['tst_err'] = 'আপনার টেমপ্লেট আপলোডের অনুমতি নেই।';
+    } elseif (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['tst_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
     } else {
         $up = tst_handle_template_upload('custom_template_image');
@@ -144,7 +194,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_testimonial_te
 
 // ---- কাস্টম টেমপ্লেট মুছে ফেলা ----
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['remove_testimonial_template'])) {
-    if (csrf_verify($_POST['csrf_token'] ?? null)) {
+    if (!perm_can_delete($pdo, 'print_student_testimonial')) {
+        $_SESSION['tst_err'] = 'আপনার কাস্টম টেমপ্লেট মুছে ফেলার অনুমতি নেই।';
+    } elseif (csrf_verify($_POST['csrf_token'] ?? null)) {
         $old = $pdo->query("SELECT custom_template_path FROM testimonial_settings WHERE id = 1")->fetch();
         if (!empty($old['custom_template_path'])) {
             $old_abs = __DIR__ . '/../' . $old['custom_template_path'];
@@ -202,6 +254,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_testimonial'
     if ($g_shift)   { $where[] = 'students.shift_id = ?'; $params[] = $g_shift; }
     if ($g_section) { $where[] = 'students.section_id = ?'; $params[] = $g_section; }
     if ($g_student) { $where[] = 'students.id = ?'; $params[] = $g_student; }
+    branch_apply_filter($where, $params, 'students.branch_id');
 
     $sql = "SELECT students.*, academic_sessions.session_name, academic_classes.class_name, academic_sections.section_name
             FROM students
@@ -213,17 +266,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_testimonial'
     $stmt->execute($params);
     $students = $stmt->fetchAll();
 
-    $inst = $pdo->query("SELECT institute_name, phone_number, logo_path FROM institute_settings WHERE id = 1")->fetch();
+    $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch() ?: [];
+    $inst_name = (string) ($inst['institute_name'] ?? '');
+    $logo_src = dt_logo_src($inst['logo_path'] ?? '', '../');
+    $tpl_style = (string) ($tst_settings['template_style'] ?? 'classic');
+    $school_pow = !isset($tst_settings['show_powered_by']) || !empty($tst_settings['show_powered_by']);
+    $show_powered = erp_branding_resolve_show('certificate_suite', $school_pow);
+
     $fr_bid2 = branch_current_id();
-if ($fr_bid2 !== null) {
-    $branch_stmt2 = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
-    $branch_stmt2->execute([$fr_bid2]);
-    $branch = $branch_stmt2->fetch();
-} else {
-    $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
-}
+    if ($fr_bid2 !== null) {
+        $branch_stmt2 = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
+        $branch_stmt2->execute([$fr_bid2]);
+        $branch = $branch_stmt2->fetch();
+    } else {
+        $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
+    }
     ?>
     <style>
+        @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&display=swap');
         @media print {
             @page { size: A4 <?php echo $tst_settings['orientation'] === 'landscape' ? 'landscape' : 'portrait'; ?>; }
             .no-print { display: none !important; }
@@ -237,15 +297,31 @@ if ($fr_bid2 !== null) {
                 page-break-inside: avoid;
                 break-inside: avoid;
                 border: none !important;
+                box-shadow: none !important;
                 margin: 0 auto !important;
             }
+            .testimonial-page.tpl-institutional_ribbon {
+                border: 3px solid #a16207 !important;
+                outline: 4px solid #cbd5e1 !important;
+                outline-offset: -10px;
+            }
+            .testimonial-page.tpl-cambridge_serif {
+                border-top: 5px solid #1e3a8a !important;
+                border-bottom: 3px solid #b45309 !important;
+            }
         }
-        .testimonial-page { max-width: <?php echo $tst_settings['orientation'] === 'landscape' ? '1150px' : '900px'; ?>; margin: 0 auto 30px; padding: 40px; border: 1px solid #ddd; background: #fff; font-family: <?php echo $g_lang === 'bn' ? "'Noto Sans Bengali', Arial" : 'Georgia, serif'; ?>, sans-serif; }
-        .testimonial-body { font-size: 15px; line-height: 2; margin-top: 20px; }
-        .signature-row { display:flex; justify-content: space-between; margin-top: 60px; }
-        .signature-line { border-top: 1px solid #333; width: 200px; text-align: center; padding-top: 6px; font-size: 13px; }
+        .testimonial-page {
+            position: relative; overflow: hidden;
+            max-width: <?php echo $tst_settings['orientation'] === 'landscape' ? '1150px' : '900px'; ?>;
+            margin: 0 auto 30px; padding: 44px 48px; border: 1px solid #ddd; background: #fff;
+            font-family: <?php echo $g_lang === 'bn' ? "'Noto Sans Bengali', Arial" : 'Georgia, serif'; ?>, sans-serif;
+        }
+        .tst-inner { position: relative; z-index: 2; }
+        .testimonial-body { font-size: 15px; line-height: 2; margin-top: 20px; text-align: justify; }
+        .signature-row { display:flex; justify-content: space-between; align-items: flex-end; margin-top: 56px; gap: 20px; }
+        .signature-line { border-top: 1px solid #334155; min-width: 190px; text-align: center; padding-top: 6px; font-size: 13px; color: #1e293b; }
 
-        /* --- Template Styles --- */
+        /* --- Existing Template Styles --- */
         .testimonial-page.tpl-modern { border: none; border-top: 6px solid #0d9488; }
         .testimonial-page.tpl-modern .tst-heading { color: #0d9488; letter-spacing: 1px; }
         .testimonial-page.tpl-elegant { border: 3px double #92400e; }
@@ -257,6 +333,49 @@ if ($fr_bid2 !== null) {
             background-position: center;
             background-repeat: no-repeat;
         }
+
+        /* --- New Premium Template: Institutional Ribbon --- */
+        .testimonial-page.tpl-institutional_ribbon {
+            border: 3px solid #a16207;
+            box-shadow: inset 0 0 0 6px #ffffff, inset 0 0 0 8px #cbd5e1, inset 0 0 0 11px #eab308;
+            padding: 52px 54px;
+            background: linear-gradient(180deg, #fffef9 0%, #ffffff 100%);
+        }
+        .testimonial-page.tpl-institutional_ribbon .tst-heading { color: #1e3a8a; font-family: 'Playfair Display', Georgia, serif; letter-spacing: 0.6px; }
+        .tst-meta-bar { display:flex; justify-content: space-between; align-items: center; margin-top: 20px; padding: 7px 14px; background: #f8fafc; border-left: 3px solid #1e3a8a; border-right: 3px solid #eab308; font-size: 13.5px; font-weight: 600; color: #334155; }
+
+        /* --- New Premium Template: Royal Guilloche --- */
+        .testimonial-page.tpl-royal_guilloche {
+            border: none;
+            padding: 58px 62px;
+            background: #fffdf7;
+        }
+        .testimonial-page.tpl-royal_guilloche .tst-heading { color: #1e3a8a; font-family: 'Playfair Display', Georgia, serif; letter-spacing: 0.8px; }
+        .tst-gold-seal {
+            width: 68px; height: 68px; border-radius: 50%; margin: 0 auto 4px; position: relative;
+            background: repeating-conic-gradient(from 0deg, #b45309 0deg 12deg, #eab308 12deg 24deg);
+            box-shadow: 0 0 0 2px #92400e, 0 2px 6px rgba(15,23,42,0.2);
+            display: flex; align-items: center; justify-content: center;
+        }
+        .tst-gold-seal::after {
+            content: 'VERIFIED'; font-size: 8px; font-weight: 800; letter-spacing: 0.6px; color: #78350f;
+            width: 50px; height: 50px; border-radius: 50%; background: #fef3c7; border: 1.5px solid #b45309;
+            display: flex; align-items: center; justify-content: center;
+        }
+
+        /* --- New Premium Template: Cambridge Serif --- */
+        .testimonial-page.tpl-cambridge_serif {
+            border: 1px solid #cbd5e1;
+            border-top: 6px solid #1e3a8a;
+            border-bottom: 4px solid #b45309;
+            padding: 50px 56px;
+            font-family: <?php echo $g_lang === 'bn' ? "'Noto Sans Bengali', Georgia" : "'Playfair Display', Georgia"; ?>, serif;
+        }
+        .testimonial-page.tpl-cambridge_serif .tst-heading { color: #0f172a; font-family: 'Playfair Display', Georgia, serif; letter-spacing: 1.2px; text-transform: uppercase; }
+        .tst-camb-rule { height: 3px; background: linear-gradient(90deg, #1e3a8a 0%, #1e3a8a 70%, #b45309 70%, #b45309 100%); margin: 14px 0 18px; }
+
+        .tst-powered-footer { margin-top: 18px; text-align: right; font-size: 10px; color: #64748b; display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
+        .tst-powered-footer img { height: 13px; width: auto; }
     </style>
 
     <div class="no-print d-flex justify-content-between align-items-center mb-3">
@@ -269,66 +388,128 @@ if ($fr_bid2 !== null) {
     <?php else: foreach ($students as $st):
         $ref_no = 'REF/' . date('Y') . '/' . str_pad((string) $st['id'], 4, '0', STR_PAD_LEFT);
         $conduct_text = $g_lang === 'bn' ? ($conduct_map_bn[$g_conduct] ?? 'ভালো') : $g_conduct;
+        $pr = tst_pronouns($st['gender'] ?? '');
+        $qr_payload = 'TST|' . $ref_no . '|ID:' . ($st['student_id'] ?? '') . '|S:' . ($st['session_name'] ?? '') . '|' . date('Y-m-d');
     ?>
-        <div class="testimonial-page tpl-<?php echo tsv($tst_settings['template_style']); ?>">
-            <?php if ($tst_settings['show_header']): ?>
-            <div class="text-center mb-2">
-                <?php if (!empty($inst['logo_path'])): ?><img src="../<?php echo tsv($inst['logo_path']); ?>" style="max-height:70px;"><br><?php endif; ?>
-                <h4 class="fw-bold text-primary tst-heading mb-1"><?php echo tsv($inst['institute_name'] ?? ''); ?></h4>
-                <p class="small text-muted mb-0">
-                    <?php if ($branch): ?>(<?php echo tsv($branch['address']); ?>, <?php echo tsv($branch['city']); ?>-<?php echo tsv($branch['zip_code']); ?>)<br><?php endif; ?>
-                    <?php if ($g_lang === 'bn'): ?>ফোন: <?php else: ?>Phone: <?php endif; ?><?php echo tsv($inst['phone_number'] ?? ''); ?>
-                </p>
-            </div>
+        <div class="testimonial-page tpl-<?php echo tsv($tpl_style); ?>">
+            <?php if ($tpl_style === 'royal_guilloche'): ?>
+                <?php echo dt_guilloche_frame_svg('#1e3a8a', '#b45309'); ?>
+                <?php echo dt_watermark_html($logo_src, $inst_name, 0.055); ?>
+            <?php elseif ($tpl_style === 'institutional_ribbon'): ?>
+                <?php echo dt_watermark_html($logo_src, $inst_name, 0.06); ?>
+            <?php elseif ($tpl_style === 'cambridge_serif' && $logo_src !== ''): ?>
+                <?php echo dt_watermark_html($logo_src, $inst_name, 0.04); ?>
             <?php endif; ?>
 
-            <h5 class="text-center fw-bold mt-4" style="letter-spacing:1px;">
-                <?php echo $g_lang === 'bn' ? 'ছাত্র/ছাত্রী প্রত্যয়নপত্র' : 'STUDENT TESTIMONIAL'; ?>
-            </h5>
+            <div class="tst-inner">
+                <?php if ($tst_settings['show_header']): ?>
+                <div class="text-center mb-2">
+                    <?php if (!empty($inst['logo_path'])): ?><img src="../<?php echo tsv($inst['logo_path']); ?>" style="max-height:72px;" class="mb-1"><br><?php endif; ?>
+                    <h4 class="fw-bold text-primary tst-heading mb-1"><?php echo tsv($inst_name); ?></h4>
+                    <p class="small text-muted mb-0">
+                        <?php if ($branch): ?>(<?php echo tsv($branch['address']); ?><?php echo !empty($branch['city']) ? ', ' . tsv($branch['city']) : ''; ?><?php echo !empty($branch['zip_code']) ? '-' . tsv($branch['zip_code']) : ''; ?>)<br><?php endif; ?>
+                        <?php if (!empty($inst['phone_number'])): ?><?php echo $g_lang === 'bn' ? 'ফোন: ' : 'Phone: '; ?><?php echo tsv($inst['phone_number']); ?><?php endif; ?>
+                        <?php if (!empty($inst['eiin_no'])): ?> &bull; EIIN: <?php echo tsv($inst['eiin_no']); ?><?php endif; ?>
+                    </p>
+                </div>
+                <?php endif; ?>
 
-            <div class="d-flex justify-content-between mt-4" style="font-size:14px;">
-                <span><?php echo $g_lang === 'bn' ? 'স্মারক নং' : 'Ref No'; ?>: <?php echo tsv($ref_no); ?></span>
-                <span><?php echo $g_lang === 'bn' ? 'তারিখ' : 'Date'; ?>: <?php echo date('d/m/Y'); ?></span>
-            </div>
+                <?php if ($tpl_style === 'cambridge_serif'): ?>
+                    <div class="tst-camb-rule"></div>
+                <?php endif; ?>
 
-            <div class="testimonial-body">
-                <?php if ($g_lang === 'bn'): ?>
-                    এই মর্মে প্রত্যয়ন করা যাচ্ছে যে, জনাব/জনাবা <strong><?php echo tsv($st['name_bn'] ?: $st['name_en']); ?></strong>
-                    (স্টুডেন্ট আইডি: <strong><?php echo tsv($st['student_id']); ?></strong>),
-                    পিতা: <strong><?php echo tsv($st['father_name']); ?></strong>, মাতা: <strong><?php echo tsv($st['mother_name']); ?></strong> —
-                    এই প্রতিষ্ঠানের একজন নিয়মিত ছাত্র/ছাত্রী ছিল, যার রোল নং <strong><?php echo tsv($st['roll_no']); ?></strong>,
-                    শ্রেণি <strong><?php echo tsv($st['class_name'] ?? ''); ?></strong>, শাখা <strong><?php echo tsv($st['section_name'] ?? ''); ?></strong>,
-                    শিক্ষাবর্ষ <strong><?php echo tsv($st['session_name'] ?? ''); ?></strong>।
-                    <br><br>
-                    প্রতিষ্ঠানে অবস্থানকালীন সময়ে তার আচার-আচরণ ও নৈতিক চরিত্র <strong><?php echo tsv($conduct_text); ?></strong> ছিল বলে জানা যায়।
-                    সে একজন নিয়মিত, আন্তরিক ও শৃঙ্খলাপরায়ণ শিক্ষার্থী।
-                    <br><br>
-                    ভবিষ্যৎ জীবনে তার সর্বাঙ্গীণ সাফল্য কামনা করছি।
+                <?php if ($tpl_style === 'institutional_ribbon'): ?>
+                    <div class="text-center mt-3">
+                        <?php echo dt_ribbon_badge($g_lang === 'bn' ? 'ছাত্র/ছাত্রী প্রত্যয়নপত্র' : 'Testimonial', 'linear-gradient(135deg, #1d4ed8, #1e3a8a)'); ?>
+                    </div>
+                    <div class="tst-meta-bar">
+                        <span><?php echo $g_lang === 'bn' ? 'ক্রমিক নং' : 'Serial No.'; ?>: <?php echo tsv($ref_no); ?></span>
+                        <span><?php echo $g_lang === 'bn' ? 'তারিখ' : 'Date'; ?>: <?php echo date('d/m/Y'); ?></span>
+                    </div>
                 <?php else: ?>
-                    This is to certify that Mr./Ms. <strong><?php echo tsv($st['name_en']); ?></strong>
-                    (Student ID: <strong><?php echo tsv($st['student_id']); ?></strong>), son/daughter of
-                    Mr. <strong><?php echo tsv($st['father_name']); ?></strong> and
-                    Mrs. <strong><?php echo tsv($st['mother_name']); ?></strong>, was a bona fide student of this
-                    institution, bearing Roll No. <strong><?php echo tsv($st['roll_no']); ?></strong> of Class
-                    <strong><?php echo tsv($st['class_name'] ?? ''); ?></strong>, Section
-                    <strong><?php echo tsv($st['section_name'] ?? ''); ?></strong>, during the academic session
-                    <strong><?php echo tsv($st['session_name'] ?? ''); ?></strong>.
-                    <br><br>
-                    During his/her stay in this institution, his/her conduct and moral character were found to be
-                    <strong><?php echo tsv($conduct_text); ?></strong>. He/She is a regular, sincere and disciplined student.
-                    <br><br>
-                    We wish him/her every success in future life.
+                    <h5 class="text-center fw-bold mt-4" style="letter-spacing:1.2px; <?php echo $tpl_style === 'royal_guilloche' ? 'color:#1e3a8a;' : ''; ?>">
+                        <?php echo $g_lang === 'bn' ? 'ছাত্র/ছাত্রী প্রত্যয়নপত্র' : ($tpl_style === 'cambridge_serif' ? 'ACADEMIC TESTIMONIAL' : 'STUDENT TESTIMONIAL'); ?>
+                    </h5>
+                    <div class="d-flex justify-content-between mt-3 pb-2 border-bottom" style="font-size:14px;">
+                        <span><?php echo $g_lang === 'bn' ? 'স্মারক নং' : 'Ref No'; ?>: <strong><?php echo tsv($ref_no); ?></strong></span>
+                        <span><?php echo $g_lang === 'bn' ? 'তারিখ' : 'Date'; ?>: <strong><?php echo date('d/m/Y'); ?></strong></span>
+                    </div>
+                <?php endif; ?>
+
+                <div class="testimonial-body">
+                    <?php if ($g_lang === 'bn'): ?>
+                        এই মর্মে প্রত্যয়ন করা যাচ্ছে যে, <?php echo tsv($pr['bn_title']); ?> <strong><?php echo tsv($st['name_bn'] ?: $st['name_en']); ?></strong>
+                        (স্টুডেন্ট আইডি: <strong><?php echo tsv($st['student_id']); ?></strong>),
+                        পিতা: <strong><?php echo tsv($st['father_name']); ?></strong>, মাতা: <strong><?php echo tsv($st['mother_name']); ?></strong> —
+                        এই প্রতিষ্ঠানের একজন নিয়মিত <?php echo tsv($pr['bn_stu']); ?> ছিল, যার রোল নং <strong><?php echo tsv($st['roll_no']); ?></strong>,
+                        শ্রেণি <strong><?php echo tsv($st['class_name'] ?? ''); ?></strong><?php if (!empty($st['section_name'])): ?>, শাখা <strong><?php echo tsv($st['section_name']); ?></strong><?php endif; ?>,
+                        শিক্ষাবর্ষ <strong><?php echo tsv($st['session_name'] ?? ''); ?></strong>।
+                        <br><br>
+                        প্রতিষ্ঠানে অবস্থানকালীন সময়ে তার আচার-আচরণ ও নৈতিক চরিত্র <strong><?php echo tsv($conduct_text); ?></strong> ছিল বলে জানা যায়।
+                        সে একজন নিয়মিত, আন্তরিক ও শৃঙ্খলাপরায়ণ শিক্ষার্থী।
+                        <br><br>
+                        ভবিষ্যৎ জীবনে তার সর্বাঙ্গীণ সাফল্য কামনা করছি।
+                    <?php else: ?>
+                        This is to certify that <?php echo tsv($pr['title']); ?> <strong><?php echo tsv($st['name_en']); ?></strong>
+                        (Student ID: <strong><?php echo tsv($st['student_id']); ?></strong>), <?php echo tsv($pr['relation']); ?> of
+                        Mr. <strong><?php echo tsv($st['father_name']); ?></strong> and
+                        Mrs. <strong><?php echo tsv($st['mother_name']); ?></strong>, was a bona fide student of this
+                        institution, bearing Roll No. <strong><?php echo tsv($st['roll_no']); ?></strong> of Class
+                        <strong><?php echo tsv($st['class_name'] ?? ''); ?></strong><?php if (!empty($st['section_name'])): ?>, Section <strong><?php echo tsv($st['section_name']); ?></strong><?php endif; ?>, during the academic session
+                        <strong><?php echo tsv($st['session_name'] ?? ''); ?></strong>.
+                        <br><br>
+                        During <?php echo tsv($pr['poss']); ?> stay in this institution, <?php echo tsv($pr['poss']); ?> conduct and moral character were found to be
+                        <strong><?php echo tsv($conduct_text); ?></strong>. <?php echo tsv($pr['Subj']); ?> is a regular, sincere and disciplined student.
+                        <br><br>
+                        We wish <?php echo tsv($pr['obj']); ?> every success in future life.
+                    <?php endif; ?>
+                </div>
+
+                <?php if ($tst_settings['show_footer']): ?>
+                <div class="signature-row">
+                    <?php if ($tpl_style === 'cambridge_serif'): ?>
+                        <div class="signature-line"><?php echo $g_lang === 'bn' ? 'রেজিস্ট্রার / শ্রেণি শিক্ষক' : 'Registrar / Class Teacher'; ?></div>
+                        <div class="signature-line"><?php echo $g_lang === 'bn' ? 'অধ্যক্ষ / প্রধান শিক্ষক' : 'Principal / Headmaster'; ?></div>
+                    <?php elseif ($tpl_style === 'royal_guilloche'): ?>
+                        <div class="signature-line"><?php echo $g_lang === 'bn' ? 'শ্রেণি শিক্ষক' : 'Class Teacher'; ?></div>
+                        <div class="text-center">
+                            <div class="tst-gold-seal"></div>
+                            <div style="font-size:9px;letter-spacing:1px;color:#92400e;font-weight:700;"><?php echo $g_lang === 'bn' ? 'অফিসিয়াল সিল' : 'OFFICIAL SEAL'; ?></div>
+                        </div>
+                        <div class="d-flex align-items-end gap-3">
+                            <div class="text-center">
+                                <?php echo dt_qr_img($qr_payload, 64); ?>
+                                <div style="font-size:9px;color:#64748b;margin-top:2px;">Verify</div>
+                            </div>
+                            <div class="signature-line"><?php echo $g_lang === 'bn' ? 'অধ্যক্ষ / প্রধান শিক্ষক' : 'Principal / Headmaster'; ?></div>
+                        </div>
+                    <?php elseif ($tpl_style === 'institutional_ribbon'): ?>
+                        <div class="signature-line"><?php echo $g_lang === 'bn' ? 'শ্রেণি শিক্ষক' : 'Class Teacher'; ?></div>
+                        <div class="signature-line"><?php echo $g_lang === 'bn' ? 'প্রধান শিক্ষক / অধ্যক্ষ' : 'Principal / Headmaster'; ?></div>
+                    <?php else: ?>
+                        <div class="signature-line"><?php echo $g_lang === 'bn' ? 'শ্রেণি শিক্ষক' : 'Class Teacher'; ?></div>
+                        <div class="signature-line"><?php echo $g_lang === 'bn' ? 'অধ্যক্ষ' : 'Principal'; ?></div>
+                    <?php endif; ?>
+                </div>
+                <?php elseif ($tpl_style === 'royal_guilloche'): ?>
+                <div class="d-flex justify-content-end mt-4">
+                    <?php echo dt_qr_img($qr_payload, 64); ?>
+                </div>
+                <?php endif; ?>
+
+                <?php if ($show_powered): ?>
+                <div class="tst-powered-footer">
+                    <span>Powered by</span>
+                    <img src="../assets/techteam-logo.svg" alt="TechTeam">
+                    <span>TechTeam</span>
+                </div>
                 <?php endif; ?>
             </div>
-
-            <?php if ($tst_settings['show_footer']): ?>
-            <div class="signature-row">
-                <div class="signature-line"><?php echo $g_lang === 'bn' ? 'শ্রেণি শিক্ষক' : 'Class Teacher'; ?></div>
-                <div class="signature-line"><?php echo $g_lang === 'bn' ? 'অধ্যক্ষ' : 'Principal'; ?></div>
-            </div>
-            <?php endif; ?>
         </div>
     <?php endforeach; endif; ?>
+    <?php if ($students && $tpl_style === 'royal_guilloche'): ?>
+        <?php echo dt_qr_script(); ?>
+    <?php endif; ?>
 
 <?php else: ?>
     <?php
@@ -449,9 +630,17 @@ if ($fr_bid2 !== null) {
                             <input class="form-check-input" type="checkbox" role="switch" id="tstShowHeader" name="show_header" <?php echo $tst_settings['show_header'] ? 'checked' : ''; ?>>
                             <label class="form-check-label" for="tstShowHeader">Header (Logo / Institute Name / Address) দেখাও</label>
                         </div>
-                        <div class="form-check form-switch mb-3">
+                        <div class="form-check form-switch mb-2">
                             <input class="form-check-input" type="checkbox" role="switch" id="tstShowFooter" name="show_footer" <?php echo $tst_settings['show_footer'] ? 'checked' : ''; ?>>
                             <label class="form-check-label" for="tstShowFooter">Footer (Signature Line) দেখাও</label>
+                        </div>
+                        <?php
+                        $tst_pow_can = erp_branding_can_school_toggle('certificate_suite');
+                        $tst_pow_eff = erp_branding_resolve_show('certificate_suite', !isset($tst_settings['show_powered_by']) || !empty($tst_settings['show_powered_by']));
+                        ?>
+                        <div class="form-check form-switch mb-3">
+                            <input class="form-check-input" type="checkbox" role="switch" id="tstShowPowered" name="show_powered_by" <?php echo $tst_pow_eff ? 'checked' : ''; ?> <?php echo !$tst_pow_can ? 'disabled' : ''; ?>>
+                            <label class="form-check-label" for="tstShowPowered">Powered by TechTeam দেখাও<?php echo !$tst_pow_can ? ' (Policy Locked)' : ''; ?></label>
                         </div>
 
                         <div class="mb-3">
@@ -466,21 +655,33 @@ if ($fr_bid2 !== null) {
                         </div>
 
                         <div class="mb-3">
-                            <label class="fw-bold d-block mb-2">Template</label>
+                            <label class="fw-bold d-block mb-2">Template (6 Built-in + Custom)</label>
                             <div class="row g-2">
-                                <div class="col-6 col-md-3">
+                                <div class="col-6 col-md-4">
                                     <input type="radio" class="btn-check" name="template_style" id="tplClassic" value="classic" <?php echo $tst_settings['template_style'] === 'classic' ? 'checked' : ''; ?>>
                                     <label class="btn btn-outline-secondary w-100" for="tplClassic">Classic</label>
                                 </div>
-                                <div class="col-6 col-md-3">
+                                <div class="col-6 col-md-4">
                                     <input type="radio" class="btn-check" name="template_style" id="tplModern" value="modern" <?php echo $tst_settings['template_style'] === 'modern' ? 'checked' : ''; ?>>
                                     <label class="btn btn-outline-secondary w-100" for="tplModern">Modern</label>
                                 </div>
-                                <div class="col-6 col-md-3">
+                                <div class="col-6 col-md-4">
                                     <input type="radio" class="btn-check" name="template_style" id="tplElegant" value="elegant" <?php echo $tst_settings['template_style'] === 'elegant' ? 'checked' : ''; ?>>
                                     <label class="btn btn-outline-secondary w-100" for="tplElegant">Elegant</label>
                                 </div>
-                                <div class="col-6 col-md-3">
+                                <div class="col-6 col-md-4">
+                                    <input type="radio" class="btn-check" name="template_style" id="tplInstRibbon" value="institutional_ribbon" <?php echo $tst_settings['template_style'] === 'institutional_ribbon' ? 'checked' : ''; ?>>
+                                    <label class="btn btn-outline-primary w-100" for="tplInstRibbon">Institutional Ribbon</label>
+                                </div>
+                                <div class="col-6 col-md-4">
+                                    <input type="radio" class="btn-check" name="template_style" id="tplRoyalGuilloche" value="royal_guilloche" <?php echo $tst_settings['template_style'] === 'royal_guilloche' ? 'checked' : ''; ?>>
+                                    <label class="btn btn-outline-primary w-100" for="tplRoyalGuilloche">Royal Guilloche</label>
+                                </div>
+                                <div class="col-6 col-md-4">
+                                    <input type="radio" class="btn-check" name="template_style" id="tplCambridgeSerif" value="cambridge_serif" <?php echo $tst_settings['template_style'] === 'cambridge_serif' ? 'checked' : ''; ?>>
+                                    <label class="btn btn-outline-primary w-100" for="tplCambridgeSerif">Cambridge Serif</label>
+                                </div>
+                                <div class="col-12">
                                     <input type="radio" class="btn-check" name="template_style" id="tplCustom" value="custom" <?php echo empty($tst_settings['custom_template_path']) ? 'disabled' : ''; ?> <?php echo $tst_settings['template_style'] === 'custom' ? 'checked' : ''; ?>>
                                     <label class="btn btn-outline-secondary w-100" for="tplCustom">Custom<?php echo empty($tst_settings['custom_template_path']) ? ' (আপলোড করুন)' : ''; ?></label>
                                 </div>
