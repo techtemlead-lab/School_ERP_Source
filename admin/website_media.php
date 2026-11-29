@@ -300,15 +300,24 @@ function wmv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
     <?php
     require_once __DIR__ . '/../config/website_templates.php';
     $wmd_theme = wt_resolve_state($pdo)['active_theme'];
+    $wmd_tab_feat = ['album' => 'albums', 'news' => 'news', 'events' => 'events'];
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST' && isset($wmd_tab_feat[$active_tab]) && !wt_template_has($wmd_theme, $wmd_tab_feat[$active_tab])) {
+        foreach ($wmd_tab_feat as $tk => $fk) {
+            if (wt_template_has($wmd_theme, $fk)) {
+                $active_tab = $tk;
+                break;
+            }
+        }
+    }
     ?>
     <ul class="nav nav-tabs mb-4">
-        <?php if ($active_tab === 'album' || wt_template_has($wmd_theme, 'albums')): ?>
+        <?php if (wt_template_has($wmd_theme, 'albums')): ?>
         <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'album' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_album">Album List</a></li>
         <?php endif; ?>
-        <?php if ($active_tab === 'news' || wt_template_has($wmd_theme, 'news')): ?>
+        <?php if (wt_template_has($wmd_theme, 'news')): ?>
         <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'news' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_news">News List</a></li>
         <?php endif; ?>
-        <?php if ($active_tab === 'events' || wt_template_has($wmd_theme, 'events')): ?>
+        <?php if (wt_template_has($wmd_theme, 'events')): ?>
         <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'events' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_events">Events List</a></li>
         <?php endif; ?>
         <?php if (wt_template_has($wmd_theme, 'facilities')): ?>

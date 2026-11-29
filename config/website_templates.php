@@ -134,6 +134,40 @@ if (!function_exists('wt_template_has')) {
     }
 }
 
+if (!function_exists('wt_homepage_has')) {
+    /**
+     * Checks whether a specific homepage control/field in Website Settings is relevant
+     * to the active Website Template so unused controls can be hidden cleanly in CMS.
+     */
+    function wt_homepage_has(string $theme, string $control): bool
+    {
+        $t = wt_normalize_theme($theme);
+        switch ($control) {
+            case 'show_notices_home':
+                return wt_template_has($t, 'notices');
+            case 'show_events_home':
+                return wt_template_has($t, 'events') && $t !== 'Govt Theme-1';
+            case 'show_count_home':
+            case 'founded_year':
+            case 'custom_pass_rate':
+                return wt_template_has($t, 'stats');
+            case 'show_edu_links_home':
+            case 'eiin_portal_url':
+                return in_array($t, ['E-Learning', 'Standard', 'Metro', 'Govt Theme-1'], true);
+            case 'show_video_home':
+                return wt_template_has($t, 'videos');
+            case 'show_gallery_home':
+                return in_array($t, ['E-Learning', 'Standard', 'International', 'Vibrant'], true);
+            case 'show_teachers_home':
+                return $t !== 'Govt Theme-1';
+            case 'breaking_news_position':
+                return in_array($t, ['E-Learning', 'Standard', 'Metro'], true);
+            default:
+                return true;
+        }
+    }
+}
+
 if (!function_exists('wt_directory_is_split')) {
     function wt_directory_is_split(string $theme, array $ws = []): bool
     {
