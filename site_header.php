@@ -157,6 +157,9 @@ $hdr_render_actions = function () use ($hdr_login_links, $hdr_admission_on) {
     <?php
 };
 ?>
+<link rel="manifest" href="manifest.php">
+<meta name="theme-color" content="#0f766e">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
 <link rel="stylesheet" href="assets/css/public_site.css?v=2">
 <style><?php echo wt_palette_css_vars($wtState); ?></style>
@@ -857,6 +860,9 @@ if (!function_exists('site_render_breaking_news_bar')) {
             if (!ticking) { ticking = true; window.requestAnimationFrame(updateStuck); }
         }, { passive: true });
         updateStuck();
+    }
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('sw.js').catch(function () {});
     }
 })();
 </script>

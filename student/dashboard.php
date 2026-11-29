@@ -190,6 +190,49 @@ function sp_event_color(string $type): string
     </div>
 </div>
 
+<?php if (!empty($guardian_siblings) && count($guardian_siblings) > 1): ?>
+<div class="card-custom py-3" style="border-left: 4px solid #0f766e;">
+    <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+        <div class="fw-bold" style="font-size:14px;color:#0f172a;">
+            <i class="fa-solid fa-children me-1" style="color:#0f766e;"></i> Guardian Multi-Child Switcher (<?php echo count($guardian_siblings); ?>)
+        </div>
+        <span class="text-muted small">এক ক্লিকে অন্য সন্তানের ড্যাশবোর্ডে যান</span>
+    </div>
+    <div class="row g-2">
+        <?php foreach ($guardian_siblings as $sib): $is_cur_sib = ((int) $sib['id'] === (int) $student['id']); ?>
+        <div class="col-sm-6 col-md-4 col-xl-3">
+            <div class="p-2 rounded border d-flex align-items-center justify-content-between gap-2 <?php echo $is_cur_sib ? 'border-success bg-success bg-opacity-10' : 'bg-light'; ?>">
+                <div class="d-flex align-items-center gap-2 overflow-hidden">
+                    <?php if (!empty($sib['photo_path'])): ?>
+                        <img src="../<?php echo sp_e($sib['photo_path']); ?>" alt="" style="width:34px;height:34px;border-radius:50%;object-fit:cover;flex-shrink:0;">
+                    <?php else: ?>
+                        <span class="d-inline-flex align-items-center justify-content-center rounded-circle bg-secondary bg-opacity-25 text-dark fw-bold" style="width:34px;height:34px;flex-shrink:0;">
+                            <?php echo sp_e(mb_substr((string) $sib['name_en'], 0, 1)); ?>
+                        </span>
+                    <?php endif; ?>
+                    <div class="text-truncate">
+                        <div class="fw-bold text-truncate" style="font-size:12.5px;"><?php echo sp_e($sib['name_en']); ?></div>
+                        <div class="text-muted text-truncate" style="font-size:11px;">
+                            <?php echo sp_e($sib['class_name'] ?: '—'); ?><?php echo $sib['roll_no'] ? ' · Roll ' . sp_e($sib['roll_no']) : ''; ?>
+                        </div>
+                    </div>
+                </div>
+                <?php if ($is_cur_sib): ?>
+                    <span class="badge bg-success" style="font-size:10.5px;">Active</span>
+                <?php else: ?>
+                    <form method="POST" action="index.php" class="m-0 flex-shrink-0">
+                        <?php echo csrf_field(); ?>
+                        <input type="hidden" name="switch_child_id" value="<?php echo (int) $sib['id']; ?>">
+                        <button type="submit" class="btn btn-sm btn-outline-primary py-0 px-2" style="font-size:11.5px;">Switch</button>
+                    </form>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php endforeach; ?>
+    </div>
+</div>
+<?php endif; ?>
+
 <?php if ($sp_mod_inv && $store_due > 0): ?>
 <div class="card-custom" style="background:#fff7ed;border:1px solid #fed7aa;">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
