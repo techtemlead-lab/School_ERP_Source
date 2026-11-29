@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS admin (
     username VARCHAR(100) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT INTO admin (username, password)
 SELECT 'admin', '$2y$10$Mow2b5SF/eMTtfdgnoflqOfsvv/MTxwhMU2xC6VteLfc9gza71jhy'
@@ -121,7 +121,7 @@ ALTER TABLE gallery_items CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unico
 CREATE TABLE IF NOT EXISTS academic_sessions (
     id INT AUTO_INCREMENT PRIMARY KEY,
     session_name VARCHAR(50) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ALTER TABLE academic_sessions ADD COLUMN short_code VARCHAR(20) NULL AFTER session_name;
 ALTER TABLE academic_sessions ADD COLUMN is_fiscal_year TINYINT(1) NOT NULL DEFAULT 0 AFTER short_code;
 ALTER TABLE academic_sessions ADD COLUMN start_month VARCHAR(20) NULL AFTER is_fiscal_year;
@@ -134,7 +134,7 @@ ALTER TABLE academic_sessions CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_u
 CREATE TABLE IF NOT EXISTS academic_mediums (
     id INT AUTO_INCREMENT PRIMARY KEY,
     medium_name VARCHAR(100) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ALTER TABLE academic_mediums ADD COLUMN medium_code VARCHAR(20) NULL AFTER medium_name;
 ALTER TABLE academic_mediums ADD COLUMN status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active' AFTER medium_code;
 ALTER TABLE academic_mediums CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -143,7 +143,7 @@ ALTER TABLE academic_mediums CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_un
 CREATE TABLE IF NOT EXISTS academic_shifts (
     id INT AUTO_INCREMENT PRIMARY KEY,
     shift_name VARCHAR(100) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ALTER TABLE academic_shifts ADD COLUMN medium_id INT NULL AFTER id;
 ALTER TABLE academic_shifts ADD COLUMN start_time TIME NULL AFTER shift_name;
 ALTER TABLE academic_shifts ADD COLUMN end_time TIME NULL AFTER start_time;
@@ -157,7 +157,7 @@ ALTER TABLE academic_shifts CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_uni
 CREATE TABLE IF NOT EXISTS academic_classes (
     id INT AUTO_INCREMENT PRIMARY KEY,
     class_name VARCHAR(100) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ALTER TABLE academic_classes ADD COLUMN medium_id INT NULL AFTER id;
 ALTER TABLE academic_classes ADD COLUMN rank INT NOT NULL DEFAULT 0 AFTER class_name;
 ALTER TABLE academic_classes ADD COLUMN class_code VARCHAR(5) NULL AFTER rank;
@@ -169,7 +169,7 @@ ALTER TABLE academic_classes CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_un
 CREATE TABLE IF NOT EXISTS academic_sections (
     id INT AUTO_INCREMENT PRIMARY KEY,
     section_name VARCHAR(100) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ALTER TABLE academic_sections ADD COLUMN class_id INT NULL AFTER id;
 ALTER TABLE academic_sections ADD COLUMN shift_id INT NULL AFTER class_id;
 ALTER TABLE academic_sections ADD COLUMN status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active' AFTER section_name;
@@ -179,7 +179,7 @@ ALTER TABLE academic_sections CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_u
 CREATE TABLE IF NOT EXISTS academic_groups (
     id INT AUTO_INCREMENT PRIMARY KEY,
     group_name VARCHAR(100) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ALTER TABLE academic_groups ADD COLUMN class_id INT NULL AFTER id;
 ALTER TABLE academic_groups ADD COLUMN status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active' AFTER group_name;
 ALTER TABLE academic_groups CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -189,7 +189,7 @@ CREATE TABLE IF NOT EXISTS academic_subjects (
     id INT AUTO_INCREMENT PRIMARY KEY,
     subject_name VARCHAR(150) NOT NULL,
     class_name VARCHAR(100) NOT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ALTER TABLE academic_subjects ADD COLUMN class_id INT NULL AFTER id;
 ALTER TABLE academic_subjects ADD COLUMN combined_with_id INT NULL AFTER subject_name;
 ALTER TABLE academic_subjects ADD COLUMN subject_code VARCHAR(20) NULL AFTER combined_with_id;
@@ -205,7 +205,7 @@ CREATE TABLE IF NOT EXISTS inventory_items (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(150) NOT NULL,
     stock_qty INT NOT NULL DEFAULT 0
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS supplier_ledger (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -216,7 +216,7 @@ CREATE TABLE IF NOT EXISTS supplier_ledger (
     paid_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
     due_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
     date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS sales_invoices (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -226,7 +226,7 @@ CREATE TABLE IF NOT EXISTS sales_invoices (
     paid_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
     due_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
     date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ---------- Branch Settings ----------
 CREATE TABLE IF NOT EXISTS branches (

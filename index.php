@@ -1445,7 +1445,7 @@ function site_bn_day_month(string $ymd): array
                     </ul>
                 </div>
                 <div class="card-bottom-action">
-                    <a href="#" onclick="alert('<?php echo t('all_events_alert'); ?>')" class="btn-view-all"><?php echo t('view_all'); ?> ➔</a>
+                    <a href="notices.php" class="btn-view-all"><?php echo t('view_all'); ?> ➔</a>
                 </div>
             </div>
             <?php endif; ?>
@@ -1593,7 +1593,7 @@ function site_bn_day_month(string $ymd): array
         <div class="video-grid" id="videoGrid">
             <div class="video-card" data-category="play-kg" data-keywords="প্লে কেজি ছড়া বর্ণমালা">
                 <div class="video-wrapper">
-                    <iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="প্লে ও কেজি ক্লাস" allowfullscreen></iframe>
+                    <div title="প্লে ও কেজি ক্লাস" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0f172a;color:#cbd5e1;font-size:13px;gap:6px;"><i class="fa-solid fa-circle-play" style="font-size:32px;color:#ef4444;"></i><span>ভিডিও শীঘ্রই যুক্ত হবে</span></div>
                 </div>
                 <div class="video-info">
                     <span class="video-badge"><?php echo t('class_play_kg'); ?></span>
@@ -1604,7 +1604,7 @@ function site_bn_day_month(string $ymd): array
 
             <div class="video-card" data-category="class1-5" data-keywords="১ম ৫ম ইংরেজি গ্রামার">
                 <div class="video-wrapper">
-                    <iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="ইংরেজি ক্লাস" allowfullscreen></iframe>
+                    <div title="ইংরেজি ক্লাস" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0f172a;color:#cbd5e1;font-size:13px;gap:6px;"><i class="fa-solid fa-circle-play" style="font-size:32px;color:#ef4444;"></i><span>ভিডিও শীঘ্রই যুক্ত হবে</span></div>
                 </div>
                 <div class="video-info">
                     <span class="video-badge"><?php echo t('class_1_5'); ?></span>
@@ -1613,9 +1613,9 @@ function site_bn_day_month(string $ymd): array
                 </div>
             </div>
 
-            <div class="video-card" data-category="class6-8" data-keywords="৬ষ্ঠ ৮TM বিজ্ঞান ল্যাব">
+            <div class="video-card" data-category="class6-8" data-keywords="৬ষ্ঠ ৮ম বিজ্ঞান ল্যাব">
                 <div class="video-wrapper">
-                    <iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="বিজ্ঞান ক্লাস" allowfullscreen></iframe>
+                    <div title="বিজ্ঞান ক্লাস" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0f172a;color:#cbd5e1;font-size:13px;gap:6px;"><i class="fa-solid fa-circle-play" style="font-size:32px;color:#ef4444;"></i><span>ভিডিও শীঘ্রই যুক্ত হবে</span></div>
                 </div>
                 <div class="video-info">
                     <span class="video-badge"><?php echo t('class_6_8'); ?></span>
@@ -1626,7 +1626,7 @@ function site_bn_day_month(string $ymd): array
 
             <div class="video-card" data-category="class9-10" data-keywords="৯ম ১০ম এসএসসি বীজগণিত">
                 <div class="video-wrapper">
-                    <iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="গণিত টিউটোরিয়াল" allowfullscreen></iframe>
+                    <div title="গণিত টিউটোরিয়াল" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0f172a;color:#cbd5e1;font-size:13px;gap:6px;"><i class="fa-solid fa-circle-play" style="font-size:32px;color:#ef4444;"></i><span>ভিডিও শীঘ্রই যুক্ত হবে</span></div>
                 </div>
                 <div class="video-info">
                     <span class="video-badge"><?php echo t('class_9_10'); ?></span>
@@ -1637,11 +1637,24 @@ function site_bn_day_month(string $ymd): array
         </div>
 
         <!-- DIRECT YOUTUBE CHANNEL BUTTON -->
+        <?php
+        $site_yt_url = '';
+        if (!empty($site_social_media)) {
+            foreach ($site_social_media as $sm_it) {
+                if (stripos((string) ($sm_it['platform'] ?? ''), 'youtube') !== false && !empty($sm_it['url'])) {
+                    $site_yt_url = erp_safe_url($sm_it['url'], false);
+                    break;
+                }
+            }
+        }
+        if ($site_yt_url !== ''):
+        ?>
         <div class="youtube-channel-btn-container">
-            <a href="" target="_blank" class="btn-youtube-channel">
+            <a href="<?php echo htmlspecialchars($site_yt_url); ?>" target="_blank" rel="noopener noreferrer" class="btn-youtube-channel">
                 <?php echo t('visit_youtube'); ?>
             </a>
         </div>
+        <?php endif; ?>
     </section>
     <?php endif; ?>
 
@@ -1732,9 +1745,9 @@ function site_bn_day_month(string $ymd): array
                     <?php if ($site_useful_links): foreach ($site_useful_links as $ul): ?>
                     <li><a href="<?php echo htmlspecialchars($ul['url']); ?>" target="_blank">➔ <?php echo htmlspecialchars($ul['title']); ?></a></li>
                     <?php endforeach; else: ?>
-                    <li><a href="https://moedu.gov.bd" target="_blank">➔ <?php echo t('ministry_of_edu'); ?></a></li>
-                    <li><a href="https://www.dshe.gov.bd" target="_blank">➔ <?php echo t('dshe_link'); ?></a></li>
-                    <li><a href="https://www.nctb.gov.bd" target="_blank">➔ <?php echo t('nctb_link'); ?></a></li>
+                    <li><a href="https://moedu.gov.bd" target="_blank" rel="noopener noreferrer">➔ <?php echo t('ministry_of_edu'); ?></a></li>
+                    <li><a href="https://www.dshe.gov.bd" target="_blank" rel="noopener noreferrer">➔ <?php echo t('dshe_link'); ?></a></li>
+                    <li><a href="https://www.nctb.gov.bd" target="_blank" rel="noopener noreferrer">➔ <?php echo t('nctb_link'); ?></a></li>
                     <?php endif; ?>
                 </ul>
             </div>
@@ -1772,7 +1785,7 @@ function site_bn_day_month(string $ymd): array
                     </p>
                 <?php endif; ?>
                 <?php if (count($site_branches) > 1): ?>
-                    <a href="branches.php" target="_blank" class="btn-view-all" style="display:inline-block;margin-top:4px;"><?php echo t('all_branch_address'); ?></a>
+                    <a href="branches.php" target="_blank" rel="noopener noreferrer" class="btn-view-all" style="display:inline-block;margin-top:4px;"><?php echo t('all_branch_address'); ?></a>
                 <?php endif; ?>
             </div>
             

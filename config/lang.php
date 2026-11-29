@@ -213,7 +213,7 @@ function site_i18n_dictionary(): array
         // ---------- VIDEO SAMPLES ----------
         'class_play_kg'         => ['bn' => 'প্লে - কেজি (Play - KG)', 'en' => 'Play - KG'],
         'class_1_5'             => ['bn' => '১ম - ৫ম শ্রেণি', 'en' => 'Class 1 - 5'],
-        'class_6_8'             => ['bn' => '৬ষ্ঠ - ৮TM শ্রেণি', 'en' => 'Class 6 - 8'],
+        'class_6_8'             => ['bn' => '৬ষ্ঠ - ৮ম শ্রেণি', 'en' => 'Class 6 - 8'],
         'class_9_10'            => ['bn' => '৯ম - ১০ম শ্রেণি', 'en' => 'Class 9 - 10'],
         'class_11_12'           => ['bn' => 'একাদশ - দ্বাদশ শ্রেণি', 'en' => 'Class 11 - 12'],
         'video1_title'          => ['bn' => 'মজার ছড়ায় বাংলা বর্ণমালা শিক্ষা', 'en' => 'Learning the Bangla Alphabet with Fun Rhymes'],

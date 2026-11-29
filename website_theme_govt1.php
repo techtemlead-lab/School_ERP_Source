@@ -227,6 +227,7 @@ try {
 </style>
 </head>
 <body>
+<?php if (function_exists('erp_is_demo') && erp_is_demo() && is_file(__DIR__ . '/demo/banner.php')) require __DIR__ . '/demo/banner.php'; ?>
 
 <div class="banner">
   <div class="banner-crest">

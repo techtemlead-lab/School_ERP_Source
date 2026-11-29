@@ -20,6 +20,7 @@ require_once __DIR__ . '/config/fee_collection_sms.php';      // fc_ensure_recei
 
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
+header('Referrer-Policy: no-referrer');
 
 fc_ensure_receipt_token_column($pdo);
 
@@ -59,7 +60,7 @@ $rows = [];
 if ($token !== '') {
     $stmt = $pdo->prepare(
         "SELECT fc.*, s.student_id AS student_code, s.name_en AS student_name, s.roll_no, s.father_name,
-                s.guardian_phone, s.class_id, s.session_id AS student_session_id,
+                s.guardian_phone, s.class_id, s.session_id AS student_session_id, s.branch_id AS student_branch_id,
                 c.class_name, ses.session_name, fh.ac_code, fh.ac_head, sh.shift_name
          FROM finance_fee_collections fc
          LEFT JOIN students s ON s.id = fc.student_id
@@ -136,15 +137,14 @@ $class_label = $first ? trim(($first['class_name'] ?? '') . (!empty($first['shif
 
 $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
 $branch = null;
-if (function_exists('branch_current_id')) {
-    $bid = branch_current_id();
-    if ($bid !== null) {
-        $bstmt = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
-        $bstmt->execute([$bid]);
-        $branch = $bstmt->fetch();
-    } else {
-        $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
-    }
+$bid = $first ? (int) ($first['student_branch_id'] ?? 0) : 0;
+if ($bid > 0) {
+    $bstmt = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
+    $bstmt->execute([$bid]);
+    $branch = $bstmt->fetch();
+}
+if (!$branch) {
+    $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
 }
 $addr_line = $branch ? trim(($branch['address'] ?? '') . ', ' . ($branch['city'] ?? '') . ' ' . ($branch['zip_code'] ?? ''), ', ') : '';
 
@@ -181,7 +181,7 @@ $mr_paper = 'a4_portrait'; // পাবলিক ভিউতে সবসময
     <div class="no-print-bar">
         <div></div>
         <div>
-            <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print / Save</button>
+            <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px;margin-right:4px;"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>Print / Save</button>
         </div>
     </div>
 

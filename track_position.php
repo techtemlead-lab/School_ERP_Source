@@ -2,6 +2,9 @@
 // track_position.php - track.php এর জন্য পাবলিক JSON position endpoint
 // টোকেন যাচাই করে শুধু সেই student এর bus এর position রিটার্ন করে, অন্য কিছু না (privacy)
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+header('Referrer-Policy: no-referrer');
 require_once __DIR__ . '/config/db.php';
 
 $token = trim($_GET['token'] ?? '');
@@ -13,8 +16,9 @@ if ($token === '') {
 $stmt = $pdo->prepare(
     "SELECT tr.vehicle_id
      FROM transport_student_assign tsa
+     JOIN students s ON s.id = tsa.student_id
      JOIN transport_routes tr ON tr.id = tsa.route_id
-     WHERE tsa.tracking_token = ? AND tsa.status = 'Active'"
+     WHERE tsa.tracking_token = ? AND tsa.status = 'Active' AND s.status = 'Active' AND tr.status = 'Active'"
 );
 $stmt->execute([$token]);
 $row = $stmt->fetch();

@@ -14,6 +14,7 @@ if (!$inst) {
     $inst = ['institute_name' => 'Your School Name', 'favicon_path' => '', 'logo_path' => ''];
 }
 function mv_val($v, $fallback = '') { return !empty($v) ? htmlspecialchars($v) : $fallback; }
+if (!$msg) { http_response_code(404); }
 ?>
 <!DOCTYPE html>
 <html lang="<?php echo current_lang(); ?>">

@@ -57,6 +57,11 @@ $osel = fn($key, $value) => (($old[$key] ?? '') == $value) ? 'selected' : '';
         --err-bg: #fdf0ee;
     }
     * { box-sizing: border-box; }
+    .d-none { display: none !important; }
+    .small { font-size: 12px; }
+    .mt-1 { margin-top: 4px; }
+    .text-danger { color: var(--err); }
+    .is-invalid { border-color: var(--err) !important; box-shadow: 0 0 0 2px rgba(179,38,30,0.14); }
     body {
         font-family: 'IBM Plex Sans', 'Segoe UI', sans-serif;
         color: var(--ink);
@@ -535,10 +540,15 @@ $osel = fn($key, $value) => (($old[$key] ?? '') == $value) ? 'selected' : '';
 function afFilterSections() {
     const classId = document.getElementById('classSelect').value;
     const select = document.getElementById('sectionSelect');
+    let resetNeeded = false;
     Array.from(select.options).forEach(opt => {
-        if (!opt.value) { opt.hidden = false; return; }
-        opt.hidden = classId && opt.dataset.class !== classId;
+        if (!opt.value) { opt.hidden = false; opt.disabled = false; return; }
+        const hide = Boolean(classId && opt.dataset.class !== classId);
+        opt.hidden = hide;
+        opt.disabled = hide;
+        if (hide && opt.selected) resetNeeded = true;
     });
+    if (resetNeeded) select.value = '';
 }
 afFilterSections();
 
@@ -588,6 +598,17 @@ function afCopyPresentAddress() {
     } else {
         permanent.readOnly = false;
     }
+}
+const afPresentAddr = document.getElementById('presentAddress');
+if (afPresentAddr) {
+    afPresentAddr.addEventListener('input', function () {
+        if (document.getElementById('sameAsPresent').checked) {
+            document.getElementById('permanentAddress').value = this.value;
+        }
+    });
+}
+if (document.getElementById('sameAsPresent') && document.getElementById('sameAsPresent').checked) {
+    afCopyPresentAddress();
 }
 
 // ফোন নম্বর ফিল্ড (.phone-11 ক্লাস): টাইপ করার সাথে সাথেই সংখ্যা ছাড়া অন্য কিছু নেয় না, ১১ ডিজিটের বেশি হলে কেটে দেয়

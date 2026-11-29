@@ -3,6 +3,7 @@ require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/config/map_embed.php';
+require_once __DIR__ . '/config/html_security.php';
 
 // সব Active branch — প্রতিটার contact info + নিজের map_iframe (admin > Branch Settings থেকে সেট করা)
 $branches = [];
@@ -16,7 +17,7 @@ $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
 if (!$inst) {
     $inst = ['institute_name' => 'Your School Name', 'favicon_path' => '', 'logo_path' => ''];
 }
-function bc_val($v, $fallback = '') { return !empty($v) ? htmlspecialchars($v) : $fallback; }
+function bc_val($v, $fallback = '') { $s = erp_str($v); return $s !== '' ? htmlspecialchars($s, ENT_QUOTES, 'UTF-8') : $fallback; }
 ?>
 <!DOCTYPE html>
 <html lang="bn">

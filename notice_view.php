@@ -40,6 +40,7 @@ if (!$inst) {
 }
 function nv_val($v, $fallback = '') { return !empty($v) ? htmlspecialchars($v) : $fallback; }
 function nv_ext(?string $path): string { return strtoupper(pathinfo((string) $path, PATHINFO_EXTENSION)); }
+if (!$notice) { http_response_code(404); }
 ?>
 <!DOCTYPE html>
 <html lang="<?php echo current_lang(); ?>">

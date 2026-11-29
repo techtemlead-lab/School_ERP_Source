@@ -1360,7 +1360,7 @@ CREATE TABLE IF NOT EXISTS website_why_choose (
         sort_order INT NOT NULL DEFAULT 0,
         is_active TINYINT(1) NOT NULL DEFAULT 1,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS website_breaking_news (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1369,7 +1369,7 @@ CREATE TABLE IF NOT EXISTS website_breaking_news (
         sort_order INT NOT NULL DEFAULT 0,
         is_active TINYINT(1) NOT NULL DEFAULT 1,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS website_govt_documents (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1380,7 +1380,7 @@ CREATE TABLE IF NOT EXISTS website_govt_documents (
         sort_order INT NOT NULL DEFAULT 0,
         is_active TINYINT(1) NOT NULL DEFAULT 1,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS website_albums (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1390,7 +1390,7 @@ CREATE TABLE IF NOT EXISTS website_albums (
         sort_order INT NOT NULL DEFAULT 0,
         is_active TINYINT(1) NOT NULL DEFAULT 1,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS website_news (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1402,7 +1402,7 @@ CREATE TABLE IF NOT EXISTS website_news (
         sort_order INT NOT NULL DEFAULT 0,
         is_active TINYINT(1) NOT NULL DEFAULT 1,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS website_events (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1414,7 +1414,7 @@ CREATE TABLE IF NOT EXISTS website_events (
         sort_order INT NOT NULL DEFAULT 0,
         is_active TINYINT(1) NOT NULL DEFAULT 1,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS message_corner (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1437,7 +1437,7 @@ CREATE TABLE IF NOT EXISTS website_careers (
         apply_link VARCHAR(255) NULL,
         is_active TINYINT(1) NOT NULL DEFAULT 1,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS website_board_results (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1447,7 +1447,7 @@ CREATE TABLE IF NOT EXISTS website_board_results (
         sort_order INT NOT NULL DEFAULT 0,
         is_active TINYINT(1) NOT NULL DEFAULT 1,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS website_useful_links (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1456,7 +1456,7 @@ CREATE TABLE IF NOT EXISTS website_useful_links (
         sort_order INT NOT NULL DEFAULT 0,
         is_active TINYINT(1) NOT NULL DEFAULT 1,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS website_social_media (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1465,7 +1465,7 @@ CREATE TABLE IF NOT EXISTS website_social_media (
         sort_order INT NOT NULL DEFAULT 0,
         is_active TINYINT(1) NOT NULL DEFAULT 1,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS accounts_chart (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1609,9 +1609,9 @@ CREATE TABLE IF NOT EXISTS admission_pending_submissions (
                 KEY idx_token (token)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS demo_requests (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,contact_name VARCHAR(120) NOT NULL,school_name VARCHAR(200) NOT NULL,email VARCHAR(150) NOT NULL,phone VARCHAR(30) NOT NULL,student_count INT UNSIGNED NOT NULL,plan VARCHAR(20) NOT NULL DEFAULT '',requirements TEXT NOT NULL,status ENUM('New','Contacted','Closed') NOT NULL DEFAULT 'New',consented_at DATETIME NOT NULL,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,INDEX(status,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS demo_requests (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,contact_name VARCHAR(120) NOT NULL,school_name VARCHAR(200) NOT NULL,email VARCHAR(150) NOT NULL,phone VARCHAR(30) NOT NULL,student_count INT UNSIGNED NOT NULL,plan VARCHAR(20) NOT NULL DEFAULT '',requirements TEXT NOT NULL,status ENUM('New','Contacted','Closed') NOT NULL DEFAULT 'New',consented_at DATETIME NOT NULL,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,INDEX(status,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS demo_request_limits (ip_hash CHAR(64) PRIMARY KEY,window_start DATETIME NOT NULL,request_count INT NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS demo_request_limits (ip_hash CHAR(64) PRIMARY KEY,window_start DATETIME NOT NULL,request_count INT NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS exam_seat_rooms (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1883,7 +1883,7 @@ CREATE TABLE IF NOT EXISTS website_menu_items (
             sort_order INT NOT NULL DEFAULT 0,
             is_active TINYINT(1) NOT NULL DEFAULT 1,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS website_contents (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1892,9 +1892,9 @@ CREATE TABLE IF NOT EXISTS website_contents (
             sort_order INT NOT NULL DEFAULT 0,
             is_active TINYINT(1) NOT NULL DEFAULT 1,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS website_menu_meta (k VARCHAR(50) PRIMARY KEY, v VARCHAR(255) NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS website_menu_meta (k VARCHAR(50) PRIMARY KEY, v VARCHAR(255) NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS whatsapp_settings (
             id INT PRIMARY KEY,

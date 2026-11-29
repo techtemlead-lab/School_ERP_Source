@@ -520,27 +520,37 @@ if (!function_exists('af_finalize_admission')) {
         $class_code = str_pad(substr($class_code, 0, 2), 2, '0', STR_PAD_LEFT);
 
         $prefix = $yy . $class_code;
-        $last = $pdo->prepare("SELECT student_id FROM students WHERE student_id LIKE ? ORDER BY student_id DESC LIMIT 1");
-        $last->execute([$prefix . '%']);
-        $last_id = $last->fetchColumn();
-        $serial = 1;
-        if ($last_id && strlen($last_id) >= 3) {
-            $serial = ((int) substr($last_id, -3)) + 1;
+        $prefix_len = strlen($prefix) + 1;
+        $own_tx = !$pdo->inTransaction();
+        if ($own_tx) {
+            $pdo->beginTransaction();
         }
-        $student_id = $prefix . str_pad((string) $serial, 3, '0', STR_PAD_LEFT);
-
-        // Roll No — শুধু Admission Type "General" হলেই এখনই বসানো হয়
-        $adm_type_row = $pdo->query("SELECT admission_type FROM institute_settings WHERE id = 1")->fetch();
-        $adm_type = $adm_type_row['admission_type'] ?? 'General';
-
-        $roll_no = '';
-        if ($adm_type === 'General') {
-            $roll_stmt = $pdo->prepare(
-                "SELECT COUNT(*) FROM students WHERE session_id = ? AND class_id = ? AND section_id = ? AND shift_id = ?"
+        try {
+            $last = $pdo->prepare(
+                "SELECT COALESCE(MAX(CAST(SUBSTRING(student_id, ?) AS UNSIGNED)), 0)
+                 FROM students
+                 WHERE student_id LIKE ? AND SUBSTRING(student_id, ?) REGEXP '^[0-9]+$'
+                 FOR UPDATE"
             );
-            $roll_stmt->execute([$session_id, $class_id, $section_id, $shift_id]);
-            $roll_no = (string) ($roll_stmt->fetchColumn() + 1);
-        }
+            $last->execute([$prefix_len, $prefix . '%', $prefix_len]);
+            $serial = ((int) $last->fetchColumn()) + 1;
+            $student_id = $prefix . str_pad((string) $serial, 4, '0', STR_PAD_LEFT);
+
+            // Roll No — শুধু Admission Type "General" হলেই এখনই বসানো হয়
+            $adm_type_row = $pdo->query("SELECT admission_type FROM institute_settings WHERE id = 1")->fetch();
+            $adm_type = $adm_type_row['admission_type'] ?? 'General';
+
+            $roll_no = '';
+            if ($adm_type === 'General') {
+                $roll_stmt = $pdo->prepare(
+                    "SELECT COALESCE(MAX(CASE WHEN roll_no REGEXP '^[0-9]+$' THEN CAST(roll_no AS UNSIGNED) ELSE 0 END), 0)
+                     FROM students
+                     WHERE session_id = ? AND class_id = ? AND section_id = ? AND shift_id = ?
+                     FOR UPDATE"
+                );
+                $roll_stmt->execute([$session_id, $class_id, $section_id, $shift_id]);
+                $roll_no = (string) (((int) $roll_stmt->fetchColumn()) + 1);
+            }
 
         $slip_token = bin2hex(random_bytes(20));
 
@@ -568,6 +578,15 @@ if (!function_exists('af_finalize_admission')) {
         $placeholders = implode(', ', array_fill(0, count($columns), '?'));
         $pdo->prepare("INSERT INTO students ($cols_sql) VALUES ($placeholders)")->execute(array_values($columns));
         $new_id = (int) $pdo->lastInsertId();
+        if ($own_tx && $pdo->inTransaction()) {
+            $pdo->commit();
+        }
+        } catch (Throwable $e) {
+            if ($own_tx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
 
         // ---- Admission SMS (sms_settings.sms_admission অন থাকলে) ----
         $sms_settings = $pdo->query("SELECT sms_admission, content_admission FROM sms_settings WHERE id = 1")->fetch();

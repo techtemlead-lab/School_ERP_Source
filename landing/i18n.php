@@ -17,7 +17,7 @@ function landing_t(string $text): string {
 function landing_language_url(string $language): string {$params=$_GET;$params['lang']=$language;return (parse_url($_SERVER['REQUEST_URI']??'/',PHP_URL_PATH)?:'/').'?'.http_build_query($params);}
 function landing_translate_html(string $html): string {
  if(landing_language()!=='bn')return $html;
- $pieces=preg_split('~(<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>)~is',$html,-1,PREG_SPLIT_DELIM_CAPTURE);
+ $pieces=preg_split('~(<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>|<textarea\b[^>]*>.*?</textarea>)~is',$html,-1,PREG_SPLIT_DELIM_CAPTURE);
  foreach($pieces as $index=>&$piece){if($index%2)continue;
   $piece=preg_replace_callback('~>([^<>]+)<~u',function($match){$text=trim(html_entity_decode($match[1],ENT_QUOTES|ENT_HTML5,'UTF-8'));$translated=landing_t($text);if($translated===$text)return $match[0];preg_match('/^\s*/u',$match[1],$before);preg_match('/\s*$/u',$match[1],$after);return '>'.$before[0].erp_e($translated).$after[0].'<';},$piece);
  }unset($piece);return implode('',$pieces);

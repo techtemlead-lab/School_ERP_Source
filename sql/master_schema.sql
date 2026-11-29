@@ -41,8 +41,8 @@ CREATE TABLE IF NOT EXISTS tenants (
     deleted_by      INT NULL DEFAULT NULL,
 
     created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-);
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Super-admin (তুমি নিজে) যারা Master Panel এ লগইন করবে school manage করতে
 CREATE TABLE IF NOT EXISTS super_admin (
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS super_admin (
     username VARCHAR(100) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,   -- password_hash() দিয়ে সেভ হবে
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Domain Tracker — নিজের/ক্লায়েন্টের ডোমেইনগুলোর রেজিস্ট্রেশন/মেয়াদ/
 -- রিনিউয়াল তথ্য রাখার টেবিল (master/domain_tracker.php)
@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS domain_tracker (
     created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE SET NULL
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- নোট: উপরের deleted_at/deleted_by কলাম এবং status এনামের 'Blocked' ভ্যালু
 -- নতুন ইনস্টলে সরাসরি এই স্কিমা দিয়েই তৈরি হবে। কিন্তু আগে থেকে চলা কোনো
@@ -77,3 +77,25 @@ CREATE TABLE IF NOT EXISTS domain_tracker (
 -- ensureTenantTrashColumns()/ensureTenantBlockedStatus() ফাংশন প্রথমবার
 -- Master Panel ভিজিট করলেই নিজে থেকে ALTER TABLE করে যুক্ত করে দেবে
 -- (কোনো ডেটা মুছে যাবে না বা ম্যানুয়ালি migration চালাতে হবে না)।
+
+
+CREATE TABLE IF NOT EXISTS demo_requests (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    contact_name VARCHAR(120) NOT NULL,
+    school_name VARCHAR(200) NOT NULL,
+    email VARCHAR(150) NOT NULL,
+    phone VARCHAR(30) NOT NULL,
+    student_count INT UNSIGNED NOT NULL,
+    plan VARCHAR(20) NOT NULL DEFAULT '',
+    requirements TEXT NOT NULL,
+    status ENUM('New','Contacted','Closed') NOT NULL DEFAULT 'New',
+    consented_at DATETIME NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX(status,created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS demo_request_limits (
+    ip_hash CHAR(64) PRIMARY KEY,
+    window_start DATETIME NOT NULL,
+    request_count INT NOT NULL DEFAULT 0
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

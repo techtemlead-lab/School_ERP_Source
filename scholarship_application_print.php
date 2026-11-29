@@ -20,6 +20,7 @@ erp_portal_require_role($pdo, $role, 'scholarship_applications');
 
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
+header('Referrer-Policy: no-referrer');
 
 sa_ensure_tables($pdo);
 $id = (int) ($_GET['id'] ?? 0);
@@ -166,7 +167,7 @@ function sa_box(bool $checked): string { return '<span class="cb">' . ($checked 
         <div class="sign">
             বিনীত<br>
             &nbsp;&nbsp;&nbsp;আপনার একান্ত অনুগত<br>
-            <?php echo sa_u($a['applicant_name'], '200px'); ?> এর <?php echo sa_e($rel); ?>।<br>
+            <?php echo sa_u($a['name_en'], '200px'); ?> এর <?php echo sa_e($rel); ?>।<br>
             নাম <?php echo sa_u($a['applicant_name'], '230px'); ?>।<br>
             মোবাইল <?php echo sa_u($a['mobile'], '210px'); ?>।
         </div>

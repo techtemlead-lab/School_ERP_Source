@@ -131,6 +131,42 @@ try {
     acb_redirect_slip($pdo, $claim, 'failed');
 }
 
+try {
+    require_once __DIR__ . '/config/sms.php';
+    $stu_q = $pdo->prepare("SELECT id, student_id, roll_no, name_en, guardian_phone, class_id FROM students WHERE id = ? LIMIT 1");
+    $stu_q->execute([$claim['student_pk']]);
+    $stu_row = $stu_q->fetch();
+    $sms_settings = $pdo->query("SELECT sms_admission FROM sms_settings WHERE id = 1")->fetch();
+    if ($stu_row && !empty($stu_row['guardian_phone']) && $sms_settings && (int) ($sms_settings['sms_admission'] ?? 0) === 1) {
+        $template = sms_template_get($pdo, 'admission');
+        $school = $pdo->query("SELECT institute_name FROM institute_settings WHERE id = 1")->fetch()['institute_name'] ?? '';
+        $cls_q = $pdo->prepare("SELECT class_name FROM academic_classes WHERE id = ?");
+        $cls_q->execute([$stu_row['class_id']]);
+        $class_name = $cls_q->fetchColumn() ?: '';
+        $name_parts = explode(' ', trim((string) $stu_row['name_en']), 2);
+        $message = sms_apply_template($template, [
+            'FIRST_NAME' => $name_parts[0] ?? '', 'LAST_NAME' => $name_parts[1] ?? '',
+            'SCHOOL_NAME' => $school, 'STUDENT_ID' => $stu_row['student_id'],
+            'ROLL' => ($stu_row['roll_no'] ?? '') !== '' ? $stu_row['roll_no'] : 'পরে জানানো হবে',
+            'CLASS' => $class_name,
+        ]);
+        $sms_res = send_sms($pdo, $stu_row['guardian_phone'], $message);
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS sms_logs (
+                id INT AUTO_INCREMENT PRIMARY KEY, student_id INT NULL, phone VARCHAR(20) NOT NULL,
+                purpose VARCHAR(50) NOT NULL DEFAULT 'admission', message TEXT NULL,
+                status ENUM('Sent','Failed') NOT NULL DEFAULT 'Failed', response TEXT NULL,
+                sent_by VARCHAR(100) NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $pdo->prepare(
+            "INSERT INTO sms_logs (student_id, phone, purpose, message, status, response, sent_by) VALUES (?, ?, 'admission', ?, ?, ?, 'Online Admission')"
+        )->execute([$stu_row['id'], $stu_row['guardian_phone'], $message, $sms_res['success'] ? 'Sent' : 'Failed', $sms_res['response']]);
+    }
+} catch (Throwable $e) {
+    error_log('Admission callback SMS failed: ' . $e->getMessage());
+}
+
 if ($status === 'ipn') { acb_reply_ipn(true, 'OK'); }
 
 acb_redirect_slip($pdo, $claim, 'success');
