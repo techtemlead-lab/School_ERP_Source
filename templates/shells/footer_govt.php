@@ -34,6 +34,7 @@
                 <a href="contact.php"><?php echo t('nav_contact'); ?></a>
             </p>
             <p style="margin:4px 0;color:#64748b;"><?php echo t('all_rights_reserved'); ?> &copy; <?php echo date('Y'); ?> | <?php echo t('eiin_label'); ?>: <?php echo htmlspecialchars($inst['eiin_no'] ?? '123456', ENT_QUOTES, 'UTF-8'); ?></p>
+            <div style="margin-top:8px;"><?php echo erp_render_agency_footer_credit('light'); ?></div>
         </div>
     </div>
 </footer>

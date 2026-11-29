@@ -11,6 +11,7 @@ require_once __DIR__ . '/config/website_templates.php';
 require_once __DIR__ . '/config/school_policy.php';
 require_once __DIR__ . '/config/map_embed.php';
 require_once __DIR__ . '/config/html_security.php';
+require_once __DIR__ . '/config/agency_credit.php';
 $ftr_admission_on = sp_module_enabled('admission');
 
 if (!isset($inst) || !is_array($inst)) {
@@ -143,7 +144,8 @@ if ($ftr_shell !== 'default' && is_file(__DIR__ . '/templates/shells/footer_' . 
         </div>
     </div>
 
-    <div class="pub-footer-bottom">
-        &copy; <?php echo date('Y'); ?> <?php echo $ftr_name; ?> — <?php echo t('all_rights_reserved'); ?> | <?php echo t('eiin_label'); ?>: <?php echo htmlspecialchars($inst['eiin_no'] ?? '123456', ENT_QUOTES, 'UTF-8'); ?>
+    <div class="pub-footer-bottom" style="display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px 18px;">
+        <span>&copy; <?php echo date('Y'); ?> <?php echo $ftr_name; ?> — <?php echo t('all_rights_reserved'); ?> | <?php echo t('eiin_label'); ?>: <?php echo htmlspecialchars($inst['eiin_no'] ?? '123456', ENT_QUOTES, 'UTF-8'); ?></span>
+        <?php echo erp_render_agency_footer_credit('dark'); ?>
     </div>
 </footer>

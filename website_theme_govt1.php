@@ -3,6 +3,7 @@ require_once __DIR__ . '/config/html_security.php';
 require_once __DIR__ . '/config/website_settings.php';
 require_once __DIR__ . '/config/website_templates.php';
 require_once __DIR__ . '/config/website_downloads.php';
+require_once __DIR__ . '/config/agency_credit.php';
 wd_ensure_schema($pdo);
 $ws = $ws ?? ws_get($pdo);
 $wtState = $wtState ?? wt_resolve_state($pdo);
@@ -532,6 +533,7 @@ $gt_banner_bg = !empty($inst['banner_path'])
     <div class="col right">
       <strong><?php echo $gt_name; ?></strong>
       <p><?php echo t('all_rights_reserved'); ?> © <?php echo date('Y'); ?> | <a href="branches.php"><?php echo t('nav_branches'); ?></a> | <a href="contact.php"><?php echo t('nav_contact'); ?></a></p>
+      <div style="margin-top:8px;"><?php echo erp_render_agency_footer_credit('light'); ?></div>
     </div>
   </div>
 </footer>

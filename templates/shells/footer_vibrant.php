@@ -59,8 +59,9 @@
                 </ul>
             </div>
         </div>
-        <div class="vib-ftr-copy">
-            &copy; <?php echo date('Y'); ?> <?php echo $ftr_name; ?> — <?php echo t('all_rights_reserved'); ?>
+        <div class="vib-ftr-copy" style="display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px 18px;">
+            <span>&copy; <?php echo date('Y'); ?> <?php echo $ftr_name; ?> — <?php echo t('all_rights_reserved'); ?></span>
+            <?php echo erp_render_agency_footer_credit('dark'); ?>
         </div>
     </div>
 </footer>

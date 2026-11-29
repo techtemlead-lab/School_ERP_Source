@@ -124,6 +124,7 @@ for tpl, pal, hdr_mark, ftr_mark, expects_about_in_nav in shells:
         assert sc == 200, f'{tpl} {route} returned HTTP {sc}'
         assert hdr_mark in html, f'{tpl} {route} missing distinct header marker {hdr_mark!r}'
         assert ftr_mark in html, f'{tpl} {route} missing distinct footer marker {ftr_mark!r}'
+        assert b'ttl-credit-popover' in html and b'TechTeamLead' in html and b'techteamlead.com' in html, f'{tpl} {route} missing TechTeamLead hover credit footer'
         assert b'href="#"' not in html, f'{tpl} {route} contains dead href="#"'
         assert b'Fatal error' not in html and b'Uncaught' not in html
     # Distinct page sets in navbar
@@ -216,8 +217,9 @@ save_avatar_cms('islamic_hijab', 'auto_rotate')
 _, h_rot, _ = adm.get('/teachers.php?lang=en')
 check(b'data-av-pool=' in h_rot, 'auto_rotate mode exposes active avatar pool metadata cleanly')
 
-# 6) Template-Aware Streamlined Admin Website Module Sidebar
-php(db_head + "$pdo->exec(\"UPDATE institute_settings SET website_theme='International' WHERE id=1\");")
+# 6) Template-Aware Streamlined Admin Website Module Sidebar + In-Page Hiding & Hidden Field Preservation
+php(db_head + "$pdo->exec(\"UPDATE institute_settings SET website_theme='International' WHERE id=1\");"
+    "$pdo->exec(\"UPDATE website_settings SET eiin_portal_url='https://board.example.test', show_edu_links_home=1 WHERE id=1\");")
 _, dash_intl, _ = adm.get('/admin/index.php?page=dashboard')
 m_wb = re.search(rb'id="websiteModuleSubmenu"(.*?)</ul>', dash_intl, re.S)
 assert m_wb
@@ -226,17 +228,50 @@ check(b'website_settings' in wb_html and b'website_inquiries' in wb_html
       and b'website_why_choose' not in wb_html and b'website_govt_apa' not in wb_html,
       'Streamlined Website Module sidebar removes clutter and hides Govt/unused links under International template')
 
+_, ws_intl_html, _ = adm.get('/admin/index.php?page=website_settings')
+check(b'name="show_video_home"' in ws_intl_html
+      and b'name="breaking_news_position"' not in ws_intl_html
+      and b'name="eiin_portal_url"' not in ws_intl_html,
+      'Website Settings hides template-unused fields (breaking_news_position, eiin_portal_url) under International template')
+
+# Submitting partial ws_present_fields under International must preserve hidden DB fields
+sc_ws_post, _, _ = adm.get('/admin/index.php?page=website_settings', {
+    'csrf_token': csrf(ws_intl_html),
+    'save_website_settings': '1',
+    'avatar_settings_submitted': '1',
+    'logo_shape': 'auto',
+    'logo_height': '64',
+    'logo_bg': 'transparent',
+    'avatar_preset': 'general',
+    'avatar_mode': 'serial',
+    'directory_split_mode': 'template',
+    'ws_present_fields[]': 'show_teachers_page',
+    'show_teachers_page': '1',
+})
+assert sc_ws_post in (200, 302, 303)
+saved_hidden = json.loads(php(db_head + "echo json_encode($pdo->query('SELECT eiin_portal_url, show_edu_links_home FROM website_settings WHERE id=1')->fetch());").decode())
+check(saved_hidden['eiin_portal_url'] == 'https://board.example.test' and int(saved_hidden['show_edu_links_home']) == 1,
+      'Website Settings preserves hidden template fields in DB when saving partial UI')
+
 php(db_head + "$pdo->exec(\"UPDATE institute_settings SET website_theme='Govt Theme-1' WHERE id=1\");")
 _, dash_govt, _ = adm.get('/admin/index.php?page=dashboard')
 m_wbg = re.search(rb'id="websiteModuleSubmenu"(.*?)</ul>', dash_govt, re.S)
 check(bool(m_wbg) and b'website_govt_apa' in m_wbg.group(1),
       'Govt Portal APA/Suddhachar link surfaces cleanly in sidebar when Govt Theme-1 is active')
+_, ws_govt_html, _ = adm.get('/admin/index.php?page=website_settings')
+check(b'name="show_video_home"' not in ws_govt_html and b'name="eiin_portal_url"' in ws_govt_html,
+      'Website Settings hides show_video_home and keeps eiin_portal_url under Govt Theme-1')
+
+# 7) Print Pagination & Row-Adjustment Fix Check
+ebs_css_check = php("require 'config/exam_blank_sheet_helper.php'; echo ebs_css('A4','portrait');")
+check(b'--ebs-page-h' not in ebs_css_check and b'min-height: 0 !important' in ebs_css_check,
+      'Exam blank sheet CSS removes artificial min-height stretching and uses clean natural print flow')
 
 # Restore defaults cleanly
 php(db_head + """
 $pdo->exec("DELETE FROM employees WHERE employee_id LIKE 'TEST-AV-%'");
 $pdo->exec("UPDATE institute_settings SET website_theme='E-Learning', website_palette='default' WHERE id=1");
-$pdo->exec("UPDATE website_settings SET show_emp_mobile=1, avatar_preset='general', avatar_mode='serial', directory_split_mode='template' WHERE id=1");
+$pdo->exec("UPDATE website_settings SET show_emp_mobile=1, avatar_preset='general', avatar_mode='serial', directory_split_mode='template', eiin_portal_url=NULL, show_edu_links_home=1 WHERE id=1");
 """)
 
 print('ALL_FULL_WEBSITES_AND_AVATARS_PASSED')

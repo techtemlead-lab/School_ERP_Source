@@ -95,7 +95,8 @@
             </div>
         </div>
     </div>
-    <div class="std-ftr-bottom">
-        &copy; <?php echo date('Y'); ?> <?php echo $ftr_name; ?> — <?php echo t('all_rights_reserved'); ?> | Polytechnic &amp; Institutional Portal
+    <div class="std-ftr-bottom" style="display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px 18px;">
+        <span>&copy; <?php echo date('Y'); ?> <?php echo $ftr_name; ?> — <?php echo t('all_rights_reserved'); ?> | Polytechnic &amp; Institutional Portal</span>
+        <?php echo erp_render_agency_footer_credit('dark'); ?>
     </div>
 </footer>

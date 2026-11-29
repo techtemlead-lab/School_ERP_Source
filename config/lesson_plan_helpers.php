@@ -311,7 +311,7 @@ function lp_print_css(): string
         @media print {
             body { background: #fff; padding: 0; margin: 0; }
             .lp-bar { display: none; }
-            .lp-sheet { box-shadow: none; margin: 0; width: auto; min-height: 0; padding: 0; min-height: 277mm; overflow: visible; }
+            .lp-sheet { box-shadow: none; margin: 0; width: auto; padding: 0; min-height: 0 !important; height: auto !important; overflow: visible; }
         }
         @page { size: A4 portrait; margin: 8mm; }
 CSS;

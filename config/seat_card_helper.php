@@ -43,7 +43,7 @@ if (!function_exists('sc_css')) {
     * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     .sc-grid { display: grid !important; grid-template-columns: repeat(2, 93mm); justify-content: center; gap: 5mm !important; padding: 8mm !important; }
     .sc-grid .seatcard { width: 93mm !important; box-shadow: none !important; }
-    .sc-page-10up, .sc-page-8up { margin: 0 !important; border: none !important; box-shadow: none !important; page-break-after: always; break-after: page; }
+    .sc-page-10up, .sc-page-8up { margin: 0 !important; border: none !important; box-shadow: none !important; min-height: 0 !important; height: auto !important; page-break-inside: avoid; break-inside: avoid; page-break-after: always; break-after: page; }
     .sc-page-10up:last-child, .sc-page-8up:last-child { page-break-after: auto; break-after: auto; }
     .sc-room-block { box-shadow: none !important; border: 1px solid #94a3b8 !important; page-break-inside: avoid; break-inside: avoid; }
     .sc-room-block + .sc-room-block { page-break-before: always; break-before: page; }
@@ -109,7 +109,7 @@ if (!function_exists('sc_css')) {
 /* ====== Ribbon 10-Up Compact Seat Plan (2x5 = 10 per A4 Portrait) ====== */
 .sc-pages-wrap { display: flex; flex-direction: column; align-items: center; gap: 18px; }
 .sc-page-10up {
-    width: 210mm; min-height: 297mm; padding: 6mm 6mm; box-sizing: border-box; background: #fff;
+    width: 210mm; min-height: 292mm; padding: 6mm 6mm; box-sizing: border-box; background: #fff;
     display: grid; grid-template-columns: repeat(2, 97mm); grid-auto-rows: 54.5mm; justify-content: space-between; align-content: start; gap: 3mm 4mm;
     border: 1px dashed #cbd5e1;
 }
@@ -160,7 +160,7 @@ if (!function_exists('sc_css')) {
 
 /* ====== Bench Bold Desk Label (2x4 = 8 per A4 Portrait) ====== */
 .sc-page-8up {
-    width: 210mm; min-height: 297mm; padding: 7mm 7mm; box-sizing: border-box; background: #fff;
+    width: 210mm; min-height: 292mm; padding: 7mm 7mm; box-sizing: border-box; background: #fff;
     display: grid; grid-template-columns: repeat(2, 95mm); grid-auto-rows: 67.5mm; justify-content: space-between; align-content: start; gap: 4mm;
     border: 1px dashed #cbd5e1;
 }
@@ -1650,7 +1650,8 @@ if (!function_exists('ac_layout')) {
         [$margin_x, $margin_y] = $margin_map[$margin];
 
         $pw = max(60.0, $page_w - 2 * $margin_x);
-        $ph = max(60.0, $page_h - 2 * $margin_y);
+        // Subtract 2.0mm print safety buffer so exact grid height never overflows A4/Letter/Legal onto a blank extra page
+        $ph = max(60.0, $page_h - 2 * $margin_y - 2.0);
         if ($preset === '1full_modern') {
             $w = $pw;
             $h = $ph;
@@ -1693,7 +1694,7 @@ if (!function_exists('ac_css')) {
     .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; width: 100% !important; min-height: 0 !important; padding: 0 !important; }
     .content-body { padding: 0 !important; margin: 0 !important; }
     * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .ac-page { margin: 0 !important; border: none !important; box-sizing: border-box !important; width: 100% !important; page-break-after: always; break-after: page; }
+    .ac-page { margin: 0 !important; border: none !important; box-sizing: border-box !important; width: 100% !important; min-height: 0 !important; page-break-inside: avoid; break-inside: avoid; page-break-after: always; break-after: page; }
     .ac-page:last-child { page-break-after: auto; break-after: auto; }
     .ac-pages { overflow: visible !important; }
     .ac-cell .admitcard2, .ac-cell .admit-half, .ac-cell .admit-full { box-shadow: none !important; }
@@ -2051,12 +2052,23 @@ if (!function_exists('ac_css')) {
 .admit-modern .am-pow-lbl { font-size: 8.5px; font-style: italic; color: #475569; }
 .admit-modern .am-pow-logo { height: 16px; width: auto; display: block; margin: 2px 0 1px auto; }
 .admit-modern .am-pow-url { font-size: 8.5px; font-weight: 600; color: #16285B; }
+/* Auto compact spacing for high subject counts (> 8 rows) */
+.admit-modern.am-dense .am-head { margin-bottom: 4px; gap: 10px; }
+.admit-modern.am-dense .am-title { margin: 6px 0 5px; font-size: 15.5px; }
+.admit-modern.am-dense .am-exam-box { padding: 5px 10px 6px; margin-bottom: 7px; }
+.admit-modern.am-dense .am-cand-wrap { padding: 6px 10px; margin-bottom: 8px; gap: 10px; }
+.admit-modern.am-dense .am-cand-tbl td { padding: 1.8px 4px; font-size: 10.5px; }
+.admit-modern.am-dense .am-routine-box { padding: 6px 9px; margin-bottom: 8px; }
+.admit-modern.am-dense .am-routine-tbl th,
+.admit-modern.am-dense .am-routine-tbl td { padding: 1.8px 4px; font-size: 8.2px; }
+.admit-modern.am-dense .am-rules { font-size: 9.8px; line-height: 1.32; margin-bottom: 4px; }
+.admit-modern.am-dense .am-sig-row { padding-top: 8px; margin-bottom: 6px; }
 
 /* ====== ২ টা / পাতা — Cut Line Divider ====== */
 .ac-cell.ac-cell-2up { border-radius: 0; overflow: visible; }
 .ac-cell.ac-cell-2up:nth-child(odd):not(:last-child)::after {
     content: "\2702  ----------------------------------------------------------------------------------------------------";
-    position: absolute; left: 0; right: 0; bottom: -6.5mm;
+    position: absolute; left: 0; right: 0; bottom: -5.2mm;
     text-align: center; font-size: 10px; color: #94a3b8; letter-spacing: 1px;
     border-top: 1px dashed #94a3b8; line-height: 0; padding-top: 0; pointer-events: none;
     overflow: hidden; white-space: nowrap;
@@ -2125,6 +2137,15 @@ if (!function_exists('ac_css')) {
 .admit-ornate .ao-sig-name { font-size: 9px; font-weight: 700; color: #0f172a; line-height: 1.1; }
 .admit-ornate .ao-pow { text-align: center; font-size: 7.5px; color: #64748b; }
 .admit-ornate .ao-pow img { height: 12px; width: auto; display: block; margin: 1px auto 0; }
+.admit-ornate.ao-dense { padding: 9px 14px 7px; }
+.admit-ornate.ao-dense .ao-head { padding-bottom: 3px; }
+.admit-ornate.ao-dense .ao-crest { width: 44px; height: 44px; flex: 0 0 44px; }
+.admit-ornate.ao-dense .ao-pill-bar { margin: 4px 0 3px; }
+.admit-ornate.ao-dense .ao-main { margin-bottom: 4px; }
+.admit-ornate.ao-dense .ao-kv td { padding: 1.2px 3px; font-size: 10px; line-height: 1.2; }
+.admit-ornate.ao-dense .ao-subj-box { padding: 3px 6px; margin-bottom: 3px; }
+.admit-ornate.ao-dense .ao-subj-grid { font-size: 8.5px; line-height: 1.18; gap: 1.5px 6px; }
+.admit-ornate.ao-dense .ao-foot { padding-top: 2px; }
 
 /* ====== ২ টা / পাতা — Modern Executive with Routine & QR (2modern_qr) ====== */
 .admit-m2 {
@@ -2181,6 +2202,16 @@ if (!function_exists('ac_css')) {
 .admit-m2 .am2-sig-line { border-top: 1px solid #334155; padding-top: 2px; font-size: 9px; font-weight: 700; color: #0f172a; }
 .admit-m2 .am2-pow { text-align: center; font-size: 7.5px; color: #64748b; }
 .admit-m2 .am2-pow img { height: 12px; width: auto; display: block; margin: 1px auto 0; }
+.admit-m2.am2-dense { padding: 6px 11px 6px; }
+.admit-m2.am2-dense .am2-head { padding: 4px 8px; margin-bottom: 4px; }
+.admit-m2.am2-dense .am2-banner { padding: 2px 8px; margin-bottom: 4px; }
+.admit-m2.am2-dense .am2-top { margin-bottom: 3px; gap: 8px; }
+.admit-m2.am2-dense .am2-info { padding: 3px 7px; gap: 2px 6px; }
+.admit-m2.am2-dense .am2-photo { width: 56px; height: 64px; flex: 0 0 56px; }
+.admit-m2.am2-dense .am2-rt-tbl { font-size: 7.8px; }
+.admit-m2.am2-dense .am2-rt-tbl th,
+.admit-m2.am2-dense .am2-rt-tbl td { padding: 1.5px 3px; line-height: 1.15; }
+.admit-m2.am2-dense .am2-foot { padding-top: 2px; }
 
 /* ====== Grayscale / B&W Print Mode (.ac-pages.ac-gray) ====== */
 .ac-pages.ac-gray img,
@@ -2490,8 +2521,9 @@ if (!function_exists('ac_card_full_modern')) {
         $sig_principal_lbl = $H['sig_p_label'] ?: 'Principal';
         $print_date = date('d-m-Y');
 
+        $am_dense_cls = count($routine_rows_to_show) > 8 ? ' am-dense' : '';
         ob_start(); ?>
-        <div class="ac-cell ac-cell-full"><div class="admit-modern">
+        <div class="ac-cell ac-cell-full"><div class="admit-modern<?php echo $am_dense_cls; ?>">
             <div class="am-head">
                 <?php if ($show_head_logo): ?>
                 <div class="am-logo">
@@ -3080,8 +3112,9 @@ if (!function_exists('ac_card_ornate_filigree')) {
         $school_pow = !isset($S['show_powered_by_classic']) || !empty($S['show_powered_by_classic']);
         $show_powered = erp_branding_resolve_show('admit_1full_classic', $school_pow);
 
+        $ao_dense_cls = count($subjects) > 9 ? ' ao-dense' : '';
         ob_start(); ?>
-        <div class="ac-cell ac-cell-2up"><div class="admit-ornate">
+        <div class="ac-cell ac-cell-2up"><div class="admit-ornate<?php echo $ao_dense_cls; ?>">
             <?php echo dt_ornate_corners_svg('#a16207', '#1e293b'); ?>
             <?php echo dt_watermark_html($logo !== '' ? $logo : null, $inst, 0.05); ?>
             <div class="ao-inner">
@@ -3243,8 +3276,9 @@ if (!function_exists('ac_card_modern_qr_2up')) {
         $school_pow = !isset($S['show_powered_by_modern']) || !empty($S['show_powered_by_modern']);
         $show_powered = erp_branding_resolve_show('admit_1full_modern', $school_pow);
 
+        $am2_dense_cls = count($routine_rows) > 8 ? ' am2-dense' : '';
         ob_start(); ?>
-        <div class="ac-cell ac-cell-2up"><div class="admit-m2">
+        <div class="ac-cell ac-cell-2up"><div class="admit-m2<?php echo $am2_dense_cls; ?>">
             <div class="am2-head">
                 <?php if (!empty($S['show_logo'])): ?>
                 <div class="am2-logo">

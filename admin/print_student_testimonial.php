@@ -300,6 +300,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_testimonial'
                 box-shadow: none !important;
                 margin: 0 auto !important;
             }
+            .testimonial-page:last-child { page-break-after: auto !important; break-after: auto !important; }
             .testimonial-page.tpl-institutional_ribbon {
                 border: 3px solid #a16207 !important;
                 outline: 4px solid #cbd5e1 !important;

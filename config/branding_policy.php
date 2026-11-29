@@ -51,6 +51,11 @@ if (!function_exists('erp_branding_surfaces')) {
                 'group' => 'Finance & Payroll',
                 'desc'  => 'মানি রিসিট ও পে-স্লিপ প্রিন্ট',
             ],
+            'public_website_footer' => [
+                'label' => 'Public School Website Footer Credit & Agency Tooltip',
+                'group' => 'Public Website',
+                'desc'  => 'পাবলিক ওয়েবসাইটের ফুটারে Powered / Developed by TechTeamLead ও হোভার পপআপ কার্ড',
+            ],
         ];
     }
 }
