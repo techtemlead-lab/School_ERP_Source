@@ -1611,7 +1611,8 @@ if (!function_exists('ac_layout')) {
             }
         }
 
-        $paper = in_array($in['paper'] ?? 'A4', ['A4', 'Letter', 'Legal'], true) ? (string) $in['paper'] : 'A4';
+        $paper_in = (string) ($in['paper'] ?? 'A4');
+        $paper = in_array($paper_in, ['A4', 'Letter', 'Legal'], true) ? $paper_in : 'A4';
         $paper_dims = [
             'A4'     => [210.0, 297.0],
             'Letter' => [215.9, 279.4],
@@ -1621,7 +1622,8 @@ if (!function_exists('ac_layout')) {
         $page_w = ($ori === 'landscape') ? $raw_h : $raw_w;
         $page_h = ($ori === 'landscape') ? $raw_w : $raw_h;
 
-        $margin = in_array($in['margin'] ?? 'normal', ['normal', 'narrow', 'wide', 'none'], true) ? (string) $in['margin'] : 'normal';
+        $margin_in = (string) ($in['margin'] ?? 'normal');
+        $margin = in_array($margin_in, ['normal', 'narrow', 'wide', 'none'], true) ? $margin_in : 'normal';
         $is_2up = in_array($preset, ['2ornate_filigree', '2modern_qr'], true);
         if ($preset === '1full_modern') {
             $margin_map = [
