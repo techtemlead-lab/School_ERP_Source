@@ -197,7 +197,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_employee'])) {
     if ($has_section && !in_array($section_level, ['School', 'College', 'Both'], true)) $errors[] = 'Section (School / College / Both)';
     if (!$has_section) $section_level = '';
     if ($employee_type_id <= 0) $errors[] = 'Employee Type';
-    if ($designation_id <= 0) $errors[] = 'Designation';
+    if ($designation_id <= 0) {
+        $errors[] = 'Designation';
+    } elseif (in_array($type, ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'], true)) {
+        $dchk = $pdo->prepare("SELECT type FROM designations WHERE id = ? LIMIT 1");
+        $dchk->execute([$designation_id]);
+        $dtype = $dchk->fetchColumn();
+        if ($dtype && $dtype !== $type) {
+            $errors[] = "Designation নির্বাচিত Role Type ({$type})-এর সাথে মিলছে না";
+        }
+    }
     if ($shift_id <= 0) $errors[] = 'Working Shift';
     if ($grade_id <= 0) $errors[] = 'Grade';
     if ($rank <= 0) $errors[] = 'Rank';
@@ -351,7 +360,19 @@ $pdo->exec(
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
 $employee_types = $pdo->query("SELECT id, name FROM employee_types WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
-$designations   = $pdo->query("SELECT id, title, type FROM designations WHERE status = 'Active' ORDER BY title ASC")->fetchAll();
+$add_dg_w = ["status = 'Active'"];
+$add_dg_p = [];
+$add_dg_bid = branch_current_id();
+if ($add_dg_bid !== null) {
+    $add_dg_cols = $pdo->query("SHOW COLUMNS FROM designations")->fetchAll(PDO::FETCH_COLUMN);
+    if (in_array('branch_id', $add_dg_cols, true)) {
+        $add_dg_w[] = '(branch_id = ? OR branch_id IS NULL)';
+        $add_dg_p[] = $add_dg_bid;
+    }
+}
+$add_dg_st = $pdo->prepare("SELECT id, title, type FROM designations WHERE " . implode(' AND ', $add_dg_w) . " ORDER BY title ASC");
+$add_dg_st->execute($add_dg_p);
+$designations = $add_dg_st->fetchAll();
 $shifts         = $pdo->query("SELECT id, name FROM employee_shifts WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
 $grades         = $pdo->query("SELECT id, grade_name FROM employee_grades WHERE status = 'Active' ORDER BY grade_name ASC")->fetchAll();
 
@@ -491,10 +512,10 @@ $employee_form_types = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Co
         <div class="row mb-3 align-items-center">
             <label class="col-sm-3 col-form-label fw-bold text-end">Designation <span class="text-danger">*</span></label>
             <div class="col-sm-6">
-                <select name="designation_id" class="form-select" required>
+                <select name="designation_id" id="empDesignationSelect" class="form-select" required>
                     <option value="">Select Designation</option>
-                    <?php foreach ($designations as $dg): ?>
-                        <option value="<?php echo (int) $dg['id']; ?>" <?php echo (int) $d['designation_id'] === (int) $dg['id'] ? 'selected' : ''; ?>><?php echo ev($dg['title']); ?> (<?php echo ev($dg['type']); ?>)</option>
+                    <?php foreach ($designations as $dg): $dg_mismatch = !empty($d['type']) && $dg['type'] !== $d['type']; ?>
+                        <option value="<?php echo (int) $dg['id']; ?>" data-role-type="<?php echo ev($dg['type']); ?>" <?php echo (int) $d['designation_id'] === (int) $dg['id'] ? 'selected' : ''; ?> <?php echo $dg_mismatch ? 'hidden disabled' : ''; ?>><?php echo ev($dg['title']); ?> (<?php echo ev($dg['type']); ?>)</option>
                     <?php endforeach; ?>
                 </select>
                 <?php if (!$designations): ?><small class="text-danger">প্রথমে "All Designation" পেজ থেকে অন্তত একটা Designation যোগ করুন।</small><?php endif; ?>
@@ -785,6 +806,7 @@ $employee_form_types = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Co
 (function () {
     var row = document.getElementById('empSectionRow');
     var asg = document.getElementById('asgBlock');
+    var desigSel = document.getElementById('empDesignationSelect');
     var secs = row.querySelectorAll('input[name="section_level"]');
     function sync() {
         var t = document.querySelector('input[name="type"]:checked');
@@ -794,9 +816,22 @@ $employee_form_types = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Co
         secs.forEach(function (r) { r.required = hasSec; });
         asg.style.display = v === 'Teachers' ? '' : 'none';
         asg.querySelectorAll('select, input').forEach(function (el) { el.disabled = v !== 'Teachers'; });
+        if (desigSel) {
+            var curValid = false;
+            Array.prototype.forEach.call(desigSel.options, function (opt) {
+                if (!opt.value) { opt.hidden = false; opt.disabled = false; return; }
+                var match = !v || (opt.dataset.roleType || '') === v;
+                opt.hidden = !match;
+                opt.disabled = !match;
+                if (match && opt.selected) { curValid = true; }
+            });
+            if (!curValid && desigSel.value) { desigSel.value = ''; }
+            desigSel.dispatchEvent(new CustomEvent('ss:refresh', { bubbles: true }));
+        }
     }
     document.querySelectorAll('input[name="type"]').forEach(function (r) { r.addEventListener('change', sync); });
     window.syncEmpType = sync;
+    sync();
 })();
 
 // ---------------- Rank ডুপ্লিকেট সতর্কতা ----------------

@@ -1,6 +1,7 @@
 <?php
 // admin/hr_employee_list.php - Human Resource > Employees > Manage Employees (স্ক্রিনশট অনুযায়ী)
 require_once __DIR__ . '/../config/table_print.php';
+require_once __DIR__ . '/../config/class_scope_filter.php';
 $el_msg = $_SESSION['el_msg'] ?? '';
 $el_err = $_SESSION['el_err'] ?? '';
 unset($_SESSION['el_msg'], $_SESSION['el_err']);
@@ -27,10 +28,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_employee'])) {
 
 function elv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
-$employee_types = $pdo->query("SELECT id, name FROM employee_types WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
-$designations   = $pdo->query("SELECT id, title FROM designations WHERE status = 'Active' ORDER BY title ASC")->fetchAll();
-$shifts         = $pdo->query("SELECT id, name FROM employee_shifts WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
-$grades         = $pdo->query("SELECT id, grade_name FROM employee_grades WHERE status = 'Active' ORDER BY grade_name ASC")->fetchAll();
+$hr_role_types = csf_hr_role_types();
+$f_role_type   = trim($_GET['f_role_type'] ?? 'All');
+if ($f_role_type !== 'All' && !in_array($f_role_type, $hr_role_types, true)) {
+    $f_role_type = 'All';
+}
+$hr_opts = csf_hr_options_for_role($pdo, $f_role_type === 'All' ? '' : $f_role_type);
+$employee_types = $hr_opts['employee_types'];
+$designations   = $hr_opts['designations'];
+$shifts         = $hr_opts['shifts'];
+$grades         = $hr_opts['grades'];
 
 $f_etype  = (int) ($_GET['f_etype'] ?? 0);
 $f_desig  = (int) ($_GET['f_desig'] ?? 0);
@@ -39,6 +46,13 @@ $f_grade  = (int) ($_GET['f_grade'] ?? 0);
 $f_name   = trim($_GET['f_name'] ?? '');
 $f_empid  = trim($_GET['f_empid'] ?? '');
 $f_device = trim($_GET['f_device'] ?? '');
+
+if ($f_role_type !== 'All') {
+    if ($f_etype > 0 && !in_array($f_etype, array_map('intval', array_column($employee_types, 'id')), true)) { $f_etype = 0; }
+    if ($f_desig > 0 && !in_array($f_desig, array_map('intval', array_column($designations, 'id')), true))   { $f_desig = 0; }
+    if ($f_shift > 0 && !in_array($f_shift, array_map('intval', array_column($shifts, 'id')), true))         { $f_shift = 0; }
+    if ($f_grade > 0 && !in_array($f_grade, array_map('intval', array_column($grades, 'id')), true))         { $f_grade = 0; }
+}
 
 $is_transport_tab = (($_GET['tab'] ?? '') === 'transport'); // Transport Module > Driver & Helper থেকে এলে শুধু Driver/Helper
 $tab_qs = $is_transport_tab ? '&tab=transport' : '';
@@ -49,10 +63,11 @@ if ($is_transport_tab) {
     $where[] = "(e.designation_id IN (SELECT id FROM designations WHERE title LIKE '%driver%' OR title LIKE '%helper%')
                  OR e.employee_type_id IN (SELECT id FROM employee_types WHERE name LIKE '%driver%' OR name LIKE '%helper%'))";
 }
-if ($f_etype > 0) { $where[] = 'e.employee_type_id = ?'; $params[] = $f_etype; }
-if ($f_desig > 0) { $where[] = 'e.designation_id = ?';   $params[] = $f_desig; }
-if ($f_shift > 0) { $where[] = 'e.shift_id = ?';         $params[] = $f_shift; }
-if ($f_grade > 0) { $where[] = 'e.grade_id = ?';         $params[] = $f_grade; }
+if ($f_role_type !== 'All') { $where[] = 'e.type = ?';            $params[] = $f_role_type; }
+if ($f_etype > 0)            { $where[] = 'e.employee_type_id = ?'; $params[] = $f_etype; }
+if ($f_desig > 0)            { $where[] = 'e.designation_id = ?';   $params[] = $f_desig; }
+if ($f_shift > 0)            { $where[] = 'e.shift_id = ?';         $params[] = $f_shift; }
+if ($f_grade > 0)            { $where[] = 'e.grade_id = ?';         $params[] = $f_grade; }
 if ($f_name !== '')   { $where[] = 'e.name LIKE ?';        $params[] = "%$f_name%"; }
 if ($f_empid !== '')  { $where[] = 'e.employee_id LIKE ?'; $params[] = "%$f_empid%"; }
 if ($f_device !== '') { $where[] = 'e.device_serial LIKE ?'; $params[] = "%$f_device%"; }
@@ -82,6 +97,7 @@ $el_find = function (array $list, int $id, string $col): string {
     return '';
 };
 $el_parts = [];
+if ($f_role_type !== 'All') { $el_parts[] = 'Role: ' . $f_role_type; }
 if ($f_etype > 0) { $el_parts[] = 'Type: ' . $el_find($employee_types, $f_etype, 'name'); }
 if ($f_desig > 0) { $el_parts[] = 'Designation: ' . $el_find($designations, $f_desig, 'title'); }
 if ($f_shift > 0) { $el_parts[] = 'Shift: ' . $el_find($shifts, $f_shift, 'name'); }
@@ -139,6 +155,20 @@ $el_sub = implode(' | ', $el_parts);
 <form method="GET" action="index.php">
         <input type="hidden" name="page" value="hr_employee_list">
         <?php if ($is_transport_tab): ?><input type="hidden" name="tab" value="transport"><?php endif; ?>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2 no-print">
+            <label class="fw-bold small text-muted mb-0">Role Type:</label>
+            <div style="min-width:210px;">
+                <select name="f_role_type" class="form-select form-select-sm" onchange="this.form.submit()">
+                    <option value="All" <?php echo $f_role_type === 'All' ? 'selected' : ''; ?>>All Role Types</option>
+                    <?php foreach ($hr_role_types as $rt): ?>
+                        <option value="<?php echo elv($rt); ?>" <?php echo $f_role_type === $rt ? 'selected' : ''; ?>><?php echo elv($rt); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <?php if ($f_role_type !== 'All' || $f_etype || $f_desig || $f_shift || $f_grade || $f_name !== '' || $f_empid !== '' || $f_device !== ''): ?>
+                <a href="index.php?page=hr_employee_list<?php echo $tab_qs; ?>" class="btn btn-sm btn-outline-secondary">Reset</a>
+            <?php endif; ?>
+        </div>
         <div class="table-responsive">
             <table class="table table-bordered align-middle" style="font-size:13px;">
                 <thead class="table-light">
@@ -167,7 +197,7 @@ $el_sub = implode(' | ', $el_parts);
                             <select name="f_etype" class="form-select form-select-sm" onchange="this.form.submit()">
                                 <option value="0">All</option>
                                 <?php foreach ($employee_types as $et): ?>
-                                    <option value="<?php echo (int) $et['id']; ?>" <?php echo $f_etype === (int) $et['id'] ? 'selected' : ''; ?>><?php echo elv($et['name']); ?></option>
+                                    <option value="<?php echo (int) $et['id']; ?>" data-role-types="<?php echo elv(implode(',', $et['role_types'] ?? [])); ?>" <?php echo $f_etype === (int) $et['id'] ? 'selected' : ''; ?>><?php echo elv($et['name']); ?></option>
                                 <?php endforeach; ?>
                             </select>
                         </th>
@@ -175,7 +205,7 @@ $el_sub = implode(' | ', $el_parts);
                             <select name="f_desig" class="form-select form-select-sm" onchange="this.form.submit()">
                                 <option value="0">All</option>
                                 <?php foreach ($designations as $dg): ?>
-                                    <option value="<?php echo (int) $dg['id']; ?>" <?php echo $f_desig === (int) $dg['id'] ? 'selected' : ''; ?>><?php echo elv($dg['title']); ?></option>
+                                    <option value="<?php echo (int) $dg['id']; ?>" data-role-type="<?php echo elv($dg['type'] ?? ''); ?>" <?php echo $f_desig === (int) $dg['id'] ? 'selected' : ''; ?>><?php echo elv($dg['title']); ?></option>
                                 <?php endforeach; ?>
                             </select>
                         </th>
@@ -183,7 +213,7 @@ $el_sub = implode(' | ', $el_parts);
                             <select name="f_shift" class="form-select form-select-sm" onchange="this.form.submit()">
                                 <option value="0">All</option>
                                 <?php foreach ($shifts as $sh): ?>
-                                    <option value="<?php echo (int) $sh['id']; ?>" <?php echo $f_shift === (int) $sh['id'] ? 'selected' : ''; ?>><?php echo elv($sh['name']); ?></option>
+                                    <option value="<?php echo (int) $sh['id']; ?>" data-role-types="<?php echo elv(implode(',', $sh['role_types'] ?? [])); ?>" <?php echo $f_shift === (int) $sh['id'] ? 'selected' : ''; ?>><?php echo elv($sh['name']); ?></option>
                                 <?php endforeach; ?>
                             </select>
                         </th>
@@ -191,7 +221,7 @@ $el_sub = implode(' | ', $el_parts);
                             <select name="f_grade" class="form-select form-select-sm" onchange="this.form.submit()">
                                 <option value="0">All</option>
                                 <?php foreach ($grades as $g): ?>
-                                    <option value="<?php echo (int) $g['id']; ?>" <?php echo $f_grade === (int) $g['id'] ? 'selected' : ''; ?>><?php echo elv($g['grade_name']); ?></option>
+                                    <option value="<?php echo (int) $g['id']; ?>" data-role-types="<?php echo elv(implode(',', $g['role_types'] ?? [])); ?>" <?php echo $f_grade === (int) $g['id'] ? 'selected' : ''; ?>><?php echo elv($g['grade_name']); ?></option>
                                 <?php endforeach; ?>
                             </select>
                         </th>

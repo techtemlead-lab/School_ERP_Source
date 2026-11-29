@@ -1,5 +1,6 @@
 <?php
 // admin/hr_designation.php - Human Resource > HR Module > All Designation (স্ক্রিনশট অনুযায়ী)
+require_once __DIR__ . '/../config/class_scope_filter.php';
 $dg_err = $_SESSION['dg_err'] ?? '';
 $dg_msg = $_SESSION['dg_msg'] ?? '';
 unset($_SESSION['dg_err'], $_SESSION['dg_msg']);
@@ -11,12 +12,22 @@ $pdo->exec(
         type ENUM('Teachers','Staffs','Board Of Directors','Academic Committee') NOT NULL DEFAULT 'Teachers',
         title VARCHAR(150) NOT NULL,
         status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
+        branch_id INT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
+branch_ensure_column($pdo, 'designations');
 
-$designation_types = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'];
+$designation_types = csf_hr_role_types();
+$cur_branch_id = branch_current_id();
+$is_super_admin = branch_is_super_admin();
+$branches_list = [];
+if ($is_super_admin) {
+    try {
+        $branches_list = $pdo->query("SELECT id, branch_name FROM branches ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {}
+}
 
 // -----------------------------------------------------------
 // POST Handlers (Create / Update / Delete)
@@ -30,34 +41,58 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isset($_POST['save_designation'])) {
         $id     = (int) ($_POST['id'] ?? 0);
-        $type   = in_array($_POST['type'] ?? '', $GLOBALS['designation_types'] ?? [], true) ? $_POST['type'] : ($_POST['type'] ?? 'Teachers');
-        $type   = in_array($type, ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'], true) ? $type : 'Teachers';
+        $type   = $_POST['type'] ?? 'Teachers';
+        $type   = in_array($type, $designation_types, true) ? $type : 'Teachers';
         $title  = trim($_POST['title'] ?? '');
         $status = ($_POST['status'] ?? 'Active') === 'Inactive' ? 'Inactive' : 'Active';
+        $p_branch_id = $is_super_admin
+            ? (($_POST['branch_id'] ?? '') !== '' ? (int) $_POST['branch_id'] : null)
+            : branch_id_for_insert();
 
         if ($title === '') {
             $_SESSION['dg_err'] = 'Title খালি রাখা যাবে না।';
         } else {
             if ($id > 0) {
-                $stmt = $pdo->prepare("UPDATE designations SET type=?, title=?, status=? WHERE id=?");
-                $stmt->execute([$type, $title, $status, $id]);
+                if ($is_super_admin) {
+                    $stmt = $pdo->prepare("UPDATE designations SET type=?, title=?, status=?, branch_id=? WHERE id=?");
+                    $stmt->execute([$type, $title, $status, $p_branch_id, $id]);
+                } else {
+                    $sql_upd = "UPDATE designations SET type=?, title=?, status=? WHERE id=?";
+                    $upd_p = [$type, $title, $status, $id];
+                    if ($cur_branch_id !== null) {
+                        $sql_upd .= " AND (branch_id = ? OR branch_id IS NULL)";
+                        $upd_p[] = $cur_branch_id;
+                    }
+                    $stmt = $pdo->prepare($sql_upd);
+                    $stmt->execute($upd_p);
+                }
                 $_SESSION['dg_msg'] = 'Designation আপডেট করা হয়েছে।';
                 sec_log_activity($pdo, 'HR', 'Update', "Designation আপডেট করা হয়েছে: {$title} ({$type})");
             } else {
-                $stmt = $pdo->prepare("INSERT INTO designations (type, title, status) VALUES (?, ?, ?)");
-                $stmt->execute([$type, $title, $status]);
+                $stmt = $pdo->prepare("INSERT INTO designations (type, title, status, branch_id) VALUES (?, ?, ?, ?)");
+                $stmt->execute([$type, $title, $status, $p_branch_id]);
                 $_SESSION['dg_msg'] = 'নতুন Designation যোগ করা হয়েছে।';
                 sec_log_activity($pdo, 'HR', 'Create', "নতুন Designation যোগ করা হয়েছে: {$title} ({$type})");
             }
         }
     } elseif (isset($_POST['delete_designation'])) {
         $id = (int) ($_POST['id'] ?? 0);
-        $del_row = $pdo->prepare("SELECT title, type FROM designations WHERE id = ?");
+        $del_row = $pdo->prepare("SELECT title, type, branch_id FROM designations WHERE id = ?");
         $del_row->execute([$id]);
         $del_designation = $del_row->fetch();
-        $pdo->prepare("DELETE FROM designations WHERE id = ?")->execute([$id]);
-        $_SESSION['dg_msg'] = 'Designation মুছে ফেলা হয়েছে।';
-        sec_log_activity($pdo, 'HR', 'Delete', "Designation মুছে ফেলা হয়েছে: " . ($del_designation['title'] ?? "#$id"));
+        if (!$is_super_admin && $cur_branch_id !== null && $del_designation && $del_designation['branch_id'] !== null && (int) $del_designation['branch_id'] !== $cur_branch_id) {
+            $_SESSION['dg_err'] = 'অন্য ব্রাঞ্চের Designation মুছে ফেলা যাবে না।';
+        } else {
+            $del_sql = "DELETE FROM designations WHERE id = ?";
+            $del_p = [$id];
+            if (!$is_super_admin && $cur_branch_id !== null) {
+                $del_sql .= " AND (branch_id = ? OR branch_id IS NULL)";
+                $del_p[] = $cur_branch_id;
+            }
+            $pdo->prepare($del_sql)->execute($del_p);
+            $_SESSION['dg_msg'] = 'Designation মুছে ফেলা হয়েছে।';
+            sec_log_activity($pdo, 'HR', 'Delete', "Designation মুছে ফেলা হয়েছে: " . ($del_designation['title'] ?? "#$id"));
+        }
     }
 
     header('Location: index.php?page=hr_designation');
@@ -78,7 +113,11 @@ function dgv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
         $stmt->execute([$edit_id]);
         $edit_row = $stmt->fetch();
     }
-    $d = $edit_row ?: ['id' => 0, 'type' => 'Teachers', 'title' => '', 'status' => 'Active'];
+    $d = $edit_row ?: ['id' => 0, 'type' => 'Teachers', 'title' => '', 'status' => 'Active', 'branch_id' => $cur_branch_id];
+    if (!$is_super_admin && $cur_branch_id !== null && $edit_row && $edit_row['branch_id'] !== null && (int) $edit_row['branch_id'] !== $cur_branch_id) {
+        $edit_row = null;
+        $d = ['id' => 0, 'type' => 'Teachers', 'title' => '', 'status' => 'Active', 'branch_id' => $cur_branch_id];
+    }
     ?>
     <div class="card-custom">
         <?php if ($dg_err): ?><div class="alert alert-danger py-2"><?php echo dgv($dg_err); ?></div><?php endif; ?>
@@ -121,6 +160,20 @@ function dgv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                 </div>
             </div>
 
+            <?php if ($is_super_admin && count($branches_list) > 1): ?>
+                <div class="row mb-4 align-items-center">
+                    <label class="col-sm-3 col-form-label fw-bold text-end">Branch Scope</label>
+                    <div class="col-sm-6">
+                        <select name="branch_id" class="form-select">
+                            <option value="" <?php echo ($d['branch_id'] ?? null) === null ? 'selected' : ''; ?>>All Branches (Global)</option>
+                            <?php foreach ($branches_list as $br): ?>
+                                <option value="<?php echo (int) $br['id']; ?>" <?php echo (int) ($d['branch_id'] ?? 0) === (int) $br['id'] ? 'selected' : ''; ?>><?php echo dgv($br['branch_name']); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+            <?php endif; ?>
+
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
@@ -135,29 +188,64 @@ function dgv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
     <?php
     // ------------------- LIST VIEW -------------------
     $f_type   = $_GET['f_type'] ?? 'All';
+    if ($f_type !== 'All' && !in_array($f_type, $designation_types, true)) {
+        $f_type = 'All';
+    }
     $f_title  = trim($_GET['f_title'] ?? '');
     $f_status = $_GET['f_status'] ?? 'All';
+    $f_branch = $is_super_admin ? (int) ($_GET['f_branch'] ?? 0) : 0;
 
     $where = [];
     $params = [];
-    if ($f_type !== 'All')  { $where[] = 'type = ?'; $params[] = $f_type; }
-    if ($f_title !== '')    { $where[] = 'title LIKE ?'; $params[] = "%$f_title%"; }
-    if ($f_status !== 'All'){ $where[] = 'status = ?'; $params[] = $f_status; }
+    if ($cur_branch_id !== null) {
+        $where[] = '(d.branch_id = ? OR d.branch_id IS NULL)';
+        $params[] = $cur_branch_id;
+    } elseif ($f_branch > 0) {
+        $where[] = '(d.branch_id = ? OR d.branch_id IS NULL)';
+        $params[] = $f_branch;
+    }
+    if ($f_type !== 'All')  { $where[] = 'd.type = ?'; $params[] = $f_type; }
+    if ($f_title !== '')    { $where[] = 'd.title LIKE ?'; $params[] = "%$f_title%"; }
+    if ($f_status !== 'All'){ $where[] = 'd.status = ?'; $params[] = $f_status; }
 
-    $sql = "SELECT * FROM designations";
-    if ($where) $sql .= " WHERE " . implode(' AND ', $where);
-    $sql .= " ORDER BY FIELD(type, 'Teachers','Staffs','Board Of Directors','Academic Committee'), title ASC";
+    $sql = "SELECT d.* FROM designations d";
+    if ($where) { $sql .= " WHERE " . implode(' AND ', $where); }
+    $sql .= " ORDER BY FIELD(d.type,'Teachers','Staffs','Board Of Directors','Academic Committee'), d.title ASC";
 
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
     $rows = $stmt->fetchAll();
+
+    $type_counts = array_fill_keys($designation_types, 0);
+    $cnt_w = []; $cnt_p = [];
+    if ($cur_branch_id !== null) {
+        $cnt_w[] = '(branch_id = ? OR branch_id IS NULL)';
+        $cnt_p[] = $cur_branch_id;
+    } elseif ($f_branch > 0) {
+        $cnt_w[] = '(branch_id = ? OR branch_id IS NULL)';
+        $cnt_p[] = $f_branch;
+    }
+    $cnt_sql = "SELECT type, COUNT(*) AS c FROM designations" . ($cnt_w ? " WHERE " . implode(' AND ', $cnt_w) : '') . " GROUP BY type";
+    $cnt_st = $pdo->prepare($cnt_sql);
+    $cnt_st->execute($cnt_p);
+    foreach ($cnt_st->fetchAll(PDO::FETCH_ASSOC) as $cr) {
+        if (isset($type_counts[$cr['type']])) {
+            $type_counts[$cr['type']] = (int) $cr['c'];
+        }
+    }
     ?>
     <div class="card-custom">
         <?php if ($dg_msg): ?><div class="alert alert-success py-2"><?php echo dgv($dg_msg); ?></div><?php endif; ?>
         <?php if ($dg_err): ?><div class="alert alert-danger py-2"><?php echo dgv($dg_err); ?></div><?php endif; ?>
 
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <a href="index.php?page=hr_designation&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <a href="index.php?page=hr_designation&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+                <a href="index.php?page=hr_designation&f_type=All" class="btn btn-sm <?php echo $f_type === 'All' ? 'btn-dark' : 'btn-outline-secondary'; ?>">All (<?php echo array_sum($type_counts); ?>)</a>
+                <?php foreach ($designation_types as $t): ?>
+                    <a href="index.php?page=hr_designation&f_type=<?php echo urlencode($t); ?>" class="btn btn-sm <?php echo $f_type === $t ? 'btn-primary' : 'btn-outline-secondary'; ?>"><?php echo dgv($t); ?> (<?php echo (int) $type_counts[$t]; ?>)</a>
+                <?php endforeach; ?>
+            </div>
             <span class="text-muted small">Showing 1-<?php echo count($rows); ?> of <?php echo count($rows); ?> items.</span>
         </div>
 
