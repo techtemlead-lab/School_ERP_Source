@@ -318,6 +318,10 @@ if (!function_exists('sp_page_module')) {
             'student_transport'           => 'transport',
             'student_leave'               => 'attendance',
             'student_scholarship'         => 'scholarship',
+            'attendance_rfid_kiosk'       => 'attendance',
+            'student_bulk_edit'           => 'student',
+            'result_summary_report'       => 'result',
+            'leave_applications'          => 'hr',
         ];
         if (isset($exact[$p])) {
             return $exact[$p];
