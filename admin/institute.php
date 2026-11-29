@@ -195,13 +195,8 @@ function iv_html($val): string { return (string)($val ?? ''); }
 // রাখা হয় (bold/italic/list/link ইত্যাদি), script/iframe/on* attribute বাদ যায়।
 function institute_sanitize_richtext(string $html): string
 {
-    $allowed = '<p><br><b><strong><i><em><u><ul><ol><li><a><span><h1><h2><h3><h4><blockquote>';
-    $html = strip_tags($html, $allowed);
-    // on* ইভেন্ট অ্যাট্রিবিউট (onclick, onerror ইত্যাদি) সরিয়ে দেওয়া হচ্ছে
-    $html = preg_replace('/\son\w+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html);
-    // javascript: লিংক সরিয়ে দেওয়া হচ্ছে
-    $html = preg_replace('/href\s*=\s*("|\')\s*javascript:[^"\']*("|\')/i', 'href="#"', $html);
-    return $html;
+    require_once __DIR__ . '/../config/html_security.php';
+    return erp_sanitize_html($html);
 }
 ?>
 

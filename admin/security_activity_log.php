@@ -64,16 +64,18 @@ $actions_al = $pdo->query("SELECT DISTINCT action FROM activity_logs ORDER BY ac
 
 // CSV Export
 if (isset($_GET['export']) && $_GET['export'] === 'csv') {
+    require_once __DIR__ . '/../config/html_security.php';
     $exp_stmt = $pdo->prepare("SELECT * FROM activity_logs $where_sql ORDER BY created_at DESC");
     $exp_stmt->execute($params);
     $exp_rows = $exp_stmt->fetchAll();
+    while (ob_get_level() > 0) { ob_end_clean(); }
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="activity_log_' . date('Ymd_His') . '.csv"');
     $out = fopen('php://output', 'w');
     fputs($out, "\xEF\xBB\xBF");
     fputcsv($out, ['Username', 'User Type', 'Module', 'Action', 'Description', 'IP Address', 'Time']);
     foreach ($exp_rows as $r) {
-        fputcsv($out, [$r['username'], $r['user_type'], $r['module'], $r['action'], $r['description'], $r['ip_address'], $r['created_at']]);
+        fputcsv($out, erp_csv_safe_row([$r['username'], $r['user_type'], $r['module'], $r['action'], $r['description'], $r['ip_address'], $r['created_at']]));
     }
     fclose($out);
     exit();

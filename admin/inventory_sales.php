@@ -408,8 +408,16 @@ function invSelectStudent(s) {
     document.getElementById('studentCodeInput').value = s.student_id;
     document.getElementById('studentDisplayNameInput').value = s.name_en;
 
-    document.getElementById('studentSelectedText').innerHTML =
-        '<i class="fa-solid fa-user-graduate"></i> Student নির্বাচিত: <strong>' + s.name_en + '</strong> (ID: ' + s.student_id + ', Roll: ' + s.roll_no + ')';
+    const selText = document.getElementById('studentSelectedText');
+    selText.textContent = '';
+    const icon = document.createElement('i');
+    icon.className = 'fa-solid fa-user-graduate';
+    selText.appendChild(icon);
+    selText.appendChild(document.createTextNode(' Student নির্বাচিত: '));
+    const strong = document.createElement('strong');
+    strong.textContent = s.name_en || '';
+    selText.appendChild(strong);
+    selText.appendChild(document.createTextNode(' (ID: ' + (s.student_id || '') + ', Roll: ' + (s.roll_no || '') + ')'));
     document.getElementById('studentSelectedBox').classList.remove('d-none');
     document.getElementById('studentSearchBox').classList.add('d-none');
     document.getElementById('walkinBox').classList.add('d-none');

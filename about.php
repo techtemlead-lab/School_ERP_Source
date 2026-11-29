@@ -6,6 +6,7 @@ require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/config/lang.php';
+require_once __DIR__ . '/config/html_security.php';
 
 $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
 if (!$inst) {
@@ -50,7 +51,7 @@ function ab_val($v, $fallback = '') { return !empty($v) ? htmlspecialchars($v) :
     <div class="ab-wrap">
         <div class="ab-card">
             <?php if (!empty($inst['short_description'])): ?>
-                <div class="ab-content"><?php echo $inst['short_description']; ?></div>
+                <div class="ab-content"><?php echo erp_sanitize_html((string) $inst['short_description']); ?></div>
             <?php else: ?>
                 <div class="ab-empty"><?php echo t('about_empty'); ?></div>
             <?php endif; ?>

@@ -43,10 +43,16 @@ function current_lang(): string
  */
 function lang_switch_url(string $lang): string
 {
-    $params = $_GET;
+    $params = [];
+    foreach ($_GET as $k => $v) {
+        if (is_string($k) && is_scalar($v)) {
+            $params[$k] = (string) $v;
+        }
+    }
     $params['lang'] = $lang;
-    $path = strtok($_SERVER['REQUEST_URI'] ?? 'index.php', '?');
-    return htmlspecialchars($path . '?' . http_build_query($params));
+    $path = str_replace(["\r", "\n"], '', (string) strtok((string) ($_SERVER['REQUEST_URI'] ?? 'index.php'), '?'));
+    if ($path === '' || str_starts_with($path, '//')) { $path = 'index.php'; }
+    return htmlspecialchars($path . '?' . http_build_query($params), ENT_QUOTES, 'UTF-8');
 }
 
 /**

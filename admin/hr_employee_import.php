@@ -225,7 +225,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_file'])) {
         $resolved = [
             'employee_id' => $employee_id, 'type' => $type, 'name' => $name,
             'designation_id' => $designation_id, 'employee_type_id' => $employee_type_id, 'shift_id' => $shift_id,
-            'mobile' => $mobile, 'email' => $row['email'] ?? '', 'dob' => $row['dob'] ?? '', 'joining_date' => $row['joining_date'] ?? '',
+            'mobile' => $mobile, 'email' => $row['email'] ?? '', 'dob' => import_excel_date($row['dob'] ?? ''), 'joining_date' => import_excel_date($row['joining_date'] ?? ''),
             'gender' => $gender, 'blood_group' => $row['blood_group'] ?? '', 'religion' => $row['religion'] ?? '',
             'marital_status' => $row['marital_status'] ?? '', 'national_id' => $row['national_id'] ?? '',
             'fathers_name' => $row['fathers_name'] ?? '', 'mothers_name' => $row['mothers_name'] ?? '',

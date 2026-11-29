@@ -8,6 +8,7 @@
 
 require_once __DIR__ . '/../config/import_helpers.php';
 require_once __DIR__ . '/../config/admission_fee_helpers.php';
+require_once __DIR__ . '/../config/html_security.php';
 
 // Class Nine/Ten ইত্যাদির Group (Science/Arts/Commerce) সেভ করার জন্য students.group_id কলাম
 // থাকা আবশ্যক — student_admission.php না খুলেই সরাসরি Import পেজে এলেও যেন কলামটা থাকে
@@ -53,7 +54,10 @@ $import_field_aliases = [
 $imp_sessions = $pdo->query("SELECT id, session_name FROM academic_sessions WHERE status = 'Active' ORDER BY id DESC")->fetchAll();
 $imp_classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
 $imp_shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
-$imp_sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
+$imp_sw = ["status = 'Active'"]; $imp_sp = []; branch_apply_filter($imp_sw, $imp_sp);
+$imp_sec_st = $pdo->prepare("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE " . implode(' AND ', $imp_sw) . " ORDER BY section_name ASC");
+$imp_sec_st->execute($imp_sp);
+$imp_sections = $imp_sec_st->fetchAll();
 $imp_groups_all = $pdo->query("SELECT class_id FROM academic_groups WHERE status = 'Active' GROUP BY class_id")->fetchAll(PDO::FETCH_COLUMN);
 $imp_current_session = $pdo->query("SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetchColumn() ?: 0;
 
@@ -88,8 +92,11 @@ function import_next_student_id(PDO $pdo, int $session_id, int $class_id, int $s
 
 function import_next_roll(PDO $pdo, int $session_id, int $class_id, int $section_id): string
 {
-    $stmt = $pdo->prepare("SELECT roll_no FROM students WHERE session_id = ? AND class_id = ? AND section_id = ?");
-    $stmt->execute([$session_id, $class_id, $section_id]);
+    $rw = ['session_id = ?', 'class_id = ?', 'section_id = ?'];
+    $rp = [$session_id, $class_id, $section_id];
+    branch_apply_filter($rw, $rp);
+    $stmt = $pdo->prepare("SELECT roll_no FROM students WHERE " . implode(' AND ', $rw));
+    $stmt->execute($rp);
     $max_roll = 0;
     foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $r) {
         if (preg_match('/^\d+$/', $r)) $max_roll = max($max_roll, (int) $r);
@@ -285,7 +292,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_file'])) {
         $resolved = [
             'student_id' => $student_id, 'name_en' => $name_en, 'name_bn' => $row['name_bn'] ?? '',
             'class_id' => $imp_class_id, 'section_id' => $imp_section_id, 'group_id' => $group_id, 'session_id' => $imp_session_id, 'shift_id' => $imp_shift_id ?: null,
-            'roll_no' => $row['roll_no'] ?? '', 'gender' => $genderNorm, 'dob' => $row['dob'] ?? '',
+            'roll_no' => $row['roll_no'] ?? '', 'gender' => $genderNorm, 'dob' => import_excel_date($row['dob'] ?? ''),
             'blood_group' => $row['blood_group'] ?? '', 'religion' => $row['religion'] ?? '',
             'mobile' => $row['mobile'] ?? '', 'present_address' => $row['present_address'] ?? '',
             'permanent_address' => $row['permanent_address'] ?? ($row['present_address'] ?? ''),
@@ -353,13 +360,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_import'])) {
 
     $pdo->beginTransaction();
     try {
+        $seqCache = [];
+        $rollCache = [];
         foreach ($rows as $r) {
             if (empty($r['ok'])) { $skipped++; continue; }
             $d = $r['data'];
+            $ck = (int) $d['session_id'] . '_' . (int) $d['class_id'] . '_' . (int) $d['section_id'];
 
-            $student_id = $d['student_id'] !== '' ? $d['student_id'] : import_next_student_id($pdo, (int) $d['session_id'], (int) $d['class_id'], (int) $d['section_id']);
-            if (!$student_id) { $student_id = 'IMP' . date('ymd') . rand(1000, 9999); } // কোড সেটআপ না থাকলে ফলব্যাক
-            $roll_no = $d['roll_no'] !== '' ? $d['roll_no'] : import_next_roll($pdo, (int) $d['session_id'], (int) $d['class_id'], (int) $d['section_id']);
+            if ($d['student_id'] !== '') {
+                $student_id = $d['student_id'];
+            } else {
+                $scKey = (int) $d['session_id'] . '_' . (int) $d['class_id'];
+                if (!isset($seqCache[$scKey])) {
+                    $seedId = import_next_student_id($pdo, (int) $d['session_id'], (int) $d['class_id'], (int) $d['section_id']);
+                    if ($seedId && preg_match('/^(\d{4})(\d+)$/', $seedId, $sm)) {
+                        $seqCache[$scKey] = ['prefix' => $sm[1], 'next' => (int) $sm[2]];
+                    } else {
+                        $seqCache[$scKey] = null;
+                    }
+                }
+                if ($seqCache[$scKey] !== null) {
+                    $student_id = $seqCache[$scKey]['prefix'] . str_pad((string) $seqCache[$scKey]['next'], 4, '0', STR_PAD_LEFT);
+                    $seqCache[$scKey]['next']++;
+                } else {
+                    $student_id = 'IMP' . date('ymd') . bin2hex(random_bytes(2));
+                }
+            }
+            if ($d['roll_no'] !== '') {
+                $roll_no = $d['roll_no'];
+            } else {
+                if (!isset($rollCache[$ck])) {
+                    $rollCache[$ck] = (int) import_next_roll($pdo, (int) $d['session_id'], (int) $d['class_id'], (int) $d['section_id']);
+                }
+                $roll_no = (string) $rollCache[$ck];
+                $rollCache[$ck]++;
+            }
 
             $stmt->execute([
                 $d['session_id'], $d['shift_id'] ?: null, $d['class_id'], $d['section_id'], $d['group_id'] ?: null, $student_id, $roll_no,

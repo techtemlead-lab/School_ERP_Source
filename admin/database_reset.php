@@ -5,7 +5,7 @@
 // `admin` টেবিল (Super Admin লগইন) কখনোই মোছা হয় না, তালিকাতেও দেখানো হয় না।
 
 $is_super_admin = !empty($_SESSION['is_super_admin']);
-if (!$is_super_admin) {
+if (!$is_super_admin || erp_is_demo()) {
     echo '<div class="card-custom"><div class="alert alert-danger mb-0"><i class="fa-solid fa-lock me-2"></i>শুধুমাত্র <b>Super Admin</b> Database Reset অ্যাক্সেস করতে পারবেন।</div></div>';
     return;
 }
@@ -33,9 +33,13 @@ function dr_categorize(array $tables): array
         ['label' => 'রুটিন ও শিক্ষক এসাইনমেন্ট', 'sub' => 'Class Routine, Subject Assignment', 'icon' => 'fa-calendar-days', 'match' => fn($t) => in_array($t, ['routines', 'teacher_subject_assignments'], true)],
         ['label' => 'আইডি কার্ড ও সার্টিফিকেট', 'sub' => 'ID Card Template/Settings, Transfer Certificate', 'icon' => 'fa-id-card', 'match' => fn($t) => str_starts_with($t, 'id_card_') || str_starts_with($t, 'transfer_certificate')],
         ['label' => 'ইনভেন্টরি ও বিক্রয় (POS)', 'sub' => 'Stock Items, Supplier Ledger, Sales Invoice', 'icon' => 'fa-shop', 'match' => fn($t) => in_array($t, ['inventory_items', 'supplier_ledger', 'sales_invoices'], true)],
-        ['label' => 'ওয়েবসাইট কনটেন্ট', 'sub' => 'Notice, Slider, Gallery, News, Career, Events', 'icon' => 'fa-globe', 'match' => fn($t) => str_starts_with($t, 'website_') || in_array($t, ['notices', 'sliders', 'gallery_items', 'message_corner'], true)],
+        ['label' => 'হিসাব ও ভাউচার (Accounts)', 'sub' => 'Chart of Accounts, Journals, Vendors', 'icon' => 'fa-book-open', 'match' => fn($t) => str_starts_with($t, 'accounts_')],
+        ['label' => 'ক্যান্টিন (Canteen)', 'sub' => 'Canteen Menu, POS Sales, Purchases', 'icon' => 'fa-utensils', 'match' => fn($t) => str_starts_with($t, 'canteen_')],
+        ['label' => 'স্কলারশিপ ও ফান্ড', 'sub' => 'Scholarships, Poor Fund Aid', 'icon' => 'fa-award', 'match' => fn($t) => str_starts_with($t, 'scholarship_') || str_starts_with($t, 'poor_fund_')],
+        ['label' => 'ই-লার্নিং ও ডিভাইস', 'sub' => 'Homework, Live/Recorded Class, Biometric Logs', 'icon' => 'fa-laptop', 'match' => fn($t) => str_starts_with($t, 'elearning_') || str_starts_with($t, 'zk_') || str_starts_with($t, 'device_') || $t === 'attendance_devices'],
+        ['label' => 'ওয়েবসাইট কনটেন্ট', 'sub' => 'Notice, Slider, Gallery, News, Career, Events', 'icon' => 'fa-globe', 'match' => fn($t) => str_starts_with($t, 'website_') || in_array($t, ['notices', 'sliders', 'gallery_items', 'message_corner', 'facility_items'], true)],
         ['label' => 'এসএমএস লগ', 'sub' => 'পাঠানো SMS-এর হিস্টোরি', 'icon' => 'fa-comment-sms', 'match' => fn($t) => str_starts_with($t, 'sms_') && $t !== 'sms_settings'],
-        ['label' => 'ইউজার ম্যানেজমেন্ট', 'sub' => 'User Management > User List-এ তৈরি করা সব User (Super Admin বাদে)', 'icon' => 'fa-user-shield', 'match' => fn($t) => $t === 'system_users'],
+        ['label' => 'ইউজার ও সিকিউরিটি লগ', 'sub' => 'System Users, Permissions, Login & Activity Logs', 'icon' => 'fa-user-shield', 'match' => fn($t) => in_array($t, ['system_users', 'user_menu_permissions', 'role_menu_permissions', 'role_permission_settings', 'active_sessions', 'login_logs', 'activity_logs', 'auth_limits', 'security_settings'], true) || str_starts_with($t, 'security_')],
         ['label' => 'ইনস্টিটিউট সেটিংস ও ব্র্যান্ডিং', 'sub' => 'Institute Name/Logo, Branch, SMS Gateway Settings — সচরাচর দরকার নাই', 'icon' => 'fa-school', 'match' => fn($t) => in_array($t, ['institute_settings', 'branches', 'sms_settings'], true), 'risky' => true],
     ];
 
@@ -115,7 +119,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_reset'])) {
     } elseif (trim($_POST['confirm_text'] ?? '') !== 'RESET') {
         $_SESSION['dr_err'] = 'নিশ্চিতকরণ বক্সে ঠিক "RESET" লিখুন (বড় হাতের অক্ষরে)।';
     } else {
-        $admin_hash = $pdo->query("SELECT password FROM admin ORDER BY id ASC LIMIT 1")->fetchColumn();
+        $admin_stmt = $pdo->prepare("SELECT password FROM admin WHERE username = ? LIMIT 1");
+        $admin_stmt->execute([(string) ($_SESSION['admin_user'] ?? '')]);
+        $admin_hash = $admin_stmt->fetchColumn();
         if (!$admin_hash || !password_verify((string) ($_POST['confirm_password'] ?? ''), $admin_hash)) {
             $_SESSION['dr_err'] = 'Super Admin পাসওয়ার্ড সঠিক না। রিসেট বাতিল করা হয়েছে।';
             header('Location: index.php?page=database_reset');
@@ -123,14 +129,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_reset'])) {
         }
         try {
             $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
-            foreach ($tables_to_wipe as $t) {
-                $pdo->exec("TRUNCATE TABLE `{$t}`");
+            try {
+                foreach ($tables_to_wipe as $t) {
+                    $pdo->exec("TRUNCATE TABLE `{$t}`");
+                }
+            } finally {
+                $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
             }
-            $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
 
-            // schema.sql আবার রান করে যেসব সিঙ্গেল-রো ডিফল্ট টেবিল (institute_settings,
-            // branches, sms_settings) মোছা হয়েছে সেগুলোতে আবার ডিফল্ট রো বসিয়ে দেওয়া হচ্ছে —
-            // "WHERE NOT EXISTS" শর্তযুক্ত হওয়ায় বাকি অক্ষত টেবিলে কোনো প্রভাব পড়বে না
             $schema_sql = file_get_contents(__DIR__ . '/../sql/schema.sql');
             if ($schema_sql !== false) {
                 foreach (dr_split_sql_statements($schema_sql) as $stmt) {
@@ -139,9 +145,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_reset'])) {
             }
 
             $count = count($tables_to_wipe);
+            sec_log_activity($pdo, 'System', 'Delete', "Database Reset সম্পন্ন ({$count} টি টেবিল): " . implode(', ', array_slice($tables_to_wipe, 0, 10)));
             $_SESSION['dr_msg'] = "নির্বাচিত ক্যাটাগরির {$count}টি টেবিল রিসেট করা হয়েছে। বাকি সব ডেটা এবং আপনার Super Admin লগইন অক্ষত আছে।";
         } catch (PDOException $e) {
-            $_SESSION['dr_err'] = 'রিসেট করতে সমস্যা হয়েছে: ' . $e->getMessage();
+            error_log('Database reset error: ' . $e->getMessage());
+            $_SESSION['dr_err'] = 'ডাটাবেজ রিসেট করার সময় ত্রুটি হয়েছে।';
         }
     }
     header('Location: index.php?page=database_reset');

@@ -9,6 +9,7 @@ require_once __DIR__ . '/config/sms.php';
 require_once __DIR__ . '/config/teacher_display.php';
 require_once __DIR__ . '/config/website_facilities.php';
 require_once __DIR__ . '/config/lang.php';
+require_once __DIR__ . '/config/html_security.php';
 require_once __DIR__ . '/config/map_embed.php';
 require_once __DIR__ . '/config/home_messages.php';
 sms_ensure_schema($pdo);
@@ -1340,7 +1341,7 @@ function site_bn_day_month(string $ymd): array
                             <?php $principal_desg_fallback_inst = current_lang() === 'en' ? 'Your School Name' : 'আপনার স্কুলের নাম'; ?>
                             <p style="font-size: 12px; color: var(--accent); font-weight: bold; margin-bottom: 8px;"><?php echo t('principal_default_desg') . site_val($inst['institute_name'], $principal_desg_fallback_inst); ?></p>
                             <div style="font-size: 14px; color: #475569;">
-                                <?php echo !empty($inst['short_description']) ? $inst['short_description'] : t('principal_default_msg'); ?>
+                                <?php echo !empty($inst['short_description']) ? erp_sanitize_html((string) $inst['short_description']) : t('principal_default_msg'); ?>
                             </div>
                         </div>
                     </div>
@@ -1370,7 +1371,7 @@ function site_bn_day_month(string $ymd): array
 
                     <?php if (!empty($inst['why_choose_institute'])): ?>
                     <div class="why-choose-content" style="font-size: 14px; color: #475569; line-height: 1.8;">
-                        <?php echo $inst['why_choose_institute']; ?>
+                        <?php echo erp_sanitize_html((string) $inst['why_choose_institute']); ?>
                     </div>
                     <?php else: ?>
                     <p class="intro-text">
@@ -1759,8 +1760,8 @@ function site_bn_day_month(string $ymd): array
                     <p style="font-size: 13px; line-height: 1.8;">
                         <?php echo site_val($inst['institute_name'], 'Your School Name'); ?><br>
                         <?php echo htmlspecialchars($main_branch['address']); ?><?php echo $main_branch['city'] ? ', ' . htmlspecialchars($main_branch['city']) : ''; ?><br>
-                        <?php echo t('helpline_colon'); ?> <?php echo $main_branch['phone'] ?: site_val($inst['phone_number'], '+৮৮০ ১৭০০-০০০০০০'); ?><br>
-                        <?php echo t('email_colon'); ?> <?php echo $main_branch['email'] ?: site_val($inst['email'], 'info@school.edu.bd'); ?>
+                        <?php echo t('helpline_colon'); ?> <?php echo !empty($main_branch['phone']) ? htmlspecialchars((string) $main_branch['phone'], ENT_QUOTES, 'UTF-8') : site_val($inst['phone_number'], '+৮৮০ ১৭০০-০০০০০০'); ?><br>
+                        <?php echo t('email_colon'); ?> <?php echo !empty($main_branch['email']) ? htmlspecialchars((string) $main_branch['email'], ENT_QUOTES, 'UTF-8') : site_val($inst['email'], 'info@school.edu.bd'); ?>
                     </p>
                 <?php else: ?>
                     <p style="font-size: 13px; line-height: 1.8;">

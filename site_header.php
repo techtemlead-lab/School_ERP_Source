@@ -17,6 +17,7 @@ sms_ensure_schema($pdo);
 // Bangla/English ভাষা টগল সিস্টেম — যেহেতু site_header.php সব পাবলিক পেজেই require হয়,
 // এখানে একবার লোড করলেই t() হেল্পার ফাংশন এবং current_lang() পুরো পেজে ব্যবহার করা যাবে
 require_once __DIR__ . '/config/lang.php';
+require_once __DIR__ . '/config/html_security.php';
 
 if (!isset($inst)) {
     $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
@@ -534,7 +535,7 @@ if (!function_exists('site_render_breaking_news_bar')) {
         $render_items = function (array $items) {
             foreach ($items as $i => $bn) {
                 if (!empty($bn['link'])):
-                    ?><a href="<?php echo htmlspecialchars($bn['link']); ?>" target="_blank" rel="noopener"><?php echo htmlspecialchars($bn['news_text']); ?></a><?php
+                    ?><a href="<?php echo htmlspecialchars(erp_safe_url($bn['link'], true) ?: '#', ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer"><?php echo htmlspecialchars($bn['news_text']); ?></a><?php
                 else:
                     echo htmlspecialchars($bn['news_text']);
                 endif;
@@ -600,7 +601,7 @@ if (!function_exists('site_render_breaking_news_bar')) {
             <div class="dropdown-menu">
                 <?php if ($is_result): ?>
                 <?php if ($hdr_board_results): foreach ($hdr_board_results as $br): ?>
-                <a href="<?php echo htmlspecialchars($br['result_link']); ?>" target="_blank" rel="noopener"><?php echo htmlspecialchars($br['title']); ?></a>
+                <a href="<?php echo htmlspecialchars(erp_safe_url($br['result_link'], true) ?: '#', ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer"><?php echo htmlspecialchars($br['title']); ?></a>
                 <?php endforeach; else: ?>
                 <a href="https://www.educationboardresults.gov.bd/" target="_blank" rel="noopener"><?php echo t('nav_result_board'); ?></a>
                 <?php endif; ?>

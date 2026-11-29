@@ -205,9 +205,9 @@ $mr_paper = 'a4_portrait'; // পাবলিক ভিউতে সবসময
         <script>
             <?php foreach ($GLOBALS['mr_qr_ids'] as $qr): ?>
                 (function () {
-                    var el = document.getElementById(<?php echo json_encode($qr['id']); ?>);
+                    var el = document.getElementById(<?php echo json_encode($qr['id'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>);
                     if (el && window.QRCode) {
-                        new QRCode(el, { text: <?php echo json_encode($qr['text']); ?>, width: 46, height: 46 });
+                        new QRCode(el, { text: <?php echo json_encode($qr['text'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>, width: 46, height: 46 });
                     }
                 })();
             <?php endforeach; ?>

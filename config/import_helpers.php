@@ -195,6 +195,19 @@ function import_map_headers(array $headerRow, array $aliases): array
 }
 
 // ফাইল এক্সটেনশন অনুযায়ী সঠিক পার্সার কল করা — সব import ফাইলের জন্য একই এন্ট্রি পয়েন্ট
+function import_excel_date($val): string
+{
+    $s = trim((string) ($val ?? ''));
+    if ($s === '') return '';
+    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $s)) return $s;
+    if (is_numeric($s) && (float) $s >= 1 && (float) $s <= 2958465) {
+        $unix = (int) round(((float) $s - 25569) * 86400);
+        return gmdate('Y-m-d', $unix);
+    }
+    $ts = strtotime($s);
+    return $ts !== false ? date('Y-m-d', $ts) : $s;
+}
+
 function import_parse_file(string $tmpPath, string $ext): array
 {
     return $ext === 'xlsx' ? import_parse_xlsx($tmpPath) : import_parse_csv_txt($tmpPath);

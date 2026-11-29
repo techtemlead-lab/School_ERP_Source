@@ -88,10 +88,16 @@ function erp_image_upload(string $field, bool $required, string $sub = 'website'
     $dest = $dir . $name;
     $saved = false;
 
-    // বড় ছবি ছোট করা (GD থাকলে); ব্যর্থ হলে সরাসরি আসল ফাইলটাই সেভ
-    if (function_exists('imagecreatetruecolor') && ($file['size'] > 1048576 || true)) {
-        $info = @getimagesize($file['tmp_name']);
-        if ($info && ($info[0] > $max_dim || $info[1] > $max_dim || $file['size'] > 1572864)) {
+    // বড় ছবি ছোট করা ও সব ছবিকে নিরাপদ GD re-encode করা (pixel flood/decompression bomb ঠেকাতে 25MP সীমা)
+    $info = @getimagesize($file['tmp_name']);
+    if (!$info || empty($info[0]) || empty($info[1])) {
+        return ['ok' => false, 'path' => null, 'error' => 'সঠিক ইমেজ ফাইল নয় বা ডাইমেনশন পড়া যায়নি।'];
+    }
+    if (((float) $info[0] * (float) $info[1]) > 25000000.0) {
+        return ['ok' => false, 'path' => null, 'error' => 'ছবির রেজোলিউশন অত্যন্ত বড় (সর্বোচ্চ ২৫ মেগাপিক্সেল)।'];
+    }
+    if (function_exists('imagecreatetruecolor')) {
+        if ($info) {
             $src = $mime === 'image/jpeg' ? @imagecreatefromjpeg($file['tmp_name']) : ($mime === 'image/png' ? @imagecreatefrompng($file['tmp_name']) : @imagecreatefromwebp($file['tmp_name']));
             if ($src) {
                 if ($mime === 'image/jpeg' && function_exists('exif_read_data')) {
@@ -101,7 +107,7 @@ function erp_image_upload(string $field, bool $required, string $sub = 'website'
                     if ($rot) { $r = imagerotate($src, $rot, 0); if ($r) { imagedestroy($src); $src = $r; } }
                 }
                 $w = imagesx($src); $h = imagesy($src);
-                $scale = min(1, $max_dim / max($w, $h));
+                $scale = ($w > $max_dim || $h > $max_dim) ? min(1, $max_dim / max($w, $h)) : 1;
                 $nw = max(1, (int) round($w * $scale)); $nh = max(1, (int) round($h * $scale));
                 $dst = imagecreatetruecolor($nw, $nh);
                 if ($mime !== 'image/jpeg') { imagealphablending($dst, false); imagesavealpha($dst, true); }

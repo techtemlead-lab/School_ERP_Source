@@ -45,6 +45,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_attendance'])) {
         if (!$p_class || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $p_date)) {
             $_SESSION['ma_err'] = 'Day ও Class অবশ্যই সিলেক্ট করতে হবে।';
         } else {
+            $aw = ['class_id = ?', "status = 'Active'", 'is_current = 1'];
+            $ap = [$p_class];
+            if ($p_shift > 0)   { $aw[] = 'shift_id = ?';   $ap[] = $p_shift; }
+            if ($p_section > 0) { $aw[] = 'section_id = ?'; $ap[] = $p_section; }
+            branch_apply_filter($aw, $ap);
+            $ast = $pdo->prepare("SELECT id FROM students WHERE " . implode(' AND ', $aw));
+            $ast->execute($ap);
+            $allowed_sids = array_flip(array_map('intval', $ast->fetchAll(PDO::FETCH_COLUMN)));
+
             $stmt = $pdo->prepare(
                 "INSERT INTO student_daily_attendance (student_id, class_id, section_id, shift_id, attendance_date, status, marked_by)
                  VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -53,13 +62,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_attendance'])) {
             );
             $marked_by = $_SESSION['admin_user'] ?? 'admin';
             $count = 0;
-            foreach ($statuses as $sid => $st) {
-                $sid = (int) $sid;
-                $st  = ($st === 'Present') ? 'Present' : 'Absent';
-                if ($sid > 0) {
+            $pdo->beginTransaction();
+            try {
+                foreach ($statuses as $sid => $st) {
+                    $sid = (int) $sid;
+                    if ($sid <= 0 || !isset($allowed_sids[$sid])) { continue; }
+                    $st  = ($st === 'Present') ? 'Present' : 'Absent';
                     $stmt->execute([$sid, $p_class ?: null, $p_section ?: null, $p_shift ?: null, $p_date, $st, $marked_by]);
                     $count++;
                 }
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) { $pdo->rollBack(); }
+                $_SESSION['ma_err'] = 'অ্যাটেন্ডেন্স সেভ করা যায়নি, আবার চেষ্টা করুন।';
+                header('Location: index.php?page=attendance_manual&date=' . urlencode($p_date) . '&f_class=' . $p_class . '&f_shift=' . $p_shift . '&f_section=' . $p_section);
+                exit();
             }
             sec_log_activity($pdo, 'Attendance', 'Update', "শিক্ষার্থীদের ম্যানুয়াল অ্যাটেন্ডেন্স সেভ করা হয়েছে: {$count} জন ({$p_date}, Class ID: {$p_class})");
             $_SESSION['ma_msg'] = $count . " জন শিক্ষার্থীর অ্যাটেন্ডেন্স সেভ করা হয়েছে ({$p_date})।";
@@ -80,7 +97,10 @@ $f_section = (int) ($_GET['f_section'] ?? 0);
 
 $classes_list  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
 $shifts_list   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
-$sections_list = $pdo->query("SELECT id, section_name, class_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
+$sec_w = ["status = 'Active'"]; $sec_p = []; branch_apply_filter($sec_w, $sec_p);
+$sec_st = $pdo->prepare("SELECT id, section_name, class_id FROM academic_sections WHERE " . implode(' AND ', $sec_w) . " ORDER BY section_name ASC");
+$sec_st->execute($sec_p);
+$sections_list = $sec_st->fetchAll();
 
 // -----------------------------------------------------------
 // Students List (নির্দিষ্ট ক্লাস/শিফট/সেকশনের বর্তমান শিক্ষার্থীরা) + সেদিনের আগে থেকে সেভ করা status (থাকলে)
@@ -91,7 +111,7 @@ if ($f_class > 0) {
                    sda.status AS saved_status
             FROM students s
             LEFT JOIN student_daily_attendance sda ON sda.student_id = s.id AND sda.attendance_date = ?
-            WHERE s.class_id = ?";
+            WHERE s.class_id = ? AND s.status = 'Active' AND s.is_current = 1";
     $params = [$f_date, $f_class];
     if ($f_shift > 0)   { $sql .= " AND s.shift_id = ?";   $params[] = $f_shift; }
     if ($f_section > 0) { $sql .= " AND s.section_id = ?"; $params[] = $f_section; }

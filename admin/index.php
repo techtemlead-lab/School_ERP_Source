@@ -690,9 +690,9 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             <div class="top-navbar">
                 <div class="d-flex align-items-center gap-4">
                     <div class="nav-icons d-none d-md-flex" style="gap: 14px;">
-                        <a href="#" title="Users"><i class="fa-solid fa-user-plus"></i></a>
-                        <a href="#" title="Transactions"><i class="fa-solid fa-coins"></i></a>
-                        <a href="#" title="Staffs"><i class="fa-solid fa-user-tie"></i></a>
+                        <a href="index.php?page=users_list" title="Users"><i class="fa-solid fa-user-plus"></i></a>
+                        <a href="index.php?page=finance_vouchers_list" title="Transactions"><i class="fa-solid fa-coins"></i></a>
+                        <a href="index.php?page=hr_employee_list" title="Staffs"><i class="fa-solid fa-user-tie"></i></a>
                     </div>
                 </div>
 
@@ -1221,7 +1221,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'student_switch'             => 'student_switch.php',
                 'student_branch_transfer'    => 'student_branch_transfer.php',
                 'print_student_id_card'      => 'print_student_id_card.php',
-                'student_biometric_export'   => 'coming_soon.php',
+                'student_biometric_export'   => 'student_biometric_export.php',
                 'student_migration'          => 'student_migration.php',
                 'print_student_testimonial'  => 'print_student_testimonial.php',
                 'print_transfer_certificate' => 'print_transfer_certificate.php',
@@ -1281,7 +1281,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'hr_employee_list'            => 'hr_employee_list.php',
                 'hr_employee_search'          => 'hr_employee_search.php',
                 'hr_employee_id_card'         => 'hr_employee_id_card.php',
-                'hr_employee_export'          => 'coming_soon.php',
+                'hr_employee_export'          => 'hr_employee_export.php',
                 'leave_types'                 => 'leave_types.php',
                 'leave_entry'                 => 'leave_entry.php',
                 'leave_manage'                => 'leave_manage.php',
@@ -1426,10 +1426,15 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             try {
                 include $target_file;
             } catch (Throwable $page_ex) {
-                error_log('[School ERP page error] ' . $page . ': ' . $page_ex->getMessage());
-                echo '<div class="alert alert-danger m-3"><b>পেজটি লোড করতে সমস্যা হয়েছে।</b><br>'
-                    . '<code style="white-space:pre-wrap">' . htmlspecialchars($page_ex->getMessage()) . '</code><br>'
-                    . '<small class="text-muted">' . htmlspecialchars(basename($page_ex->getFile()) . ':' . $page_ex->getLine()) . '</small></div>';
+                error_log('[School ERP page error] ' . $page . ': ' . $page_ex->getMessage() . ' in ' . $page_ex->getFile() . ':' . $page_ex->getLine());
+                echo '<div class="alert alert-danger m-3"><b>পেজটি লোড করতে সমস্যা হয়েছে।</b>';
+                if (erp_env('APP_ENV', 'production') === 'local') {
+                    echo '<br><code style="white-space:pre-wrap">' . htmlspecialchars($page_ex->getMessage()) . '</code><br>'
+                        . '<small class="text-muted">' . htmlspecialchars(basename($page_ex->getFile()) . ':' . $page_ex->getLine()) . '</small>';
+                } else {
+                    echo '<br><small class="text-muted">অনুগ্রহ করে পুনরায় চেষ্টা করুন অথবা Administrator-কে জানান।</small>';
+                }
+                echo '</div>';
             }
             include __DIR__ . '/inc/perm_ui.php'; // Restrict ইউজারের sidebar/বোতাম পরিষ্কার
             ?>

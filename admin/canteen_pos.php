@@ -546,7 +546,9 @@ function posItemSearch() {
                         const item = document.createElement('button');
                         item.type = 'button';
                         item.className = 'list-group-item list-group-item-action d-flex justify-content-between';
-                        item.innerHTML = `<span>${it.name}</span><span class="text-muted">৳${parseFloat(it.price).toFixed(2)}</span>`;
+                        const nm = document.createElement('span'); nm.textContent = it.name || '';
+                        const pr = document.createElement('span'); pr.className = 'text-muted'; pr.textContent = '৳' + parseFloat(it.price || 0).toFixed(2);
+                        item.appendChild(nm); item.appendChild(pr);
                         item.onclick = function () {
                             posAddItemRow(it.id, it.name, parseFloat(it.price));
                             box.innerHTML = '';
@@ -618,7 +620,8 @@ function posSelectPerson(p) {
     input.setAttribute('readonly', 'readonly');
 
     const badgeClass = p.type === 'student' ? 'bg-info' : 'bg-primary';
-    document.getElementById('personTypeBadge').innerHTML = `<span class="badge ${badgeClass}">${typeLabel} নির্বাচিত</span>`;
+    const pb = document.getElementById('personTypeBadge'); pb.textContent = '';
+    const bSpan = document.createElement('span'); bSpan.className = 'badge ' + badgeClass; bSpan.textContent = typeLabel + ' নির্বাচিত'; pb.appendChild(bSpan);
     document.getElementById('personClearBtn').classList.remove('d-none');
     document.getElementById('personSearchResults').innerHTML = '';
 }

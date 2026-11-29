@@ -319,7 +319,7 @@ if (!function_exists('admission_fee_setting_exists')) {
         admission_fee_tables_ensure($pdo);
         $stmt = $pdo->prepare(
             "SELECT fs.id FROM finance_admission_fee_settings fs
-             WHERE fs.session_id = ? AND fs.class_id = ?
+             WHERE fs.status = 'Active' AND fs.session_id = ? AND fs.class_id = ?
                AND (fs.shift_id = 0 OR fs.shift_id = ?)
                AND (fs.section_id = 0 OR fs.section_id = ?)
                AND (fs.gender = '' OR fs.gender = ?)
@@ -338,7 +338,7 @@ if (!function_exists('admission_fee_any_setting_exists')) {
         admission_fee_tables_ensure($pdo);
         return (bool) $pdo->query(
             "SELECT fs.id FROM finance_admission_fee_settings fs
-             WHERE EXISTS (SELECT 1 FROM finance_admission_fee_items fi WHERE fi.setting_id = fs.id)
+             WHERE fs.status = 'Active' AND EXISTS (SELECT 1 FROM finance_admission_fee_items fi WHERE fi.setting_id = fs.id)
              LIMIT 1"
         )->fetchColumn();
     }

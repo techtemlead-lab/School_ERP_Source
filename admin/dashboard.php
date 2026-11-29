@@ -68,10 +68,31 @@ try {
     $total_staff = 0;
 }
 
-// SIDE STATS
-$sms_sent        = (int) db_safe_scalar($pdo, "SELECT COUNT(*) FROM sms_logs WHERE status = 'Sent'");
-$today_absent    = (int) db_safe_scalar($pdo, "SELECT COUNT(*) FROM student_daily_attendance WHERE attendance_date = CURDATE() AND status = 'Absent'");
-$today_collection = (float) db_safe_scalar($pdo, "SELECT COALESCE(SUM(amount),0) FROM finance_fee_collections WHERE status = 'Paid' AND DATE(collected_at) = CURDATE()");
+// SIDE STATS (Branch-scoped)
+$dash_bf_w = []; $dash_bf_p = [];
+branch_apply_filter($dash_bf_w, $dash_bf_p, 's.branch_id');
+try {
+    if ($dash_bf_w) {
+        $q = $pdo->prepare("SELECT COUNT(*) FROM sms_logs l INNER JOIN students s ON s.id = l.student_id WHERE l.status = 'Sent' AND " . implode(' AND ', $dash_bf_w));
+        $q->execute($dash_bf_p);
+        $sms_sent = (int) $q->fetchColumn();
+    } else {
+        $sms_sent = (int) db_safe_scalar($pdo, "SELECT COUNT(*) FROM sms_logs WHERE status = 'Sent'");
+    }
+} catch (PDOException $e) { $sms_sent = 0; }
+try {
+    $q = $pdo->prepare("SELECT COUNT(*) FROM student_daily_attendance sda INNER JOIN students s ON s.id = sda.student_id WHERE sda.attendance_date = CURDATE() AND sda.status = 'Absent'" . ($dash_bf_w ? ' AND ' . implode(' AND ', $dash_bf_w) : ''));
+    $q->execute($dash_bf_p);
+    $today_absent = (int) $q->fetchColumn();
+} catch (PDOException $e) { $today_absent = 0; }
+$today_collection = 0.0;
+if (perm_page_allowed($pdo, 'finance_fees_collection') || perm_page_allowed($pdo, 'finance_daily_collection')) {
+    try {
+        $q = $pdo->prepare("SELECT COALESCE(SUM(ffc.amount),0) FROM finance_fee_collections ffc INNER JOIN students s ON s.id = ffc.student_id WHERE ffc.status = 'Paid' AND DATE(ffc.collected_at) = CURDATE()" . ($dash_bf_w ? ' AND ' . implode(' AND ', $dash_bf_w) : ''));
+        $q->execute($dash_bf_p);
+        $today_collection = (float) $q->fetchColumn();
+    } catch (PDOException $e) { $today_collection = 0.0; }
+}
 // এসএমএস ক্রয়/ব্যালেন্স ট্র্যাক করার মতো কোনো টেবিল এখনো সিস্টেমে নেই,
 // তাই আপাতত sms_settings টেবিল থেকে (থাকলে) রিড করা হচ্ছে, না থাকলে 0
 $sms_buy     = (int) db_safe_scalar($pdo, "SELECT COALESCE(sms_buy,0) FROM sms_settings WHERE id = 1");
@@ -188,7 +209,7 @@ function dash_att_esc($val): string { return htmlspecialchars((string) ($val ?? 
     <div class="col-lg-3 col-md-6">
         <div class="top-stat-box" style="background: #1e293b;">
             <div><h3><?php echo $total_staff; ?></h3><p>Total Teachers & Staffs</p></div>
-            <div class="top-stat-icon"><i class="fa-solid fa-wheelchair"></i></div>
+            <div class="top-stat-icon"><i class="fa-solid fa-chalkboard-user"></i></div>
         </div>
     </div>
     <div class="col-lg-3 col-md-6">
