@@ -853,7 +853,7 @@ function wmsv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_
 
     <?php // ============================== DOWNLOADS & SYLLABUS ============================== ?>
     <?php if ($active_tab === 'downloads'):
-        $dl_classes = $pdo->query("SELECT id, name FROM classes ORDER BY id ASC")->fetchAll();
+        $dl_classes = $pdo->query("SELECT id, class_name AS name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
         $dl_class_map = [];
         foreach ($dl_classes as $dlc) {
             $dl_class_map[(int) $dlc['id']] = $dlc['name'];
