@@ -98,9 +98,25 @@ $f_section = (int) ($_GET['f_section'] ?? 0);
 $classes_list  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
 $shifts_list   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
 $sec_w = ["status = 'Active'"]; $sec_p = []; branch_apply_filter($sec_w, $sec_p);
-$sec_st = $pdo->prepare("SELECT id, section_name, class_id FROM academic_sections WHERE " . implode(' AND ', $sec_w) . " ORDER BY section_name ASC");
+$sec_st = $pdo->prepare("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE " . implode(' AND ', $sec_w) . " ORDER BY section_name ASC");
 $sec_st->execute($sec_p);
 $sections_list = $sec_st->fetchAll();
+
+if ($f_shift > 0) {
+    $valid_shifts = array_flip(array_map('intval', array_column($shifts_list, 'id')));
+    if (!isset($valid_shifts[$f_shift])) { $f_shift = 0; }
+}
+if ($f_class <= 0) {
+    $f_section = 0;
+} elseif ($f_section > 0) {
+    $valid_sec = false;
+    foreach ($sections_list as $sec) {
+        if ((int) $sec['id'] === $f_section && (int) $sec['class_id'] === $f_class && (!$f_shift || empty($sec['shift_id']) || (int) $sec['shift_id'] === $f_shift)) {
+            $valid_sec = true; break;
+        }
+    }
+    if (!$valid_sec) { $f_section = 0; }
+}
 
 // -----------------------------------------------------------
 // Students List (নির্দিষ্ট ক্লাস/শিফট/সেকশনের বর্তমান শিক্ষার্থীরা) + সেদিনের আগে থেকে সেভ করা status (থাকলে)
@@ -191,8 +207,8 @@ if ($f_class > 0) {
                 <label class="form-label fw-bold small">Section</label>
                 <select name="f_section" class="form-select" onchange="document.getElementById('filterForm').submit()">
                     <option value="0">-- All --</option>
-                    <?php foreach ($sections_list as $sec): if ($f_class && (int) $sec['class_id'] !== $f_class) continue; ?>
-                        <option value="<?php echo (int) $sec['id']; ?>" <?php echo $f_section === (int) $sec['id'] ? 'selected' : ''; ?>>
+                    <?php foreach ($sections_list as $sec): $sec_hidden = ($f_class && (int) $sec['class_id'] !== $f_class) || ($f_shift && !empty($sec['shift_id']) && (int) $sec['shift_id'] === $f_shift ? false : ($f_shift && !empty($sec['shift_id']))); ?>
+                        <option value="<?php echo (int) $sec['id']; ?>" data-class="<?php echo (int) $sec['class_id']; ?>" data-shift="<?php echo (int) ($sec['shift_id'] ?? 0); ?>" <?php echo $f_section === (int) $sec['id'] ? 'selected' : ''; ?> <?php echo $sec_hidden ? 'hidden disabled' : ''; ?>>
                             <?php echo ma_esc($sec['section_name']); ?>
                         </option>
                     <?php endforeach; ?>
