@@ -132,18 +132,25 @@ if (!preg_match('/^01[0-9]{9}$/', $guardian_phone)) $errors[] = "Guardian's Phon
 
 // ---- Admission Fee > 0 হলে অনলাইন পেমেন্ট চালু থাকলে তবেই Payment method বাধ্যতামূলক ----
 $af_gw_cfg = $af_fee_amount > 0 ? af_gateway_settings($pdo) : [];
-$af_manual_ready = !empty($af_gw_cfg['manual_enabled']) && (trim((string) ($af_gw_cfg['bkash_number'] ?? '')) !== '' || trim((string) ($af_gw_cfg['nagad_number'] ?? '')) !== '');
+$af_manual_ready = !empty($af_gw_cfg['manual_enabled']) && af_manual_channels_ready($af_gw_cfg);
 $af_auto_ready = !empty($af_gw_cfg['auto_enabled']) && af_auto_gateway_ready($af_gw_cfg);
 $af_online_step_active = ($af_fee_amount > 0) && !empty($af_gw_cfg['online_payment_enabled']) && ($af_manual_ready || $af_auto_ready);
+$af_allowed_manual_methods = ['bKash', 'Nagad', 'IBBL-mCash', 'IBBL-CellFin', 'IBBL-Bank'];
+$pay_sender_method = in_array($pay_sender_method, $af_allowed_manual_methods, true) ? $pay_sender_method : 'bKash';
 
 if ($af_online_step_active) {
     if ($pay_method !== 'Manual' && $pay_method !== 'Auto') {
         $errors[] = 'Payment Method (Manual/Online)';
     } elseif ($pay_method === 'Manual') {
+        $sender_ok = ($pay_sender_method === 'IBBL-Bank')
+            ? (strlen($pay_sender_number) >= 4)
+            : (bool) preg_match('/^01[0-9]{9}$/', $pay_sender_number);
         if (!$af_manual_ready) {
             $errors[] = 'Manual Payment (currently disabled)';
-        } elseif (!preg_match('/^01[0-9]{9}$/', $pay_sender_number) || strlen($pay_trx_id) < 4) {
-            $errors[] = 'Payment Sender Number (11 digits) / Transaction ID';
+        } elseif (!$sender_ok || strlen($pay_trx_id) < 4) {
+            $errors[] = ($pay_sender_method === 'IBBL-Bank')
+                ? 'Depositor A/C or Reference (min 4 chars) / Slip No'
+                : 'Payment Sender Number (11 digits) / Transaction ID';
         } else {
             $dup_adm = $pdo->prepare("SELECT id FROM admission_fee_claims WHERE trx_id = ? AND status IN ('Pending','Approved') LIMIT 1");
             $dup_adm->execute([$pay_trx_id]);
@@ -272,7 +279,7 @@ try {
     $new_id = (int) $pdo->lastInsertId();
 
     if ($af_online_step_active && $pay_method === 'Manual') {
-        $method_label = 'Manual-' . ($pay_sender_method === 'Nagad' ? 'Nagad' : 'bKash');
+        $method_label = 'Manual-' . $pay_sender_method;
         $pdo->prepare(
             "INSERT INTO admission_fee_claims (student_pk, session_id, class_id, amount, method, sender_number, trx_id, status)
              VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending')"

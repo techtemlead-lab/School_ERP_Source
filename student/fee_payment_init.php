@@ -44,7 +44,10 @@ if ($info['due'] <= 0) {
 }
 
 $gateway = af_gateway_settings($pdo);
-$provider = $gateway['auto_provider'] ?? 'sslcommerz';
+$provider = (string) ($gateway['auto_provider'] ?? 'sslcommerz');
+if (!in_array($provider, ['sslcommerz', 'shurjopay', 'paystation', 'eps', 'ibbl_ipay'], true)) {
+    $provider = 'sslcommerz';
+}
 
 if (!af_auto_gateway_ready($gateway)) {
     header('Location: index.php?page=my_dues');
