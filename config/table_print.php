@@ -423,7 +423,7 @@ if (!function_exists('tprint_assets')) {
 .tprint-header { display: none; }
 .tprint-header.tprint-header-always { display: block; text-align: center; margin-bottom: 12px; }
 .tprint-top { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 4px; }
-.tprint-logo { width: 56px; height: 56px; object-fit: contain; }
+.tprint-logo { height: 56px; width: auto; max-width: 140px; object-fit: contain; }
 .tprint-inst-info { text-align: center; }
 .tprint-inst { color: #1e3a8a; font-weight: 800; font-size: 18px; margin: 0 0 2px; }
 .tprint-line { font-size: 12px; color: #475569; line-height: 1.35; }

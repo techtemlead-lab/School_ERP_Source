@@ -1257,6 +1257,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'transport_fees'            => 'transport_fees.php',
                 'transport_gps_settings'    => 'transport_gps_settings.php',
                 'transport_live_map'        => 'transport_live_map.php',
+                'website_settings' => 'website_settings.php',
                 'website_notice'  => 'website.php',
                 'website_slider'  => 'website.php',
                 'website_message' => 'website_message.php',

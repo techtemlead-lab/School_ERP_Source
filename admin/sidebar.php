@@ -478,6 +478,7 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
             <ul class="collapse submenu" id="websiteModuleSubmenu">
+                <li><a href="index.php?page=website_settings">Website Settings</a></li>
                 <li><a href="index.php?page=website_slider">Slider List</a></li>
                 <li><a href="index.php?page=website_message">Message Corner</a></li>
                 <li><a href="index.php?page=website_why_choose">Why Choose Image</a></li>

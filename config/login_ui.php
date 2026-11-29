@@ -180,7 +180,7 @@ body.lg { margin: 0; background: #f6f5f1; color: #1f2937;
 .lg-aside::after { content: ""; position: absolute; right: -140px; bottom: -140px; width: 420px; height: 420px; border-radius: 50%;
                    border: 56px solid rgba(255,255,255,.06); pointer-events: none; }
 .lg-brand { display: flex; align-items: center; gap: 14px; position: relative; z-index: 1; }
-.lg-logo { width: 54px; height: 54px; object-fit: contain; background: #fff; border-radius: 14px; padding: 5px; }
+.lg-logo { height: 54px; width: auto; max-width: 170px; object-fit: contain; background: #fff; border-radius: 10px; padding: 5px; }
 .lg-mono { width: 54px; height: 54px; border-radius: 14px; background: var(--accent); color: #fff; font-weight: 800; font-size: 20px; letter-spacing: .5px;
            display: flex; align-items: center; justify-content: center; }
 .lg-brand-name { font-size: 18px; font-weight: 700; line-height: 1.3; }

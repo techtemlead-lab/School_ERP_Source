@@ -2,8 +2,10 @@
 // admin/sms_settings.php - Settings (Global Settings > Settings)
 require_once __DIR__ . '/../config/sms.php';
 require_once __DIR__ . '/../config/home_messages.php';
+require_once __DIR__ . '/../config/website_settings.php';
 sms_ensure_schema($pdo);
 hm_ensure_schema($pdo);
+ws_ensure_schema($pdo);
 
 $sms_msg = $_SESSION['sms_msg'] ?? '';
 $sms_err = $_SESSION['sms_err'] ?? '';
@@ -106,8 +108,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // ডাটাবেজে ভুল/খালি ভ্যালু সেভ না হয়ে যায় — নাহলে সাইটে অ্যাসাম্পশন ভেঙে যাবে
         $_POST['breaking_news_position'] = ($_POST['breaking_news_position'] ?? '') === 'below_hero' ? 'below_hero' : 'above_hero';
         save_sms_section($pdo, $home_toggle_fields, ['breaking_news_position'], false, 'Home Page Settings');
-        // বাণী (Message Corner) — কোন পদবির বাণী দেখাবে + কোনটা আগে (CSRF ঠিক থাকলেই সেভ)
         if (csrf_verify($_POST['csrf_token'] ?? null)) {
+            ws_sync_from_sms($pdo, $_POST);
             hm_save_role_settings(
                 $pdo,
                 is_array($_POST['role_show'] ?? null) ? $_POST['role_show'] : [],

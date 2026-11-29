@@ -249,6 +249,7 @@ return [
         'id' => 'websiteModuleSubmenu',
         'label' => 'Website Module',
         'children' => [
+            ['type'=>'leaf','key'=>'website_settings','label'=>'Website Settings (Logo & Privacy)'],
             ['type'=>'leaf','key'=>'website_slider','label'=>'Slider List'],
             ['type'=>'leaf','key'=>'website_message','label'=>'Message Corner'],
             ['type'=>'leaf','key'=>'website_why_choose','label'=>'Why Choose Image'],
