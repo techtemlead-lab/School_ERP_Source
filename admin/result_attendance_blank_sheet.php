@@ -318,7 +318,8 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                     <option value="<?php echo babv($tk); ?>"<?php echo $opt_tpl === $tk ? ' selected' : ''; ?>><?php echo babv($tmeta['name']); ?> (<?php echo babv($tmeta['badge']); ?>)</option>
                 <?php endforeach; ?>
             </select>
-            <?php if ($opt_tpl !== 'private_matrix'): ?>
+            <?php $is_multi_tpl = ($opt_tpl === 'private_matrix' || $opt_tpl === 'private_matrix_photo'); ?>
+            <?php if (!$is_multi_tpl): ?>
                 <select name="subject_id" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="var ed = this.form.querySelector('input[name=\'exam_date\']'); if (ed) { ed.value = ''; } this.form.submit();" title="Subject">
                     <option value="0">-- Subject: Blank --</option>
                     <?php foreach ($out_subjects as $osub): ?>
@@ -480,18 +481,19 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <div class="col-lg-3 col-md-4 col-sm-6" id="babSubjectWrap"<?php echo $opt_tpl === 'private_matrix' ? ' style="display:none;"' : ''; ?>>
+                <?php $is_multi_selected = ($opt_tpl === 'private_matrix' || $opt_tpl === 'private_matrix_photo'); ?>
+                <div class="col-lg-3 col-md-4 col-sm-6" id="babSubjectWrap"<?php echo $is_multi_selected ? ' style="display:none;"' : ''; ?>>
                     <label class="form-label fw-bold small mb-1">Subject (ঐচ্ছিক)</label>
-                    <select name="subject_id" id="babSubjectSelect" class="form-select form-select-sm"<?php echo $opt_tpl === 'private_matrix' ? ' disabled' : ''; ?> onchange="onBabSingleSubjectChange()">
+                    <select name="subject_id" id="babSubjectSelect" class="form-select form-select-sm"<?php echo $is_multi_selected ? ' disabled' : ''; ?> onchange="onBabSingleSubjectChange()">
                         <option value="0">-- হাতে লেখার জন্য ফাঁকা (Blank) --</option>
                         <?php foreach ($subjects as $sub): ?>
                             <option value="<?php echo (int) $sub['id']; ?>" data-class="<?php echo (int) $sub['class_id']; ?>" <?php echo (int) ($prev_g['subject_id'] ?? 0) === (int) $sub['id'] ? 'selected' : ''; ?>><?php echo babv($sub['subject_name']); ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <div class="col-lg-3 col-md-4 col-sm-6" id="babExamDateWrap"<?php echo $opt_tpl === 'private_matrix' ? ' style="display:none;"' : ''; ?>>
+                <div class="col-lg-3 col-md-4 col-sm-6" id="babExamDateWrap"<?php echo $is_multi_selected ? ' style="display:none;"' : ''; ?>>
                     <label class="form-label fw-bold small mb-1">Exam Date (ঐচ্ছিক)</label>
-                    <input type="text" name="exam_date" id="babExamDateInput" data-fp-format="d M Y" autocomplete="off" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['exam_date'] ?? ''); ?>"<?php echo $opt_tpl === 'private_matrix' ? ' disabled' : ''; ?>>
+                    <input type="text" name="exam_date" id="babExamDateInput" data-fp-format="d M Y" autocomplete="off" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['exam_date'] ?? ''); ?>"<?php echo $is_multi_selected ? ' disabled' : ''; ?>>
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Paper Size</label>
@@ -518,7 +520,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                 </div>
             </div>
 
-            <div id="babMultiScheduleCard" class="card border border-primary-subtle mb-4" style="background:#f8fafc;<?php echo $opt_tpl === 'private_matrix' ? '' : 'display:none;'; ?>">
+            <div id="babMultiScheduleCard" class="card border border-primary-subtle mb-4" style="background:#f8fafc;<?php echo $is_multi_selected ? '' : 'display:none;'; ?>">
                 <div id="babScheduleHeader" class="card-header bg-transparent d-flex justify-content-between align-items-center py-2 px-3 flex-wrap gap-2 border-0" style="cursor:pointer; user-select:none;" onclick="toggleBabScheduleCollapse(event)" title="ক্লিক করে বিষয়ভিত্তিক পরীক্ষার তারিখ দেখুন বা পরিবর্তন করুন">
                     <div class="d-flex align-items-center flex-wrap gap-2">
                         <span class="fw-bold text-primary small"><i class="fa-solid fa-calendar-days me-1"></i> Multi-Subject Exam Schedule (বিষয়ভিত্তিক পরীক্ষার তারিখ)</span>
@@ -707,7 +709,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
             const dateInput = document.getElementById('babExamDateInput');
             const multiCard = document.getElementById('babMultiScheduleCard');
             if (!tplSel) { return; }
-            const isMulti = tplSel.value === 'private_matrix';
+            const isMulti = (tplSel.value === 'private_matrix' || tplSel.value === 'private_matrix_photo');
             if (wrap) { wrap.style.display = isMulti ? 'none' : ''; }
             if (subSel) { subSel.disabled = isMulti; }
             if (dateWrap) { dateWrap.style.display = isMulti ? 'none' : ''; }

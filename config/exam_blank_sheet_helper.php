@@ -21,10 +21,16 @@ if (!function_exists('ebs_attendance_templates')) {
                 'desc'  => 'রোল, আইডি, উত্তরপত্র/OMR সিরিয়াল, শিক্ষার্থী স্বাক্ষর, মন্তব্য ও হল সামারি বক্স',
             ],
             'private_matrix' => [
-                'name'  => 'Multi-Subject Schedule Matrix',
+                'name'  => 'Multi-Subject Matrix (ফটো ছাড়া)',
                 'badge' => 'প্রাইভেট / ইংলিশ মিডিয়াম',
                 'ori'   => 'landscape',
-                'desc'  => 'Exam Routine থেকে অটো সব বিষয় ও তারিখ নিয়ে এক পাতায় পুরো পরীক্ষার হাজিরা শিট',
+                'desc'  => 'Exam Routine থেকে অটো সব বিষয় ও তারিখ নিয়ে এক পাতায় পুরো পরীক্ষার হাজিরা শিট (ফটো ছাড়া)',
+            ],
+            'private_matrix_photo' => [
+                'name'  => 'Multi-Subject Matrix (ফটোসহ)',
+                'badge' => 'ক্যাডেট / ফটো ভেরিফিকেশন',
+                'ori'   => 'landscape',
+                'desc'  => 'শিক্ষার্থীর ছবিসহ Exam Routine-এর সব বিষয় ও তারিখ নিয়ে এক পাতায় মাল্টি-সাবজেক্ট হাজিরা শিট',
             ],
             'photo_verify' => [
                 'name'  => 'Photo Verification Sheet',
@@ -300,7 +306,11 @@ if (!function_exists('ebs_css')) {
 .ebs-tpl-compact_clean .ebs-tbl td { padding: 2.8px 5px; font-size: 9.8px; }
 .ebs-tpl-compact_clean .ebs-sign-box { height: 17px; }
 .ebs-tpl-private_matrix .ebs-tbl th,
-.ebs-tpl-private_matrix .ebs-tbl td { padding: 3.5px 4px; font-size: 9.6px; }
+.ebs-tpl-private_matrix .ebs-tbl td,
+.ebs-tpl-private_matrix_photo .ebs-tbl th,
+.ebs-tpl-private_matrix_photo .ebs-tbl td { padding: 3px 4px; font-size: 9.3px; }
+.ebs-tpl-private_matrix_photo .ebs-photo { width: 28px; height: 34px; }
+.ebs-tpl-private_matrix_photo .ebs-photo-empty { width: 28px; height: 34px; font-size: 7.5px; }
 .ebs-dual-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; margin-bottom: 10px; }
 .ebs-dual-grid .ebs-tbl { margin-bottom: 0; font-size: 9.8px; }
 .ebs-dual-grid .ebs-tbl th,
@@ -431,7 +441,8 @@ if (!function_exists('ebs_render_attendance_sheet')) {
         if (!empty($ctx['group_name'])) { $meta[] = ['Group', $ctx['group_name']]; }
         if (!empty($ctx['room_no']))    { $meta[] = ['Room / Hall', $ctx['room_no']]; }
         $date_fmt = (string) ($ctx['date_format'] ?? 'd M Y');
-        if ($tpl !== 'private_matrix') {
+        $is_multi = ($tpl === 'private_matrix' || $tpl === 'private_matrix_photo');
+        if (!$is_multi) {
             $sub_lbl = !empty($ctx['subject_name'])
                 ? ($ctx['subject_name'] . (!empty($ctx['subject_code']) ? ' (' . $ctx['subject_code'] . ')' : ''))
                 : '______________________';
@@ -443,7 +454,7 @@ if (!function_exists('ebs_render_attendance_sheet')) {
             . (!empty($ctx['part_name']) ? ' (' . $ctx['part_name'] . ')' : '')
             . ' - ' . ($ctx['session_name'] ?? date('Y'));
 
-        if ($tpl === 'private_matrix' && !$routine_cols) {
+        if ($is_multi && !$routine_cols) {
             for ($i = 1; $i <= 6; $i++) {
                 $routine_cols[] = ['subject' => 'Sub ' . $i, 'date' => '___/___'];
             }
@@ -462,7 +473,7 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                             <th style="width:42px;">Sl.</th>
                             <th style="width:70px;">Roll</th>
                             <th style="width:110px;">Student ID</th>
-                            <?php if ($tpl === 'photo_verify'): ?>
+                            <?php if ($tpl === 'photo_verify' || $tpl === 'private_matrix_photo'): ?>
                                 <th style="width:46px;">Photo</th>
                             <?php endif; ?>
                             <th style="text-align:left;">Student Name</th>
@@ -470,7 +481,7 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                                 <th style="width:140px;">Answer Script / OMR Sl.</th>
                                 <th style="width:145px;">Student Signature</th>
                                 <th style="width:95px;">Remarks (P/A)</th>
-                            <?php elseif ($tpl === 'private_matrix'): ?>
+                            <?php elseif ($is_multi): ?>
                                 <?php foreach ($routine_cols as $rc): ?>
                                     <th style="min-width:74px; text-align:center;">
                                         <div style="font-weight:700;"><?php echo ebs_e($rc['subject']); ?></div>
@@ -495,7 +506,7 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                                 <td class="ebs-tc"><?php echo $srl++; ?></td>
                                 <td class="ebs-tc fw-bold"><?php echo ebs_e($stu['roll_no']); ?></td>
                                 <td class="ebs-tc text-primary fw-semibold"><?php echo ebs_e($stu['student_id']); ?></td>
-                                <?php if ($tpl === 'photo_verify'): ?>
+                                <?php if ($tpl === 'photo_verify' || $tpl === 'private_matrix_photo'): ?>
                                     <td class="ebs-tc">
                                         <?php if ($ph !== ''): ?><img class="ebs-photo" src="<?php echo ebs_e($ph); ?>" alt="Photo">
                                         <?php else: ?><span class="ebs-photo-empty">Photo</span><?php endif; ?>
@@ -506,7 +517,7 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                                     <td>&nbsp;</td>
                                     <td class="ebs-sign-box">&nbsp;</td>
                                     <td>&nbsp;</td>
-                                <?php elseif ($tpl === 'private_matrix'): ?>
+                                <?php elseif ($is_multi): ?>
                                     <?php foreach ($routine_cols as $_rc): ?>
                                         <td>&nbsp;</td>
                                     <?php endforeach; ?>
