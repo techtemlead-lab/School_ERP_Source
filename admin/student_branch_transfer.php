@@ -6,6 +6,19 @@
 // ট্রান্সফার হলে)। শুধু Super Admin-ই এই কাজ করতে পারবে — সাধারণ (branch-locked)
 // ইউজারের নিজের branch-এর বাইরে কোনো অ্যাক্সেসই নেই, তাই তাকে এই ফিচার দেখানো
 // বা ব্যবহার করতে দেওয়া নিরাপদ না।
+require_once __DIR__ . '/../config/school_policy.php';
+if (!sp_module_enabled('student')) {
+    echo '<div class="alert alert-warning">Student মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
+    return;
+}
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, 'student_branch_transfer');
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'student_branch_transfer')) {
+    include __DIR__ . '/access_denied.php';
+    return;
+}
+$sbt_can_edit = function_exists('perm_can_edit') ? perm_can_edit($pdo, 'student_branch_transfer') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'student_branch_transfer', 'edit'));
+
 $is_super_admin = !empty($_SESSION['is_super_admin']);
 
 if (!$is_super_admin) {

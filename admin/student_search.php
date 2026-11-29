@@ -1,19 +1,44 @@
 <?php
 // admin/student_search.php - Current + Archive Student Search (একই ফাইল, is_current দিয়ে আলাদা)
 require_once __DIR__ . '/../config/table_print.php';
+require_once __DIR__ . '/../config/school_policy.php';
+if (!sp_module_enabled('student')) {
+    echo '<div class="alert alert-warning">Student মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
+    return;
+}
+
 $is_archive = ($page === 'archive_student_search');
 $mode_label = $is_archive ? 'Archive' : 'Current';
 $search_page_slug = $is_archive ? 'archive_student_search' : 'current_student_search';
 
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, $search_page_slug);
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, $search_page_slug)) {
+    include __DIR__ . '/access_denied.php';
+    return;
+}
+$ss_can_edit = function_exists('perm_can_edit') ? perm_can_edit($pdo, $search_page_slug) : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, $search_page_slug, 'edit'));
+
 $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
-$classes  = $pdo->query("SELECT id, class_name FROM academic_classes ORDER BY rank ASC, class_name ASC")->fetchAll();
-$sections = $pdo->query(
-    "SELECT academic_sections.id, academic_sections.section_name, academic_sections.class_id, academic_classes.class_name
+$mediums  = $pdo->query("SELECT id, medium_name FROM academic_mediums WHERE status = 'Active' ORDER BY id ASC")->fetchAll();
+$classes  = $pdo->query("SELECT id, medium_id, class_name, has_group FROM academic_classes ORDER BY rank ASC, class_name ASC")->fetchAll();
+$groups   = $pdo->query("SELECT id, class_id, group_name FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
+
+$sec_w = []; $sec_p = []; branch_apply_filter($sec_w, $sec_p, 'academic_sections.branch_id');
+$sec_st = $pdo->prepare(
+    "SELECT academic_sections.id, academic_sections.section_name, academic_sections.class_id, academic_sections.shift_id, academic_classes.class_name
      FROM academic_sections
-     LEFT JOIN academic_classes ON academic_classes.id = academic_sections.class_id
-     ORDER BY academic_sections.section_name ASC"
-)->fetchAll();
-$shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts ORDER BY shift_name ASC")->fetchAll();
+     LEFT JOIN academic_classes ON academic_classes.id = academic_sections.class_id"
+    . ($sec_w ? ' WHERE ' . implode(' AND ', $sec_w) : '')
+    . " ORDER BY academic_sections.section_name ASC"
+);
+$sec_st->execute($sec_p);
+$sections = $sec_st->fetchAll();
+
+$sh_w = []; $sh_p = []; branch_apply_filter($sh_w, $sh_p);
+$sh_st = $pdo->prepare("SELECT id, medium_id, shift_name FROM academic_shifts" . ($sh_w ? ' WHERE ' . implode(' AND ', $sh_w) : '') . " ORDER BY shift_name ASC");
+$sh_st->execute($sh_p);
+$shifts = $sh_st->fetchAll();
 
 function ssv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -23,7 +48,9 @@ function ssv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
 $did_search = isset($_GET['do_search']);
 
 $f_session  = $_GET['f_session'] ?? '';
+$f_medium   = $_GET['f_medium'] ?? '';
 $f_class    = $_GET['f_class'] ?? '';
+$f_group    = $_GET['f_group'] ?? '';
 $f_shift    = $_GET['f_shift'] ?? '';
 $f_section  = $_GET['f_section'] ?? '';
 $f_gender   = $_GET['f_gender'] ?? '';
@@ -43,7 +70,9 @@ if ($did_search) {
     $params = [$is_archive ? 0 : 1];
 
     if ($f_session !== '')  { $where[] = 'students.session_id = ?'; $params[] = (int) $f_session; }
+    if ($f_medium !== '')   { $where[] = 'academic_classes.medium_id = ?'; $params[] = (int) $f_medium; }
     if ($f_class !== '')    { $where[] = 'students.class_id = ?'; $params[] = (int) $f_class; }
+    if ($f_group !== '')    { $where[] = 'students.group_id = ?'; $params[] = (int) $f_group; }
     if ($f_shift !== '')    { $where[] = 'students.shift_id = ?'; $params[] = (int) $f_shift; }
     if ($f_section !== '')  { $where[] = 'students.section_id = ?'; $params[] = (int) $f_section; }
     if ($f_gender !== '')   { $where[] = 'students.gender = ?'; $params[] = $f_gender; }
@@ -56,7 +85,7 @@ if ($did_search) {
     branch_apply_filter($where, $params, 'students.branch_id'); // লগইন করা branch অনুযায়ী স্টুডেন্ট ফিল্টার
 
     $where_sql = implode(' AND ', $where);
-    $cnt_stmt = $pdo->prepare("SELECT COUNT(*) FROM students WHERE $where_sql");
+    $cnt_stmt = $pdo->prepare("SELECT COUNT(*) FROM students LEFT JOIN academic_classes ON academic_classes.id = students.class_id WHERE $where_sql");
     $cnt_stmt->execute($params);
     $total_matched = (int) $cnt_stmt->fetchColumn();
 
@@ -117,12 +146,23 @@ if ($did_search) {
                     </div>
                 </div>
                 <div class="row mb-3 align-items-center">
+                    <label class="col-sm-4 col-form-label text-end">Medium</label>
+                    <div class="col-sm-8">
+                        <select name="f_medium" id="searchMediumSelect" class="form-select" onchange="filterSearchCascade('medium')">
+                            <option value="">Select Medium</option>
+                            <?php foreach ($mediums as $m): ?>
+                                <option value="<?php echo (int) $m['id']; ?>" <?php echo (string) $f_medium === (string) $m['id'] ? 'selected' : ''; ?>><?php echo ssv($m['medium_name']); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+                <div class="row mb-3 align-items-center">
                     <label class="col-sm-4 col-form-label text-end">Section Name</label>
                     <div class="col-sm-8">
                         <select name="f_section" id="searchSectionSelect" class="form-select">
                             <option value="">Select Section</option>
                             <?php foreach ($sections as $sec): ?>
-                                <option value="<?php echo (int) $sec['id']; ?>" data-class="<?php echo (int) $sec['class_id']; ?>" <?php echo (string) $f_section === (string) $sec['id'] ? 'selected' : ''; ?>><?php echo ssv($sec['section_name']); ?><?php echo $sec['class_name'] ? ' (' . ssv($sec['class_name']) . ')' : ''; ?></option>
+                                <option value="<?php echo (int) $sec['id']; ?>" data-class="<?php echo (int) $sec['class_id']; ?>" data-shift="<?php echo (int) ($sec['shift_id'] ?? 0); ?>" <?php echo (string) $f_section === (string) $sec['id'] ? 'selected' : ''; ?>><?php echo ssv($sec['section_name']); ?><?php echo $sec['class_name'] ? ' (' . ssv($sec['class_name']) . ')' : ''; ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -141,10 +181,21 @@ if ($did_search) {
                 <div class="row mb-3 align-items-center">
                     <label class="col-sm-4 col-form-label text-end">Class Name</label>
                     <div class="col-sm-8">
-                        <select name="f_class" id="searchClassSelect" class="form-select" onchange="filterSearchSections()">
+                        <select name="f_class" id="searchClassSelect" class="form-select" onchange="filterSearchCascade('class')">
                             <option value="">Select Class</option>
                             <?php foreach ($classes as $c): ?>
-                                <option value="<?php echo (int) $c['id']; ?>" <?php echo (string) $f_class === (string) $c['id'] ? 'selected' : ''; ?>><?php echo ssv($c['class_name']); ?></option>
+                                <option value="<?php echo (int) $c['id']; ?>" data-medium="<?php echo (int) ($c['medium_id'] ?? 0); ?>" data-has-group="<?php echo (int) ($c['has_group'] ?? 0); ?>" <?php echo (string) $f_class === (string) $c['id'] ? 'selected' : ''; ?>><?php echo ssv($c['class_name']); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+                <div class="row mb-3 align-items-center" id="searchGroupRow" style="display:none;">
+                    <label class="col-sm-4 col-form-label text-end">Group</label>
+                    <div class="col-sm-8">
+                        <select name="f_group" id="searchGroupSelect" class="form-select">
+                            <option value="">Select Group</option>
+                            <?php foreach ($groups as $g): ?>
+                                <option value="<?php echo (int) $g['id']; ?>" data-class="<?php echo (int) $g['class_id']; ?>" <?php echo (string) $f_group === (string) $g['id'] ? 'selected' : ''; ?>><?php echo ssv($g['group_name']); ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -180,10 +231,10 @@ if ($did_search) {
                 <div class="row mb-3 align-items-center">
                     <label class="col-sm-4 col-form-label text-end">Shift</label>
                     <div class="col-sm-8">
-                        <select name="f_shift" class="form-select">
+                        <select name="f_shift" id="searchShiftSelect" class="form-select" onchange="filterSearchCascade('shift')">
                             <option value="">Select Shift</option>
                             <?php foreach ($shifts as $sh): ?>
-                                <option value="<?php echo (int) $sh['id']; ?>" <?php echo (string) $f_shift === (string) $sh['id'] ? 'selected' : ''; ?>><?php echo ssv($sh['shift_name']); ?></option>
+                                <option value="<?php echo (int) $sh['id']; ?>" data-medium="<?php echo (int) ($sh['medium_id'] ?? 0); ?>" <?php echo (string) $f_shift === (string) $sh['id'] ? 'selected' : ''; ?>><?php echo ssv($sh['shift_name']); ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -258,8 +309,11 @@ if ($did_search) {
                                 $ss_badge_class = $ss_status_badges[$row['status']] ?? 'secondary';
                                 echo '<span class="badge bg-' . $ss_badge_class . '">' . ssv($row['status']) . '</span>';
                             ?></td>
-                            <td class="text-end no-print">
-                                <a href="index.php?page=student_admission&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="View/Edit"><i class="fa-solid fa-pen"></i></a>
+                            <td class="text-end no-print text-nowrap">
+                                <a href="index.php?page=student_admission&view=view&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-info" title="View"><i class="fa-solid fa-eye"></i></a>
+                                <?php if ($ss_can_edit): ?>
+                                    <a href="index.php?page=student_admission&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>
@@ -272,15 +326,59 @@ if ($did_search) {
 <link href="https://cdn.jsdelivr.net/npm/air-datepicker@3.6.0/air-datepicker.css" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/air-datepicker@3.6.0/air-datepicker.js"></script>
 <script>
-    function filterSearchSections() {
-        const classId = document.getElementById('searchClassSelect').value;
-        const select = document.getElementById('searchSectionSelect');
-        Array.from(select.options).forEach(opt => {
+    function filterSearchCascade(level) {
+        const medSel = document.getElementById('searchMediumSelect');
+        const shSel = document.getElementById('searchShiftSelect');
+        const clsSel = document.getElementById('searchClassSelect');
+        const grpRow = document.getElementById('searchGroupRow');
+        const grpSel = document.getElementById('searchGroupSelect');
+        const secSel = document.getElementById('searchSectionSelect');
+
+        const medId = medSel ? medSel.value : '';
+        if (level === 'medium') {
+            Array.from(shSel.options).forEach(opt => {
+                if (!opt.value) { opt.hidden = false; return; }
+                opt.hidden = !!medId && opt.dataset.medium !== medId;
+            });
+            if (shSel.value && shSel.options[shSel.selectedIndex]?.hidden) { shSel.value = ''; }
+
+            Array.from(clsSel.options).forEach(opt => {
+                if (!opt.value) { opt.hidden = false; return; }
+                opt.hidden = !!medId && opt.dataset.medium !== medId;
+            });
+            if (clsSel.value && clsSel.options[clsSel.selectedIndex]?.hidden) { clsSel.value = ''; }
+        }
+
+        const classId = clsSel.value;
+        const shiftId = shSel.value;
+        const hasGroup = clsSel.options[clsSel.selectedIndex]?.dataset.hasGroup === '1';
+
+        if (grpRow && grpSel) {
+            let anyGrp = false;
+            Array.from(grpSel.options).forEach(opt => {
+                if (!opt.value) { opt.hidden = false; return; }
+                const ok = hasGroup && !!classId && opt.dataset.class === classId;
+                opt.hidden = !ok;
+                if (ok) anyGrp = true;
+            });
+            if (hasGroup && anyGrp) {
+                grpRow.style.display = '';
+                if (grpSel.value && grpSel.options[grpSel.selectedIndex]?.hidden) { grpSel.value = ''; }
+            } else {
+                grpRow.style.display = 'none';
+                grpSel.value = '';
+            }
+        }
+
+        Array.from(secSel.options).forEach(opt => {
             if (!opt.value) { opt.hidden = false; return; }
-            opt.hidden = classId && opt.dataset.class !== classId;
+            const okClass = !classId || opt.dataset.class === classId;
+            const okShift = !shiftId || !opt.dataset.shift || opt.dataset.shift === shiftId;
+            opt.hidden = !(okClass && okShift);
         });
+        if (secSel.value && secSel.options[secSel.selectedIndex]?.hidden) { secSel.value = ''; }
     }
-    filterSearchSections();
+    filterSearchCascade('medium');
 
     // Date of Birth ফিল্টারেও একই ভালো ক্যালেন্ডার — ব্রাউজারের ডিফল্ট date
     // picker-এর বদলে (Student Admission ফর্মের মতোই)
