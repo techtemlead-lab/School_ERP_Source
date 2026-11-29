@@ -63,10 +63,10 @@ function branch_apply_filter(array &$where, array &$params, string $column = 'br
 {
     $bid = branch_current_id();
     if ($bid === null) {
-        if (!branch_is_super_admin() && !defined('PORTAL_BRANCH_ID')) {
+        if (!empty($_SESSION['admin_logged']) && !branch_is_super_admin() && !defined('PORTAL_BRANCH_ID')) {
             $where[] = '0=1';
         }
-        return; // Super Admin All Branch mode — কোনো ফিল্টার নেই
+        return; // Super Admin All Branch mode (অথবা CLI/public কনটেক্সট) — কোনো ফিল্টার নেই
     }
     // Teacher/Student পোর্টালে (PORTAL_BRANCH_ID সেট থাকলে) branch_id = NULL থাকা পুরনো
     // রেকর্ডগুলোও দেখানো হয় — না হলে branch ফিচার চালু হওয়ার আগে তৈরি হওয়া ছাত্র/ডাটা
@@ -155,7 +155,7 @@ if (!function_exists('branch_sql_inline')) {
     {
         $bid = branch_current_id();
         if ($bid === null) {
-            return (!branch_is_super_admin() && !defined('PORTAL_BRANCH_ID')) ? ' AND 0=1' : '';
+            return (!empty($_SESSION['admin_logged']) && !branch_is_super_admin() && !defined('PORTAL_BRANCH_ID')) ? ' AND 0=1' : '';
         }
         $bid = (int) $bid;
         return defined('PORTAL_BRANCH_ID') ? " AND ($column = $bid OR $column IS NULL)" : " AND $column = $bid";
