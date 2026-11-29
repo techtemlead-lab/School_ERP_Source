@@ -27,6 +27,12 @@ $att_templates = ebs_attendance_templates();
 $brand_pol     = erp_branding_surface_policy('attendance_blank_sheet');
 $can_pow_tog   = ($brand_pol === 'allow');
 
+if (isset($_GET['reset'])) {
+    unset($_SESSION['bab_generate'], $_SESSION['bab_opts']);
+    header('Location: index.php?page=result_attendance_blank_sheet');
+    exit();
+}
+
 // -----------------------------------------------------------
 // POST: ফর্ম সাবমিট -> ফিল্টার ও টেম্পলেট সেশনে রেখে output ভিউতে রিডাইরেক্ট
 // -----------------------------------------------------------
@@ -42,6 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
     $f_shift_id   = (int) ($_POST['shift_id'] ?? 0);
     $f_section_id = (int) ($_POST['section_id'] ?? 0);
     $f_term_id    = (int) ($_POST['term_id'] ?? 0);
+    $f_part_id    = (int) ($_POST['part_id'] ?? 0);
 
     if (!$f_session_id || !$f_class_id || !$f_shift_id || !$f_section_id || !$f_term_id) {
         $_SESSION['bab_err'] = 'Session, Class, Group, Shift, Section এবং Term আবশ্যক।';
@@ -58,9 +65,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
     $cleaned_sub_dates = [];
     foreach ($sub_dates_in as $sid => $dval) {
         $sid = (int) $sid;
-        $dval = trim((string) $dval);
-        if ($sid > 0 && $dval !== '') {
-            $cleaned_sub_dates[$sid] = $dval;
+        if ($sid > 0) {
+            // খালি স্ট্রিংও সংরক্ষণ করা হচ্ছে যাতে ইউজার ডিফল্ট তারিখ মুছে দিলে সেটি ফাঁকাই থাকে
+            $cleaned_sub_dates[$sid] = trim((string) $dval);
         }
     }
 
@@ -71,16 +78,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
         'shift_id'      => $f_shift_id,
         'section_id'    => $f_section_id,
         'term_id'       => $f_term_id,
-        'part_id'       => (int) ($_POST['part_id'] ?? 0),
+        'part_id'       => $f_part_id,
         'subject_id'    => (int) ($_POST['subject_id'] ?? 0),
         'room_no'       => trim((string) ($_POST['room_no'] ?? '')),
-        'subject_dates' => $cleaned_sub_dates,
-        'exam_date'     => (function () use ($pdo, $f_class_id, $f_term_id, $f_shift_id, $f_section_id): string {
+        'subject_dates'    => $cleaned_sub_dates,
+        'exam_date_manual' => (($_POST['exam_date_manual'] ?? '') === '1') ? 1 : 0,
+        'exam_date'        => (function () use ($pdo, $f_session_id, $f_class_id, $f_term_id, $f_part_id, $f_shift_id, $f_section_id): string {
             $raw_d = trim((string) ($_POST['exam_date'] ?? ''));
-            if ($raw_d !== '' || empty($_POST['subject_id']) || empty($f_term_id)) { return $raw_d; }
+            if ($raw_d !== '') { return $raw_d; }
+            if (($_POST['exam_date_manual'] ?? '') === '1') { return ''; }
+            if (empty($_POST['subject_id']) || empty($f_term_id)) { return ''; }
             try {
-                $er_p_st = $pdo->prepare("SELECT exam_date FROM exam_routines WHERE class_id = ? AND term_id = ? AND subject_id = ? AND status = 'Active' ORDER BY (shift_id = ?) DESC, (section_id = ?) DESC, id DESC LIMIT 1");
-                $er_p_st->execute([$f_class_id, $f_term_id, (int) $_POST['subject_id'], $f_shift_id, $f_section_id]);
+                $er_p_st = $pdo->prepare(
+                    "SELECT exam_date FROM exam_routines
+                     WHERE class_id = ? AND term_id = ? AND subject_id = ? AND status = 'Active'
+                     ORDER BY (session_id = ?) DESC, (shift_id = ?) DESC, (section_id = ?) DESC, (part_id = ?) DESC, id DESC LIMIT 1"
+                );
+                $er_p_st->execute([$f_class_id, $f_term_id, (int) $_POST['subject_id'], $f_session_id, $f_shift_id, $f_section_id, $f_part_id]);
                 $er_raw = trim((string) ($er_p_st->fetchColumn() ?: ''));
                 if ($er_raw !== '' && $er_raw !== '0000-00-00' && strtotime($er_raw) !== false) {
                     return date('d M Y', strtotime($er_raw));
@@ -130,29 +144,36 @@ $_SESSION['bab_opts'] = [
     'show_powered_by' => $opt_pow,
 ];
 
-$routines_raw = $pdo->query("SELECT class_id, term_id, subject_id, exam_date FROM exam_routines WHERE status = 'Active'")->fetchAll(PDO::FETCH_ASSOC);
-$routine_lookup = [];
-foreach ($routines_raw as $rr) {
-    $r_d = trim((string) ($rr['exam_date'] ?? ''));
-    if ($r_d !== '' && $r_d !== '0000-00-00' && strtotime($r_d) !== false) {
-        $routine_lookup[$rr['class_id'] . '_' . $rr['term_id'] . '_' . $rr['subject_id']] = date('d M Y', strtotime($r_d));
+$routine_rows = [];
+try {
+    $routines_raw = $pdo->query("SELECT session_id, class_id, shift_id, section_id, term_id, part_id, subject_id, exam_date FROM exam_routines WHERE status = 'Active'")->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($routines_raw as $rr) {
+        $r_d = trim((string) ($rr['exam_date'] ?? ''));
+        if ($r_d !== '' && $r_d !== '0000-00-00' && strtotime($r_d) !== false) {
+            $routine_rows[] = [
+                (int) ($rr['session_id'] ?? 0),
+                (int) ($rr['class_id'] ?? 0),
+                (int) ($rr['shift_id'] ?? 0),
+                (int) ($rr['section_id'] ?? 0),
+                (int) ($rr['term_id'] ?? 0),
+                (int) ($rr['part_id'] ?? 0),
+                (int) ($rr['subject_id'] ?? 0),
+                date('d M Y', strtotime($r_d)),
+            ];
+        }
     }
+} catch (Throwable $e) {
+    $routine_rows = [];
 }
 
-$sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
-$classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
-$shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
-$sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
-$groups   = $pdo->query("SELECT id, group_name, class_id FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
-$subjects = $pdo->query("SELECT id, subject_name, class_id FROM academic_subjects WHERE status = 'Active' ORDER BY sort_order ASC, id ASC")->fetchAll();
-$terms    = $current_session_id
-    ? $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC")
-    : null;
-if ($terms) { $terms->execute([$current_session_id]); $terms = $terms->fetchAll(); } else { $terms = []; }
-$parts = $current_session_id
-    ? $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC")
-    : null;
-if ($parts) { $parts->execute([$current_session_id]); $parts = $parts->fetchAll(); } else { $parts = []; }
+$sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll(PDO::FETCH_ASSOC);
+$classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll(PDO::FETCH_ASSOC);
+$shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll(PDO::FETCH_ASSOC);
+$sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll(PDO::FETCH_ASSOC);
+$groups   = $pdo->query("SELECT id, group_name, class_id FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll(PDO::FETCH_ASSOC);
+$subjects = $pdo->query("SELECT id, subject_name, class_id, COALESCE(group_id, 0) AS group_id FROM academic_subjects WHERE status = 'Active' ORDER BY sort_order ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+$terms    = $pdo->query("SELECT id, term_name, session_id FROM exam_terms WHERE status = 'Active' ORDER BY rank ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+$parts    = $pdo->query("SELECT id, part_name, session_id FROM exam_parts WHERE status = 'Active' ORDER BY rank ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
 
 $view = $_GET['view'] ?? 'config';
 $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'] : [];
@@ -226,8 +247,20 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
     $routine_exam_date = '';
     if ($active_subject_id > 0 && !empty($g['term_id'])) {
         try {
-            $er_one_st = $pdo->prepare("SELECT exam_date FROM exam_routines WHERE class_id = ? AND term_id = ? AND subject_id = ? AND status = 'Active' ORDER BY (shift_id = ?) DESC, (section_id = ?) DESC, id DESC LIMIT 1");
-            $er_one_st->execute([$g['class_id'], $g['term_id'], $active_subject_id, (int) ($g['shift_id'] ?? 0), (int) ($g['section_id'] ?? 0)]);
+            $er_one_st = $pdo->prepare(
+                "SELECT exam_date FROM exam_routines
+                 WHERE class_id = ? AND term_id = ? AND subject_id = ? AND status = 'Active'
+                 ORDER BY (session_id = ?) DESC, (shift_id = ?) DESC, (section_id = ?) DESC, (part_id = ?) DESC, id DESC LIMIT 1"
+            );
+            $er_one_st->execute([
+                $g['class_id'],
+                $g['term_id'],
+                $active_subject_id,
+                (int) ($g['session_id'] ?? 0),
+                (int) ($g['shift_id'] ?? 0),
+                (int) ($g['section_id'] ?? 0),
+                (int) ($g['part_id'] ?? 0),
+            ]);
             $er_raw_d = trim((string) ($er_one_st->fetchColumn() ?: ''));
             if ($er_raw_d !== '' && $er_raw_d !== '0000-00-00' && strtotime($er_raw_d) !== false) {
                 $routine_exam_date = date('d M Y', strtotime($er_raw_d));
@@ -235,16 +268,34 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
         } catch (Throwable $e) {}
     }
 
-    if (isset($_GET['exam_date']) && trim((string) $_GET['exam_date']) !== '' && !$subject_switched) {
-        $active_exam_date = trim((string) $_GET['exam_date']);
+    if (isset($_GET['exam_date'])) {
+        if (!$subject_switched) {
+            $active_exam_date = trim((string) $_GET['exam_date']);
+            $_SESSION['bab_generate']['exam_date_manual'] = ($active_exam_date === '') ? 1 : 0;
+        } else {
+            $active_exam_date = $routine_exam_date;
+            $_SESSION['bab_generate']['exam_date_manual'] = 0;
+        }
     } else {
-        $active_exam_date = $routine_exam_date !== '' ? $routine_exam_date : ($subject_switched ? '' : trim((string) ($g['exam_date'] ?? '')));
+        $sess_date = trim((string) ($g['exam_date'] ?? ''));
+        if (!empty($g['exam_date_manual']) || $sess_date !== '') {
+            $active_exam_date = $sess_date;
+        } else {
+            $active_exam_date = $routine_exam_date;
+        }
     }
     $g['exam_date'] = $active_exam_date;
     $_SESSION['bab_generate']['exam_date'] = $active_exam_date;
 
-    $out_sub_st = $pdo->prepare("SELECT id, subject_name FROM academic_subjects WHERE class_id = ? AND status = 'Active' ORDER BY sort_order ASC, id ASC");
-    $out_sub_st->execute([$g['class_id']]);
+    $out_sub_sql = "SELECT id, subject_name FROM academic_subjects WHERE class_id = ? AND status = 'Active'";
+    $out_sub_params = [$g['class_id']];
+    if (!empty($g['group_id'])) {
+        $out_sub_sql .= " AND (group_id IS NULL OR group_id = 0 OR group_id = ?)";
+        $out_sub_params[] = (int) $g['group_id'];
+    }
+    $out_sub_sql .= " ORDER BY sort_order ASC, id ASC";
+    $out_sub_st = $pdo->prepare($out_sub_sql);
+    $out_sub_st->execute($out_sub_params);
     $out_subjects = $out_sub_st->fetchAll(PDO::FETCH_ASSOC);
 
     $subject_name = '';
@@ -264,40 +315,63 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
         }
     }
 
-    // Exam Routine থেকে Multi-Subject Schedule Matrix কলাম লোড
+    // Exam Routine থেকে Multi-Subject Schedule Matrix কলাম লোড (সব Active বিষয়, কাস্টম/ফাঁকা তারিখসহ)
     $routine_cols = [];
     try {
-        $er_where = ['er.class_id = ?', 'er.term_id = ?', "er.status = 'Active'"];
-        $er_params = [$g['class_id'], $g['term_id']];
-        if (!empty($g['part_id'])) { $er_where[] = '(er.part_id = 0 OR er.part_id = ?)'; $er_params[] = $g['part_id']; }
-        $er_sql = "SELECT er.subject_id, er.shift_id, er.section_id, er.exam_date, s.subject_name
-                   FROM exam_routines er
-                   INNER JOIN academic_subjects s ON s.id = er.subject_id
-                   WHERE " . implode(' AND ', $er_where) . "
-                   ORDER BY (er.shift_id = " . (int) $g['shift_id'] . ") DESC,
-                            (er.section_id = " . (int) $g['section_id'] . ") DESC,
-                            (er.exam_date IS NULL) ASC, er.exam_date ASC, er.start_time ASC, s.sort_order ASC";
-        $er_st = $pdo->prepare($er_sql);
-        $er_st->execute($er_params);
-        $seen_subs = [];
-        foreach ($er_st->fetchAll(PDO::FETCH_ASSOC) as $rrow) {
-            $sid = (int) ($rrow['subject_id'] ?? 0);
-            if ($sid <= 0 || isset($seen_subs[$sid])) { continue; }
-            $seen_subs[$sid] = true;
-            $d_raw = !empty($g['subject_dates'][$sid]) ? trim((string) $g['subject_dates'][$sid]) : trim((string) ($rrow['exam_date'] ?? ''));
-            $routine_cols[] = ['subject' => trim((string) ($rrow['subject_name'] ?? 'Sub')), 'date' => $d_raw];
-            if (count($routine_cols) >= 12) { break; }
-        }
-        if (empty($routine_cols)) {
-            $csubs_st = $pdo->prepare("SELECT id, subject_name FROM academic_subjects WHERE class_id = ? AND status = 'Active' ORDER BY sort_order ASC, id ASC");
-            $csubs_st->execute([$g['class_id']]);
-            foreach ($csubs_st->fetchAll(PDO::FETCH_ASSOC) as $csrow) {
-                $csid = (int) ($csrow['id'] ?? 0);
-                $d_raw = !empty($g['subject_dates'][$csid]) ? trim((string) $g['subject_dates'][$csid]) : '';
-                $routine_cols[] = ['subject' => trim((string) ($csrow['subject_name'] ?? 'Sub')), 'date' => $d_raw];
-                if (count($routine_cols) >= 12) { break; }
+        $er_map = [];
+        try {
+            $er_where = ['er.class_id = ?', 'er.term_id = ?', "er.status = 'Active'"];
+            $er_params = [$g['class_id'], $g['term_id']];
+            if (!empty($g['part_id'])) {
+                $er_where[] = '(er.part_id = 0 OR er.part_id = ?)';
+                $er_params[] = $g['part_id'];
             }
+            $er_sql = "SELECT er.subject_id, er.exam_date
+                       FROM exam_routines er
+                       WHERE " . implode(' AND ', $er_where) . "
+                       ORDER BY (er.session_id = " . (int) ($g['session_id'] ?? 0) . ") DESC,
+                                (er.shift_id = " . (int) ($g['shift_id'] ?? 0) . ") DESC,
+                                (er.section_id = " . (int) ($g['section_id'] ?? 0) . ") DESC,
+                                (er.part_id = " . (int) ($g['part_id'] ?? 0) . ") DESC,
+                                er.id DESC";
+            $er_st = $pdo->prepare($er_sql);
+            $er_st->execute($er_params);
+            foreach ($er_st->fetchAll(PDO::FETCH_ASSOC) as $rrow) {
+                $rsid = (int) ($rrow['subject_id'] ?? 0);
+                if ($rsid > 0 && !isset($er_map[$rsid])) {
+                    $rd = trim((string) ($rrow['exam_date'] ?? ''));
+                    if ($rd !== '' && $rd !== '0000-00-00' && strtotime($rd) !== false) {
+                        $er_map[$rsid] = date('d M Y', strtotime($rd));
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            $er_map = [];
         }
+
+        $sub_dates_saved = is_array($g['subject_dates'] ?? null) ? $g['subject_dates'] : [];
+        foreach ($out_subjects as $idx => $csrow) {
+            $csid = (int) ($csrow['id'] ?? 0);
+            if ($csid <= 0) { continue; }
+            if (array_key_exists($csid, $sub_dates_saved)) {
+                $d_raw = trim((string) $sub_dates_saved[$csid]);
+            } else {
+                $d_raw = $er_map[$csid] ?? '';
+            }
+            $ts = ($d_raw !== '' && strtotime($d_raw) !== false) ? strtotime($d_raw) : PHP_INT_MAX;
+            $routine_cols[] = [
+                'subject' => trim((string) ($csrow['subject_name'] ?? 'Sub')),
+                'date'    => $d_raw,
+                '_ts'     => $ts,
+                '_idx'    => (int) $idx,
+            ];
+        }
+        usort($routine_cols, static function (array $a, array $b): int {
+            if ($a['_ts'] !== $b['_ts']) {
+                return ($a['_ts'] < $b['_ts']) ? -1 : 1;
+            }
+            return $a['_idx'] <=> $b['_idx'];
+        });
     } catch (Throwable $e) {
         $routine_cols = [];
     }
@@ -393,31 +467,37 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                 <h6 class="fw-bold mb-0"><i class="fa-solid fa-clipboard-check text-primary me-2"></i>Exam Attendance Blank Sheet</h6>
                 <small class="text-muted">ফিল্টার ও সরকারি/প্রাইভেট স্কুল টেম্পলেট বেছে সাবমিট করুন — প্রিন্ট প্রিভিউতেও তাৎক্ষণিক টেম্পলেট বদলানো যাবে।</small>
             </div>
-            <?php if ($prev_g): ?>
-                <a href="index.php?page=result_attendance_blank_sheet&view=output" class="btn btn-outline-primary btn-sm fw-semibold">
-                    <i class="fa-solid fa-eye me-1"></i> সর্বশেষ প্রিভিউ দেখুন
-                </a>
-            <?php endif; ?>
+            <div class="d-flex align-items-center gap-2">
+                <?php if ($prev_g): ?>
+                    <a href="index.php?page=result_attendance_blank_sheet&reset=1" class="btn btn-outline-secondary btn-sm fw-semibold" title="সব ফিল্টার ও ডিফল্ট মান রিসেট করুন">
+                        <i class="fa-solid fa-rotate-left me-1"></i> রিসেট
+                    </a>
+                    <a href="index.php?page=result_attendance_blank_sheet&view=output" class="btn btn-outline-primary btn-sm fw-semibold">
+                        <i class="fa-solid fa-eye me-1"></i> সর্বশেষ প্রিভিউ দেখুন
+                    </a>
+                <?php endif; ?>
+            </div>
         </div>
 
         <?php if ($bab_err): ?><div class="alert alert-danger py-2"><?php echo babv($bab_err); ?></div><?php endif; ?>
 
-        <form method="POST" action="index.php?page=result_attendance_blank_sheet">
+        <form method="POST" action="index.php?page=result_attendance_blank_sheet" data-no-class-scope>
             <?php echo csrf_field(); ?>
+            <input type="hidden" name="exam_date_manual" id="babExamDateManual" value="<?php echo !empty($prev_g['exam_date_manual']) ? '1' : '0'; ?>">
             <div class="row g-3 mb-4">
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Session <span class="text-danger">*</span></label>
-                    <select name="session_id" class="form-select form-select-sm" required>
+                    <select name="session_id" id="babSessionSelect" class="form-select form-select-sm" required onchange="onBabSessionChange()">
                         <option value="">Select Session</option>
+                        <?php $def_sid = !empty($prev_g['session_id']) ? (int) $prev_g['session_id'] : $current_session_id; ?>
                         <?php foreach ($sessions as $s): ?>
-                            <?php $def_sid = !empty($prev_g['session_id']) ? (int) $prev_g['session_id'] : $current_session_id; ?>
                             <option value="<?php echo (int) $s['id']; ?>" <?php echo (int) $s['id'] === $def_sid ? 'selected' : ''; ?>><?php echo babv($s['session_name']); ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Class <span class="text-danger">*</span></label>
-                    <select name="class_id" id="babClassSelect" class="form-select form-select-sm" required onchange="filterBabDependents()">
+                    <select name="class_id" id="babClassSelect" class="form-select form-select-sm" required onchange="onBabClassChange()">
                         <option value="">Select Class</option>
                         <?php foreach ($classes as $c): ?>
                             <option value="<?php echo (int) $c['id']; ?>" <?php echo (int) ($prev_g['class_id'] ?? 0) === (int) $c['id'] ? 'selected' : ''; ?>><?php echo babv($c['class_name']); ?></option>
@@ -426,47 +506,32 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Shift <span class="text-danger">*</span></label>
-                    <select name="shift_id" id="babShiftSelect" class="form-select form-select-sm" required onchange="filterBabDependents()">
-                        <option value="">Select Shift</option>
-                        <?php foreach ($shifts as $sh): ?>
-                            <option value="<?php echo (int) $sh['id']; ?>" <?php echo (int) ($prev_g['shift_id'] ?? 0) === (int) $sh['id'] ? 'selected' : ''; ?>><?php echo babv($sh['shift_name']); ?></option>
-                        <?php endforeach; ?>
+                    <select name="shift_id" id="babShiftSelect" class="form-select form-select-sm" required onchange="onBabShiftChange()">
+                        <option value="">Select Class first</option>
                     </select>
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Section <span class="text-danger">*</span></label>
-                    <select name="section_id" id="babSectionSelect" class="form-select form-select-sm" required disabled>
-                        <option value="">Select Class first</option>
-                        <?php foreach ($sections as $sec): ?>
-                            <option value="<?php echo (int) $sec['id']; ?>" data-class="<?php echo (int) $sec['class_id']; ?>" data-shift="<?php echo (int) $sec['shift_id']; ?>" <?php echo (int) ($prev_g['section_id'] ?? 0) === (int) $sec['id'] ? 'selected' : ''; ?> hidden><?php echo babv($sec['section_name']); ?></option>
-                        <?php endforeach; ?>
+                    <select name="section_id" id="babSectionSelect" class="form-select form-select-sm" required onchange="onBabSectionChange()">
+                        <option value="">Select Shift first</option>
                     </select>
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Group <span class="text-danger">*</span></label>
-                    <select name="group_id" id="babGroupSelect" class="form-select form-select-sm" required>
+                    <select name="group_id" id="babGroupSelect" class="form-select form-select-sm" required onchange="onBabGroupChange()">
                         <option value="0">All Group</option>
-                        <?php foreach ($groups as $g): ?>
-                            <option value="<?php echo (int) $g['id']; ?>" data-class="<?php echo (int) $g['class_id']; ?>" <?php echo (int) ($prev_g['group_id'] ?? 0) === (int) $g['id'] ? 'selected' : ''; ?>><?php echo babv($g['group_name']); ?></option>
-                        <?php endforeach; ?>
                     </select>
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Exam Term <span class="text-danger">*</span></label>
-                    <select name="term_id" class="form-select form-select-sm" required onchange="updateBabMultiScheduleDates()">
+                    <select name="term_id" id="babTermSelect" class="form-select form-select-sm" required onchange="onBabTermChange()">
                         <option value="">Select Term</option>
-                        <?php foreach ($terms as $t): ?>
-                            <option value="<?php echo (int) $t['id']; ?>" <?php echo (int) ($prev_g['term_id'] ?? 0) === (int) $t['id'] ? 'selected' : ''; ?>><?php echo babv($t['term_name']); ?></option>
-                        <?php endforeach; ?>
                     </select>
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Exam Part</label>
-                    <select name="part_id" class="form-select form-select-sm">
+                    <select name="part_id" id="babPartSelect" class="form-select form-select-sm" onchange="onBabPartChange()">
                         <option value="">Select Exam Part</option>
-                        <?php foreach ($parts as $p): ?>
-                            <option value="<?php echo (int) $p['id']; ?>" <?php echo (int) ($prev_g['part_id'] ?? 0) === (int) $p['id'] ? 'selected' : ''; ?>><?php echo babv($p['part_name']); ?></option>
-                        <?php endforeach; ?>
                     </select>
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
@@ -486,14 +551,14 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                     <label class="form-label fw-bold small mb-1">Subject (ঐচ্ছিক)</label>
                     <select name="subject_id" id="babSubjectSelect" class="form-select form-select-sm"<?php echo $is_multi_selected ? ' disabled' : ''; ?> onchange="onBabSingleSubjectChange()">
                         <option value="0">-- হাতে লেখার জন্য ফাঁকা (Blank) --</option>
-                        <?php foreach ($subjects as $sub): ?>
-                            <option value="<?php echo (int) $sub['id']; ?>" data-class="<?php echo (int) $sub['class_id']; ?>" <?php echo (int) ($prev_g['subject_id'] ?? 0) === (int) $sub['id'] ? 'selected' : ''; ?>><?php echo babv($sub['subject_name']); ?></option>
-                        <?php endforeach; ?>
                     </select>
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6" id="babExamDateWrap"<?php echo $is_multi_selected ? ' style="display:none;"' : ''; ?>>
                     <label class="form-label fw-bold small mb-1">Exam Date (ঐচ্ছিক)</label>
-                    <input type="text" name="exam_date" id="babExamDateInput" data-fp-format="d M Y" autocomplete="off" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['exam_date'] ?? ''); ?>"<?php echo $is_multi_selected ? ' disabled' : ''; ?>>
+                    <div class="input-group input-group-sm">
+                        <input type="text" name="exam_date" id="babExamDateInput" data-fp-format="d M Y" autocomplete="off" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['exam_date'] ?? ''); ?>"<?php echo $is_multi_selected ? ' disabled' : ''; ?>>
+                        <button type="button" class="btn btn-outline-secondary" onclick="clearBabSingleDate()" title="তারিখ মুছুন"><i class="fa-solid fa-xmark"></i></button>
+                    </div>
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Paper Size</label>
@@ -524,9 +589,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                 <div id="babScheduleHeader" class="card-header bg-transparent d-flex justify-content-between align-items-center py-2 px-3 flex-wrap gap-2 border-0" style="cursor:pointer; user-select:none;" onclick="toggleBabScheduleCollapse(event)" title="ক্লিক করে বিষয়ভিত্তিক পরীক্ষার তারিখ দেখুন বা পরিবর্তন করুন">
                     <div class="d-flex align-items-center flex-wrap gap-2">
                         <span class="fw-bold text-primary small"><i class="fa-solid fa-calendar-days me-1"></i> Multi-Subject Exam Schedule (বিষয়ভিত্তিক পরীক্ষার তারিখ)</span>
-                        <span id="babScheduleStatusBadge" class="badge bg-success-subtle text-success border border-success-subtle" style="font-size:10.5px;">
-                            <i class="fa-solid fa-circle-check me-1"></i>রুটিন থেকে তারিখ লোডকৃত
-                        </span>
+                        <span id="babScheduleStatusBadge" class="badge bg-secondary-subtle text-secondary border" style="font-size:10.5px;">ক্লাস নির্বাচন করুন</span>
                     </div>
                     <div class="d-flex align-items-center gap-2">
                         <button type="button" class="btn btn-sm btn-outline-primary fw-semibold px-2 py-1" id="babScheduleToggleBtn" onclick="toggleBabScheduleCollapse(event)" style="font-size:11.5px;">
@@ -536,21 +599,14 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                     </div>
                 </div>
                 <div id="babMultiScheduleBody" class="card-body p-3 pt-0 border-top" style="display:none;">
-                    <div class="text-muted mb-2 pt-2" style="font-size:11px;">রুটিন থাকলে তারিখ স্বয়ংক্রিয়ভাবে লোড থাকে — রুটিন না থাকলে নিজস্ব তারিখ যোগ করে দিন।</div>
-                    <div class="row g-2" id="babSubjectDateList">
-                        <?php foreach ($subjects as $sub): ?>
-                            <div class="col-lg-3 col-md-4 col-sm-6 bab-sub-date-item" data-class="<?php echo (int) $sub['class_id']; ?>" data-sub="<?php echo (int) $sub['id']; ?>">
-                                <div class="p-2 border rounded bg-white shadow-sm h-100">
-                                    <div class="d-flex justify-content-between align-items-center mb-1">
-                                        <label class="fw-bold small mb-0 text-truncate" title="<?php echo babv($sub['subject_name']); ?>"><?php echo babv($sub['subject_name']); ?></label>
-                                        <span class="bab-sub-badge badge bg-secondary-subtle text-secondary border" style="font-size:9px;">Optional</span>
-                                    </div>
-                                    <input type="text" name="subject_dates[<?php echo (int) $sub['id']; ?>]" data-sub="<?php echo (int) $sub['id']; ?>" class="form-control form-control-sm bab-sub-date-input" data-fp-format="d M Y" autocomplete="off" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['subject_dates'][(int) $sub['id']] ?? ''); ?>" onchange="this.dataset.userEdited='1'">
-                                    <div class="bab-sub-status small mt-1" style="font-size:10px;"></div>
-                                </div>
-                            </div>
-                        <?php endforeach; ?>
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2 pt-2">
+                        <span class="text-muted" style="font-size:11px;">রুটিন থাকলে তারিখ স্বয়ংক্রিয়ভাবে লোড হয় — চাইলে নির্দিষ্ট বিষয়ের তারিখ পরিবর্তন বা রিমুভ করতে পারেন।</span>
+                        <div class="d-flex gap-2">
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size:11px;" onclick="reloadBabMultiFromRoutine()"><i class="fa-solid fa-arrows-rotate me-1"></i>রুটিন থেকে রিলোড</button>
+                            <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" style="font-size:11px;" onclick="clearBabMultiDates()"><i class="fa-solid fa-eraser me-1"></i>সব তারিখ মুছুন</button>
+                        </div>
                     </div>
+                    <div class="row g-2" id="babSubjectDateList"></div>
                 </div>
             </div>
 
@@ -564,161 +620,516 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
 
     <?php if (!$terms): ?>
         <div class="alert alert-warning mt-3">
-            এই সেশনের জন্য কোনো <strong>Exam Term</strong> সেট করা নেই। ব্ল্যাংক শিট জেনারেট করার আগে
+            কোনো <strong>Exam Term</strong> সেট করা নেই। ব্ল্যাংক শিট জেনারেট করার আগে
             <a href="index.php?page=result_exam_terms">Exam Terms</a> পেজ থেকে একটা Term যোগ করুন।
         </div>
     <?php endif; ?>
 
+    <?php
+    $bab_payload = [
+        'shifts'   => array_map(static fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['shift_name']], $shifts),
+        'sections' => array_map(static fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['section_name'], 'class_id' => (int) $r['class_id'], 'shift_id' => (int) $r['shift_id']], $sections),
+        'groups'   => array_map(static fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['group_name'], 'class_id' => (int) $r['class_id']], $groups),
+        'subjects' => array_map(static fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['subject_name'], 'class_id' => (int) $r['class_id'], 'group_id' => (int) ($r['group_id'] ?? 0)], $subjects),
+        'terms'    => array_map(static fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name'], 'session_id' => (int) $r['session_id']], $terms),
+        'parts'    => array_map(static fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['part_name'], 'session_id' => (int) $r['session_id']], $parts),
+        'routines' => $routine_rows,
+        'prev'     => [
+            'session_id'       => !empty($prev_g['session_id']) ? (int) $prev_g['session_id'] : $current_session_id,
+            'class_id'         => (int) ($prev_g['class_id'] ?? 0),
+            'shift_id'         => (int) ($prev_g['shift_id'] ?? 0),
+            'section_id'       => (int) ($prev_g['section_id'] ?? 0),
+            'group_id'         => (int) ($prev_g['group_id'] ?? 0),
+            'term_id'          => (int) ($prev_g['term_id'] ?? 0),
+            'part_id'          => (int) ($prev_g['part_id'] ?? 0),
+            'subject_id'       => (int) ($prev_g['subject_id'] ?? 0),
+            'exam_date'        => (string) ($prev_g['exam_date'] ?? ''),
+            'exam_date_manual' => !empty($prev_g['exam_date_manual']),
+            'subject_dates'    => is_array($prev_g['subject_dates'] ?? null) ? $prev_g['subject_dates'] : new stdClass(),
+        ],
+    ];
+    ?>
     <script>
-        function filterBabDependents() {
-            const classId = document.getElementById('babClassSelect').value;
-            const shiftId = document.getElementById('babShiftSelect').value;
+        var BAB_DATA = <?php echo json_encode($bab_payload, JSON_UNESCAPED_UNICODE); ?>;
 
-            const secSelect = document.getElementById('babSectionSelect');
-            secSelect.disabled = !classId;
-            Array.from(secSelect.options).forEach(opt => {
-                if (!opt.value) { opt.hidden = false; return; }
-                const classOk = !!classId && opt.dataset.class === classId;
-                const shiftOk = !shiftId || !opt.dataset.shift || opt.dataset.shift === '0' || opt.dataset.shift === shiftId;
-                opt.hidden = !(classOk && shiftOk);
+        function babEsc(s) {
+            return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
             });
-            secSelect.options[0].textContent = classId ? 'Select Section' : 'Select Class first';
-            if (secSelect.value && Array.from(secSelect.options).find(o => o.value === secSelect.value)?.hidden) {
-                secSelect.value = '';
-            }
+        }
 
-            const grpSelect = document.getElementById('babGroupSelect');
-            Array.from(grpSelect.options).forEach(opt => {
-                if (!opt.value || opt.value === '0') { opt.hidden = false; return; }
-                opt.hidden = !!classId && opt.dataset.class !== classId;
-            });
-            if (grpSelect.value && Array.from(grpSelect.options).find(o => o.value === grpSelect.value)?.hidden) {
-                grpSelect.value = '0';
-            }
-
-            const subSelect = document.getElementById('babSubjectSelect');
-            if (subSelect) {
-                Array.from(subSelect.options).forEach(opt => {
-                    if (!opt.value || opt.value === '0') { opt.hidden = false; return; }
-                    opt.hidden = !!classId && opt.dataset.class !== classId;
-                });
-                if (subSelect.value && Array.from(subSelect.options).find(o => o.value === subSelect.value)?.hidden) {
-                    subSelect.value = '0';
-                }
+        function babSetFpInput(el, val) {
+            if (!el) { return; }
+            var v = val ? String(val) : '';
+            el.value = v;
+            if (el._fp) {
+                if (v) { el._fp.setDate(v, false); }
+                else { el._fp.clear(); }
             }
         }
-        var BAB_ROUTINES = <?php echo json_encode($routine_lookup); ?>;
+
+        function babRebuildSelect(sel, items, placeholderText, selectedVal, isDisabled) {
+            if (!sel) { return ''; }
+            sel.innerHTML = '';
+            var ph = document.createElement('option');
+            ph.value = (placeholderText && placeholderText.indexOf('--') === 0) ? '0' : (sel.id === 'babGroupSelect' ? '0' : '');
+            ph.textContent = placeholderText || 'Select';
+            sel.appendChild(ph);
+            var target = selectedVal != null ? String(selectedVal) : '';
+            var found = false;
+            items.forEach(function (it) {
+                var opt = document.createElement('option');
+                opt.value = String(it.id);
+                opt.textContent = it.name;
+                if (opt.value === target) {
+                    opt.selected = true;
+                    found = true;
+                }
+                sel.appendChild(opt);
+            });
+            sel.disabled = !!isDisabled;
+            sel.value = found ? target : ph.value;
+            return sel.value;
+        }
+
+        function babGetIds() {
+            return {
+                sessionId: Number(document.getElementById('babSessionSelect')?.value || 0),
+                classId:   Number(document.getElementById('babClassSelect')?.value || 0),
+                shiftId:   Number(document.getElementById('babShiftSelect')?.value || 0),
+                sectionId: Number(document.getElementById('babSectionSelect')?.value || 0),
+                groupId:   Number(document.getElementById('babGroupSelect')?.value || 0),
+                termId:    Number(document.getElementById('babTermSelect')?.value || 0),
+                partId:    Number(document.getElementById('babPartSelect')?.value || 0),
+                subjectId: Number(document.getElementById('babSubjectSelect')?.value || 0)
+            };
+        }
+
+        function babClassShifts(classId) {
+            if (!classId) { return []; }
+            var allowedIds = {};
+            var anySec = false;
+            BAB_DATA.sections.forEach(function (sec) {
+                if (sec.class_id === classId) {
+                    anySec = true;
+                    if (sec.shift_id > 0) { allowedIds[sec.shift_id] = true; }
+                }
+            });
+            if (!anySec || Object.keys(allowedIds).length === 0) {
+                return BAB_DATA.shifts.slice();
+            }
+            return BAB_DATA.shifts.filter(function (sh) { return !!allowedIds[sh.id]; });
+        }
+
+        function babClassShiftSections(classId, shiftId) {
+            if (!classId) { return []; }
+            return BAB_DATA.sections.filter(function (sec) {
+                if (sec.class_id !== classId) { return false; }
+                if (shiftId > 0 && sec.shift_id > 0 && sec.shift_id !== shiftId) { return false; }
+                return true;
+            });
+        }
+
+        function babClassGroups(classId) {
+            if (!classId) { return []; }
+            return BAB_DATA.groups.filter(function (g) { return g.class_id === classId; });
+        }
+
+        function babClassSubjects(classId, groupId) {
+            if (!classId) { return []; }
+            return BAB_DATA.subjects.filter(function (s) {
+                if (s.class_id !== classId) { return false; }
+                if (groupId > 0 && s.group_id > 0 && s.group_id !== groupId) { return false; }
+                return true;
+            });
+        }
+
+        function babSessionTerms(sessionId) {
+            if (!sessionId) { return BAB_DATA.terms.slice(); }
+            return BAB_DATA.terms.filter(function (t) { return !t.session_id || t.session_id === sessionId; });
+        }
+
+        function babSessionParts(sessionId) {
+            if (!sessionId) { return BAB_DATA.parts.slice(); }
+            return BAB_DATA.parts.filter(function (p) { return !p.session_id || p.session_id === sessionId; });
+        }
+
+        function findBabRoutineDate(ids, subId) {
+            if (!ids.classId || !ids.termId || !subId) { return ''; }
+            var bestScore = -1;
+            var bestDate = '';
+            BAB_DATA.routines.forEach(function (r) {
+                // [session_id, class_id, shift_id, section_id, term_id, part_id, subject_id, dateStr]
+                if (r[1] !== ids.classId || r[4] !== ids.termId || r[6] !== subId) { return; }
+                if (ids.partId > 0 && r[5] > 0 && r[5] !== ids.partId) { return; }
+                if (ids.shiftId > 0 && r[2] > 0 && r[2] !== ids.shiftId) { return; }
+                if (ids.sectionId > 0 && r[3] > 0 && r[3] !== ids.sectionId) { return; }
+                if (ids.sessionId > 0 && r[0] > 0 && r[0] !== ids.sessionId) { return; }
+                var score = 0;
+                if (r[0] === ids.sessionId && ids.sessionId > 0) { score += 8; }
+                if (r[2] === ids.shiftId && ids.shiftId > 0) { score += 4; }
+                if (r[3] === ids.sectionId && ids.sectionId > 0) { score += 4; }
+                if (r[5] === ids.partId && ids.partId > 0) { score += 2; }
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestDate = r[7];
+                }
+            });
+            return bestDate;
+        }
+
+        function syncBabSingleDateFromRoutine(force) {
+            var ids = babGetIds();
+            var dateInput = document.getElementById('babExamDateInput');
+            var manualEl = document.getElementById('babExamDateManual');
+            if (!dateInput) { return; }
+            if (!force && manualEl && manualEl.value === '1') { return; }
+            if (force && manualEl) { manualEl.value = '0'; }
+            var found = findBabRoutineDate(ids, ids.subjectId);
+            babSetFpInput(dateInput, found);
+        }
+
+        function clearBabSingleDate() {
+            var dateInput = document.getElementById('babExamDateInput');
+            var manualEl = document.getElementById('babExamDateManual');
+            if (manualEl) { manualEl.value = '1'; }
+            babSetFpInput(dateInput, '');
+        }
+
+        function rebuildBabScheduleCards(useSavedDates, forceFromRoutine) {
+            var listEl = document.getElementById('babSubjectDateList');
+            var statusBadge = document.getElementById('babScheduleStatusBadge');
+            if (!listEl) { return; }
+            var ids = babGetIds();
+            var subs = babClassSubjects(ids.classId, ids.groupId);
+            listEl.innerHTML = '';
+
+            if (!ids.classId || subs.length === 0) {
+                if (statusBadge) {
+                    statusBadge.className = 'badge bg-secondary-subtle text-secondary border';
+                    statusBadge.textContent = ids.classId ? 'এই ক্লাসে কোনো Active বিষয় নেই' : 'প্রথমে Class ও Exam Term নির্বাচন করুন';
+                }
+                listEl.innerHTML = '<div class="col-12 text-muted small py-2">' + (ids.classId ? 'এই ক্লাসের কোনো Active বিষয় পাওয়া যায়নি।' : 'প্রথমে উপরে থেকে Class ও Exam Term নির্বাচন করুন।') + '</div>';
+                return;
+            }
+
+            var savedMap = (useSavedDates && BAB_DATA.prev && BAB_DATA.prev.subject_dates) ? BAB_DATA.prev.subject_dates : null;
+            var missingCount = 0;
+
+            subs.forEach(function (sub) {
+                var routineD = findBabRoutineDate(ids, sub.id);
+                var val = routineD;
+                var userEdited = false;
+                if (savedMap && Object.prototype.hasOwnProperty.call(savedMap, String(sub.id))) {
+                    val = String(savedMap[String(sub.id)] || '');
+                    userEdited = true;
+                } else if (!forceFromRoutine && !useSavedDates) {
+                    val = routineD;
+                }
+
+                var col = document.createElement('div');
+                col.className = 'col-lg-3 col-md-4 col-sm-6 bab-sub-date-item';
+                col.dataset.sub = String(sub.id);
+
+                var badgeHtml = '';
+                var statusHtml = '';
+                if (routineD && val === routineD) {
+                    badgeHtml = '<span class="bab-sub-badge badge bg-success-subtle text-success border border-success-subtle" style="font-size:9px;"><i class="fa-solid fa-check me-1"></i>From Routine</span>';
+                    statusHtml = '<span class="text-success"><i class="fa-solid fa-circle-check me-1"></i>From Exam Routine</span>';
+                } else if (val !== '') {
+                    badgeHtml = '<span class="bab-sub-badge badge bg-info-subtle text-info-emphasis border border-info-subtle" style="font-size:9px;">Custom Date</span>';
+                    statusHtml = '<span class="text-primary"><i class="fa-solid fa-pen me-1"></i>Custom Exam Date</span>';
+                } else {
+                    badgeHtml = '<span class="bab-sub-badge badge bg-warning-subtle text-warning-emphasis border border-warning-subtle" style="font-size:9px;">No Routine</span>';
+                    statusHtml = '<span class="text-danger fw-semibold"><i class="fa-solid fa-circle-exclamation me-1"></i>Routine not found. Add custom date</span>';
+                    missingCount++;
+                }
+
+                col.innerHTML =
+                    '<div class="p-2 border rounded bg-white shadow-sm h-100">' +
+                        '<div class="d-flex justify-content-between align-items-center mb-1 gap-1">' +
+                            '<label class="fw-bold small mb-0 text-truncate" title="' + babEsc(sub.name) + '">' + babEsc(sub.name) + '</label>' +
+                            badgeHtml +
+                        '</div>' +
+                        '<div class="input-group input-group-sm">' +
+                            '<input type="text" name="subject_dates[' + sub.id + ']" data-sub="' + sub.id + '" class="form-control form-control-sm bab-sub-date-input" data-fp-format="d M Y" autocomplete="off" placeholder="ফাঁকা / তারিখ দিন">' +
+                            '<button type="button" class="btn btn-outline-secondary bab-sub-clear" title="তারিখ মুছুন"><i class="fa-solid fa-xmark"></i></button>' +
+                        '</div>' +
+                        '<div class="bab-sub-status small mt-1" style="font-size:10px;">' + statusHtml + '</div>' +
+                    '</div>';
+
+                listEl.appendChild(col);
+                var inp = col.querySelector('.bab-sub-date-input');
+                var clr = col.querySelector('.bab-sub-clear');
+                if (userEdited) { inp.dataset.userEdited = '1'; }
+                inp.value = val;
+                if (typeof window.flatpickr === 'function') {
+                    inp._fp = window.flatpickr(inp, { dateFormat: 'd M Y', allowInput: true, disableMobile: true });
+                    if (val) { inp._fp.setDate(val, false); }
+                }
+
+                function markEdited() {
+                    inp.dataset.userEdited = '1';
+                    var badgeEl = col.querySelector('.bab-sub-badge');
+                    var statusEl = col.querySelector('.bab-sub-status');
+                    var curV = (inp.value || '').trim();
+                    if (curV === '') {
+                        badgeEl.className = 'bab-sub-badge badge bg-secondary-subtle text-secondary border';
+                        badgeEl.textContent = 'Blank';
+                        statusEl.innerHTML = '<span class="text-muted">Cleared (Blank on sheet)</span>';
+                    } else if (routineD && curV === routineD) {
+                        badgeEl.className = 'bab-sub-badge badge bg-success-subtle text-success border border-success-subtle';
+                        badgeEl.innerHTML = '<i class="fa-solid fa-check me-1"></i>From Routine';
+                        statusEl.innerHTML = '<span class="text-success"><i class="fa-solid fa-circle-check me-1"></i>From Exam Routine</span>';
+                    } else {
+                        badgeEl.className = 'bab-sub-badge badge bg-info-subtle text-info-emphasis border border-info-subtle';
+                        badgeEl.textContent = 'Custom Date';
+                        statusEl.innerHTML = '<span class="text-primary"><i class="fa-solid fa-pen me-1"></i>Custom Exam Date</span>';
+                    }
+                    refreshBabScheduleSummaryBadge();
+                }
+
+                inp.addEventListener('change', markEdited);
+                clr.addEventListener('click', function () {
+                    babSetFpInput(inp, '');
+                    markEdited();
+                });
+            });
+
+            refreshBabScheduleSummaryBadge();
+        }
+
+        function refreshBabScheduleSummaryBadge() {
+            var statusBadge = document.getElementById('babScheduleStatusBadge');
+            if (!statusBadge) { return; }
+            var items = document.querySelectorAll('#babSubjectDateList .bab-sub-date-item');
+            var total = items.length;
+            if (total === 0) {
+                statusBadge.className = 'badge bg-secondary-subtle text-secondary border';
+                statusBadge.textContent = 'ক্লাস নির্বাচন করুন';
+                return;
+            }
+            var filled = 0;
+            items.forEach(function (item) {
+                var inp = item.querySelector('.bab-sub-date-input');
+                if (inp && (inp.value || '').trim() !== '') { filled++; }
+            });
+            var missing = total - filled;
+            if (missing > 0) {
+                statusBadge.className = 'badge bg-warning-subtle text-danger border border-warning-subtle';
+                statusBadge.innerHTML = '<i class="fa-solid fa-triangle-exclamation me-1"></i>' + filled + '/' + total + ' টি বিষয়ে তারিখ আছে (' + missing + ' টি ফাঁকা)';
+            } else {
+                statusBadge.className = 'badge bg-success-subtle text-success border border-success-subtle';
+                statusBadge.innerHTML = '<i class="fa-solid fa-circle-check me-1"></i>সবগুলো বিষয়ের তারিখ সেট আছে (' + total + ' টি বিষয়)';
+            }
+        }
+
+        function refreshBabNonEditedScheduleDates(forceOverwrite) {
+            var ids = babGetIds();
+            var items = document.querySelectorAll('#babSubjectDateList .bab-sub-date-item');
+            if (items.length === 0) {
+                rebuildBabScheduleCards(false, true);
+                return;
+            }
+            items.forEach(function (item) {
+                var subId = Number(item.dataset.sub || 0);
+                var inp = item.querySelector('.bab-sub-date-input');
+                var badgeEl = item.querySelector('.bab-sub-badge');
+                var statusEl = item.querySelector('.bab-sub-status');
+                if (!inp) { return; }
+                if (!forceOverwrite && inp.dataset.userEdited === '1') { return; }
+                if (forceOverwrite) { delete inp.dataset.userEdited; }
+                var routineD = findBabRoutineDate(ids, subId);
+                babSetFpInput(inp, routineD);
+                if (routineD) {
+                    badgeEl.className = 'bab-sub-badge badge bg-success-subtle text-success border border-success-subtle';
+                    badgeEl.innerHTML = '<i class="fa-solid fa-check me-1"></i>From Routine';
+                    statusEl.innerHTML = '<span class="text-success"><i class="fa-solid fa-circle-check me-1"></i>From Exam Routine</span>';
+                } else {
+                    badgeEl.className = 'bab-sub-badge badge bg-warning-subtle text-warning-emphasis border border-warning-subtle';
+                    badgeEl.textContent = 'No Routine';
+                    statusEl.innerHTML = '<span class="text-danger fw-semibold"><i class="fa-solid fa-circle-exclamation me-1"></i>Routine not found. Add custom date</span>';
+                }
+            });
+            refreshBabScheduleSummaryBadge();
+        }
+
+        function reloadBabMultiFromRoutine() {
+            refreshBabNonEditedScheduleDates(true);
+        }
+
+        function clearBabMultiDates() {
+            var items = document.querySelectorAll('#babSubjectDateList .bab-sub-date-item');
+            items.forEach(function (item) {
+                var inp = item.querySelector('.bab-sub-date-input');
+                var badgeEl = item.querySelector('.bab-sub-badge');
+                var statusEl = item.querySelector('.bab-sub-status');
+                if (!inp) { return; }
+                babSetFpInput(inp, '');
+                inp.dataset.userEdited = '1';
+                badgeEl.className = 'bab-sub-badge badge bg-secondary-subtle text-secondary border';
+                badgeEl.textContent = 'Blank';
+                statusEl.innerHTML = '<span class="text-muted">Cleared (Blank on sheet)</span>';
+            });
+            refreshBabScheduleSummaryBadge();
+        }
+
+        // ---- Strict Top-to-Bottom Cascading Handlers ----
+        function onBabSessionChange() {
+            var sessionId = Number(document.getElementById('babSessionSelect')?.value || 0);
+            var clsSel = document.getElementById('babClassSelect');
+            if (clsSel) { clsSel.value = ''; }
+            babRebuildSelect(document.getElementById('babShiftSelect'), [], 'Select Class first', '', true);
+            babRebuildSelect(document.getElementById('babSectionSelect'), [], 'Select Shift first', '', true);
+            babRebuildSelect(document.getElementById('babGroupSelect'), [], 'All Group', '0', false);
+            babRebuildSelect(document.getElementById('babTermSelect'), babSessionTerms(sessionId), 'Select Term', '', false);
+            babRebuildSelect(document.getElementById('babPartSelect'), babSessionParts(sessionId), 'Select Exam Part', '', false);
+            babRebuildSelect(document.getElementById('babSubjectSelect'), [], '-- হাতে লেখার জন্য ফাঁকা (Blank) --', '0', true);
+            clearBabSingleDate();
+            var manualEl = document.getElementById('babExamDateManual');
+            if (manualEl) { manualEl.value = '0'; }
+            rebuildBabScheduleCards(false, true);
+        }
+
+        function onBabClassChange() {
+            var classId = Number(document.getElementById('babClassSelect')?.value || 0);
+            var shSel = document.getElementById('babShiftSelect');
+            var secSel = document.getElementById('babSectionSelect');
+            var grpSel = document.getElementById('babGroupSelect');
+            var subSel = document.getElementById('babSubjectSelect');
+            var tplSel = document.getElementById('babTemplateSelect');
+            var isMulti = tplSel && (tplSel.value === 'private_matrix' || tplSel.value === 'private_matrix_photo');
+
+            var availShifts = babClassShifts(classId);
+            babRebuildSelect(shSel, availShifts, classId ? 'Select Shift' : 'Select Class first', '', !classId);
+            babRebuildSelect(secSel, [], classId ? 'Select Shift first' : 'Select Class first', '', true);
+            babRebuildSelect(grpSel, babClassGroups(classId), 'All Group', '0', false);
+            babRebuildSelect(subSel, babClassSubjects(classId, 0), '-- হাতে লেখার জন্য ফাঁকা (Blank) --', '0', isMulti || !classId);
+
+            var manualEl = document.getElementById('babExamDateManual');
+            if (manualEl) { manualEl.value = '0'; }
+            babSetFpInput(document.getElementById('babExamDateInput'), '');
+            rebuildBabScheduleCards(false, true);
+        }
+
+        function onBabShiftChange() {
+            var ids = babGetIds();
+            var secSel = document.getElementById('babSectionSelect');
+            var availSecs = (ids.classId && ids.shiftId) ? babClassShiftSections(ids.classId, ids.shiftId) : [];
+            babRebuildSelect(secSel, availSecs, ids.shiftId ? 'Select Section' : 'Select Shift first', '', !(ids.classId && ids.shiftId));
+            syncBabSingleDateFromRoutine(false);
+            refreshBabNonEditedScheduleDates(false);
+        }
+
+        function onBabSectionChange() {
+            syncBabSingleDateFromRoutine(false);
+            refreshBabNonEditedScheduleDates(false);
+        }
+
+        function onBabGroupChange() {
+            var ids = babGetIds();
+            var tplSel = document.getElementById('babTemplateSelect');
+            var isMulti = tplSel && (tplSel.value === 'private_matrix' || tplSel.value === 'private_matrix_photo');
+            babRebuildSelect(
+                document.getElementById('babSubjectSelect'),
+                babClassSubjects(ids.classId, ids.groupId),
+                '-- হাতে লেখার জন্য ফাঁকা (Blank) --',
+                '0',
+                isMulti || !ids.classId
+            );
+            var manualEl = document.getElementById('babExamDateManual');
+            if (manualEl) { manualEl.value = '0'; }
+            babSetFpInput(document.getElementById('babExamDateInput'), '');
+            rebuildBabScheduleCards(false, true);
+        }
+
+        function onBabTermChange() {
+            syncBabSingleDateFromRoutine(true);
+            refreshBabNonEditedScheduleDates(true);
+        }
+
+        function onBabPartChange() {
+            syncBabSingleDateFromRoutine(false);
+            refreshBabNonEditedScheduleDates(false);
+        }
 
         function onBabSingleSubjectChange() {
-            var classSelect = document.getElementById('babClassSelect');
-            var classId = classSelect ? classSelect.value : '';
-            var termSelect = document.querySelector('select[name="term_id"]');
-            var termId = termSelect ? termSelect.value : '';
-            var subSelect = document.getElementById('babSubjectSelect');
-            var subId = subSelect ? subSelect.value : '';
-            var dateInput = document.getElementById('babExamDateInput');
-            if (!dateInput) { return; }
-            var key = classId + '_' + termId + '_' + subId;
-            if (BAB_ROUTINES[key]) {
-                dateInput.value = BAB_ROUTINES[key];
-                if (dateInput._fp) { dateInput._fp.setDate(BAB_ROUTINES[key], true); }
-            }
+            syncBabSingleDateFromRoutine(true);
         }
 
         function toggleBabScheduleCollapse(e) {
-            if (e) {
-                if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) { return; }
-            }
+            if (e && e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) { return; }
             var body = document.getElementById('babMultiScheduleBody');
             var icon = document.getElementById('babScheduleToggleIcon');
             var txt = document.getElementById('babScheduleToggleText');
             if (!body) { return; }
             var isClosed = (body.style.display === 'none');
             body.style.display = isClosed ? '' : 'none';
-            if (icon) {
-                icon.className = isClosed ? 'fa-solid fa-chevron-up ms-1' : 'fa-solid fa-chevron-down ms-1';
-            }
-            if (txt) {
-                txt.textContent = isClosed ? 'লুকিয়ে রাখুন (সংক্ষেপ করুন)' : 'তারিখ দেখুন / পরিবর্তন করুন';
-            }
-        }
-
-        function updateBabMultiScheduleDates() {
-            var classSelect = document.getElementById('babClassSelect');
-            var classId = classSelect ? classSelect.value : '';
-            var termSelect = document.querySelector('select[name="term_id"]');
-            var termId = termSelect ? termSelect.value : '';
-            var items = document.querySelectorAll('.bab-sub-date-item');
-            var totalVisible = 0;
-            var missingCount = 0;
-
-            items.forEach(function (item) {
-                var itemClass = item.dataset.class;
-                var subId = item.dataset.sub;
-                if (!classId || itemClass !== classId) {
-                    item.style.display = 'none';
-                    return;
-                }
-                item.style.display = '';
-                totalVisible++;
-                var input = item.querySelector('.bab-sub-date-input');
-                var badge = item.querySelector('.bab-sub-badge');
-                var status = item.querySelector('.bab-sub-status');
-                var key = classId + '_' + termId + '_' + subId;
-                if (BAB_ROUTINES[key]) {
-                    var rawD = BAB_ROUTINES[key];
-                    if (!input.dataset.userEdited && !input.value) {
-                        input.value = rawD;
-                        if (input._fp) { input._fp.setDate(rawD, false); }
-                    }
-                    badge.className = 'bab-sub-badge badge bg-success-subtle text-success border border-success-subtle';
-                    badge.innerHTML = '<i class="fa-solid fa-check me-1"></i>From Routine';
-                    status.innerHTML = '<span class="text-success"><i class="fa-solid fa-circle-check me-1"></i>From Exam Routine</span>';
-                } else {
-                    if (!input.dataset.userEdited && !input.value) {
-                        badge.className = 'bab-sub-badge badge bg-warning-subtle text-warning-emphasis border border-warning-subtle';
-                        badge.textContent = 'No Routine';
-                        status.innerHTML = '<span class="text-danger fw-semibold"><i class="fa-solid fa-circle-exclamation me-1"></i>Routine not found. Add your custom date</span>';
-                        missingCount++;
-                    }
-                }
-            });
-
-            var statusBadge = document.getElementById('babScheduleStatusBadge');
-            if (statusBadge) {
-                if (totalVisible === 0) {
-                    statusBadge.style.display = 'none';
-                } else {
-                    statusBadge.style.display = '';
-                    if (missingCount > 0) {
-                        statusBadge.className = 'badge bg-warning-subtle text-danger border border-warning-subtle';
-                        statusBadge.innerHTML = '<i class="fa-solid fa-triangle-exclamation me-1"></i>' + missingCount + ' টি বিষয়ে রুটিন নেই (কাস্টম তারিখ দিন)';
-                    } else {
-                        statusBadge.className = 'badge bg-success-subtle text-success border border-success-subtle';
-                        statusBadge.innerHTML = '<i class="fa-solid fa-circle-check me-1"></i>রুটিন থেকে তারিখ লোডকৃত (' + totalVisible + ' টি বিষয়)';
-                    }
-                }
-            }
+            if (icon) { icon.className = isClosed ? 'fa-solid fa-chevron-up ms-1' : 'fa-solid fa-chevron-down ms-1'; }
+            if (txt) { txt.textContent = isClosed ? 'লুকিয়ে রাখুন (সংক্ষেপ করুন)' : 'তারিখ দেখুন / পরিবর্তন করুন'; }
         }
 
         function toggleBabSubjectField() {
-            const tplSel = document.getElementById('babTemplateSelect');
-            const wrap = document.getElementById('babSubjectWrap');
-            const subSel = document.getElementById('babSubjectSelect');
-            const dateWrap = document.getElementById('babExamDateWrap');
-            const dateInput = document.getElementById('babExamDateInput');
-            const multiCard = document.getElementById('babMultiScheduleCard');
+            var tplSel = document.getElementById('babTemplateSelect');
+            var wrap = document.getElementById('babSubjectWrap');
+            var subSel = document.getElementById('babSubjectSelect');
+            var dateWrap = document.getElementById('babExamDateWrap');
+            var dateInput = document.getElementById('babExamDateInput');
+            var multiCard = document.getElementById('babMultiScheduleCard');
             if (!tplSel) { return; }
-            const isMulti = (tplSel.value === 'private_matrix' || tplSel.value === 'private_matrix_photo');
+            var isMulti = (tplSel.value === 'private_matrix' || tplSel.value === 'private_matrix_photo');
+            var classId = Number(document.getElementById('babClassSelect')?.value || 0);
             if (wrap) { wrap.style.display = isMulti ? 'none' : ''; }
-            if (subSel) { subSel.disabled = isMulti; }
+            if (subSel) { subSel.disabled = isMulti || !classId; }
             if (dateWrap) { dateWrap.style.display = isMulti ? 'none' : ''; }
             if (dateInput) { dateInput.disabled = isMulti; }
             if (multiCard) { multiCard.style.display = isMulti ? '' : 'none'; }
-            if (isMulti) { updateBabMultiScheduleDates(); }
         }
-        filterBabDependents();
-        toggleBabSubjectField();
-        updateBabMultiScheduleDates();
+
+        (function initBabForm() {
+            var p = BAB_DATA.prev || {};
+            var sid = Number(p.session_id || 0);
+            var cid = Number(p.class_id || 0);
+            var shid = Number(p.shift_id || 0);
+            var secid = Number(p.section_id || 0);
+            var gid = Number(p.group_id || 0);
+            var tid = Number(p.term_id || 0);
+            var pid = Number(p.part_id || 0);
+            var subid = Number(p.subject_id || 0);
+
+            var sessSel = document.getElementById('babSessionSelect');
+            if (sessSel && sid > 0) { sessSel.value = String(sid); }
+            babRebuildSelect(document.getElementById('babTermSelect'), babSessionTerms(sid), 'Select Term', tid > 0 ? String(tid) : '', false);
+            babRebuildSelect(document.getElementById('babPartSelect'), babSessionParts(sid), 'Select Exam Part', pid > 0 ? String(pid) : '', false);
+
+            var clsSel = document.getElementById('babClassSelect');
+            if (clsSel) { clsSel.value = cid > 0 ? String(cid) : ''; }
+
+            var availShifts = babClassShifts(cid);
+            var chosenShift = babRebuildSelect(document.getElementById('babShiftSelect'), availShifts, cid ? 'Select Shift' : 'Select Class first', shid > 0 ? String(shid) : '', !cid);
+            var activeShiftId = Number(chosenShift || 0);
+
+            var availSecs = (cid && activeShiftId) ? babClassShiftSections(cid, activeShiftId) : [];
+            babRebuildSelect(document.getElementById('babSectionSelect'), availSecs, activeShiftId ? 'Select Section' : (cid ? 'Select Shift first' : 'Select Class first'), secid > 0 ? String(secid) : '', !(cid && activeShiftId));
+
+            var chosenGrp = babRebuildSelect(document.getElementById('babGroupSelect'), babClassGroups(cid), 'All Group', gid > 0 ? String(gid) : '0', false);
+            var activeGrpId = Number(chosenGrp || 0);
+
+            babRebuildSelect(document.getElementById('babSubjectSelect'), babClassSubjects(cid, activeGrpId), '-- হাতে লেখার জন্য ফাঁকা (Blank) --', subid > 0 ? String(subid) : '0', !cid);
+
+            var dateInput = document.getElementById('babExamDateInput');
+            var manualEl = document.getElementById('babExamDateManual');
+            if (dateInput) {
+                dateInput.addEventListener('change', function () {
+                    if (manualEl) { manualEl.value = '1'; }
+                });
+                dateInput.addEventListener('input', function () {
+                    if (manualEl) { manualEl.value = '1'; }
+                });
+            }
+
+            toggleBabSubjectField();
+            rebuildBabScheduleCards(true, false);
+        })();
     </script>
 <?php endif; ?>

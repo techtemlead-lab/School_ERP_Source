@@ -308,9 +308,26 @@ if (!function_exists('ebs_css')) {
 .ebs-tpl-private_matrix .ebs-tbl th,
 .ebs-tpl-private_matrix .ebs-tbl td,
 .ebs-tpl-private_matrix_photo .ebs-tbl th,
-.ebs-tpl-private_matrix_photo .ebs-tbl td { padding: 3px 4px; font-size: 9.3px; }
+.ebs-tpl-private_matrix_photo .ebs-tbl td { padding: 3px 3px; font-size: 9px; }
 .ebs-tpl-private_matrix_photo .ebs-photo { width: 28px; height: 34px; }
 .ebs-tpl-private_matrix_photo .ebs-photo-empty { width: 28px; height: 34px; font-size: 7.5px; }
+.ebs-tbl-scroll { overflow-x: auto; }
+.ebs-mat-table { table-layout: fixed; width: 100%; }
+.ebs-mat-table th, .ebs-mat-table td { word-break: break-word; overflow-wrap: anywhere; }
+.ebs-mat-sub-name { font-weight: 700; line-height: 1.15; font-size: 9px; }
+.ebs-mat-sub-date { font-weight: 600; font-size: 7.8px; color: #1e3a8a; margin-top: 2px; line-height: 1.1; }
+.ebs-mat-dense .ebs-mat-table th,
+.ebs-mat-dense .ebs-mat-table td { padding: 2.5px 2.5px; font-size: 8.5px; }
+.ebs-mat-dense .ebs-mat-sub-name { font-size: 8.2px; }
+.ebs-mat-dense .ebs-mat-sub-date { font-size: 7.2px; }
+.ebs-mat-ultra .ebs-mat-table th,
+.ebs-mat-ultra .ebs-mat-table td { padding: 2px 2px; font-size: 8px; }
+.ebs-mat-ultra .ebs-mat-sub-name { font-size: 7.6px; }
+.ebs-mat-ultra .ebs-mat-sub-date { font-size: 6.8px; }
+.ebs-mat-ultra .ebs-photo { width: 24px; height: 29px; }
+.ebs-mat-ultra .ebs-photo-empty { width: 24px; height: 29px; font-size: 6.5px; }
+.ebs-page-break { page-break-after: always; break-after: page; }
+@media print { .ebs-tbl-scroll { overflow: visible !important; } }
 .ebs-dual-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; margin-bottom: 10px; }
 .ebs-dual-grid .ebs-tbl { margin-bottom: 0; font-size: 9.8px; }
 .ebs-dual-grid .ebs-tbl th,
@@ -456,36 +473,66 @@ if (!function_exists('ebs_render_attendance_sheet')) {
 
         if ($is_multi && !$routine_cols) {
             for ($i = 1; $i <= 6; $i++) {
-                $routine_cols[] = ['subject' => 'Sub ' . $i, 'date' => '___/___'];
+                $routine_cols[] = ['subject' => 'Sub ' . $i, 'date' => ''];
             }
         }
 
-        ob_start(); ?>
-        <div class="ebs-sheet ebs-tpl-<?php echo ebs_e($tpl) . $gray_cls; ?>">
-            <?php echo ebs_render_header($inst, $title, $meta); ?>
+        if ($is_multi) {
+            $max_cols_per_sheet = ($tpl === 'private_matrix_photo') ? 10 : 12;
+            $col_chunks = array_chunk($routine_cols, $max_cols_per_sheet);
+        } else {
+            $col_chunks = [[]];
+        }
+        $total_parts = count($col_chunks);
+
+        ob_start();
+        foreach ($col_chunks as $part_idx => $chunk_cols):
+            $part_title = $title . ($is_multi && $total_parts > 1 ? (' — Part ' . ($part_idx + 1) . '/' . $total_parts) : '');
+            $density_cls = '';
+            $sl_w = '42px';
+            $roll_w = '70px';
+            $sid_w = '110px';
+            $photo_w = '46px';
+            $name_w_style = 'text-align:left;';
+            if ($is_multi) {
+                $n_cols = count($chunk_cols);
+                $density_cls = ($n_cols >= 10) ? ' ebs-mat-ultra' : (($n_cols >= 8) ? ' ebs-mat-dense' : '');
+                $sl_w = '26px';
+                $roll_w = ($n_cols >= 10) ? '34px' : '38px';
+                $sid_w = ($n_cols >= 10) ? '62px' : '72px';
+                $photo_w = ($n_cols >= 10) ? '34px' : '38px';
+                $name_w = ($n_cols >= 10) ? '108px' : (($n_cols >= 8) ? '122px' : '138px');
+                $name_w_style = 'text-align:left; width:' . $name_w . ';';
+            }
+            $pb_cls = ($part_idx < ($total_parts - 1)) ? ' ebs-page-break' : '';
+            $tbl_cls = 'ebs-tbl' . ($is_multi ? ' ebs-mat-table' : '');
+            ?>
+        <div class="ebs-sheet ebs-tpl-<?php echo ebs_e($tpl) . $density_cls . $gray_cls . $pb_cls; ?>">
+            <?php echo ebs_render_header($inst, $part_title, $meta); ?>
 
             <?php if (!$students): ?>
                 <p class="text-muted text-center py-4 mb-0">নির্বাচিত ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি।</p>
             <?php else: ?>
-                <table class="ebs-tbl">
+                <div class="<?php echo $is_multi ? 'ebs-tbl-scroll' : ''; ?>">
+                <table class="<?php echo $tbl_cls; ?>">
                     <thead>
                         <tr>
-                            <th style="width:42px;">Sl.</th>
-                            <th style="width:70px;">Roll</th>
-                            <th style="width:110px;">Student ID</th>
+                            <th style="width:<?php echo $sl_w; ?>;">Sl.</th>
+                            <th style="width:<?php echo $roll_w; ?>;">Roll</th>
+                            <th style="width:<?php echo $sid_w; ?>;">Student ID</th>
                             <?php if ($tpl === 'photo_verify' || $tpl === 'private_matrix_photo'): ?>
-                                <th style="width:46px;">Photo</th>
+                                <th style="width:<?php echo $photo_w; ?>;">Photo</th>
                             <?php endif; ?>
-                            <th style="text-align:left;">Student Name</th>
+                            <th style="<?php echo $name_w_style; ?>">Student Name</th>
                             <?php if ($tpl === 'govt_board'): ?>
                                 <th style="width:140px;">Answer Script / OMR Sl.</th>
                                 <th style="width:145px;">Student Signature</th>
                                 <th style="width:95px;">Remarks (P/A)</th>
                             <?php elseif ($is_multi): ?>
-                                <?php foreach ($routine_cols as $rc): ?>
-                                    <th style="min-width:74px; text-align:center;">
-                                        <div style="font-weight:700;"><?php echo ebs_e($rc['subject']); ?></div>
-                                        <div style="font-weight:600;font-size:8.5px;color:#1e3a8a;margin-top:2px;">
+                                <?php foreach ($chunk_cols as $rc): ?>
+                                    <th style="text-align:center;">
+                                        <div class="ebs-mat-sub-name"><?php echo ebs_e($rc['subject']); ?></div>
+                                        <div class="ebs-mat-sub-date">
                                             <?php echo !empty($rc['date']) ? ebs_e(ebs_format_date($rc['date'], $date_fmt)) : ebs_blank_date_slot($date_fmt); ?>
                                         </div>
                                     </th>
@@ -518,7 +565,7 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                                     <td class="ebs-sign-box">&nbsp;</td>
                                     <td>&nbsp;</td>
                                 <?php elseif ($is_multi): ?>
-                                    <?php foreach ($routine_cols as $_rc): ?>
+                                    <?php foreach ($chunk_cols as $_rc): ?>
                                         <td>&nbsp;</td>
                                     <?php endforeach; ?>
                                 <?php else: ?>
@@ -529,6 +576,7 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                         <?php endforeach; ?>
                     </tbody>
                 </table>
+                </div>
 
                 <div class="ebs-summary-box">
                     <span class="ebs-sum-line"><strong>Total Enrolled:</strong> <?php echo count($students); ?></span>
@@ -552,6 +600,7 @@ if (!function_exists('ebs_render_attendance_sheet')) {
             <?php echo ebs_render_footer($inst, $show_powered); ?>
         </div>
         <?php
+        endforeach;
         return ob_get_clean();
     }
 }
