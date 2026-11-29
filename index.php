@@ -261,6 +261,9 @@ function site_bn_day_month(string $ymd): array
     <section class="hm-hero" id="heroSlider">
         <?php if ($site_sliders): foreach ($site_sliders as $idx => $s):
             $sBtnLink = !empty($s['button_link']) ? erp_safe_url($s['button_link'], true) : '';
+            if (!$admission_enabled && $sBtnLink !== '' && stripos($sBtnLink, 'admission') !== false) {
+                $sBtnLink = '';
+            }
         ?>
             <div class="hm-slide <?php echo $idx === 0 ? 'active' : ''; ?>">
                 <img src="<?php echo htmlspecialchars($s['image_path'], ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($s['title'], ENT_QUOTES, 'UTF-8'); ?>" class="hm-slide-bg">

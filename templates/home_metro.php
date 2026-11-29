@@ -299,6 +299,9 @@ if (!empty($site_about_content[0]['content'])) {
             <div class="mtr-hero" id="mtrHeroSlider">
                 <?php if ($site_sliders): foreach ($site_sliders as $idx => $s):
                     $sBtnLink = !empty($s['button_link']) ? erp_safe_url($s['button_link'], true) : '';
+            if (!$mtr_admission_on && $sBtnLink !== '' && stripos($sBtnLink, 'admission') !== false) {
+                $sBtnLink = '';
+            }
                 ?>
                     <div class="mtr-slide <?php echo $idx === 0 ? 'active' : ''; ?>">
                         <img src="<?php echo ws_e($s['image_path']); ?>" alt="<?php echo ws_e($s['title']); ?>">
