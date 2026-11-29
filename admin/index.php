@@ -1112,6 +1112,10 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Website Module > Useful Links';
                     } elseif ($page == 'website_social') {
                         echo 'Website Module > Social Media';
+                    } elseif ($page == 'website_downloads') {
+                        echo 'Website Module > Downloads & Syllabus';
+                    } elseif ($page == 'website_inquiries') {
+                        echo 'Website Module > Contact Inquiries';
                     } elseif ($page == 'website_govt_apa') {
                         echo 'Website Module > Govt Theme Settings > এপিএ (APA)';
                     } elseif ($page == 'website_govt_suddhachar') {
@@ -1274,6 +1278,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'website_board_result'  => 'website_misc.php',
                 'website_useful_links'  => 'website_misc.php',
                 'website_social'        => 'website_misc.php',
+                'website_downloads'     => 'website_misc.php',
+                'website_inquiries'     => 'website_misc.php',
                 'website_govt_apa'         => 'website_govt_theme.php',
                 'website_govt_suddhachar'  => 'website_govt_theme.php',
                 'student_import'  => 'student_import.php',

@@ -266,6 +266,8 @@ return [
             ['type'=>'leaf','key'=>'website_board_result','label'=>'Board Result'],
             ['type'=>'leaf','key'=>'website_useful_links','label'=>'Useful Links'],
             ['type'=>'leaf','key'=>'website_social','label'=>'Social Media'],
+            ['type'=>'leaf','key'=>'website_downloads','label'=>'Downloads & Syllabus'],
+            ['type'=>'leaf','key'=>'website_inquiries','label'=>'Contact Inquiries'],
             ['type'=>'group','key'=>'govtThemeSubmenu','label'=>'Govt Theme Settings','children'=>[
                 ['key'=>'website_govt_apa','label'=>'এপিএ (APA)'],
                 ['key'=>'website_govt_suddhachar','label'=>'শুদ্ধাচার কৌশল'],

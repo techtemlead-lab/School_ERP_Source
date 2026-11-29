@@ -495,6 +495,8 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
                 <li><a href="index.php?page=website_board_result">Board Result</a></li>
                 <li><a href="index.php?page=website_useful_links">Useful Links</a></li>
                 <li><a href="index.php?page=website_social">Social Media</a></li>
+                <li><a href="index.php?page=website_downloads">Downloads &amp; Syllabus</a></li>
+                <li><a href="index.php?page=website_inquiries">Contact Inquiries</a></li>
                 <?php if ($sb_is_govt_theme): ?>
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#govtThemeSubmenu" aria-expanded="false" title="Govt Theme Settings">
