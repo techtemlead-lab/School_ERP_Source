@@ -183,16 +183,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_GET['ajax']) && $_GET['ajax
                 $now,
             ]);
             $action = 'CHECK-IN';
+        } elseif (empty($existing['check_in_time'])) {
+            if (!$kiosk_can_edit && !$kiosk_can_add) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'You do not have permission to mark check-in.']);
+                exit();
+            }
+            $pdo->prepare(
+                "UPDATE student_daily_attendance SET status = 'Present', check_in_time = ?, marked_by = ? WHERE id = ?"
+            )->execute([$now, $marked_by, (int) $existing['id']]);
+            $action = 'CHECK-IN';
         } else {
             if (!$kiosk_can_edit) {
                 http_response_code(403);
                 echo json_encode(['status' => 'error', 'message' => 'You do not have permission to mark check-out.']);
                 exit();
             }
-            $in_time = $existing['check_in_time'] ?: $now;
             $pdo->prepare(
-                "UPDATE student_daily_attendance SET status = 'Present', check_in_time = ?, check_out_time = ?, marked_by = ? WHERE id = ?"
-            )->execute([$in_time, $now, $marked_by, (int) $existing['id']]);
+                "UPDATE student_daily_attendance SET status = 'Present', check_out_time = ?, marked_by = ? WHERE id = ?"
+            )->execute([$now, $marked_by, (int) $existing['id']]);
             $action = 'CHECK-OUT';
         }
 
@@ -250,16 +259,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_GET['ajax']) && $_GET['ajax
                  VALUES (?, ?, ?, 'Present', ?, 'kiosk')"
             )->execute([(int) $emp['id'], $today, $now, $marked_by]);
             $action = 'CHECK-IN';
+        } elseif (empty($existing['check_in_time'])) {
+            if (!$kiosk_can_edit && !$kiosk_can_add) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'You do not have permission to mark check-in.']);
+                exit();
+            }
+            $pdo->prepare(
+                "UPDATE employee_daily_attendance SET status = 'Present', check_in_time = ?, marked_by = ?, source = 'kiosk' WHERE id = ?"
+            )->execute([$now, $marked_by, (int) $existing['id']]);
+            $action = 'CHECK-IN';
         } else {
             if (!$kiosk_can_edit) {
                 http_response_code(403);
                 echo json_encode(['status' => 'error', 'message' => 'You do not have permission to mark check-out.']);
                 exit();
             }
-            $in_time = $existing['check_in_time'] ?: $now;
             $pdo->prepare(
-                "UPDATE employee_daily_attendance SET status = 'Present', check_in_time = ?, check_out_time = ?, marked_by = ?, source = 'kiosk' WHERE id = ?"
-            )->execute([$in_time, $now, $marked_by, (int) $existing['id']]);
+                "UPDATE employee_daily_attendance SET status = 'Present', check_out_time = ?, marked_by = ?, source = 'kiosk' WHERE id = ?"
+            )->execute([$now, $marked_by, (int) $existing['id']]);
             $action = 'CHECK-OUT';
         }
 
