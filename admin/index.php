@@ -563,6 +563,9 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0f766e">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="manifest" href="../manifest.php">
     <title>School ERP - <?php echo htmlspecialchars($_SESSION['institute_branch'] ?? ($GLOBALS['tenant']['school_name'] ?? 'Your School Name')); ?></title>
     <?php echo $_favicon_tag; ?>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
@@ -684,6 +687,40 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             box-shadow: 0 2px 10px rgba(0,0,0,0.02); padding: 25px; margin-bottom: 25px;
         }
         .tab-btn { cursor: pointer; text-decoration: none; transition: 0.2s; }
+        .sidebar-overlay {
+            display: none; position: fixed; inset: 0;
+            background: rgba(15, 23, 42, 0.55); z-index: 1050;
+        }
+        .sidebar-overlay.active { display: block; }
+        .mobile-menu-btn {
+            background: transparent; border: 1px solid rgba(255, 255, 255, 0.25);
+            color: #fff; border-radius: 6px; width: 36px; height: 36px;
+            display: inline-flex; align-items: center; justify-content: center;
+            cursor: pointer; padding: 0;
+        }
+        @media (max-width: 991.98px) {
+            .sidebar {
+                transform: translateX(-100%);
+                z-index: 1055;
+                width: 268px !important;
+                transition: transform .25s ease;
+            }
+            .sidebar.mobile-open { transform: translateX(0); }
+            .sidebar.collapsed .brand-text,
+            .sidebar.collapsed .sidebar-search,
+            .sidebar.collapsed .menu-text { display: initial !important; }
+            .sidebar.collapsed .sidebar-menu li a { justify-content: space-between; padding: 11px 20px; }
+            .main-wrapper,
+            .main-wrapper.expanded,
+            .main-wrapper.collapsed {
+                margin-left: 0 !important;
+                width: 100% !important;
+            }
+            .content-body { padding: 14px 12px; }
+            .content-body .table-responsive,
+            .content-body .card-custom { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+            .breadcrumb-bar { padding: 8px 14px; flex-wrap: wrap; gap: 4px; }
+        }
     </style>
 </head>
 <body>
@@ -691,6 +728,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
 
     <!-- SIDEBAR -->
     <?php include 'sidebar.php'; ?>
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
 
     <!-- MAIN WRAPPER -->
     <div class="main-wrapper" id="mainWrapper">
@@ -698,7 +736,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
         <!-- STICKY TOP AREA -->
         <div class="sticky-top-area">
             <div class="top-navbar">
-                <div class="d-flex align-items-center gap-4">
+                <div class="d-flex align-items-center gap-3">
+                    <button type="button" class="mobile-menu-btn d-lg-none" id="mobileSidebarToggle" aria-label="Toggle Menu"><i class="fa-solid fa-bars"></i></button>
                     <div class="nav-icons d-none d-md-flex" style="gap: 14px;">
                         <?php if ((!empty($_SESSION['is_super_admin']) || ($_SESSION['user_role'] ?? '') === 'Admin') && sp_page_enabled('users_list') && perm_page_allowed($pdo, 'users_list')): ?>
                         <a href="index.php?page=users_list" title="Users"><i class="fa-solid fa-user-plus"></i></a>
@@ -832,6 +871,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo "Students Module > Student Promotion";
                     } elseif ($page == 'print_transfer_certificate') {
                         echo "Students Module > Student Transfer Certificate";
+                    } elseif ($page == 'student_bulk_edit') {
+                        echo 'Student Module > Bulk Quick Edit (Spreadsheet)';
                     } elseif (in_array($page, ['student_admission', 'print_admission_form', 'current_student_search', 'archive_student_search', 'student_switch', 'student_branch_transfer', 'print_student_id_card', 'student_biometric_export', 'student_migration', 'print_student_testimonial', 'print_certificate'], true)) {
                         $sm_labels = [
                             'student_admission' => 'Student Admission', 'print_admission_form' => 'Print Admission Form',
@@ -847,6 +888,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Students > Student Attendances > Today Students Attendance';
                     } elseif ($page == 'attendance_manual') {
                         echo 'Students > Student Attendance > Add Student Attendance';
+                    } elseif ($page == 'attendance_rfid_kiosk') {
+                        echo 'Attendance Module > Student Attendance > RFID / Card Live Kiosk';
                     } elseif ($page == 'attendance_absent_list') {
                         echo 'Students > Student Attendances > Absent Student List';
                     } elseif ($page == 'attendance_details') {
@@ -954,6 +997,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Result Module > Result Reports > Students Report Card';
                     } elseif ($page == 'result_final_aggregated_result') {
                         echo 'Result Module > Result Reports > Final Aggregated Result';
+                    } elseif ($page == 'result_summary_report') {
+                        echo 'Result Module > Result Reports > Result Summary (Class &amp; Gender)';
                     } elseif ($page == 'result_subject_analysis') {
                         echo 'Result Module > Result Reports > Subject-wise Performance Analysis';
                     } elseif ($page == 'result_student_progress') {
@@ -1290,9 +1335,11 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'website_govt_apa'         => 'website_govt_theme.php',
                 'website_govt_suddhachar'  => 'website_govt_theme.php',
                 'student_import'  => 'student_import.php',
+                'student_bulk_edit' => 'student_bulk_edit.php',
                 'hr_employee_import' => 'hr_employee_import.php',
                 'attendance_today'            => 'attendance_today.php',
                 'attendance_manual'           => 'attendance_manual.php',
+                'attendance_rfid_kiosk'       => 'attendance_rfid_kiosk.php',
                 'attendance_absent_list'      => 'attendance_absent_list.php',
                 'attendance_details'          => 'attendance_details.php',
                 'attendance_daily_summary'    => 'attendance_daily_summary.php',
@@ -1338,6 +1385,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'result_tabulation_sheet'     => 'result_tabulation_sheet.php',
                 'result_students_merit_list'  => 'result_students_merit_list.php',
                 'result_final_aggregated_result' => 'result_final_aggregated_result.php',
+                'result_summary_report'     => 'result_summary_report.php',
                 'result_subject_analysis'     => 'result_subject_analysis.php',
                 'result_student_progress'     => 'result_student_progress.php',
                 'result_section_comparison'   => 'result_section_comparison.php',
@@ -1579,10 +1627,38 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
     })();
     </script>
     <script>
-        document.getElementById('toggleSidebar').addEventListener('click', function () {
-            document.getElementById('sidebar').classList.toggle('collapsed');
-            document.getElementById('mainWrapper').classList.toggle('expanded');
-        });
+        (function () {
+            var sidebar = document.getElementById('sidebar');
+            var mainWrapper = document.getElementById('mainWrapper');
+            var overlay = document.getElementById('sidebarOverlay');
+            var toggleBtn = document.getElementById('toggleSidebar');
+            var mobileBtn = document.getElementById('mobileSidebarToggle');
+            function isMobile() { return window.innerWidth < 992; }
+            function closeMobileDrawer() {
+                if (sidebar) sidebar.classList.remove('mobile-open');
+                if (overlay) overlay.classList.remove('active');
+            }
+            function handleSidebarToggle() {
+                if (!sidebar) return;
+                if (isMobile()) {
+                    var open = !sidebar.classList.contains('mobile-open');
+                    sidebar.classList.toggle('mobile-open', open);
+                    if (overlay) overlay.classList.toggle('active', open);
+                } else {
+                    sidebar.classList.toggle('collapsed');
+                    if (mainWrapper) mainWrapper.classList.toggle('expanded');
+                }
+            }
+            if (toggleBtn) toggleBtn.addEventListener('click', handleSidebarToggle);
+            if (mobileBtn) mobileBtn.addEventListener('click', handleSidebarToggle);
+            if (overlay) overlay.addEventListener('click', closeMobileDrawer);
+            window.addEventListener('resize', function () {
+                if (!isMobile()) closeMobileDrawer();
+            });
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('../sw.js').catch(function () {});
+            }
+        })();
     </script>
     <script>
         // Mouse Scroll করলে ফোকাসড <input type="number"> এর ভ্যালু যেন ভুলবশত বদলে না যায় —

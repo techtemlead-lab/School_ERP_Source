@@ -34,28 +34,7 @@ header('Pragma: no-cache');
 // -----------------------------------------------------------
 // সেটিংস টেবিল (settings পেজে না গিয়ে সরাসরি এখানে আসলেও যেন কাজ করে)
 // -----------------------------------------------------------
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS finance_money_receipt_settings (
-        id INT PRIMARY KEY DEFAULT 1,
-        copy_type VARCHAR(20) NOT NULL DEFAULT 'student',
-        paper_size VARCHAR(20) NOT NULL DEFAULT 'a4_portrait',
-        show_due TINYINT(1) NOT NULL DEFAULT 1,
-        show_logo TINYINT(1) NOT NULL DEFAULT 1,
-        show_signature TINYINT(1) NOT NULL DEFAULT 1,
-        footer_note VARCHAR(255) NULL,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
-$mr_cols = $pdo->query("SHOW COLUMNS FROM finance_money_receipt_settings")->fetchAll(PDO::FETCH_COLUMN);
-if (!in_array('show_waiver', $mr_cols, true)) {
-    $pdo->exec("ALTER TABLE finance_money_receipt_settings ADD COLUMN show_waiver TINYINT(1) NOT NULL DEFAULT 1 AFTER show_due");
-}
-if (!in_array('show_waiver_student', $mr_cols, true)) {
-    $pdo->exec("ALTER TABLE finance_money_receipt_settings ADD COLUMN show_waiver_student TINYINT(1) NOT NULL DEFAULT 1 AFTER show_waiver");
-}
-if ((int) $pdo->query("SELECT COUNT(*) FROM finance_money_receipt_settings")->fetchColumn() === 0) {
-    $pdo->exec("INSERT INTO finance_money_receipt_settings (id) VALUES (1)");
-}
+mr_ensure_settings_schema($pdo);
 $mr_settings = $pdo->query("SELECT * FROM finance_money_receipt_settings WHERE id = 1")->fetch();
 
 $mr_copy_labels_map = [
@@ -65,6 +44,7 @@ $mr_copy_labels_map = [
 ];
 $mr_copies = $mr_copy_labels_map[$mr_settings['copy_type']] ?? ['Student Copy'];
 $mr_paper = $mr_settings['paper_size'] ?: 'a4_portrait';
+$mr_template = mr_resolve_template(['receipt_template' => $mr_settings['receipt_template'] ?? 'classic_stamp']);
 
 // -----------------------------------------------------------
 // Folio ডেটা লোড
@@ -77,14 +57,18 @@ if ($folio_no !== '') {
     branch_apply_filter($pmr_w, $pmr_p, 'COALESCE(fc.branch_id, s.branch_id)');
     $stmt = $pdo->prepare(
         "SELECT fc.*, s.student_id AS student_code, s.name_en AS student_name, s.roll_no, s.father_name,
-                s.guardian_phone, s.class_id, s.session_id AS student_session_id,
-                c.class_name, ses.session_name, fh.ac_code, fh.ac_head, sh.shift_name
+                s.guardian_phone, s.class_id, s.session_id AS student_session_id, s.photo_path,
+                c.class_name, ses.session_name, fh.ac_code, fh.ac_head, sh.shift_name,
+                sec.section_name, grp.group_name, med.medium_name
          FROM finance_fee_collections fc
          LEFT JOIN students s ON s.id = fc.student_id
          LEFT JOIN academic_classes c ON c.id = s.class_id
          LEFT JOIN academic_sessions ses ON ses.id = fc.session_id
          LEFT JOIN finance_account_heads fh ON fh.id = fc.ac_head_id
          LEFT JOIN academic_shifts sh ON sh.id = s.shift_id
+         LEFT JOIN academic_sections sec ON sec.id = s.section_id
+         LEFT JOIN academic_groups grp ON grp.id = s.group_id
+         LEFT JOIN academic_mediums med ON med.id = COALESCE(c.medium_id, sh.medium_id)
          WHERE " . implode(' AND ', $pmr_w) . "
          ORDER BY fc.id ASC"
     );
@@ -188,7 +172,7 @@ $GLOBALS['mr_qr_ids'] = [];
     <title>Money Receipt - <?php echo mr_e($folio_no); ?></title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
     <style>
-        <?php echo mr_receipt_css($mr_paper); ?>
+        <?php echo mr_receipt_css($mr_paper, $mr_template); ?>
     </style>
 </head>
 <body onload="window.print()">
@@ -222,11 +206,13 @@ $GLOBALS['mr_qr_ids'] = [];
     <?php else: ?>
         <?php
         $ctx = compact('first', 'rows', 'folio_no', 'total_amount', 'mr_waiver_on', 'mr_wv_office', 'mr_wv_student', 'mr_row_fin', 'total_fee', 'total_waiver', 'period_due_total', 'paid_for_label', 'class_label', 'inst', 'addr_line') + [
+            'receipt_template' => $mr_template,
             'show_logo' => (int) $mr_settings['show_logo'] === 1,
             'show_signature' => (int) $mr_settings['show_signature'] === 1,
+            'show_powered_by' => !isset($mr_settings['show_powered_by']) || !empty($mr_settings['show_powered_by']),
             'footer_note' => $mr_settings['footer_note'],
         ];
-        if ($mr_paper === 'a5'):
+        if ($mr_paper === 'a5' && $mr_template !== 'thermal_pos_80mm'):
             // ---- A5: সিলেক্ট করা প্রতিটা কপি (Office/Bank/Student) নিজের আলাদা A5
             // সাইজের পেজে আলাদাভাবে প্রিন্ট হবে — একটার পর একটা page-break দিয়ে ----
             $last_i = count($mr_copies) - 1;

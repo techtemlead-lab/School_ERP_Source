@@ -20,6 +20,13 @@ $sel_term  = (int) ($_GET['term_id'] ?? ($terms[0]['id'] ?? 0));
 $sel_part  = (int) ($_GET['part_id'] ?? 0);
 $sel_color = (($_GET['color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color';
 $sel_photo = !empty($_GET['show_photo']) ? 1 : 0;
+$sp_student_tpls = [
+    'modern_card'    => 'Modern Card',
+    'ribbon_10up'    => 'Ribbon Compact',
+    'bench_bold_8up' => 'Bench Bold Label',
+];
+$sel_tpl = sc_normalize_seat_template($_GET['template'] ?? 'modern_card');
+if (!isset($sp_student_tpls[$sel_tpl])) { $sel_tpl = 'modern_card'; }
 
 $pay_msg = '';
 $pay_err = '';
@@ -106,6 +113,8 @@ if ($eligibility['eligible']) {
 $class_name   = sp_lookup_name($pdo, 'academic_classes', $student['class_id'] ?: null);
 $section_name = sp_lookup_name($pdo, 'academic_sections', $student['section_id'] ?: null);
 $shift_name   = sp_lookup_name($pdo, 'academic_shifts', $student['shift_id'] ?: null);
+$group_name   = !empty($student['group_id']) ? sp_lookup_name($pdo, 'academic_groups', (int) $student['group_id']) : '';
+if ($group_name === '—') { $group_name = ''; }
 $institute = $pdo->query("SELECT institute_name, logo_path FROM institute_settings WHERE id = 1")->fetch();
 $st_bid = !empty($student['branch_id']) ? (int) $student['branch_id'] : 0;
 if ($st_bid > 0) {
@@ -152,6 +161,14 @@ $st_show_powered = erp_branding_resolve_show('seat_plan', !isset($sp_ac_settings
         </div>
         <?php endif; ?>
         <div class="col-auto">
+            <label class="form-label fw-bold" style="font-size:12.5px;">Template</label>
+            <select name="template" data-ss="off" class="form-select form-select-sm" onchange="this.form.submit()">
+                <?php foreach ($sp_student_tpls as $tk => $tlbl): ?>
+                    <option value="<?php echo splv($tk); ?>"<?php echo $sel_tpl === $tk ? ' selected' : ''; ?>><?php echo splv($tlbl); ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="col-auto">
             <label class="form-label fw-bold" style="font-size:12.5px;">Mode</label>
             <select name="color_mode" data-ss="off" class="form-select form-select-sm" onchange="this.form.submit()">
                 <option value="color"<?php echo $sel_color === 'color' ? ' selected' : ''; ?>>Color</option>
@@ -173,20 +190,39 @@ $st_show_powered = erp_branding_resolve_show('seat_plan', !isset($sp_ac_settings
 
 <?php if ($eligibility['eligible']): ?>
     <!-- ================= SEAT PLAN CARD ================= -->
-    <?php echo sc_css(); ?>
+    <?php echo sc_css($sel_tpl); ?>
+    <style>
+        .sp-stu-stage .sc-page-10up, .sp-stu-stage .sc-page-8up {
+            width: auto !important; min-height: 0 !important; border: none !important;
+            display: flex !important; justify-content: center; padding: 4px !important;
+        }
+        @media print {
+            .sp-stu-stage .sc-page-10up { display: grid !important; width: 210mm !important; }
+            .sp-stu-stage .sc-page-8up { display: grid !important; width: 210mm !important; }
+        }
+    </style>
 
     <div class="no-print d-flex justify-content-end mb-3">
         <button type="button" class="btn text-white fw-bold" style="background:#0f766e;" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print / Download</button>
     </div>
 
-    <div class="sc-grid<?php echo $sel_color === 'grayscale' ? ' sc-gray' : ''; ?>">
-        <?php echo sc_card([
-            'institute' => $sp_inst_name, 'logo' => $sp_logo_path,
-            'room' => $room, 'term' => $term_name, 'part' => $part_name, 'year' => (sp_lookup_name($pdo, 'academic_sessions', $student['session_id'] ?: null) ?: date('Y')),
-            'name' => $student['name_en'], 'class' => $class_name, 'shift' => $shift_name,
-            'section' => $section_name, 'roll' => $student['roll_no'], 'student_id' => $student['student_id'],
-            'photo' => $student['photo_path'] ?? '', 'show_photo' => ($sel_photo === 1), 'show_powered_by' => $st_show_powered,
-        ]); ?>
+    <div class="sp-stu-stage">
+    <?php
+    $sp_year_val = (sp_lookup_name($pdo, 'academic_sessions', $student['session_id'] ?: null) ?: date('Y'));
+    echo sc_render_seat_plan([[
+        'institute' => $sp_inst_name, 'logo' => $sp_logo_path,
+        'room' => $room, 'term' => $term_name, 'part' => $part_name, 'year' => $sp_year_val,
+        'name' => $student['name_en'], 'class' => $class_name, 'shift' => $shift_name,
+        'section' => $section_name, 'group' => $group_name,
+        'roll' => $student['roll_no'], 'student_id' => $student['student_id'],
+        'photo' => $student['photo_path'] ?? '', 'show_photo' => ($sel_photo === 1), 'show_powered_by' => $st_show_powered,
+    ]], [
+        'template' => $sel_tpl, 'color_mode' => $sel_color,
+        'institute' => $sp_inst_name, 'logo' => $sp_logo_path,
+        'term' => $term_name, 'part' => $part_name, 'year' => $sp_year_val,
+        'show_photo' => ($sel_photo === 1), 'show_powered_by' => $st_show_powered,
+    ]);
+    ?>
     </div>
 
     <?php if ($room === ''): ?>

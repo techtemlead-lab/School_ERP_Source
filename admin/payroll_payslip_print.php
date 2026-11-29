@@ -1,9 +1,13 @@
 <?php
 // admin/payroll_payslip_print.php - Human Resource > Payroll Module > Employee Pay Slip Print
 // Finalized Salary Sheet থেকে একজন নির্দিষ্ট Employee-এর জন্য ইনডিভিজুয়াল প্রিন্টযোগ্য Pay Slip
-// (Basic + Addition/Deduction হেড-ভিত্তিক ব্রেকডাউন, Net Salary, Payment Status সহ) তৈরি করা হয়।
+// ৩টি টেম্পলেট: classic (default), executive_crest (Crest Watermark + QR + Net Words), compact_2up (Dual Slip per A4).
 
 require_once __DIR__ . '/../config/school_policy.php';
+require_once __DIR__ . '/../config/branding_policy.php';
+require_once __DIR__ . '/../config/document_templates.php';
+require_once __DIR__ . '/../config/money_receipt_render.php';
+
 if (!sp_module_enabled('hr')) {
     echo '<div class="alert alert-warning">HR / Payroll মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
     return;
@@ -19,6 +23,11 @@ function pspv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT
 function psp_money($n): string { return number_format((float) $n, 2); }
 
 $months = [1 => 'January', 2 => 'February', 3 => 'March', 4 => 'April', 5 => 'May', 6 => 'June', 7 => 'July', 8 => 'August', 9 => 'September', 10 => 'October', 11 => 'November', 12 => 'December'];
+$psp_templates = [
+    'classic'         => 'Classic (Default)',
+    'executive_crest' => 'Executive Crest (Watermark + QR + Words)',
+    'compact_2up'     => 'Compact 2-Up (Dual Slips / A4)',
+];
 
 if (!function_exists('sp_ensure_column')) {
     function sp_ensure_column(PDO $pdo, string $table, string $column, string $definition): void
@@ -44,6 +53,8 @@ try {
 }
 
 $view = $_GET['view'] ?? 'list';
+$tpl = trim((string) ($_GET['tpl'] ?? 'classic'));
+if (!isset($psp_templates[$tpl])) { $tpl = 'classic'; }
 ?>
 
 <?php if ($view === 'print'):
@@ -81,11 +92,9 @@ $view = $_GET['view'] ?? 'list';
     $additions = [];
     $deductions = [];
     if (is_array($breakdown) && isset($breakdown['additions'])) {
-        // নতুন ফরম্যাট: প্রতিটা Head আলাদা করে সেভ করা আছে
         foreach ($breakdown['additions'] ?? [] as $a) { $additions[] = [$a['head'] ?? 'Addition', (float) ($a['amount'] ?? 0)]; }
         foreach ($breakdown['deductions'] ?? [] as $d) { $deductions[] = [$d['head'] ?? 'Deduction', (float) ($d['amount'] ?? 0)]; }
     } else {
-        // পুরনো Salary Sheet (আগে জেনারেট করা) — শুধু সমষ্টি জানা আছে, হেড-ভিত্তিক ব্রেকডাউন নেই
         if ((float) $slip['gross_addition'] > 0) { $additions[] = ['Total Addition', (float) $slip['gross_addition']]; }
         if ((float) $slip['gross_deduction'] > 0) { $deductions[] = ['Total Deduction', (float) $slip['gross_deduction']]; }
     }
@@ -93,32 +102,284 @@ $view = $_GET['view'] ?? 'list';
     $inst = $pdo->query("SELECT institute_name, phone_number, email, logo_path FROM institute_settings WHERE id = 1")->fetch();
     if (!$inst) { $inst = ['institute_name' => 'School Name', 'phone_number' => '', 'email' => '', 'logo_path' => null]; }
     $fr_bid2 = branch_current_id();
-if ($fr_bid2 !== null) {
-    $branch_stmt2 = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
-    $branch_stmt2->execute([$fr_bid2]);
-    $branch = $branch_stmt2->fetch();
-} else {
-    $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
-}
-    $csrf = htmlspecialchars(csrf_token());
+    if ($fr_bid2 !== null) {
+        $branch_stmt2 = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
+        $branch_stmt2->execute([$fr_bid2]);
+        $branch = $branch_stmt2->fetch();
+    } else {
+        $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
+    }
+
+    $month_label = ($months[(int) $slip['month']] ?? $slip['month']) . ' ' . (int) $slip['year'];
+    $total_earnings = (float) $slip['basic_salary'] + (float) $slip['gross_addition'];
+    $net_words = ucfirst(mr_number_to_words((int) round((float) $slip['net_salary']))) . ' Taka Only';
+    $logo_src = dt_logo_src($inst['logo_path'] ?? '', '../');
+    $show_powered = erp_branding_resolve_show('money_receipt', true);
+    $qr_payload = 'PAYSLIP|' . ($slip['emp_code'] ?? '') . '|' . (int) $slip['month'] . '-' . (int) $slip['year'] . '|NET:' . number_format((float) $slip['net_salary'], 2, '.', '') . '|' . ($slip['payment_status'] ?? 'Unpaid');
     ?>
     <style>
     @media print {
-        @page { size: A4; margin: 15mm; }
+        @page { size: A4 portrait; margin: <?php echo $tpl === 'compact_2up' ? '8mm' : '12mm'; ?>; }
         .no-print { display: none !important; }
-        .sidebar, .breadcrumb-bar, .top-navbar { display: none !important; }
-        body { padding: 0 !important; margin: 0 !important; }
-        .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; }
+        .sidebar, .breadcrumb-bar, .top-navbar, footer { display: none !important; }
+        body { padding: 0 !important; margin: 0 !important; background: #fff !important; }
+        .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; width: 100% !important; min-height: 0 !important; }
+        .content-body { padding: 0 !important; margin: 0 !important; }
+        .card-custom { box-shadow: none !important; border: none !important; }
+        * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     }
     .psp-box { border: 1px solid #dee2e6; border-radius: 6px; }
     .psp-box table td { padding: 6px 10px; }
+
+    /* Executive Crest */
+    .psp-exec-sheet { position: relative; max-width: 820px; margin: 0 auto; background: #fff; border: 2px solid #1e3a8a; border-radius: 8px; padding: 20px 24px; overflow: hidden; }
+    .psp-exec-inner { position: relative; z-index: 2; }
+    .psp-exec-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 2px solid #b45309; padding-bottom: 12px; margin-bottom: 14px; }
+    .psp-exec-title-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .psp-exec-ledger { border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; height: 100%; }
+    .psp-exec-ledger-hdr { padding: 7px 12px; font-weight: 700; font-size: 13px; border-bottom: 1px solid #cbd5e1; }
+    .psp-exec-net { background: linear-gradient(135deg, #eff6ff, #f8fafc); border: 1.5px solid #1e3a8a; border-radius: 6px; padding: 12px 16px; }
+
+    /* Compact 2-Up */
+    .psp-2up-sheet { max-width: 820px; margin: 0 auto; background: #fff; }
+    .psp-2up-slip { border: 1.5px solid #334155; border-radius: 6px; padding: 12px 16px; background: #fff; page-break-inside: avoid; }
+    .psp-2up-cut { border-top: 1.5px dashed #64748b; margin: 14px 0; text-align: center; position: relative; }
+    .psp-2up-cut span { position: relative; top: -10px; background: #fff; padding: 0 10px; font-size: 10.5px; color: #64748b; letter-spacing: .5px; }
+    .psp-2up-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+    .psp-2up-table th, .psp-2up-table td { border: 1px solid #cbd5e1; padding: 3px 7px; }
+    .psp-2up-table thead th { background: #f1f5f9; }
     </style>
 
-    <div class="no-print d-flex justify-content-between align-items-center mb-3">
+    <div class="no-print d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <a href="index.php?page=payroll_payslip_print" class="btn btn-secondary"><i class="fa-solid fa-arrow-left"></i> Back</a>
-        <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print Pay Slip</button>
+        <div class="d-flex align-items-center gap-2">
+            <label class="small fw-bold mb-0">Template:</label>
+            <select class="form-select form-select-sm" style="width:auto;" onchange="location.href='index.php?page=payroll_payslip_print&view=print&item_id=<?php echo (int) $item_id; ?>&tpl='+encodeURIComponent(this.value);">
+                <?php foreach ($psp_templates as $tk => $tl): ?>
+                    <option value="<?php echo pspv($tk); ?>" <?php echo $tpl === $tk ? 'selected' : ''; ?>><?php echo pspv($tl); ?></option>
+                <?php endforeach; ?>
+            </select>
+            <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print Pay Slip</button>
+        </div>
     </div>
 
+    <?php if ($tpl === 'executive_crest'): ?>
+        <div class="psp-exec-sheet">
+            <?php echo dt_watermark_html($logo_src ?: null, (string) ($inst['institute_name'] ?? 'School')); ?>
+            <div class="psp-exec-inner">
+                <div class="psp-exec-head">
+                    <div class="d-flex align-items-center gap-3">
+                        <?php if ($logo_src !== ''): ?><img src="<?php echo pspv($logo_src); ?>" alt="Crest" style="width:56px;height:56px;object-fit:contain;"><?php endif; ?>
+                        <div>
+                            <h5 class="fw-bold mb-0" style="color:#1e3a8a;"><?php echo pspv($inst['institute_name']); ?></h5>
+                            <?php if ($branch && !empty($branch['address'])): ?>
+                                <div class="small text-muted"><?php echo pspv($branch['address']); ?><?php echo !empty($branch['city']) ? ', ' . pspv($branch['city']) : ''; ?></div>
+                            <?php endif; ?>
+                            <?php if (!empty($inst['phone_number']) || !empty($inst['email'])): ?>
+                                <div class="small text-muted">
+                                    <?php if (!empty($inst['phone_number'])): ?>Phone: <?php echo pspv($inst['phone_number']); ?><?php endif; ?>
+                                    <?php if (!empty($inst['phone_number']) && !empty($inst['email'])): ?> &bull; <?php endif; ?>
+                                    <?php if (!empty($inst['email'])): ?><?php echo pspv($inst['email']); ?><?php endif; ?>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                    <div class="text-end">
+                        <?php echo dt_qr_img($qr_payload, 68); ?>
+                    </div>
+                </div>
+
+                <div class="psp-exec-title-bar">
+                    <?php echo dt_ribbon_badge('Salary Pay Slip — ' . $month_label, 'linear-gradient(135deg, #1e3a8a, #0f766e)'); ?>
+                    <div>
+                        <?php echo $slip['payment_status'] === 'Paid' ? '<span class="badge bg-success px-3 py-2">PAID</span>' : '<span class="badge bg-warning text-dark px-3 py-2">UNPAID</span>'; ?>
+                    </div>
+                </div>
+
+                <div class="psp-box mb-3 bg-white bg-opacity-75">
+                    <table class="table table-sm table-borderless mb-0" style="font-size:13px;">
+                        <tr>
+                            <td class="text-muted" style="width:140px;">Employee ID</td>
+                            <td class="fw-bold"><?php echo pspv($slip['emp_code']); ?></td>
+                            <td class="text-muted" style="width:140px;">Employee Name</td>
+                            <td class="fw-bold"><?php echo pspv($slip['emp_name']); ?></td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">Designation</td>
+                            <td><?php echo pspv($slip['designation_name'] ?? '—'); ?></td>
+                            <td class="text-muted">Employee Type</td>
+                            <td><?php echo pspv($slip['employee_type_name'] ?? '—'); ?></td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">Payscale</td>
+                            <td><?php echo pspv($slip['payscale_title']); ?></td>
+                            <td class="text-muted">Attendance</td>
+                            <td>Working: <strong><?php echo (int) $slip['working_days']; ?></strong> | Absent: <strong class="text-danger"><?php echo (int) $slip['absent_days']; ?></strong></td>
+                        </tr>
+                        <?php if (!empty($slip['bank_account_no'])): ?>
+                        <tr>
+                            <td class="text-muted">Bank A/C No</td>
+                            <td colspan="3" class="fw-semibold"><?php echo pspv($slip['bank_account_no']); ?></td>
+                        </tr>
+                        <?php endif; ?>
+                    </table>
+                </div>
+
+                <div class="row g-3 mb-3">
+                    <div class="col-md-6">
+                        <div class="psp-exec-ledger">
+                            <div class="psp-exec-ledger-hdr bg-success bg-opacity-10 text-success">Earnings</div>
+                            <table class="table table-sm table-borderless mb-0" style="font-size:13px;">
+                                <tbody>
+                                    <tr><td>Basic Salary</td><td class="text-end"><?php echo psp_money($slip['basic_salary']); ?></td></tr>
+                                    <?php foreach ($additions as $a): ?>
+                                        <tr><td><?php echo pspv($a[0]); ?></td><td class="text-end"><?php echo psp_money($a[1]); ?></td></tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                                <tfoot>
+                                    <tr class="border-top fw-bold bg-light">
+                                        <td>Total Earnings</td>
+                                        <td class="text-end"><?php echo psp_money($total_earnings); ?></td>
+                                    </tr>
+                                </tfoot>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="psp-exec-ledger">
+                            <div class="psp-exec-ledger-hdr bg-danger bg-opacity-10 text-danger">Deductions</div>
+                            <table class="table table-sm table-borderless mb-0" style="font-size:13px;">
+                                <tbody>
+                                    <?php if ($deductions): foreach ($deductions as $d): ?>
+                                        <tr><td><?php echo pspv($d[0]); ?></td><td class="text-end"><?php echo psp_money($d[1]); ?></td></tr>
+                                    <?php endforeach; else: ?>
+                                        <tr><td class="text-muted">No Deductions</td><td class="text-end">0.00</td></tr>
+                                    <?php endif; ?>
+                                </tbody>
+                                <tfoot>
+                                    <tr class="border-top fw-bold bg-light">
+                                        <td>Total Deductions</td>
+                                        <td class="text-end"><?php echo psp_money($slip['gross_deduction']); ?></td>
+                                    </tr>
+                                </tfoot>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="psp-exec-net mb-3">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <span class="fw-bold fs-5" style="color:#1e3a8a;">Net Payable Salary</span>
+                        <span class="fw-bold fs-4" style="color:#0f766e;">BDT <?php echo psp_money($slip['net_salary']); ?></span>
+                    </div>
+                    <div class="small mt-1 fst-italic text-secondary">
+                        <strong>In Words:</strong> <?php echo pspv($net_words); ?>
+                    </div>
+                </div>
+
+                <?php if ($slip['payment_status'] === 'Paid'): ?>
+                    <div class="small text-muted mb-3">
+                        Paid on <strong><?php echo $slip['payment_date'] ? pspv(date('d M Y', strtotime($slip['payment_date']))) : '—'; ?></strong>
+                        via <strong><?php echo pspv($slip['payment_method'] ?: 'Cash'); ?></strong>
+                        <?php if (!empty($slip['payment_reference'])): ?> &bull; Ref: <?php echo pspv($slip['payment_reference']); ?><?php endif; ?>
+                    </div>
+                <?php endif; ?>
+
+                <div class="row mt-5 pt-3">
+                    <div class="col-4 text-center"><div class="border-top pt-2 small fw-semibold">Employee Signature</div></div>
+                    <div class="col-4 text-center"><div class="border-top pt-2 small fw-semibold">Accountant</div></div>
+                    <div class="col-4 text-center"><div class="border-top pt-2 small fw-semibold">Authorized Signature</div></div>
+                </div>
+
+                <?php if ($show_powered): ?>
+                    <div class="d-flex align-items-center justify-content-end gap-2 mt-3 pt-2 border-top small text-muted" style="font-size:10px;">
+                        <span>Powered by</span>
+                        <img src="../assets/techteam-logo.svg" alt="TechTeam" style="height:14px;">
+                        <span>techteamlead.com</span>
+                    </div>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php echo dt_qr_script(); ?>
+
+    <?php elseif ($tpl === 'compact_2up'): ?>
+        <div class="psp-2up-sheet">
+            <?php foreach (['Employee Copy', 'Office / Accounts Copy'] as $copy_idx => $copy_name): ?>
+                <?php if ($copy_idx > 0): ?>
+                    <div class="psp-2up-cut"><span><i class="fa-solid fa-scissors"></i> CUT HERE</span></div>
+                <?php endif; ?>
+                <div class="psp-2up-slip">
+                    <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-2">
+                        <div class="d-flex align-items-center gap-2">
+                            <?php if ($logo_src !== ''): ?><img src="<?php echo pspv($logo_src); ?>" alt="" style="width:34px;height:34px;object-fit:contain;"><?php endif; ?>
+                            <div>
+                                <div class="fw-bold" style="font-size:14px;color:#1e3a8a;"><?php echo pspv($inst['institute_name']); ?></div>
+                                <div class="text-muted" style="font-size:10.5px;">Pay Slip — <?php echo pspv($month_label); ?></div>
+                            </div>
+                        </div>
+                        <div class="text-end">
+                            <span class="badge bg-dark"><?php echo pspv($copy_name); ?></span>
+                            <div style="font-size:10.5px;" class="mt-1">
+                                Status: <strong><?php echo pspv($slip['payment_status']); ?></strong>
+                                <?php if ($slip['payment_status'] === 'Paid' && $slip['payment_date']): ?> (<?php echo pspv(date('d/m/Y', strtotime($slip['payment_date']))); ?>)<?php endif; ?>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row g-1 mb-2" style="font-size:11.5px;">
+                        <div class="col-6"><strong>Name:</strong> <?php echo pspv($slip['emp_name']); ?> (<?php echo pspv($slip['emp_code']); ?>)</div>
+                        <div class="col-6"><strong>Designation:</strong> <?php echo pspv($slip['designation_name'] ?? '—'); ?></div>
+                        <div class="col-4"><strong>Payscale:</strong> <?php echo pspv($slip['payscale_title']); ?></div>
+                        <div class="col-4"><strong>Work/Absent:</strong> <?php echo (int) $slip['working_days']; ?> / <?php echo (int) $slip['absent_days']; ?></div>
+                        <div class="col-4"><strong>Bank A/C:</strong> <?php echo pspv($slip['bank_account_no'] ?: '—'); ?></div>
+                    </div>
+
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <table class="psp-2up-table">
+                                <thead><tr><th>Earnings</th><th class="text-end">Amount</th></tr></thead>
+                                <tbody>
+                                    <tr><td>Basic Salary</td><td class="text-end"><?php echo psp_money($slip['basic_salary']); ?></td></tr>
+                                    <?php foreach ($additions as $a): ?>
+                                        <tr><td><?php echo pspv($a[0]); ?></td><td class="text-end"><?php echo psp_money($a[1]); ?></td></tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                                <tfoot><tr class="fw-bold bg-light"><td>Total Earnings</td><td class="text-end"><?php echo psp_money($total_earnings); ?></td></tr></tfoot>
+                            </table>
+                        </div>
+                        <div class="col-6">
+                            <table class="psp-2up-table">
+                                <thead><tr><th>Deductions</th><th class="text-end">Amount</th></tr></thead>
+                                <tbody>
+                                    <?php if ($deductions): foreach ($deductions as $d): ?>
+                                        <tr><td><?php echo pspv($d[0]); ?></td><td class="text-end"><?php echo psp_money($d[1]); ?></td></tr>
+                                    <?php endforeach; else: ?>
+                                        <tr><td class="text-muted">No Deductions</td><td class="text-end">0.00</td></tr>
+                                    <?php endif; ?>
+                                </tbody>
+                                <tfoot><tr class="fw-bold bg-light"><td>Total Deductions</td><td class="text-end"><?php echo psp_money($slip['gross_deduction']); ?></td></tr></tfoot>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="d-flex justify-content-between align-items-center bg-light border rounded px-2 py-1 mb-2" style="font-size:12px;">
+                        <span><strong>Net Payable:</strong> <span class="text-muted fst-italic">(<?php echo pspv($net_words); ?>)</span></span>
+                        <strong class="text-primary fs-6">BDT <?php echo psp_money($slip['net_salary']); ?></strong>
+                    </div>
+
+                    <div class="row pt-3" style="font-size:10.5px;">
+                        <div class="col-4 text-center"><div class="border-top pt-1">Employee Signature</div></div>
+                        <div class="col-4 text-center"><div class="border-top pt-1">Accountant</div></div>
+                        <div class="col-4 text-center"><div class="border-top pt-1">Authorized Signature</div></div>
+                    </div>
+                    <?php if ($show_powered): ?>
+                        <div class="text-end text-muted mt-1" style="font-size:9px;">Powered by TechTeam (techteamlead.com)</div>
+                    <?php endif; ?>
+                </div>
+            <?php endforeach; ?>
+        </div>
+
+    <?php else: ?>
     <div class="card-custom" style="max-width:820px;margin:0 auto;">
         <div class="d-flex justify-content-between align-items-start mb-3 flex-wrap gap-2">
             <div class="d-flex align-items-center gap-2">
@@ -201,7 +462,7 @@ if ($fr_bid2 !== null) {
                         <tfoot>
                             <tr class="border-top fw-bold">
                                 <td>Total Earnings</td>
-                                <td class="text-end"><?php echo psp_money((float) $slip['basic_salary'] + (float) $slip['gross_addition']); ?></td>
+                                <td class="text-end"><?php echo psp_money($total_earnings); ?></td>
                             </tr>
                         </tfoot>
                     </table>
@@ -262,7 +523,11 @@ if ($fr_bid2 !== null) {
                 <div class="border-top pt-2">Authorized Signature</div>
             </div>
         </div>
+        <?php if ($show_powered): ?>
+            <div class="text-end text-muted mt-3 pt-2 border-top" style="font-size:10px;">Powered by TechTeam</div>
+        <?php endif; ?>
     </div>
+    <?php endif; ?>
 
 <?php else:
     // =====================================================================
@@ -325,7 +590,7 @@ if ($fr_bid2 !== null) {
                 <label class="form-label fw-bold">Year <span class="text-danger">*</span></label>
                 <input type="number" name="f_year" class="form-control" value="<?php echo (int) $f_year; ?>" required>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-2">
                 <label class="form-label fw-bold">Month <span class="text-danger">*</span></label>
                 <select name="f_month" class="form-select" required>
                     <?php foreach ($months as $mi => $mn): ?>
@@ -360,7 +625,15 @@ if ($fr_bid2 !== null) {
                     <?php endforeach; ?>
                 </select>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-2">
+                <label class="form-label fw-bold">Payslip Template</label>
+                <select name="tpl" class="form-select">
+                    <?php foreach ($psp_templates as $tk => $tl): ?>
+                        <option value="<?php echo pspv($tk); ?>" <?php echo $tpl === $tk ? 'selected' : ''; ?>><?php echo pspv($tl); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div class="col-md-4">
                 <label class="form-label fw-bold">Employee</label>
                 <select name="f_emp" id="pspEmpSelect" class="form-select">
                     <option value="0">All Employees</option>
@@ -369,12 +642,12 @@ if ($fr_bid2 !== null) {
                     <?php endforeach; ?>
                 </select>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-4">
                 <label class="form-label fw-bold">Employee Name / ID</label>
                 <input type="text" name="f_keyword" class="form-control" placeholder="Search..." value="<?php echo pspv($f_keyword); ?>">
             </div>
-            <div class="col-md-2">
-                <button type="submit" class="btn btn-primary w-100 fw-bold" style="background-color:#1e3a8a;"><i class="fa-solid fa-magnifying-glass"></i> Search</button>
+            <div class="col-md-4 text-end">
+                <button type="submit" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><i class="fa-solid fa-magnifying-glass"></i> Search</button>
             </div>
         </form>
     </div>
@@ -421,7 +694,7 @@ if ($fr_bid2 !== null) {
                             <td class="text-end"><?php echo psp_money($r['net_salary']); ?></td>
                             <td><?php echo $r['payment_status'] === 'Paid' ? '<span class="badge bg-success">Paid</span>' : '<span class="badge bg-secondary">Unpaid</span>'; ?></td>
                             <td>
-                                <a href="index.php?page=payroll_payslip_print&view=print&item_id=<?php echo (int) $r['item_id']; ?>" class="btn btn-sm btn-primary" style="background-color:#1e3a8a;" target="_blank">
+                                <a href="index.php?page=payroll_payslip_print&view=print&item_id=<?php echo (int) $r['item_id']; ?>&tpl=<?php echo urlencode($tpl); ?>" class="btn btn-sm btn-primary" style="background-color:#1e3a8a;" target="_blank">
                                     <i class="fa-solid fa-print"></i> Pay Slip
                                 </a>
                             </td>

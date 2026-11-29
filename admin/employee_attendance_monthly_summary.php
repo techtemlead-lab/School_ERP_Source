@@ -1,8 +1,8 @@
 <?php
 // admin/employee_attendance_monthly_summary.php - Attendance Module > Employee Attendance > Attendance Summary (Monthly)
-// Type/Designation/Shift দিয়ে ফিল্টার করে সব কর্মীর একটা নির্দিষ্ট মাসের
-// Weekend/Holidays/Attend/Absent + Green/Orange/Red টোটাল কাউন্ট একসাথে দেখায়।
-// প্যাটার্ন: attendance_monthly_summary.php (Student) থেকে হুবহু।
+// ২টি রিপোর্ট ফরম্যাট:
+//   1) Daily Grid (1..31) — Weekend/Holidays/Attend/Absent + Avg IN/OUT + G/Y/R (Default, backward compatible)
+//   2) Attendance & Payable Summary — SL | Reg ID | Name | Working Days | Day OFF | Present | Absent | Leave | Late | Early Out | Total Payable Days | Present (%)
 
 require_once __DIR__ . '/employee_attendance_common.php';
 require_once __DIR__ . '/../config/school_policy.php';
@@ -51,12 +51,13 @@ $months = [
     7 => 'July', 8 => 'August', 9 => 'September', 10 => 'October', 11 => 'November', 12 => 'December',
 ];
 
-$f_type     = trim($_GET['f_type'] ?? '');
-$f_emp_type = (int) ($_GET['f_emp_type'] ?? 0);
-$f_desig    = (int) ($_GET['f_desig'] ?? 0);
-$f_shift    = (int) ($_GET['f_shift'] ?? 0);
-$f_month    = (int) ($_GET['f_month'] ?? date('n'));
-$f_year     = (int) ($_GET['f_year'] ?? date('Y'));
+$f_type        = trim($_GET['f_type'] ?? '');
+$f_emp_type    = (int) ($_GET['f_emp_type'] ?? 0);
+$f_desig       = (int) ($_GET['f_desig'] ?? 0);
+$f_shift       = (int) ($_GET['f_shift'] ?? 0);
+$f_month       = (int) ($_GET['f_month'] ?? date('n'));
+$f_year        = (int) ($_GET['f_year'] ?? date('Y'));
+$report_format = (($_GET['report_format'] ?? 'daily_grid') === 'payable_summary') ? 'payable_summary' : 'daily_grid';
 if ($f_month < 1 || $f_month > 12) { $f_month = (int) date('n'); }
 if ($f_year < 2000 || $f_year > 2100) { $f_year = (int) date('Y'); }
 $submitted = isset($_GET['submit']);
@@ -89,7 +90,8 @@ if ($submitted) {
     $weekly_holidays = $weekly_raw !== '' ? array_values(array_filter(array_map('trim', explode(',', $weekly_raw)))) : ['Friday'];
 
     $sql = "SELECT e.id, e.branch_id, e.employee_id, e.name, e.photo_path, e.rfid_card_no, e.tracking_id, e.device_serial,
-                   dg.title AS designation_title, esh.name AS shift_name, esh.start_time, esh.green_limit, esh.orange_limit, esh.red_limit
+                   dg.title AS designation_title, esh.name AS shift_name, esh.start_time, esh.end_time,
+                   esh.green_limit, esh.orange_limit, esh.red_limit
             FROM employees e
             LEFT JOIN designations dg ON dg.id = e.designation_id
             LEFT JOIN employee_shifts esh ON esh.id = e.shift_id
@@ -119,8 +121,46 @@ if ($submitted) {
     $ac_cats     = ac_categories($pdo);
     $day_map     = ac_day_map($pdo, $month_start, $month_end, $ac_cats, $weekly_holidays);
 
+    // Leave registers overlapping this month (একবারে লোড করা হচ্ছে পারফরম্যান্সের জন্য)
+    $leave_dates_by_emp = [];
+    if ($employees) {
+        try {
+            $has_leave_tbl = (bool) $pdo->query("SHOW TABLES LIKE 'leave_registers'")->fetchColumn();
+            if ($has_leave_tbl) {
+                $emp_ids = array_map(fn($e) => (int) $e['id'], $employees);
+                $in_ph = implode(',', array_fill(0, count($emp_ids), '?'));
+                $lst = $pdo->prepare(
+                    "SELECT employee_id, from_date, to_date
+                     FROM leave_registers
+                     WHERE employee_id IN ($in_ph)
+                       AND status IN ('Active', 'Approved')
+                       AND from_date <= ? AND to_date >= ?"
+                );
+                $lst->execute(array_merge($emp_ids, [$month_end, $month_start]));
+                $m_start_ts = strtotime($month_start);
+                $m_end_ts   = strtotime($month_end);
+                foreach ($lst->fetchAll() as $lr) {
+                    $eid = (int) $lr['employee_id'];
+                    $s_ts = max($m_start_ts, strtotime((string) $lr['from_date']));
+                    $e_ts = min($m_end_ts, strtotime((string) $lr['to_date']));
+                    for ($ts = $s_ts; $ts <= $e_ts; $ts += 86400) {
+                        $leave_dates_by_emp[$eid][date('Y-m-d', $ts)] = true;
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            // leave_registers না থাকলেও রিপোর্ট স্বাভাবিকভাবে চলবে
+        }
+    }
+
     foreach ($employees as $emp) {
-        $summary = ['weekend' => 0, 'holidays' => 0, 'attend' => 0, 'absent' => 0, 'green' => 0, 'orange' => 0, 'red' => 0];
+        $summary = [
+            'weekend' => 0, 'holidays' => 0, 'attend' => 0, 'absent' => 0,
+            'green' => 0, 'orange' => 0, 'red' => 0,
+            'working_days' => 0, 'day_off' => 0, 'present' => 0, 'pay_absent' => 0,
+            'leave' => 0, 'late' => 0, 'early_out' => 0, 'payable_days' => 0, 'present_pct' => 0.0,
+        ];
+        $emp_id  = (int) $emp['id'];
         $emp_bid = (int) ($emp['branch_id'] ?? 0);
         $emp_weekly = ($cur_bid <= 0 && $emp_bid > 0 && isset($branch_weekly_map[$emp_bid]))
             ? $branch_weekly_map[$emp_bid]
@@ -135,9 +175,14 @@ if ($submitted) {
                 "SELECT attendance_date, status FROM employee_daily_attendance
                  WHERE employee_id = ? AND attendance_date >= ? AND attendance_date < DATE_ADD(?, INTERVAL 1 MONTH)"
             );
-            $mstmt->execute([$emp['id'], $month_start, $month_start]);
+            $mstmt->execute([$emp_id, $month_start, $month_start]);
             foreach ($mstmt->fetchAll() as $m) { $manual_by_day[$m['attendance_date']] = $m['status']; }
         }
+
+        $shift_start_raw = trim((string) ($emp['start_time'] ?? ''));
+        $shift_end_raw   = trim((string) ($emp['end_time'] ?? ''));
+        $green_limit     = (int) ($emp['green_limit'] ?? 0);
+        $orange_limit    = (int) ($emp['orange_limit'] ?? 0);
 
         for ($d = 1; $d <= $end_day; $d++) {
             $date_str   = sprintf('%04d-%02d-%02d', $f_year, $f_month, $d);
@@ -145,38 +190,72 @@ if ($submitted) {
             $day_info   = $day_map[$date_str] ?? ['weekly' => false, 'holiday' => false];
             $is_weekend = ($cur_bid > 0 ? !empty($day_info['weekly']) : false) || in_array($day_name, $emp_weekly, true);
             $is_holiday = !$is_weekend && !empty($day_info['holiday']);
+            $is_day_off = $is_weekend || $is_holiday;
 
             $dt = ea_day_times($punch_by_day[$date_str] ?? []);
-            $in_time = $dt['in'];
-            if ($in_time) { $in_secs[] = strtotime($in_time) - strtotime($date_str); }
-            if ($dt['out']) { $out_secs[] = strtotime($dt['out']) - strtotime($date_str); }
+            $in_time  = $dt['in'];
+            $out_time = $dt['out'];
+            if ($in_time)  { $in_secs[]  = strtotime($in_time) - strtotime($date_str); }
+            if ($out_time) { $out_secs[] = strtotime($out_time) - strtotime($date_str); }
             $manual_status = $manual_by_day[$date_str] ?? null;
             $attended = ($in_time !== null) || ($manual_status === 'Present');
+            $on_leave = !empty($leave_dates_by_emp[$emp_id][$date_str]);
 
             $mark = null;
-            if ($in_time && !empty($emp['start_time'])) {
-                $shift_start = strtotime($date_str . ' ' . $emp['start_time']);
-                $minutes_late = max(0, (int) round((strtotime($in_time) - $shift_start) / 60));
-                $green_limit  = (int) ($emp['green_limit'] ?? 0);
-                $orange_limit = (int) ($emp['orange_limit'] ?? 0);
-                if ($minutes_late <= $green_limit) { $mark = 'G'; }
-                elseif ($minutes_late <= $orange_limit) { $mark = 'Y'; }
-                else { $mark = 'R'; }
+            $is_late = false;
+            if ($in_time && $shift_start_raw !== '') {
+                $shift_start = strtotime($date_str . ' ' . $shift_start_raw);
+                if ($shift_start !== false) {
+                    $minutes_late = max(0, (int) round((strtotime($in_time) - $shift_start) / 60));
+                    if ($minutes_late <= $green_limit) { $mark = 'G'; }
+                    elseif ($minutes_late <= $orange_limit) { $mark = 'Y'; $is_late = true; }
+                    else { $mark = 'R'; $is_late = true; }
+                }
             }
 
+            $is_early_out = false;
+            if ($out_time && $shift_end_raw !== '' && $shift_end_raw !== '00:00:00') {
+                $shift_end = strtotime($date_str . ' ' . $shift_end_raw);
+                if ($shift_end !== false && strtotime($out_time) < $shift_end) {
+                    $is_early_out = true;
+                }
+            }
+
+            // Daily Grid counters (preserved identically)
             if ($is_weekend) { $summary['weekend']++; }
             elseif ($is_holiday) { $summary['holidays']++; }
             if ($attended) { $summary['attend']++; }
-            elseif (!$is_weekend && !$is_holiday) { $summary['absent']++; }
+            elseif (!$is_day_off) { $summary['absent']++; }
             if ($mark === 'G') { $summary['green']++; }
             if ($mark === 'Y') { $summary['orange']++; }
             if ($mark === 'R') { $summary['red']++; }
+
+            // Payable Summary counters
+            if ($is_day_off) {
+                $summary['day_off']++;
+            } else {
+                $summary['working_days']++;
+                if ($attended) {
+                    $summary['present']++;
+                    if ($is_late) { $summary['late']++; }
+                    if ($is_early_out) { $summary['early_out']++; }
+                } elseif ($on_leave) {
+                    $summary['leave']++;
+                } else {
+                    $summary['pay_absent']++;
+                }
+            }
         }
+
+        $summary['payable_days'] = min($days_in_month, $summary['present'] + $summary['day_off'] + $summary['leave']);
+        $summary['present_pct']  = $summary['working_days'] > 0
+            ? round(($summary['present'] / $summary['working_days']) * 100, 1)
+            : 0.0;
 
         $avg = function (array $a) use ($month_start) {
             return $a ? date('h:i A', strtotime($month_start) + (int) round(array_sum($a) / count($a))) : '';
         };
-        $summary['avg_in'] = $avg($in_secs);
+        $summary['avg_in']  = $avg($in_secs);
         $summary['avg_out'] = $avg($out_secs);
         $report_rows[] = $emp + ['summary' => $summary];
     }
@@ -267,6 +346,13 @@ $display_month_year = ($months[$f_month] ?? '') . ' ' . $f_year;
                     <?php endforeach; ?>
                 </select>
             </div>
+            <div class="col-md-4">
+                <label class="form-label fw-bold small">Report Format</label>
+                <select name="report_format" class="form-select">
+                    <option value="daily_grid" <?php echo $report_format === 'daily_grid' ? 'selected' : ''; ?>>Daily Grid (1..31)</option>
+                    <option value="payable_summary" <?php echo $report_format === 'payable_summary' ? 'selected' : ''; ?>>Attendance &amp; Payable Summary</option>
+                </select>
+            </div>
 
             <div class="col-md-12 d-flex justify-content-end">
                 <button type="submit" class="btn btn-primary fw-bold px-4" style="background-color:#1e3a8a;">Submit</button>
@@ -276,7 +362,18 @@ $display_month_year = ($months[$f_month] ?? '') . ' ' . $f_year;
 </div>
 
 <?php if ($submitted): ?>
-    <?php ea_print_controls('landscape'); ?>
+    <?php
+    $fmt_qs = ['page' => 'employee_attendance_monthly_summary', 'submit' => 1, 'f_type' => $f_type, 'f_emp_type' => $f_emp_type, 'f_desig' => $f_desig, 'f_shift' => $f_shift, 'f_month' => $f_month, 'f_year' => $f_year];
+    $url_dg = 'index.php?' . http_build_query($fmt_qs + ['report_format' => 'daily_grid']);
+    $url_ps = 'index.php?' . http_build_query($fmt_qs + ['report_format' => 'payable_summary']);
+    ?>
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2 no-print">
+        <div class="btn-group btn-group-sm" role="group">
+            <a href="<?php echo edms_esc($url_dg); ?>" class="btn <?php echo $report_format === 'daily_grid' ? 'btn-primary' : 'btn-outline-secondary'; ?>">Daily Grid (1..31)</a>
+            <a href="<?php echo edms_esc($url_ps); ?>" class="btn <?php echo $report_format === 'payable_summary' ? 'btn-success' : 'btn-outline-secondary'; ?>">Attendance &amp; Payable Summary</a>
+        </div>
+        <?php ea_print_controls('landscape', false); ?>
+    </div>
 
     <div class="card-custom">
         <div class="dms-report-header">
@@ -284,55 +381,106 @@ $display_month_year = ($months[$f_month] ?? '') . ' ' . $f_year;
             <div class="text-muted small">(<?php echo edms_esc(trim(($branch['address'] ?? '') . ', ' . ($branch['city'] ?? '') . '-' . ($branch['zip_code'] ?? ''), ', ')); ?>)</div>
             <div class="text-muted small">Phone: <?php echo edms_esc($branch['phone'] ?? ''); ?></div>
 
-            <div class="mt-3 fw-semibold text-secondary">Monthly Attendance Summary for the Month of <?php echo edms_esc($display_month_year); ?></div>
+            <?php if ($report_format === 'payable_summary'): ?>
+                <div class="mt-3 fw-bold text-primary">Employee Attendance &amp; Payable Summary — <?php echo edms_esc($display_month_year); ?></div>
+            <?php else: ?>
+                <div class="mt-3 fw-semibold text-secondary">Monthly Attendance Summary for the Month of <?php echo edms_esc($display_month_year); ?></div>
+            <?php endif; ?>
         </div>
 
         <div class="table-responsive">
-            <table class="table table-bordered align-middle text-center m-0" style="font-size:13.5px;">
-                <thead class="table-light">
-                    <tr>
-                        <th>Sl.</th>
-                        <th>ID</th>
-                        <th class="text-start">Name</th>
-                        <th>Designation</th>
-                        <th>Shift</th>
-                        <th style="color:#d97706;">Weekend</th>
-                        <th style="color:#ec4899;">Holidays</th>
-                        <th style="color:#16a34a;">Attend</th>
-                        <th>Avg IN</th>
-                        <th>Avg OUT</th>
-                        <th style="color:#ef4444;">Absent</th>
-                        <th style="background:#10b981;color:#fff;">G</th>
-                        <th style="background:#f59e0b;color:#fff;">Y</th>
-                        <th style="background:#ef4444;color:#fff;">R</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <?php if ($report_rows): $sl = 1; foreach ($report_rows as $row): $sm = $row['summary']; ?>
+            <?php if ($report_format === 'payable_summary'): ?>
+                <table class="table table-bordered align-middle text-center m-0" style="font-size:13px;">
+                    <thead class="table-light">
                         <tr>
-                            <td><?php echo $sl++; ?></td>
-                            <td><?php echo edms_esc($row['employee_id']); ?></td>
-                            <td class="text-start">
-                                <img src="<?php echo $row['photo_path'] ? '../' . edms_esc($row['photo_path']) : 'data:image/svg+xml;charset=UTF-8,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2728%27 height=%2728%27%3E%3Crect width=%2728%27 height=%2728%27 fill=%27%23e2e8f0%27/%3E%3C/svg%3E'; ?>" style="width:28px;height:28px;border-radius:50%;object-fit:cover;margin-right:8px;border:1px solid #e2e8f0;">
-                                <?php echo edms_esc($row['name']); ?>
-                            </td>
-                            <td><?php echo edms_esc($row['designation_title']); ?></td>
-                            <td><?php echo edms_esc($row['shift_name']); ?></td>
-                            <td style="color:#d97706;font-weight:700;"><?php echo (int) $sm['weekend']; ?></td>
-                            <td style="color:#ec4899;font-weight:700;"><?php echo (int) $sm['holidays']; ?></td>
-                            <td style="color:#16a34a;font-weight:700;"><?php echo (int) $sm['attend']; ?></td>
-                            <td><?php echo edms_esc($sm['avg_in'] ?: '-'); ?></td>
-                            <td><?php echo edms_esc($sm['avg_out'] ?: '-'); ?></td>
-                            <td style="color:#ef4444;font-weight:700;"><?php echo (int) $sm['absent']; ?></td>
-                            <td style="color:#10b981;font-weight:700;"><?php echo (int) $sm['green']; ?></td>
-                            <td style="color:#f59e0b;font-weight:700;"><?php echo (int) $sm['orange']; ?></td>
-                            <td style="color:#ef4444;font-weight:700;"><?php echo (int) $sm['red']; ?></td>
+                            <th>SL.</th>
+                            <th>Reg ID</th>
+                            <th class="text-start">Name</th>
+                            <th>Working Days</th>
+                            <th style="color:#d97706;">Day OFF</th>
+                            <th style="color:#16a34a;">Present</th>
+                            <th style="color:#ef4444;">Absent</th>
+                            <th style="color:#0284c7;">Leave</th>
+                            <th style="color:#ea580c;">Late</th>
+                            <th style="color:#7c3aed;">Early Out</th>
+                            <th class="table-success text-success">Total Payable Days</th>
+                            <th>Present (%)</th>
                         </tr>
-                    <?php endforeach; else: ?>
-                        <tr><td colspan="14" class="text-muted py-4">এই ফিল্টারে কোনো কর্মী পাওয়া যায়নি।</td></tr>
-                    <?php endif; ?>
-                </tbody>
-            </table>
+                    </thead>
+                    <tbody>
+                        <?php if ($report_rows): $sl = 1; foreach ($report_rows as $row): $sm = $row['summary']; ?>
+                            <tr>
+                                <td><?php echo $sl++; ?></td>
+                                <td class="fw-semibold"><?php echo edms_esc($row['employee_id']); ?></td>
+                                <td class="text-start">
+                                    <img src="<?php echo $row['photo_path'] ? '../' . edms_esc($row['photo_path']) : 'data:image/svg+xml;charset=UTF-8,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2728%27 height=%2728%27%3E%3Crect width=%2728%27 height=%2728%27 fill=%27%23e2e8f0%27/%3E%3C/svg%3E'; ?>" style="width:26px;height:26px;border-radius:50%;object-fit:cover;margin-right:6px;border:1px solid #e2e8f0;">
+                                    <span class="fw-semibold"><?php echo edms_esc($row['name']); ?></span>
+                                    <?php if (!empty($row['designation_title'])): ?>
+                                        <span class="text-muted small">(<?php echo edms_esc($row['designation_title']); ?>)</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="fw-semibold"><?php echo (int) $sm['working_days']; ?></td>
+                                <td style="color:#d97706;font-weight:700;"><?php echo (int) $sm['day_off']; ?></td>
+                                <td style="color:#16a34a;font-weight:700;"><?php echo (int) $sm['present']; ?></td>
+                                <td style="color:#ef4444;font-weight:700;"><?php echo (int) $sm['pay_absent']; ?></td>
+                                <td style="color:#0284c7;font-weight:700;"><?php echo (int) $sm['leave']; ?></td>
+                                <td style="color:#ea580c;font-weight:700;"><?php echo (int) $sm['late']; ?></td>
+                                <td style="color:#7c3aed;font-weight:700;"><?php echo (int) $sm['early_out']; ?></td>
+                                <td class="table-success fw-bold text-success"><?php echo (int) $sm['payable_days']; ?></td>
+                                <td class="fw-semibold"><?php echo number_format((float) $sm['present_pct'], 1); ?>%</td>
+                            </tr>
+                        <?php endforeach; else: ?>
+                            <tr><td colspan="12" class="text-muted py-4">এই ফিল্টারে কোনো কর্মী পাওয়া যায়নি।</td></tr>
+                        <?php endif; ?>
+                    </tbody>
+                </table>
+            <?php else: ?>
+                <table class="table table-bordered align-middle text-center m-0" style="font-size:13.5px;">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Sl.</th>
+                            <th>ID</th>
+                            <th class="text-start">Name</th>
+                            <th>Designation</th>
+                            <th>Shift</th>
+                            <th style="color:#d97706;">Weekend</th>
+                            <th style="color:#ec4899;">Holidays</th>
+                            <th style="color:#16a34a;">Attend</th>
+                            <th>Avg IN</th>
+                            <th>Avg OUT</th>
+                            <th style="color:#ef4444;">Absent</th>
+                            <th style="background:#10b981;color:#fff;">G</th>
+                            <th style="background:#f59e0b;color:#fff;">Y</th>
+                            <th style="background:#ef4444;color:#fff;">R</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php if ($report_rows): $sl = 1; foreach ($report_rows as $row): $sm = $row['summary']; ?>
+                            <tr>
+                                <td><?php echo $sl++; ?></td>
+                                <td><?php echo edms_esc($row['employee_id']); ?></td>
+                                <td class="text-start">
+                                    <img src="<?php echo $row['photo_path'] ? '../' . edms_esc($row['photo_path']) : 'data:image/svg+xml;charset=UTF-8,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2728%27 height=%2728%27%3E%3Crect width=%2728%27 height=%2728%27 fill=%27%23e2e8f0%27/%3E%3C/svg%3E'; ?>" style="width:28px;height:28px;border-radius:50%;object-fit:cover;margin-right:8px;border:1px solid #e2e8f0;">
+                                    <?php echo edms_esc($row['name']); ?>
+                                </td>
+                                <td><?php echo edms_esc($row['designation_title']); ?></td>
+                                <td><?php echo edms_esc($row['shift_name']); ?></td>
+                                <td style="color:#d97706;font-weight:700;"><?php echo (int) $sm['weekend']; ?></td>
+                                <td style="color:#ec4899;font-weight:700;"><?php echo (int) $sm['holidays']; ?></td>
+                                <td style="color:#16a34a;font-weight:700;"><?php echo (int) $sm['attend']; ?></td>
+                                <td><?php echo edms_esc($sm['avg_in'] ?: '-'); ?></td>
+                                <td><?php echo edms_esc($sm['avg_out'] ?: '-'); ?></td>
+                                <td style="color:#ef4444;font-weight:700;"><?php echo (int) $sm['absent']; ?></td>
+                                <td style="color:#10b981;font-weight:700;"><?php echo (int) $sm['green']; ?></td>
+                                <td style="color:#f59e0b;font-weight:700;"><?php echo (int) $sm['orange']; ?></td>
+                                <td style="color:#ef4444;font-weight:700;"><?php echo (int) $sm['red']; ?></td>
+                            </tr>
+                        <?php endforeach; else: ?>
+                            <tr><td colspan="14" class="text-muted py-4">এই ফিল্টারে কোনো কর্মী পাওয়া যায়নি।</td></tr>
+                        <?php endif; ?>
+                    </tbody>
+                </table>
+            <?php endif; ?>
         </div>
     </div>
 <?php else: ?>

@@ -1,19 +1,21 @@
 name: Verify and deploy stable ERP
 on:
   push:
-    branches: [stable]
+    branches: ['**', '!backup/**']
   pull_request:
     branches: [stable]
   workflow_dispatch:
 permissions:
   contents: read
+  checks: read
+  pull-requests: read
 concurrency:
-  group: schoolmng-stable
-  cancel-in-progress: false
+  group: ${{ github.ref == 'refs/heads/stable' && github.event_name == 'push' && 'schoolmng-stable-deploy' || format('schoolmng-verify-{0}-{1}', github.event_name, github.ref_name) }}
+  cancel-in-progress: ${{ !(github.ref == 'refs/heads/stable' && github.event_name == 'push') }}
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Prepare disposable local test data
@@ -30,11 +32,15 @@ jobs:
       - name: Lint PHP and deployment scripts
         run: |
           docker compose --env-file deployment/.env.local -f deployment/compose.local.yml exec -T main sh -c 'find . -name "*.php" -print0 | xargs -0 -n1 php -l >/tmp/lint; ! grep -E "Parse error|Fatal error|Errors parsing" /tmp/lint'
-          bash -n deployment/deploy.sh deployment/backup.sh deployment/monitor.sh deployment/deploy-gate.sh
-      - name: Verify security, demo, onboarding and exports
+          bash -n deployment/deploy.sh deployment/backup.sh deployment/monitor.sh deployment/deploy-gate.sh deployment/install-git-hooks.sh .githooks/pre-push
+      - name: Verify security, demo, onboarding, templates and exports
         run: |
           python3 -u tests/release_archive.py
           python3 -u tests/public_landing.py
+          python3 -u tests/website_and_smart_selects.py
+          python3 -u tests/security_audit_regressions.py
+          python3 -u tests/templates_entitlements_and_filters.py
+          python3 -u tests/enterprise_templates_and_features.py
           python3 -u tests/demo_integration.py
           python3 -u tests/lesson_plans.py
           python3 -u tests/batch2_updates.py
@@ -55,6 +61,33 @@ jobs:
     timeout-minutes: 30
     environment: production
     steps:
+      - name: Enforce PR-only merge with green source check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          python3 - << 'PY'
+          import json, os, sys, urllib.request
+          repo, sha, tok = os.environ['REPO'], os.environ['SHA'], os.environ['GH_TOKEN']
+          def api(path):
+              req = urllib.request.Request(
+                  f'https://api.github.com/repos/{repo}/{path}',
+                  headers={'Authorization': f'Bearer {tok}', 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'}
+              )
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.load(r)
+          prs = [p for p in api(f'commits/{sha}/pulls') if p.get('base', {}).get('ref') == 'stable' and p.get('merged_at')]
+          if not prs:
+              sys.stderr.write(f'ERROR: Commit {sha} did not land on stable via a merged Pull Request. Direct pushes to stable are forbidden.\n')
+              sys.exit(1)
+          head_sha = prs[0]['head']['sha']
+          runs = api(f'commits/{head_sha}/check-runs').get('check_runs', [])
+          if not any(cr.get('name') == 'verify' and cr.get('conclusion') == 'success' for cr in runs):
+              sys.stderr.write(f'ERROR: PR #{prs[0]["number"]} source commit {head_sha} does not have a green "verify" check.\n')
+              sys.exit(1)
+          print(f'Verified PR #{prs[0]["number"]} ({head_sha[:8]}) passed verify before merging to stable.')
+          PY
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Deploy tested commit without replacing school data
         env:

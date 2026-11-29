@@ -108,12 +108,30 @@ if ($table_ready && $sel_term > 0 && !empty($eligibility['eligible'])) {
         $subject_rows = [];
     }
 }
+$official_view = !empty($_GET['official']) && (string) $_GET['official'] === '1';
 ?>
-<div class="card-custom">
+<style>
+.sp-rc-official-stage { overflow-x: auto; padding: 6px 2px; }
+@media print {
+    .sp-rc-card-shell { border: none !important; box-shadow: none !important; padding: 0 !important; background: transparent !important; }
+}
+</style>
+<div class="card-custom sp-rc-card-shell">
     <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2 no-print">
         <h6 class="fw-bold mb-0" style="color:#0f766e;"><i class="fa-solid fa-file-lines me-2"></i>My Report Card</h6>
         <?php if ($subject_rows): ?>
-            <button type="button" onclick="window.print()" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-print me-1"></i>Print</button>
+            <div class="d-flex flex-wrap gap-2">
+                <?php if ($official_view): ?>
+                    <a href="index.php?page=report_card&term_id=<?php echo (int) $sel_term; ?>&part_id=<?php echo (int) $sel_part; ?>" class="btn btn-sm btn-outline-secondary">
+                        <i class="fa-solid fa-table-list me-1"></i>Summary View
+                    </a>
+                <?php else: ?>
+                    <a href="index.php?page=report_card&term_id=<?php echo (int) $sel_term; ?>&part_id=<?php echo (int) $sel_part; ?>&official=1" class="btn btn-sm btn-success fw-semibold">
+                        <i class="fa-solid fa-award me-1"></i>Official Printable Marksheet
+                    </a>
+                    <button type="button" onclick="window.print()" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-print me-1"></i>Print</button>
+                <?php endif; ?>
+            </div>
         <?php endif; ?>
     </div>
 
@@ -125,6 +143,7 @@ if ($table_ready && $sel_term > 0 && !empty($eligibility['eligible'])) {
     <?php else: ?>
         <form method="GET" class="row g-2 mb-3 no-print align-items-end">
             <input type="hidden" name="page" value="report_card">
+            <?php if ($official_view): ?><input type="hidden" name="official" value="1"><?php endif; ?>
             <div class="col-md-4">
                 <label class="form-label small fw-bold mb-1">Exam Term</label>
                 <select name="term_id" class="form-select form-select-sm" onchange="this.form.submit()">
@@ -153,7 +172,40 @@ if ($table_ready && $sel_term > 0 && !empty($eligibility['eligible'])) {
             </div>
         <?php elseif (!$subject_rows): ?>
             <div class="text-center py-4 text-muted">এই পরীক্ষার মার্কস এখনো এন্ট্রি করা হয়নি।</div>
+        <?php elseif ($official_view): ?>
+            <?php
+            $sp_saved_get     = $_GET;
+            $sp_saved_student = $student;
+            $GLOBALS['SP_RC_STUDENT_VIEW'] = true;
+            $_GET = [
+                'session_id'    => $session_id,
+                'class_id'      => $class_id,
+                'shift_id'      => (int) ($student['shift_id'] ?? 0),
+                'section_id'    => (int) ($student['section_id'] ?? 0),
+                'group_id'      => (int) ($student['group_id'] ?? 0),
+                'term_id'       => $sel_term,
+                'part_id'       => $sel_part,
+                'student_id'    => (int) $student['id'],
+                'show_merit'    => '1',
+                'search_result' => '1',
+            ];
+            echo '<div class="sp-rc-official-stage">';
+            include __DIR__ . '/../admin/result_students_report_card.php';
+            echo '</div>';
+            unset($GLOBALS['SP_RC_STUDENT_VIEW']);
+            $_GET    = $sp_saved_get;
+            $student = $sp_saved_student;
+            ?>
         <?php else: ?>
+            <div class="alert alert-light border d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 px-3 mb-3 no-print">
+                <div class="small text-muted">
+                    <i class="fa-solid fa-certificate text-success me-1"></i>
+                    অফিশিয়াল টেমপ্লেট, গ্রেড স্কেল ও স্বাক্ষরসহ প্রিন্টযোগ্য মার্কশিট দেখতে পাশে বাটনে ক্লিক করুন।
+                </div>
+                <a href="index.php?page=report_card&term_id=<?php echo (int) $sel_term; ?>&part_id=<?php echo (int) $sel_part; ?>&official=1" class="btn btn-sm btn-success fw-semibold">
+                    <i class="fa-solid fa-file-signature me-1"></i>Open Official Marksheet
+                </a>
+            </div>
             <div class="row g-2 mb-3">
                 <div class="col-md-3"><div class="p-2 border rounded bg-light"><small class="text-muted d-block">Total Marks</small><strong><?php echo number_format($total_obtained, 2); ?> / <?php echo number_format($total_full, 2); ?></strong></div></div>
                 <div class="col-md-3"><div class="p-2 border rounded bg-light"><small class="text-muted d-block">GPA</small><strong><?php echo number_format($overall_gpa, 2); ?></strong></div></div>

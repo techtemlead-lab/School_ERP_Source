@@ -52,17 +52,29 @@ $tp_brand_icon_data_uri = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d
         </li>
         <?php endif; ?>
 
-        <?php if (tp_sb_any(['hr_view_info', 'hr_update_info'])): ?>
+        <?php
+        $tp_hr_mod_on = sp_module_enabled('hr');
+        $tp_pending_leaves = 0;
+        if ($tp_hr_mod_on && !empty($_SESSION['teacher_id']) && isset($pdo)) {
+            try {
+                $pl_st = $pdo->prepare("SELECT COUNT(*) FROM leave_registers WHERE employee_id = ? AND approval_status = 'Pending'");
+                $pl_st->execute([(int) $_SESSION['teacher_id']]);
+                $tp_pending_leaves = (int) $pl_st->fetchColumn();
+            } catch (Throwable $e) {
+                $tp_pending_leaves = 0;
+            }
+        }
+        if (tp_sb_any(['hr_view_info', 'hr_update_info']) || ($tp_hr_mod_on && tp_sb_ok('leave_applications'))): ?>
         <!-- Human Resource -->
         <li class="has-submenu">
-            <a href="#" data-bs-toggle="collapse" data-bs-target="#tHrSubmenu" aria-expanded="<?php echo in_array($tp_page, ['hr_view_info', 'hr_update_info'], true) ? 'true' : 'false'; ?>" title="Human Resource">
+            <a href="#" data-bs-toggle="collapse" data-bs-target="#tHrSubmenu" aria-expanded="<?php echo in_array($tp_page, ['hr_view_info', 'hr_update_info', 'leave_applications'], true) ? 'true' : 'false'; ?>" title="Human Resource">
                 <span class="d-flex align-items-center gap-2">
                     <i class="fa-solid fa-user-tie menu-icon"></i>
                     <span class="menu-text">Human Resource</span>
                 </span>
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
-            <ul class="collapse submenu <?php echo in_array($tp_page, ['hr_view_info', 'hr_update_info'], true) ? 'show' : ''; ?>" id="tHrSubmenu">
+            <ul class="collapse submenu <?php echo in_array($tp_page, ['hr_view_info', 'hr_update_info', 'leave_applications'], true) ? 'show' : ''; ?>" id="tHrSubmenu">
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#tHrModuleSubmenu" aria-expanded="true" title="HR Module">
                         <span>HR Module</span>
@@ -71,6 +83,14 @@ $tp_brand_icon_data_uri = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d
                     <ul class="collapse submenu submenu-nested show" id="tHrModuleSubmenu">
                         <?php if (tp_sb_ok('hr_view_info')): ?><li><a href="index.php?page=hr_view_info" class="<?php echo $tp_page === 'hr_view_info' ? 'active' : ''; ?>">View Information</a></li><?php endif; ?>
                         <?php if (tp_sb_ok('hr_update_info')): ?><li><a href="index.php?page=hr_update_info" class="<?php echo $tp_page === 'hr_update_info' ? 'active' : ''; ?>">Update Information</a></li><?php endif; ?>
+                        <?php if ($tp_hr_mod_on && tp_sb_ok('leave_applications')): ?>
+                        <li>
+                            <a href="index.php?page=leave_applications" class="<?php echo $tp_page === 'leave_applications' ? 'active' : ''; ?>">
+                                <span>Leave Applications</span>
+                                <?php if ($tp_pending_leaves > 0): ?><span class="badge bg-warning text-dark ms-1"><?php echo $tp_pending_leaves; ?></span><?php endif; ?>
+                            </a>
+                        </li>
+                        <?php endif; ?>
                     </ul>
                 </li>
             </ul>

@@ -68,7 +68,9 @@
 <div class="sc-sheet"<?php echo ($rc_idx < count($reports) - 1) ? ' style="page-break-after: always;"' : ''; ?>>
     <div class="sc-frame"></div>
     <div class="sc-corner tl"></div><div class="sc-corner tr"></div><div class="sc-corner bl"></div><div class="sc-corner br"></div>
-    <div class="sc-watermark">SCHOOL ERP</div>
+    <?php if (!empty($RC_WATERMARK)): ?>
+        <?php echo dt_watermark_html(!empty($inst_logo) ? '../' . ltrim((string) $inst_logo, '/') : null, (string) ($inst_display_name ?? ''), 0.06); ?>
+    <?php endif; ?>
 
     <div class="sc-content">
         <div class="sc-head">
@@ -200,5 +202,8 @@
             <div><div class="sc-line"><?php echo rcv($rc_settings['middle_signature'] ?? 'Signature of Coordinator'); ?></div></div>
             <div><div class="sc-line"><?php echo rcv($rc_settings['right_signature'] ?? 'Signature of Headmaster'); ?></div></div>
         </div>
+        <?php if (function_exists('erp_branding_resolve_show') && erp_branding_resolve_show('report_card', true)): ?>
+        <div style="text-align:right;font-size:8.5px;color:#7a6f61;margin-top:6px;">Powered by TechTeam</div>
+        <?php endif; ?>
     </div>
 </div>

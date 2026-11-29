@@ -370,7 +370,7 @@ function zk_determine_punch_type(PDO $pdo, string $pin, string $punchTime): stri
 function zk_mark_student(PDO $pdo, int $studentId, string $punchType, string $punchTime): void
 {
     $date = date('Y-m-d', strtotime($punchTime));
-    $stu = $pdo->prepare("SELECT class_id, section_id, shift_id FROM students WHERE id = ?");
+    $stu = $pdo->prepare("SELECT class_id, section_id, shift_id, name_en, guardian_phone, attendance_sms FROM students WHERE id = ?");
     $stu->execute([$studentId]);
     $stuRow = $stu->fetch() ?: [];
 
@@ -387,6 +387,30 @@ function zk_mark_student(PDO $pdo, int $studentId, string $punchType, string $pu
             $punchTime,
             $punchType === 'out' ? $punchTime : null,
         ]);
+
+        // Optional Guardian Check-In SMS (strictly non-blocking so device ACK never fails)
+        try {
+            if (!empty($stuRow['guardian_phone']) && (int) ($stuRow['attendance_sms'] ?? 1) !== 0) {
+                $smsRow = $pdo->query("SELECT * FROM sms_settings WHERE id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC) ?: [];
+                $smsActive = !empty($smsRow['attendance_sms_enabled']) || !empty($smsRow['sms_attendance']);
+                if ($smsActive && !empty($smsRow['api_enabled'])) {
+                    require_once __DIR__ . '/../config/sms.php';
+                    $schoolName = (string) ($pdo->query("SELECT institute_name FROM institute_settings WHERE id = 1")->fetchColumn() ?: 'School ERP');
+                    $parts = explode(' ', trim((string) ($stuRow['name_en'] ?? '')), 2);
+                    $msg = function_exists('sms_template_render')
+                        ? sms_template_render($pdo, 'punch_in', [
+                            'FIRST_NAME'  => $parts[0] ?? '',
+                            'LAST_NAME'   => $parts[1] ?? '',
+                            'SCHOOL_NAME' => $schoolName,
+                            'TIME'        => date('h:i A', strtotime($punchTime)),
+                        ])
+                        : (($stuRow['name_en'] ?? 'Student') . ' arrived at ' . $schoolName . ' at ' . date('h:i A', strtotime($punchTime)));
+                    send_sms($pdo, (string) $stuRow['guardian_phone'], $msg);
+                }
+            }
+        } catch (Throwable $e) {
+            zkLog('SMS notify error: ' . $e->getMessage());
+        }
         return;
     }
 

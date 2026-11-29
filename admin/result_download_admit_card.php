@@ -440,6 +440,41 @@ $all_students = $rdac_stmt->fetchAll();
 
     $admit_year = date('Y');
     $issue_date = date('d/m/Y');
+
+    // Fetch class/term subjects with subject_code for 2ornate_filigree & 2modern_qr
+    $dac_subjects_pool = [];
+    try {
+        $cid_sub = (int) ($g['class_id'] ?? 0);
+        $tid_sub = (int) ($g['term_id'] ?? 0);
+        if ($cid_sub > 0) {
+            if ($admit_type === 'general' && $tid_sub > 0) {
+                $sub_q = $pdo->prepare(
+                    "SELECT DISTINCT asub.id, asub.subject_code, asub.subject_name, COALESCE(asub.group_id, 0) AS group_id, COALESCE(asub.religion, '') AS religion, asub.sort_order
+                     FROM exam_assign_subjects eas
+                     INNER JOIN academic_subjects asub ON asub.id = eas.subject_id
+                     WHERE eas.class_id = ? AND eas.term_id = ? AND eas.status = 'Active' AND asub.status = 'Active'
+                     ORDER BY asub.sort_order ASC, asub.id ASC"
+                );
+                $sub_q->execute([$cid_sub, $tid_sub]);
+                $dac_subjects_pool = $sub_q->fetchAll(PDO::FETCH_ASSOC);
+            }
+            if (!$dac_subjects_pool) {
+                $sub_q = $pdo->prepare(
+                    "SELECT id, subject_code, subject_name, COALESCE(group_id, 0) AS group_id, COALESCE(religion, '') AS religion
+                     FROM academic_subjects
+                     WHERE class_id = ? AND status = 'Active'
+                     ORDER BY sort_order ASC, id ASC"
+                );
+                $sub_q->execute([$cid_sub]);
+                $dac_subjects_pool = $sub_q->fetchAll(PDO::FETCH_ASSOC);
+            }
+        }
+    } catch (Throwable $e) {
+        $dac_subjects_pool = [];
+    }
+    if (is_file(__DIR__ . '/../config/subject_religion.php')) {
+        require_once __DIR__ . '/../config/subject_religion.php';
+    }
     ?>
     <?php echo ac_css($dac_layout); ?>
 
@@ -507,6 +542,19 @@ $all_students = $rdac_stmt->fetchAll();
                     $cand_email = trim((string) $cand_email);
                     if ($cand_email !== '') { $resolved_email = $cand_email; break; }
                 }
+
+                $st_grp_id = (int) ($st['group_id'] ?? 0);
+                $st_rel = (string) ($st['religion'] ?? '');
+                $st_subj_list = [];
+                foreach ($dac_subjects_pool as $sp_row) {
+                    $sg = (int) ($sp_row['group_id'] ?? 0);
+                    if ($sg > 0 && $st_grp_id > 0 && $sg !== $st_grp_id) { continue; }
+                    if (function_exists('sr_applicable') && !sr_applicable((string) ($sp_row['religion'] ?? ''), $st_rel)) { continue; }
+                    $st_subj_list[] = [
+                        'code' => trim((string) ($sp_row['subject_code'] ?? '')),
+                        'name' => trim((string) ($sp_row['subject_name'] ?? '')),
+                    ];
+                }
                 ?>
                 <?php echo ac_card([
                     'admit_type'            => $admit_type,
@@ -535,6 +583,7 @@ $all_students = $rdac_stmt->fetchAll();
                     'sig_right_label'       => $sig_right_label,
                     'session'               => trim((string) ($st['session_name'] ?? '')) ?: $current_session_name,
                     'name'                  => $st['name_en'],
+                    'username'              => $st['student_id'],
                     'father_name'           => $st['father_name'] ?? '',
                     'mother_name'           => $st['mother_name'] ?? '',
                     'dob'                   => $st['dob'] ?? '',
@@ -556,6 +605,7 @@ $all_students = $rdac_stmt->fetchAll();
                     'qr_id'                 => 'acqr-' . (int) $i,
                     'layout'                => $dac_layout,
                     'routine_rows'          => ($admit_type === 'general') ? dac_student_routine($all_routine_rows, $st) : [],
+                    'subject_list'          => $st_subj_list,
                     'instructions'          => $dac_instructions,
                     'settings'              => $ac_settings,
                 ]); ?>

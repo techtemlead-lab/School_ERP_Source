@@ -21,7 +21,8 @@ if (!$imp_grp_col) {
 
 $imp_msg = $_SESSION['imp_msg'] ?? '';
 $imp_err = $_SESSION['imp_err'] ?? '';
-unset($_SESSION['imp_msg'], $_SESSION['imp_err']);
+$imp_info = $_SESSION['imp_info'] ?? '';
+unset($_SESSION['imp_msg'], $_SESSION['imp_err'], $_SESSION['imp_info']);
 
 function iv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -159,9 +160,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_file'])) {
         exit();
     }
 
-    // এই Session/Class(/Shift/Section)-এর জন্য কোনো Admission Fees Setting (যেকোনো Gender-এর)
-    // একদমই না থাকলে পুরো ফাইলটাই এখানে ব্লক হয়ে যাবে। Male/Female আলাদা Fee হলে সেটার
-    // সূক্ষ্ম মিল প্রতিটা সারির জন্য নিচে আলাদা করে যাচাই হবে (per-row check)।
+    // Admission Fees Setting না থাকলে এখন আর ইমপোর্ট ব্লক হবে না — শুধু info নোটিশ দেখিয়ে
+    // ডিফল্ট ফি 0 ধরে ইমপোর্ট চালিয়ে নেওয়া হবে (পরে Finance Module থেকে ফি সেট করা যাবে)।
+    $imp_fee_missing_notice = false;
+    admission_fee_tables_ensure($pdo);
     $gate_stmt = $pdo->prepare(
         "SELECT s.id FROM finance_admission_fee_settings s
          INNER JOIN finance_admission_fee_items i ON i.setting_id = s.id
@@ -173,9 +175,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_file'])) {
     );
     $gate_stmt->execute([$imp_session_id, $imp_class_id, $imp_shift_id, $imp_section_id]);
     if (!$gate_stmt->fetchColumn()) {
-        $_SESSION['imp_err'] = 'এই Session/Class/Shift/Section-এর জন্য এখনো কোনো Admission Fees Setting করা হয়নি। প্রথমে Finance Module &gt; Student Accounts &gt; Admission Fees থেকে এই Class-এর জন্য Fee Setting তৈরি করুন, তারপর Import করুন।';
-        header('Location: index.php?page=student_import');
-        exit();
+        $imp_fee_missing_notice = true;
+        $imp_info = 'নোট: এই Session/Class/Shift/Section-এর জন্য এখনো কোনো Admission Fees Setting কনফিগার করা হয়নি — প্রাথমিক ভর্তি ফি ০ (0) ধরে ইমপোর্ট করা হবে।';
     }
 
     $file = $_FILES['import_file'];
@@ -283,10 +284,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_file'])) {
             default => $gender !== '' ? $gender : 'Male',
         };
 
-        // Gender-নির্দিষ্ট Fee Setting (শুধু Male বা শুধু Female এর জন্য আলাদা Amount) থাকলে,
-        // এই সারির Gender অনুযায়ী মিল আছে কিনা তা এখানে আলাদা করে যাচাই করা হয়
-        if (!admission_fee_setting_exists($pdo, $imp_session_id, $imp_class_id, $imp_shift_id, $imp_section_id, $genderNorm)) {
-            $errors[] = "এই Gender ({$genderNorm}) এর জন্য আলাদা Admission Fees Setting করা নেই";
+        // Gender-নির্দিষ্ট Fee Setting না থাকলেও ইমপোর্ট ব্লক না করে ডিফল্ট 0 ফি ধরে নেওয়া হয়
+        if (!$imp_fee_missing_notice && !admission_fee_setting_exists($pdo, $imp_session_id, $imp_class_id, $imp_shift_id, $imp_section_id, $genderNorm)) {
+            $imp_fee_missing_notice = true;
+            $imp_info = 'নোট: কিছু শিক্ষার্থীর Gender অনুযায়ী Admission Fees Setting না থাকায় প্রাথমিক ভর্তি ফি ০ (0) ধরা হয়েছে।';
         }
 
         $resolved = [
@@ -448,6 +449,7 @@ if ($preview_rows) {
 
     <?php if ($imp_msg): ?><div class="alert alert-success py-2"><?php echo htmlspecialchars($imp_msg); ?></div><?php endif; ?>
     <?php if ($imp_err): ?><div class="alert alert-danger py-2"><?php echo htmlspecialchars($imp_err); ?></div><?php endif; ?>
+    <?php if ($imp_info): ?><div class="alert alert-info py-2"><i class="fa-solid fa-circle-info me-1"></i><?php echo htmlspecialchars($imp_info); ?></div><?php endif; ?>
 
     <?php if (!$preview_rows): ?>
         <div class="row">
@@ -524,7 +526,7 @@ if ($preview_rows) {
                         <li>উপরে <b>Session, Class, Section</b> সিলেক্ট করুন — ফাইলের সব Student এই একই জায়গায় import হবে। একই Class কিন্তু আলাদা Section-এর Student আলাদা করে আলাদা ফাইলে import করুন।</li>
                         <li>ফাইলে Class/Section/Session কলামের দরকার নেই — শুধু <b>Name</b> আবশ্যক, বাকিগুলো ঐচ্ছিক।</li>
                         <li>যে Class-এ Group করা আছে, সেই Class-এর ফাইলে <b>Group</b> কলাম আবশ্যক এবং Academic Module &gt; Group List এ তৈরি করা নামের সাথে মিলতে হবে।</li>
-                        <li>সিলেক্ট করা Session/Class/Shift/Section-এর জন্য আগে থেকে <b>Finance Module &gt; Admission Fees</b> এ Fee Setting করা না থাকলে ফাইল আপলোডই হবে না।</li>
+                        <li>সিলেক্ট করা Session/Class/Shift/Section-এর জন্য আগে থেকে <b>Finance Module &gt; Admission Fees</b> এ Fee Setting না থাকলেও ইমপোর্ট করা যাবে (প্রাথমিক ভর্তি ফি ডিফল্ট <b>0</b> ধরা হবে)।</li>
                         <li><b>Student ID</b> ও <b>Roll No</b> খালি রাখলে সিস্টেম নিজে থেকে অটো-জেনারেট করবে।</li>
                         <li>Upload করার পর প্রথমে প্রিভিউ দেখাবে — কোনো সারিতে ভুল থাকলে সেটা লাল দেখাবে, Confirm করলে শুধু ঠিক সারিগুলোই সেভ হবে।</li>
                     </ul>

@@ -35,7 +35,7 @@ sp_require_login();
 // Logout (শুধু Student পোর্টাল লগআউট — অন্য পোর্টাল লগইন থাকলে সেগুলো সচল থাকবে)
 function sp_clear_portal_session(): void
 {
-    foreach (['student_logged', 'student_pk', 'student_code', 'student_name', 's_login_attempts', 's_login_locked_until'] as $sk) {
+    foreach (['student_logged', 'student_pk', 'student_id', 'student_code', 'student_name', 'student_class_id', 'student_branch_id', 'guardian_student_ids', 'guardian_branch_id', 's_login_attempts', 's_login_locked_until'] as $sk) {
         unset($_SESSION[$sk]);
     }
     if (!empty($_SESSION['admin_logged']) || !empty($_SESSION['teacher_logged'])) {
@@ -59,6 +59,58 @@ if (!$student || $student['status'] !== 'Active') {
     sp_clear_portal_session();
     header('Location: login.php');
     exit();
+}
+
+// Guardian Multi-Child Switcher Handler
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['switch_child_id'])) {
+    if (csrf_verify($_POST['csrf_token'] ?? null)) {
+        $switch_id = (int) ($_POST['switch_child_id'] ?? 0);
+        $allowed_ids = array_values(array_unique(array_map('intval', (array) ($_SESSION['guardian_student_ids'] ?? []))));
+        if ($switch_id > 0 && in_array($switch_id, $allowed_ids, true)) {
+            $cur_branch_id = (int) ($_SESSION['guardian_branch_id'] ?? ($student['branch_id'] ?? 0));
+            $sw_stmt = $pdo->prepare("SELECT * FROM students WHERE id = ? AND status = 'Active' AND is_current = 1 LIMIT 1");
+            $sw_stmt->execute([$switch_id]);
+            $sw_row = $sw_stmt->fetch();
+            $sw_branch_ok = $sw_row && ($cur_branch_id === 0 || empty($sw_row['branch_id']) || (int) $sw_row['branch_id'] === $cur_branch_id);
+            if ($sw_row && $sw_branch_ok) {
+                session_regenerate_id(true);
+                $_SESSION['csrf_token']        = bin2hex(random_bytes(32));
+                $_SESSION['student_pk']        = (int) $sw_row['id'];
+                $_SESSION['student_id']        = (int) $sw_row['id'];
+                $_SESSION['student_code']      = $sw_row['student_id'];
+                $_SESSION['student_name']      = $sw_row['name_en'];
+                $_SESSION['student_class_id']  = (int) ($sw_row['class_id'] ?? 0);
+                $_SESSION['student_branch_id'] = (int) ($sw_row['branch_id'] ?? 0);
+                $redir_page = isset($_GET['page']) && is_string($_GET['page']) && preg_match('/^[a-zA-Z0-9_]+$/', $_GET['page'])
+                    ? '?page=' . urlencode($_GET['page'])
+                    : '';
+                header('Location: index.php' . $redir_page);
+                exit();
+            }
+        }
+    }
+}
+
+$guardian_siblings = [];
+$g_ids = array_values(array_filter(array_unique(array_map('intval', (array) ($_SESSION['guardian_student_ids'] ?? []))), fn($v) => $v > 0));
+if (count($g_ids) > 1) {
+    try {
+        $in_ph = implode(',', array_fill(0, count($g_ids), '?'));
+        $cur_br = (int) ($_SESSION['guardian_branch_id'] ?? ($student['branch_id'] ?? 0));
+        $sib_sql = "SELECT s.id, s.student_id, s.name_en, s.roll_no, s.photo_path, ac.class_name, asec.section_name
+                    FROM students s
+                    LEFT JOIN academic_classes ac ON ac.id = s.class_id
+                    LEFT JOIN academic_sections asec ON asec.id = s.section_id
+                    WHERE s.id IN ($in_ph) AND s.status = 'Active' AND s.is_current = 1"
+                 . ($cur_br > 0 ? " AND (s.branch_id = ? OR s.branch_id IS NULL)" : "")
+                 . " ORDER BY s.id ASC";
+        $sib_params = $cur_br > 0 ? array_merge($g_ids, [$cur_br]) : $g_ids;
+        $sib_st = $pdo->prepare($sib_sql);
+        $sib_st->execute($sib_params);
+        $guardian_siblings = $sib_st->fetchAll();
+    } catch (\Throwable $e) {
+        $guardian_siblings = [];
+    }
 }
 
 // Change Password Handler
@@ -149,6 +201,9 @@ if ($sp_policy_blocked) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0f766e">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="manifest" href="../manifest.php">
     <title>Student Portal - <?php echo sp_e($GLOBALS['tenant']['school_name'] ?? 'School ERP'); ?></title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -230,6 +285,33 @@ if ($sp_policy_blocked) {
             background: white; border-radius: 10px; border: 1px solid #e2e8f0;
             box-shadow: 0 2px 10px rgba(0,0,0,0.02); padding: 22px; margin-bottom: 22px;
         }
+        .sidebar-overlay {
+            display: none; position: fixed; inset: 0;
+            background: rgba(15, 23, 42, 0.55); z-index: 1050;
+        }
+        .sidebar-overlay.active { display: block; }
+        @media (max-width: 991.98px) {
+            .sidebar {
+                transform: translateX(-100%);
+                z-index: 1055;
+                width: 268px !important;
+                transition: transform .25s ease;
+            }
+            .sidebar.mobile-open { transform: translateX(0); }
+            .sidebar.collapsed .brand-text,
+            .sidebar.collapsed .menu-text { display: initial !important; }
+            .sidebar.collapsed .sidebar-menu li a { justify-content: flex-start; padding: 10px 20px; }
+            .main-wrapper,
+            .main-wrapper.expanded,
+            .main-wrapper.collapsed {
+                margin-left: 0 !important;
+                width: 100% !important;
+            }
+            .content-body { padding: 14px 12px; }
+            .content-body .table-responsive,
+            .content-body .card-custom { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+            .breadcrumb-bar { padding: 8px 14px; flex-wrap: wrap; gap: 4px; }
+        }
     </style>
 </head>
 <body>
@@ -237,6 +319,7 @@ if ($sp_policy_blocked) {
 
     <!-- SIDEBAR -->
     <?php include 'sidebar.php'; ?>
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
 
     <!-- MAIN WRAPPER -->
     <div class="main-wrapper" id="mainWrapper">
@@ -247,7 +330,20 @@ if ($sp_policy_blocked) {
                     <i class="fa-solid fa-bars fs-5 text-white" id="toggleSidebar" style="cursor:pointer;"></i>
                     <span class="badge" style="background:#14b8a6;color:#0f172a;font-weight:700;">Student Portal</span>
                 </div>
-                <div class="nav-icons">
+                <div class="nav-icons d-flex align-items-center gap-2">
+                    <?php if (count($guardian_siblings) > 1): ?>
+                        <form method="POST" class="d-flex align-items-center gap-1 m-0">
+                            <?php echo csrf_field(); ?>
+                            <span class="small text-white-50 d-none d-md-inline">Switch Child:</span>
+                            <select name="switch_child_id" class="form-select form-select-sm bg-dark text-white border-secondary" style="max-width:200px;font-size:12.5px;" onchange="this.form.submit()" aria-label="Switch Child">
+                                <?php foreach ($guardian_siblings as $sib): ?>
+                                    <option value="<?php echo (int) $sib['id']; ?>" <?php echo (int) $sib['id'] === (int) $student['id'] ? 'selected' : ''; ?>>
+                                        <?php echo sp_e($sib['name_en'] . ($sib['class_name'] ? ' (' . $sib['class_name'] . ')' : '')); ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </form>
+                    <?php endif; ?>
                     <div class="dropdown">
                         <a href="#" class="d-flex align-items-center gap-1 text-decoration-none dropdown-toggle text-white" data-bs-toggle="dropdown" aria-expanded="false">
                             <?php if (!empty($student['photo_path'])): ?>
@@ -342,10 +438,37 @@ if ($sp_policy_blocked) {
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script>
-        document.getElementById('toggleSidebar').addEventListener('click', function () {
-            document.getElementById('sidebar').classList.toggle('collapsed');
-            document.getElementById('mainWrapper').classList.toggle('expanded');
-        });
+        (function () {
+            var sidebar = document.getElementById('sidebar');
+            var mainWrapper = document.getElementById('mainWrapper');
+            var overlay = document.getElementById('sidebarOverlay');
+            var toggleBtn = document.getElementById('toggleSidebar');
+            function isMobile() { return window.innerWidth < 992; }
+            function closeMobileDrawer() {
+                if (sidebar) sidebar.classList.remove('mobile-open');
+                if (overlay) overlay.classList.remove('active');
+            }
+            if (toggleBtn) {
+                toggleBtn.addEventListener('click', function () {
+                    if (!sidebar) return;
+                    if (isMobile()) {
+                        var open = !sidebar.classList.contains('mobile-open');
+                        sidebar.classList.toggle('mobile-open', open);
+                        if (overlay) overlay.classList.toggle('active', open);
+                    } else {
+                        sidebar.classList.toggle('collapsed');
+                        if (mainWrapper) mainWrapper.classList.toggle('expanded');
+                    }
+                });
+            }
+            if (overlay) overlay.addEventListener('click', closeMobileDrawer);
+            window.addEventListener('resize', function () {
+                if (!isMobile()) closeMobileDrawer();
+            });
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('../sw.js').catch(function () {});
+            }
+        })();
     </script>
     <script>
         // Mouse Scroll করলে ফোকাসড <input type="number"> এর ভ্যালু যেন ভুলবশত বদলে না যায় —
