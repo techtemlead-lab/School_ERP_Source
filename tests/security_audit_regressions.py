@@ -277,4 +277,14 @@ for sp, marker in expected_markers.items():
     sc, sbody, _ = teacher_only.get(f'/student/index.php?page={sp}')
     check(sc == 200 and b'Coming Soon' not in sbody and b'Feature coming soon' not in sbody and marker in sbody, f'student portal page implemented & renders 200: {sp}')
 
+# 9. master/resolve-school.php returns 404 JSON (not 500 TypeError) & result_exam_routine_ajax works
+main_browser = Browser(8087, 'schoolmng.localhost')
+rs_code, rs_body, _ = main_browser.get('/master/resolve-school.php?school_code=INVALID_CODE_XYZ')
+check(rs_code == 404 and b'"success":false' in rs_body, 'master/resolve-school.php returns 404 JSON cleanly without TypeError')
+
+admin_demo = Browser(8088, 'demo.schoolmng.localhost')
+check(admin_demo.get('/admin/')[0] == 200, 'demo admin session initialized for exam routine AJAX check')
+er_ajax_code, er_ajax_body, _ = admin_demo.get('/admin/ajax/result_exam_routine_ajax.php?portal=admin&action=sections&class_id=1&shift_id=1')
+check(er_ajax_code == 200 and b'"success":true' in er_ajax_body, 'result_exam_routine_ajax responds 200 JSON with portal=admin')
+
 print('All Wave 8 security & audit regression checks passed.')
