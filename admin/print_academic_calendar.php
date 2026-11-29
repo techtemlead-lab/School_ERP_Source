@@ -1,4 +1,8 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_page_allowed') || !perm_page_allowed($pdo, 'print_academic_calendar')) {
+    http_response_code(403);
+    exit('Access denied.');
+}
 // admin/print_academic_calendar.php - Academic Calendar এর প্রিন্ট/PDF ভিউ
 // এই প্রজেক্টের অন্য print_*.php ফাইলগুলোর (id card, testimonial, transfer certificate) মতোই প্যাটার্ন —
 // ব্রাউজারের Print ডায়ালগ থেকে "Save as PDF" করে ডাউনলোড করা যাবে।

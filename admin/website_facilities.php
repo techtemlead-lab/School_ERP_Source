@@ -176,7 +176,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
+                    <?php if (perm_action_allowed($pdo, 'website_facilities', $view === 'edit' ? 'edit' : 'add')): ?>
                     <button type="submit" name="save_facility" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                    <?php endif; ?>
                     <a href="index.php?page=website_facilities" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
@@ -192,7 +194,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $items = $stmt->fetchAll();
     ?>
         <div class="d-flex justify-content-between align-items-center mb-3">
+            <?php if (perm_can_add($pdo, 'website_facilities')): ?>
             <a href="index.php?page=website_facilities&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+            <?php else: ?><span></span><?php endif; ?>
             <span class="text-muted small">Showing 1-<?php echo count($items); ?> of <?php echo count($items); ?> item.</span>
         </div>
         <form method="GET" action="index.php">
@@ -224,13 +228,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 <td class="text-start small text-muted"><?php echo wfv(mb_strimwidth((string) $it['description'], 0, 80, '…', 'UTF-8')); ?></td>
                                 <td><?php echo (int) $it['sort_order']; ?></td>
                                 <td>
+                                    <?php if (perm_can_edit($pdo, 'website_facilities')): ?>
                                     <button type="button" class="btn btn-sm p-0 border-0" title="Active/Hidden বদলান" onclick="return wcRowAction('index.php?page=website_facilities', 'toggle_facility', <?php echo (int) $it['id']; ?>, '');">
                                         <?php echo $it['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?>
                                     </button>
+                                    <?php else: ?>
+                                        <?php echo $it['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?>
+                                    <?php endif; ?>
                                 </td>
                                 <td class="text-nowrap">
+                                    <?php if (perm_can_edit($pdo, 'website_facilities')): ?>
                                     <a href="index.php?page=website_facilities&view=edit&id=<?php echo (int) $it['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                    <?php endif; ?>
+                                    <?php if (perm_can_delete($pdo, 'website_facilities')): ?>
                                     <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=website_facilities', 'delete_facility', <?php echo (int) $it['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; else: ?>

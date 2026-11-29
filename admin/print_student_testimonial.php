@@ -1,4 +1,8 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_page_allowed') || !perm_page_allowed($pdo, 'print_student_testimonial')) {
+    http_response_code(403);
+    exit('Access denied.');
+}
 // admin/print_student_testimonial.php - Print Student Testimonial (প্রত্যয়নপত্র)
 function tsv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -483,9 +487,11 @@ if ($fr_bid2 !== null) {
                             </div>
                         </div>
 
+                        <?php if (perm_can_edit($pdo, 'print_student_testimonial')): ?>
                         <div class="text-end">
                             <button type="submit" name="save_testimonial_settings" class="btn btn-primary fw-bold px-4" style="background-color:#1e3a8a;">Save Settings</button>
                         </div>
+                        <?php endif; ?>
                     </form>
 
                     <hr>
@@ -496,18 +502,22 @@ if ($fr_bid2 !== null) {
                         <div class="d-flex align-items-center gap-3 mb-3 p-2 border rounded">
                             <img src="../<?php echo tsv($tst_settings['custom_template_path']); ?>" style="max-height:80px; border:1px solid #ddd;" alt="Custom Template">
                             <div class="flex-grow-1 small text-muted">বর্তমান কাস্টম টেমপ্লেট — এটাই টেস্টিমোনিয়ালের ব্যাকগ্রাউন্ড হিসেবে ব্যবহৃত হবে</div>
+                            <?php if (perm_can_delete($pdo, 'print_student_testimonial')): ?>
                             <form method="POST" action="index.php?page=print_student_testimonial" onsubmit="return confirm('কাস্টম টেমপ্লেট মুছে ফেলতে চান?');">
                                 <?php echo csrf_field(); ?>
                                 <button type="submit" name="remove_testimonial_template" class="btn btn-sm btn-outline-danger">Remove</button>
                             </form>
+                            <?php endif; ?>
                         </div>
                     <?php endif; ?>
 
+                    <?php if (perm_can_add($pdo, 'print_student_testimonial') || perm_can_edit($pdo, 'print_student_testimonial')): ?>
                     <form method="POST" action="index.php?page=print_student_testimonial" enctype="multipart/form-data" class="d-flex gap-2">
                         <?php echo csrf_field(); ?>
                         <input type="file" name="custom_template_image" accept=".jpg,.jpeg,.png" class="form-control" required>
                         <button type="submit" name="upload_testimonial_template" class="btn btn-success text-nowrap">Upload</button>
                     </form>
+                    <?php endif; ?>
                     <p class="small text-muted mt-2 mb-0">A4 সাইজের একটা background/letterhead ছবি (jpg/png, সর্বোচ্চ 3MB) আপলোড করুন — টেস্টিমোনিয়ালের টেক্সট এই ছবির উপরে বসবে। আপলোড করলেই এটা স্বয়ংক্রিয়ভাবে Template হিসেবে সিলেক্ট হয়ে যাবে।</p>
                 </div>
             </div>

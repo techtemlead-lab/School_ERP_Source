@@ -1,4 +1,5 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged'])) { http_response_code(403); exit('Access denied.'); }
 // admin/security_activity_log.php - System & Security > Activity Log
 // কে (Username), কখন, কোন মডিউলে, কী করলো (Login/Logout/Create/Update/Delete/Force Logout
 // ইত্যাদি) তার সংক্ষিপ্ত ইতিহাস — activity_logs টেবিল থেকে (sec_log_activity() ফাংশন দিয়ে

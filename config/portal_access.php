@@ -1,6 +1,7 @@
 <?php
 // Shared access checks for school portal controllers and standalone downloads/printing.
 require_once __DIR__ . '/runtime.php';
+require_once __DIR__ . '/school_policy.php';
 require_once __DIR__ . '/permissions.php';
 require_once __DIR__ . '/security_helpers.php';
 require_once __DIR__ . '/lesson_plan_helpers.php';
@@ -39,6 +40,19 @@ function erp_portal_require_role(PDO $pdo, string $role, string|array $permissio
     $row = $q->fetch();
     if (!$row || (!erp_is_demo() && !empty($row['must_change_password']))) {
         erp_stop(403, 'Use an active account and change its initial password before accessing this feature.');
+    }
+    $permList = array_filter((array) $permissions, fn($p) => trim((string) $p) !== '');
+    if (!empty($permList)) {
+        $modAllowed = false;
+        foreach ($permList as $permission) {
+            if (sp_page_enabled((string) $permission)) {
+                $modAllowed = true;
+                break;
+            }
+        }
+        if (!$modAllowed) {
+            erp_stop(403, 'This module is disabled for this school.');
+        }
     }
     return $row;
 }

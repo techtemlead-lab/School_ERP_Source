@@ -30,9 +30,25 @@ $__pu_cfg = ['pages' => array_values($__pu['allowed']), 'act' => $__pu_act];
         var main = document.querySelector('.content-body') || document.body;
         function q(sel) { return main.querySelectorAll(sel); }
         function hideIn(sel) { q(sel).forEach(function (el) { el.style.display = 'none'; el.setAttribute('data-perm-hidden', '1'); }); }
-        if (!cfg.act.delete) { hideIn('button[name*="delete" i], input[name*="delete" i][type="submit"], a[href*="delete" i], .btn-delete, [data-action="delete"], button[onclick*="delete" i]'); }
-        if (!cfg.act.edit)   { hideIn('button[name*="edit" i], a[href*="edit" i], .btn-edit, [data-action="edit"], button[onclick*="edit" i]'); }
-        if (!cfg.act.add)    { hideIn('a[href*="&add"], a[href*="?add"], a[href*="_add"], a[href*="=add"], .btn-add, [data-action="add"]'); }
+        if (!cfg.act.delete) {
+            hideIn('button[name*="delete" i], input[name*="delete" i][type="submit"], a[href*="delete" i], a[href*="del=" i], .btn-delete, [data-action="delete"], button[onclick*="delete" i]');
+        }
+        if (!cfg.act.edit) {
+            hideIn('button[name*="edit" i], button[name*="update" i], button[name*="approve" i], button[name*="reject" i], button[name*="toggle" i], button[name*="pay" i], a[href*="edit" i], a[href*="toggle" i], .btn-edit, [data-action="edit"], button[onclick*="edit" i]');
+        }
+        if (!cfg.act.add) {
+            hideIn('a[href*="&add"], a[href*="?add"], a[href*="_add"], a[href*="=add"], a[href*="view=add"], a[href*="mode=add"], .btn-add, [data-action="add"], button[name*="add_" i], button[name*="create_" i], button[data-bs-target*="add" i], button[data-bs-target*="create" i]');
+        }
+        if (!cfg.act.add && !cfg.act.edit) {
+            q('form[method="post" i]').forEach(function (f) {
+                f.querySelectorAll('button[type="submit"], button:not([type]), input[type="submit"]').forEach(function (btn) {
+                    if (!btn.closest('.no-perm-hide')) {
+                        btn.style.display = 'none';
+                        btn.setAttribute('data-perm-hidden', '1');
+                    }
+                });
+            });
+        }
     }
     if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', run); } else { run(); }
 })();

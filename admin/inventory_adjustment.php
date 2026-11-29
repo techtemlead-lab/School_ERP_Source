@@ -97,7 +97,9 @@ $adjs = $adj_stmt->fetchAll();
                 </div>
                 <div class="col-md-2"><input type="number" min="1" name="adj_qty" class="form-control" placeholder="Qty" required></div>
                 <div class="col-md-3"><input type="text" name="adj_reason" class="form-control" placeholder="কারণ (optional)"></div>
+                <?php if (perm_action_allowed($pdo, 'inventory_adjustment', 'add') || perm_action_allowed($pdo, 'inventory_adjustment', 'edit')): ?>
                 <div class="col-12"><button type="submit" name="stock_adjust" class="btn btn-warning">Adjust করুন</button></div>
+                <?php endif; ?>
             </form>
         </div>
 

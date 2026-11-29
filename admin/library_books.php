@@ -289,7 +289,9 @@ $categories = $pdo->query("SELECT id, category_name FROM library_categories WHER
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
+                    <?php if (($view === 'edit' && perm_action_allowed($pdo, 'library_books', 'edit')) || ($view === 'add' && perm_action_allowed($pdo, 'library_books', 'add'))): ?>
                     <button type="submit" name="save_book" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Save Book'; ?></button>
+                    <?php endif; ?>
                     <a href="index.php?page=library_books" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
@@ -345,7 +347,11 @@ $categories = $pdo->query("SELECT id, category_name FROM library_categories WHER
         <?php if ($lb_err): ?><div class="alert alert-danger py-2"><?php echo lv($lb_err); ?></div><?php endif; ?>
 
         <div class="d-flex justify-content-between align-items-center mb-3">
-            <a href="index.php?page=library_books&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i> Add Book</a>
+            <div>
+                <?php if (perm_action_allowed($pdo, 'library_books', 'add')): ?>
+                <a href="index.php?page=library_books&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i> Add Book</a>
+                <?php endif; ?>
+            </div>
             <span class="text-muted small">Showing 1-<?php echo count($rows); ?> of <?php echo count($rows); ?> items.</span>
         </div>
 
@@ -401,15 +407,19 @@ $categories = $pdo->query("SELECT id, category_name FROM library_categories WHER
                             </td>
                             <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                             <td class="text-nowrap">
-                                <?php if ((int) $row['available_copies'] > 0): ?>
+                                <?php if ((int) $row['available_copies'] > 0 && perm_page_allowed($pdo, 'library_issue') && perm_action_allowed($pdo, 'library_issue', 'add')): ?>
                                 <a href="index.php?page=library_issue&book_id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-success" title="Issue এই বই"><i class="fa-solid fa-arrow-right-from-bracket"></i></a>
                                 <?php endif; ?>
+                                <?php if (perm_action_allowed($pdo, 'library_books', 'edit')): ?>
                                 <a href="index.php?page=library_books&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                <?php endif; ?>
+                                <?php if (perm_action_allowed($pdo, 'library_books', 'delete')): ?>
                                 <form method="POST" action="index.php?page=library_books" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                     <input type="hidden" name="id" value="<?php echo (int) $row['id']; ?>">
                                     <button type="submit" name="delete_book" class="btn btn-sm btn-outline-danger" title="Delete"><i class="fa-solid fa-trash"></i></button>
                                 </form>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; else: ?>

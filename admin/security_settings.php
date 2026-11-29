@@ -1,4 +1,5 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged'])) { http_response_code(403); exit('Access denied.'); }
 // admin/security_settings.php - System & Security > Session Timeout Settings
 // কতক্ষণ নিষ্ক্রিয় (Idle) থাকলে একটা লগইন সেশন স্বয়ংক্রিয়ভাবে লগআউট হয়ে যাবে, এবং একই
 // ইউজার একসাথে একাধিক ব্রাউজার/ডিভাইসে লগইন থাকতে পারবে কিনা — এই দুটো সেটিং এখান থেকে।

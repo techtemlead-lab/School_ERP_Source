@@ -144,7 +144,9 @@ $stop_rows = $stops->fetchAll();
                     </div>
                 </div>
 
+                <?php if (($d['id'] && perm_action_allowed($pdo, 'transport_stops', 'edit')) || (!$d['id'] && perm_action_allowed($pdo, 'transport_stops', 'add'))): ?>
                 <button type="submit" name="save_stop" class="btn btn-primary fw-bold w-100" style="background-color:#1e3a8a;"><?php echo $d['id'] ? 'Update Stop' : 'Add Stop'; ?></button>
+                <?php endif; ?>
                 <?php if ($d['id']): ?><a href="index.php?page=transport_stops&route_id=<?php echo $route_id; ?>" class="btn btn-outline-secondary w-100 mt-2">Cancel Edit</a><?php endif; ?>
             </form>
         </div>
@@ -166,12 +168,16 @@ $stop_rows = $stops->fetchAll();
                                 <td><?php echo lv($s['pickup_time']); ?></td>
                                 <td class="small text-muted"><?php echo $s['lat'] ? lv($s['lat']) . ', ' . lv($s['lng']) : '-'; ?></td>
                                 <td class="text-nowrap">
+                                    <?php if (perm_action_allowed($pdo, 'transport_stops', 'edit')): ?>
                                     <a href="index.php?page=transport_stops&route_id=<?php echo $route_id; ?>&edit_id=<?php echo (int) $s['id']; ?>" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-pen"></i></a>
+                                    <?php endif; ?>
+                                    <?php if (perm_action_allowed($pdo, 'transport_stops', 'delete')): ?>
                                     <form method="POST" action="index.php?page=transport_stops&route_id=<?php echo $route_id; ?>" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                         <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                         <input type="hidden" name="id" value="<?php echo (int) $s['id']; ?>">
                                         <button type="submit" name="delete_stop" class="btn btn-sm btn-outline-danger"><i class="fa-solid fa-trash"></i></button>
                                     </form>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; else: ?>

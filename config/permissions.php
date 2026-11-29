@@ -22,6 +22,8 @@
 //   role-based (is_super_admin / user_role==='Admin') ভাবে গার্ড করা আছে।
 // -----------------------------------------------------------
 
+require_once __DIR__ . '/school_policy.php';
+
 function perm_ensure_tables(PDO $pdo): void
 {
     if (function_exists('erp_once_per_pdo')) {
@@ -172,6 +174,8 @@ function perm_parent_page(string $page_key): ?string
 
 function perm_page_allowed(PDO $pdo, string $page_key): bool
 {
+    if (!sp_page_enabled($page_key)) return false;
+
     if (perm_is_super_admin()) return true;
 
     $uid = perm_current_system_user_id();
@@ -182,13 +186,21 @@ function perm_page_allowed(PDO $pdo, string $page_key): bool
 
     if (in_array($page_key, $p['allowed'], true)) return true;
     $parent = perm_parent_page($page_key);
-    return $parent !== null && in_array($parent, $p['allowed'], true);
+    return $parent !== null && sp_page_enabled($parent) && in_array($parent, $p['allowed'], true);
 }
 
 // একটা মডিউলে (sidebar-এর একটা top-level menu) কমপক্ষে একটা পেজে এক্সেস আছে
 // কিনা — থাকলে মডিউলটা sidebar-এ দেখানো হবে, না থাকলে পুরো মডিউলটাই hide
 function perm_module_allowed(PDO $pdo, array $leaf_keys): bool
 {
+    $enabled_keys = [];
+    foreach ($leaf_keys as $key) {
+        if (sp_page_enabled((string) $key)) {
+            $enabled_keys[] = (string) $key;
+        }
+    }
+    if (empty($enabled_keys)) return false;
+
     if (perm_is_super_admin()) return true;
 
     $uid = perm_current_system_user_id();
@@ -197,7 +209,7 @@ function perm_module_allowed(PDO $pdo, array $leaf_keys): bool
     $p = perm_load($pdo, $uid);
     if (!$p['restricted']) return true;
 
-    foreach ($leaf_keys as $key) {
+    foreach ($enabled_keys as $key) {
         if (in_array($key, $p['allowed'], true)) return true;
     }
     return false;
@@ -222,6 +234,7 @@ function perm_flatten_module_keys(array $module): array
 // একটা পেজে একটা কাজ (add/edit/delete) করার অনুমতি। View না থাকলে কোনো কাজই না।
 function perm_action_allowed(PDO $pdo, string $page_key, string $action): bool
 {
+    if (!sp_page_enabled($page_key)) return false;
     if (perm_is_super_admin()) return true;
     $uid = perm_current_system_user_id();
     if (!$uid) return false;
@@ -239,6 +252,10 @@ function perm_action_allowed(PDO $pdo, string $page_key, string $action): bool
     $a = $p['actions'][$effective_key] ?? ['add' => true, 'edit' => true, 'delete' => true];
     return !empty($a[$action]);
 }
+
+function perm_can_add(PDO $pdo, string $page_key): bool { return perm_action_allowed($pdo, $page_key, 'add'); }
+function perm_can_edit(PDO $pdo, string $page_key): bool { return perm_action_allowed($pdo, $page_key, 'edit'); }
+function perm_can_delete(PDO $pdo, string $page_key): bool { return perm_action_allowed($pdo, $page_key, 'delete'); }
 
 // বর্তমান রিকোয়েস্ট কোন ধরনের কাজ: 'delete' | 'edit' | 'add' | null (দেখা/সার্চ/রিপোর্ট ইত্যাদি — আটকানো হয় না)।
 // পেজগুলোর ফর্মের নামের সাধারণ রীতি (delete_x, update_x, save_x + id>0 ইত্যাদি) দেখে আন্দাজ করা হয়।

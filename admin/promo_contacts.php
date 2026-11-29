@@ -144,7 +144,9 @@ $view = $_GET['view'] ?? 'list';
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
+                    <?php if (perm_can_add($pdo, 'promo_contacts')): ?>
                     <button type="submit" name="save_contact" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;">Create</button>
+                    <?php endif; ?>
                     <a href="index.php?page=promo_contacts" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
@@ -177,7 +179,9 @@ $view = $_GET['view'] ?? 'list';
         <?php if ($pc_err): ?><div class="alert alert-danger py-2"><?php echo pc_esc($pc_err); ?></div><?php endif; ?>
 
         <div class="d-flex justify-content-between align-items-center mb-3">
+            <?php if (perm_can_add($pdo, 'promo_contacts')): ?>
             <a href="index.php?page=promo_contacts&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i> Add Contact</a>
+            <?php else: ?><span></span><?php endif; ?>
             <span class="text-muted small">Showing 1-<?php echo count($rows); ?> of <?php echo count($rows); ?> item.</span>
         </div>
 
@@ -248,7 +252,9 @@ $view = $_GET['view'] ?? 'list';
                                 <td><?php echo pc_esc($row['mobile']); ?></td>
                                 <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                                 <td class="text-nowrap">
+                                    <?php if (perm_can_delete($pdo, 'promo_contacts')): ?>
                                     <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=promo_contacts', 'delete_contact', <?php echo (int) $row['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; else: ?>

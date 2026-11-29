@@ -232,7 +232,9 @@ $staff_pool = $__sp_stmt->fetchAll();
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
+                    <?php if (($view === 'edit' && perm_action_allowed($pdo, 'transport_vehicles', 'edit')) || ($view === 'add' && perm_action_allowed($pdo, 'transport_vehicles', 'add'))): ?>
                     <button type="submit" name="save_vehicle" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Save Vehicle'; ?></button>
+                    <?php endif; ?>
                     <a href="index.php?page=transport_vehicles" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
@@ -259,7 +261,11 @@ $staff_pool = $__sp_stmt->fetchAll();
         <?php if ($tv_err): ?><div class="alert alert-danger py-2"><?php echo lv($tv_err); ?></div><?php endif; ?>
 
         <div class="d-flex justify-content-between align-items-center mb-3">
-            <a href="index.php?page=transport_vehicles&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i> Add Vehicle</a>
+            <div>
+                <?php if (perm_action_allowed($pdo, 'transport_vehicles', 'add')): ?>
+                <a href="index.php?page=transport_vehicles&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i> Add Vehicle</a>
+                <?php endif; ?>
+            </div>
             <span class="text-muted small">Showing 1-<?php echo count($rows); ?> of <?php echo count($rows); ?> items.</span>
         </div>
 
@@ -290,12 +296,16 @@ $staff_pool = $__sp_stmt->fetchAll();
                                 ?>
                             </td>
                             <td class="text-nowrap">
+                                <?php if (perm_action_allowed($pdo, 'transport_vehicles', 'edit')): ?>
                                 <a href="index.php?page=transport_vehicles&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                <?php endif; ?>
+                                <?php if (perm_action_allowed($pdo, 'transport_vehicles', 'delete')): ?>
                                 <form method="POST" action="index.php?page=transport_vehicles" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                     <input type="hidden" name="id" value="<?php echo (int) $row['id']; ?>">
                                     <button type="submit" name="delete_vehicle" class="btn btn-sm btn-outline-danger" title="Delete"><i class="fa-solid fa-trash"></i></button>
                                 </form>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; else: ?>

@@ -164,7 +164,9 @@ $show_form = $edit_material || $add_mode;
                         <option value="Inactive" <?php echo $form['status'] === 'Inactive' ? 'selected' : ''; ?>>Inactive</option>
                     </select></div>
 
+                <?php if (($edit_material && canteen_can_action('edit')) || (!$edit_material && canteen_can_action('add'))): ?>
                 <button type="submit" name="save_material" class="btn btn-primary fw-bold px-4" style="background-color:#1e3a8a;"><?php echo $edit_material ? 'Update' : 'Add'; ?></button>
+                <?php endif; ?>
                 <a href="index.php?page=canteen_raw_materials" class="btn btn-secondary px-4 ms-2">বাতিল</a>
             </form>
         </div>
@@ -174,7 +176,9 @@ $show_form = $edit_material || $add_mode;
                 <form method="POST" action="index.php?page=canteen_raw_materials" class="d-flex gap-2">
                     <?php echo csrf_field(); ?>
                     <input type="text" name="unit_name" class="form-control" placeholder="যেমন: dozen, packet">
+                    <?php if (canteen_can_action('add')): ?>
                     <button type="submit" name="save_unit" class="btn btn-outline-primary">Add</button>
+                    <?php endif; ?>
                 </form>
             </div>
         </div>
@@ -183,7 +187,9 @@ $show_form = $edit_material || $add_mode;
 <?php else: ?>
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h4 class="fw-bold text-dark mb-0"><i class="fa-solid fa-carrot"></i> Canteen &raquo; Raw Materials</h4>
+        <?php if (canteen_can_action('add')): ?>
         <a href="index.php?page=canteen_raw_materials&mode=add" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;"><i class="fa-solid fa-plus"></i> Add Raw Material</a>
+        <?php endif; ?>
     </div>
     <?php if ($msg): ?><div class="alert alert-success py-2"><?php echo cv($msg); ?></div><?php endif; ?>
     <?php if ($err): ?><div class="alert alert-danger py-2"><?php echo cv($err); ?></div><?php endif; ?>
@@ -203,12 +209,16 @@ $show_form = $edit_material || $add_mode;
                         <td>৳<?php echo number_format((float) $m['unit_cost'], 2); ?></td>
                         <td><?php echo $m['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                         <td class="text-end text-nowrap">
+                            <?php if (canteen_can_action('edit')): ?>
                             <a href="index.php?page=canteen_raw_materials&edit=<?php echo (int) $m['id']; ?>" class="btn btn-outline-primary btn-sm">Edit</a>
+                            <?php endif; ?>
+                            <?php if (canteen_can_action('delete')): ?>
                             <form method="POST" action="index.php?page=canteen_raw_materials" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                 <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                 <input type="hidden" name="id" value="<?php echo (int) $m['id']; ?>">
                                 <button type="submit" name="delete_material" class="btn btn-danger btn-sm">Delete</button>
                             </form>
+                            <?php endif; ?>
                         </td>
                     </tr>
                 <?php endforeach; else: ?>

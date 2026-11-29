@@ -1,4 +1,8 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_page_allowed') || !perm_page_allowed($pdo, 'print_admission_form')) {
+    http_response_code(403);
+    exit('Access denied.');
+}
 // admin/print_admission_form.php - ভর্তি ফরম প্রিন্ট
 // - id প্যারামিটার ছাড়া ওপেন হলে (Sidebar > Admission Module > Print Admission Form): ফাঁকা ফরম টেমপ্লেট
 // - id প্যারামিটার সহ ওপেন হলে (Student List / Student Admission > Print বাটন): ওই শিক্ষার্থীর তথ্য ভরা ফরম

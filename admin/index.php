@@ -700,9 +700,15 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             <div class="top-navbar">
                 <div class="d-flex align-items-center gap-4">
                     <div class="nav-icons d-none d-md-flex" style="gap: 14px;">
+                        <?php if ((!empty($_SESSION['is_super_admin']) || ($_SESSION['user_role'] ?? '') === 'Admin') && sp_page_enabled('users_list') && perm_page_allowed($pdo, 'users_list')): ?>
                         <a href="index.php?page=users_list" title="Users"><i class="fa-solid fa-user-plus"></i></a>
+                        <?php endif; ?>
+                        <?php if (sp_page_enabled('finance_vouchers_list') && perm_page_allowed($pdo, 'finance_vouchers_list')): ?>
                         <a href="index.php?page=finance_vouchers_list" title="Transactions"><i class="fa-solid fa-coins"></i></a>
+                        <?php endif; ?>
+                        <?php if (sp_page_enabled('hr_employee_list') && perm_page_allowed($pdo, 'hr_employee_list')): ?>
                         <a href="index.php?page=hr_employee_list" title="Staffs"><i class="fa-solid fa-user-tie"></i></a>
+                        <?php endif; ?>
                     </div>
                 </div>
 
@@ -862,8 +868,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Human Resource > HR Module > ' . (($_GET['id'] ?? 0) ? 'Edit Employee' : 'Add Employee');
                     } elseif ($page == 'hr_employee_view') {
                         echo 'Human Resource > Employees > View Employee';
-                    } elseif ($page == 'hr_employee_list') {
-                        echo (($_GET['tab'] ?? '') === 'transport') ? 'Transport Module > Driver & Helper' : 'Human Resource > Employees > Manage Employees';
+                    } elseif ($page == 'hr_employee_list' || $page == 'transport_drivers') {
+                        echo ($page === 'transport_drivers' || ($_GET['tab'] ?? '') === 'transport') ? 'Transport Module > Driver & Helper' : 'Human Resource > Employees > Manage Employees';
                     } elseif ($page == 'hr_employee_search') {
                         echo 'Human Resource > Employee Search';
                     } elseif ($page == 'hr_employee_id_card') {
@@ -1254,6 +1260,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'library_reports'    => 'library_reports.php',
                 'library_settings'   => 'library_settings.php',
                 'transport_vehicles'        => 'transport_vehicles.php',
+                'transport_drivers'         => 'hr_employee_list.php',
                 'transport_routes'          => 'transport_routes.php',
                 'transport_stops'           => 'transport_stops.php',
                 'transport_assign_student'  => 'transport_assign_student.php',
@@ -1419,18 +1426,21 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             ];
 
             $target_file = $page_map[$page] ?? 'dashboard.php';
+            $policy_blocked_page = ($page !== 'dashboard' && !sp_page_enabled($page));
 
             // User Permission চেক — Super Admin সবসময় পাস, আর যে user_type-এর জন্য
             // কোনো restriction সেট করা হয়নি সেও পাস (backward compatible)। শুধু
             // Super Admin যাকে specifically restrict করেছে, তাকেই অনুমতি ছাড়া পেজে
             // ঢুকতে না দেওয়া — URL সরাসরি টাইপ করলেও কাজ করবে, শুধু sidebar hide না।
-            if ($page !== 'dashboard' && !perm_page_allowed($pdo, $page)) {
+            if ($policy_blocked_page) {
+                http_response_code(403);
+            } elseif ($page !== 'dashboard' && !perm_page_allowed($pdo, $page)) {
                 $target_file = 'access_denied.php';
             }
 
             // Add/Edit/Delete লেভেল — পেজে ঢোকার অনুমতি থাকলেও কাজের (সেভ/এডিট/ডিলিট) অনুমতি না থাকলে ব্লক
             $perm_denied_kind = null;
-            if ($target_file !== 'access_denied.php' && $page !== 'dashboard') {
+            if (!$policy_blocked_page && $target_file !== 'access_denied.php' && $page !== 'dashboard') {
                 $perm_kind_now = perm_classify_request();
                 if ($perm_kind_now !== null && !perm_action_allowed($pdo, $page, $perm_kind_now)) {
                     $perm_denied_kind = $perm_kind_now;
@@ -1440,18 +1450,25 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
 
             // কোনো পেজ ফাইলে (যেমন পুরনো ডাটাবেসের স্কিমা-মিসম্যাচ) Exception/Fatal হলে আগে কনটেন্ট এরিয়া ফাঁকা সাদা
             // থাকত — এখন এরর মেসেজটা পেজেই দেখাবে, যাতে কারণ সাথে সাথে ধরা যায়
-            try {
-                include $target_file;
-            } catch (Throwable $page_ex) {
-                error_log('[School ERP page error] ' . $page . ': ' . $page_ex->getMessage() . ' in ' . $page_ex->getFile() . ':' . $page_ex->getLine());
-                echo '<div class="alert alert-danger m-3"><b>পেজটি লোড করতে সমস্যা হয়েছে।</b>';
-                if (erp_env('APP_ENV', 'production') === 'local') {
-                    echo '<br><code style="white-space:pre-wrap">' . htmlspecialchars($page_ex->getMessage()) . '</code><br>'
-                        . '<small class="text-muted">' . htmlspecialchars(basename($page_ex->getFile()) . ':' . $page_ex->getLine()) . '</small>';
-                } else {
-                    echo '<br><small class="text-muted">অনুগ্রহ করে পুনরায় চেষ্টা করুন অথবা Administrator-কে জানান।</small>';
+            if ($policy_blocked_page) {
+                echo '<div class="card-custom"><div class="alert alert-warning mb-0">'
+                    . '<i class="fa-solid fa-ban me-2"></i><b>Module Disabled for this School:</b> '
+                    . 'এই মডিউলটি আপনার স্কুলের প্যাকেজে সক্রিয় নয়। চালু করতে চাইলে প্ল্যাটফর্ম সাপোর্টের সাথে যোগাযোগ করুন।'
+                    . '</div></div>';
+            } else {
+                try {
+                    include $target_file;
+                } catch (Throwable $page_ex) {
+                    error_log('[School ERP page error] ' . $page . ': ' . $page_ex->getMessage() . ' in ' . $page_ex->getFile() . ':' . $page_ex->getLine());
+                    echo '<div class="alert alert-danger m-3"><b>পেজটি লোড করতে সমস্যা হয়েছে।</b>';
+                    if (erp_env('APP_ENV', 'production') === 'local') {
+                        echo '<br><code style="white-space:pre-wrap">' . htmlspecialchars($page_ex->getMessage()) . '</code><br>'
+                            . '<small class="text-muted">' . htmlspecialchars(basename($page_ex->getFile()) . ':' . $page_ex->getLine()) . '</small>';
+                    } else {
+                        echo '<br><small class="text-muted">অনুগ্রহ করে পুনরায় চেষ্টা করুন অথবা Administrator-কে জানান।</small>';
+                    }
+                    echo '</div>';
                 }
-                echo '</div>';
             }
             include __DIR__ . '/inc/perm_ui.php'; // Restrict ইউজারের sidebar/বোতাম পরিষ্কার
             ?>

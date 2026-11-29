@@ -293,7 +293,9 @@ $show_form = $edit_branch || $add_mode;
                     </div>
                     <div class="row">
                         <div class="col-sm-8 offset-sm-3">
+                            <?php if (perm_action_allowed($pdo, 'branch', $edit_branch ? 'edit' : 'add')): ?>
                             <button type="submit" name="save_branch" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $edit_branch ? 'Update Branch' : 'Add Branch'; ?></button>
+                            <?php endif; ?>
                             <a href="index.php?page=branch" class="btn btn-secondary px-4 fw-bold ms-2">বাতিল</a>
                         </div>
                     </div>
@@ -305,7 +307,7 @@ $show_form = $edit_branch || $add_mode;
         <!-- ===================== Branch List ===================== -->
         <div class="d-flex justify-content-between align-items-center mb-4">
             <h4 class="fw-bold text-dark mb-0"><i class="fa-solid fa-building"></i> Branch Settings</h4>
-            <?php if ($is_super_admin): ?>
+            <?php if ($is_super_admin && perm_can_add($pdo, 'branch')): ?>
                 <a href="index.php?page=branch&mode=add" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;">
                     <i class="fa-solid fa-plus"></i> Add Branch
                 </a>
@@ -353,8 +355,10 @@ $show_form = $edit_branch || $add_mode;
                             <td class="small"><?php echo bv(str_replace(',', ', ', $b['weekly_holidays'])); ?></td>
                             <td><?php echo $b['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                             <td class="text-end text-nowrap">
+                                <?php if (perm_can_edit($pdo, 'branch')): ?>
                                 <a href="index.php?page=branch&edit=<?php echo (int) $b['id']; ?>" class="btn btn-outline-primary btn-sm">Edit</a>
-                                <?php if ($is_super_admin): ?>
+                                <?php endif; ?>
+                                <?php if ($is_super_admin && perm_can_delete($pdo, 'branch')): ?>
                                     <form method="POST" action="index.php?page=branch" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                         <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                         <input type="hidden" name="id" value="<?php echo (int) $b['id']; ?>">
