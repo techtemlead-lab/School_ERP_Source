@@ -44,9 +44,17 @@ if ($sel_part !== 0 && !in_array($sel_part, $valid_part_ids, true)) {
     $sel_part = 0;
 }
 
-$eligibility = $sel_term > 0
-    ? ef_is_eligible($pdo, $session_id, $sel_term, $class_id, (int) $student['id'])
-    : ['eligible' => false, 'amount' => 0, 'claim' => null];
+$eligibility = ['eligible' => true, 'amount' => 0, 'claim' => null];
+if ($sel_term > 0) {
+    try {
+        ef_ensure_columns($pdo);
+        $eligibility = ef_is_eligible($pdo, $session_id, $sel_term, $class_id, (int) $student['id']);
+    } catch (Throwable $e) {
+        $eligibility = ['eligible' => false, 'amount' => 0, 'claim' => null];
+    }
+} elseif ($sel_term === 0) {
+    $eligibility = ['eligible' => false, 'amount' => 0, 'claim' => null];
+}
 
 $subject_rows = [];
 $overall_gpa = 0.00;
