@@ -1,4 +1,5 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged'])) { http_response_code(403); exit('Access denied.'); }
 // admin/security_active_sessions.php - System & Security > Active Sessions
 // এই মুহূর্তে সিস্টেমে কারা লগইন অবস্থায় আছে (active_sessions টেবিল থেকে) — কোন IP/Device/
 // Browser থেকে, কতক্ষণ ধরে, শেষ কখন কিছু করেছে। এডমিন চাইলে কোনো একটা সেশনকে সাথে সাথে

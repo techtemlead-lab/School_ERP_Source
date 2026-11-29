@@ -1,4 +1,7 @@
 <?php
+if (!function_exists('sp_page_enabled')) {
+    require_once __DIR__ . '/../config/school_policy.php';
+}
 $sp_page = $_GET['page'] ?? 'dashboard';
 $sp_nav = [
     'dashboard'      => ['icon' => 'fa-house',              'label' => 'Dashboard'],
@@ -31,7 +34,11 @@ $sp_nav = [
     </div>
 
     <ul class="sidebar-menu">
-        <?php foreach ($sp_nav as $key => $item): ?>
+        <?php foreach ($sp_nav as $key => $item):
+            if ($key !== 'dashboard' && function_exists('sp_student_portal_page_enabled') && !sp_student_portal_page_enabled($key)) {
+                continue;
+            }
+        ?>
             <li>
                 <a href="index.php<?php echo $key === 'dashboard' ? '' : '?page=' . $key; ?>"
                    class="<?php echo $sp_page === $key ? 'active' : ''; ?>" title="<?php echo htmlspecialchars($item['label'], ENT_QUOTES, 'UTF-8'); ?>">

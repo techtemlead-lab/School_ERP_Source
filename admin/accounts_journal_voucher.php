@@ -169,9 +169,11 @@ $csrf = htmlspecialchars(csrf_token());
             </tfoot>
         </table>
 
+        <?php if (perm_can_add($pdo, $page)): ?>
         <button type="button" id="jvAddRow" class="btn btn-outline-secondary btn-sm mb-3"><i class="fa-solid fa-plus"></i> আরেকটা লাইন যুক্ত করুন</button>
         <br>
         <button type="submit" name="post_voucher" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;" id="jvSubmitBtn">পোস্ট করুন</button>
+        <?php endif; ?>
     </form>
 </div>
 

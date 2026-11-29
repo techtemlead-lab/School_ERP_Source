@@ -617,7 +617,9 @@ function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
                             </div>
                         </div>
 
+                        <?php if (perm_action_allowed($pdo, 'device_settings', $edit_device ? 'edit' : 'add')): ?>
                         <button type="submit" name="save_device" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $edit_device ? 'Update Device' : 'Add Device'; ?></button>
+                        <?php endif; ?>
                         <?php if ($edit_device): ?><a href="index.php?page=device_settings" class="btn btn-secondary px-4 fw-bold ms-2">Cancel Edit</a><?php endif; ?>
                     </form>
                 </div>
@@ -653,17 +655,21 @@ function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
                                             ?>
                                         </td>
                                         <td class="text-end">
+                                            <?php if (perm_can_edit($pdo, 'device_settings')): ?>
                                             <form method="POST" action="index.php?page=device_settings" class="d-inline">
                                                 <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                                 <input type="hidden" name="id" value="<?php echo (int) $d['id']; ?>">
                                                 <button type="submit" name="test_connection" class="btn btn-outline-info btn-sm" title="Test Connection"><i class="fa-solid fa-plug-circle-check"></i></button>
                                             </form>
                                             <a href="index.php?page=device_settings&edit=<?php echo (int) $d['id']; ?>" class="btn btn-outline-primary btn-sm">Edit</a>
+                                            <?php endif; ?>
+                                            <?php if (perm_can_delete($pdo, 'device_settings')): ?>
                                             <form method="POST" action="index.php?page=device_settings" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                                 <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                                 <input type="hidden" name="id" value="<?php echo (int) $d['id']; ?>">
                                                 <button type="submit" name="delete_device" class="btn btn-danger btn-sm">Delete</button>
                                             </form>
+                                            <?php endif; ?>
                                         </td>
                                     </tr>
                                 <?php endforeach; else: ?>
@@ -682,14 +688,18 @@ function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
                 <h6 class="fw-bold mb-0">Live Punch Data (সর্বশেষ ৫০টি)</h6>
                 <div>
                     <?php if ($pending_count > 0): ?>
+                        <?php if (perm_can_edit($pdo, 'device_settings')): ?>
                         <form method="POST" action="index.php?page=device_settings" class="d-inline">
                             <?php echo csrf_field(); ?>
                             <button type="submit" name="reprocess_pending" class="btn btn-outline-success btn-sm fw-bold" onclick="return confirm('<?php echo $pending_count; ?> টি pending log প্রসেস করবেন? পুরনো তারিখের attendance-ও তৈরি হয়ে যাবে।');"><i class="fa-solid fa-rotate-right"></i> Reprocess (<?php echo $pending_count; ?>)</button>
                         </form>
+                        <?php endif; ?>
+                        <?php if (perm_can_delete($pdo, 'device_settings')): ?>
                         <form method="POST" action="index.php?page=device_settings" class="d-inline">
                             <?php echo csrf_field(); ?>
                             <button type="submit" name="skip_all_pending" class="btn btn-outline-danger btn-sm fw-bold" onclick="return confirm('<?php echo $pending_count; ?> টি পুরনো Unmatched log স্থায়ীভাবে ডিলিট করবেন? এটা আর ফিরিয়ে আনা যাবে না, কোনো attendance-ও তৈরি হবে না।');"><i class="fa-solid fa-trash"></i> পুরনো সব ডিলিট করুন</button>
                         </form>
+                        <?php endif; ?>
                     <?php endif; ?>
                     <a href="index.php?page=device_settings#liveTab" class="btn btn-outline-secondary btn-sm"><i class="fa-solid fa-rotate"></i> Refresh</a>
                 </div>

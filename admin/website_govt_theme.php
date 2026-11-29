@@ -172,7 +172,9 @@ function wgtv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
+                    <?php if (perm_action_allowed($pdo, $wgt_tab_page, $view === 'edit' ? 'edit' : 'add')): ?>
                     <button type="submit" name="save_govt_doc" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                    <?php endif; ?>
                     <a href="index.php?page=<?php echo $wgt_tab_page; ?>" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
@@ -188,7 +190,9 @@ function wgtv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT
         $govt_docs = $stmt->fetchAll();
     ?>
         <div class="d-flex justify-content-between align-items-center mb-3">
+            <?php if (perm_can_add($pdo, $wgt_tab_page)): ?>
             <a href="index.php?page=<?php echo $wgt_tab_page; ?>&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+            <?php else: ?><span></span><?php endif; ?>
             <span class="text-muted small">Showing 1-<?php echo count($govt_docs); ?> of <?php echo count($govt_docs); ?> item.</span>
         </div>
         <form method="GET" action="index.php">
@@ -220,9 +224,13 @@ function wgtv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT
                                 <td class="small text-truncate" style="max-width:200px;"><a href="<?php echo wgtv($gd['doc_link']); ?>" target="_blank"><?php echo wgtv($gd['doc_link']); ?></a></td>
                                 <td><?php echo $gd['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                 <td class="text-nowrap">
+                                    <?php if (perm_can_edit($pdo, $wgt_tab_page)): ?>
                                     <button type="button" class="btn btn-sm <?php echo $gd['is_active'] ? 'btn-outline-warning' : 'btn-outline-success'; ?>" title="<?php echo $gd['is_active'] ? 'Hide' : 'Show'; ?>" onclick="return wcRowAction('index.php?page=<?php echo $wgt_tab_page; ?>', 'toggle_govt_doc', <?php echo (int) $gd['id']; ?>, '');"><i class="fa-solid <?php echo $gd['is_active'] ? 'fa-eye-slash' : 'fa-eye'; ?>"></i></button>
                                     <a href="index.php?page=<?php echo $wgt_tab_page; ?>&view=edit&id=<?php echo (int) $gd['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                    <?php endif; ?>
+                                    <?php if (perm_can_delete($pdo, $wgt_tab_page)): ?>
                                     <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=<?php echo $wgt_tab_page; ?>', 'delete_govt_doc', <?php echo (int) $gd['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; else: ?>

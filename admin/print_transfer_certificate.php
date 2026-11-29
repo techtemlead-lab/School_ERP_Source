@@ -1,4 +1,8 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_page_allowed') || !perm_page_allowed($pdo, 'print_transfer_certificate')) {
+    http_response_code(403);
+    exit('Access denied.');
+}
 // admin/print_transfer_certificate.php - Student Transfer Certificate
 require_once __DIR__ . '/../config/report_card_helpers.php';
 
@@ -668,9 +672,11 @@ if ($fr_bid2 !== null) {
                             </div>
                         </details>
 
+                        <?php if (perm_can_edit($pdo, 'print_transfer_certificate')): ?>
                         <div class="text-center mt-3">
                             <button type="submit" name="save_template_settings" class="btn btn-success btn-sm px-4 fw-bold">Save Settings</button>
                         </div>
+                        <?php endif; ?>
                     </form>
                 </div>
             </div>

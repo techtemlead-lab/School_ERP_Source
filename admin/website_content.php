@@ -405,7 +405,9 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
                 <hr>
                 <div class="row">
                     <div class="col-sm-6 offset-sm-3">
+                        <?php if (perm_action_allowed($pdo, 'website_why_choose', $view === 'edit' ? 'edit' : 'add')): ?>
                         <button type="submit" name="save_why_choose" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                        <?php endif; ?>
                         <a href="index.php?page=website_why_choose" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                     </div>
                 </div>
@@ -422,7 +424,9 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
             $why_choose_items = $stmt->fetchAll();
         ?>
             <div class="d-flex justify-content-between align-items-center mb-3">
+                <?php if (perm_can_add($pdo, 'website_why_choose')): ?>
                 <a href="index.php?page=website_why_choose&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+                <?php else: ?><span></span><?php endif; ?>
                 <span class="text-muted small">Showing 1-<?php echo count($why_choose_items); ?> of <?php echo count($why_choose_items); ?> item.</span>
             </div>
             <form method="GET" action="index.php">
@@ -454,9 +458,13 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
                                     <td><?php echo (int)$w['sort_order']; ?></td>
                                     <td><?php echo $w['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                     <td class="text-nowrap">
+                                        <?php if (perm_can_edit($pdo, 'website_why_choose')): ?>
                                         <button type="button" class="btn btn-sm <?php echo $w['is_active'] ? 'btn-outline-warning' : 'btn-outline-success'; ?>" title="<?php echo $w['is_active'] ? 'Hide' : 'Show'; ?>" onclick="return wcRowAction('index.php?page=website_why_choose', 'toggle_why_choose', <?php echo (int) $w['id']; ?>, '');"><i class="fa-solid <?php echo $w['is_active'] ? 'fa-eye-slash' : 'fa-eye'; ?>"></i></button>
                                         <a href="index.php?page=website_why_choose&view=edit&id=<?php echo (int) $w['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                        <?php endif; ?>
+                                        <?php if (perm_can_delete($pdo, 'website_why_choose')): ?>
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=website_why_choose', 'delete_why_choose', <?php echo (int) $w['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                        <?php endif; ?>
                                     </td>
                                 </tr>
                             <?php endforeach; else: ?>
@@ -542,7 +550,9 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
                 <hr>
                 <div class="row">
                     <div class="col-sm-6 offset-sm-3">
+                        <?php if (perm_action_allowed($pdo, 'website_menu', $view === 'edit' ? 'edit' : 'add')): ?>
                         <button type="submit" name="save_menu" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                        <?php endif; ?>
                         <a href="index.php?page=website_menu" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                     </div>
                 </div>
@@ -561,7 +571,9 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
             $is_sa = branch_is_super_admin();
         ?>
             <div class="d-flex justify-content-between align-items-center mb-3">
+                <?php if (perm_can_add($pdo, 'website_menu')): ?>
                 <a href="index.php?page=website_menu&view=add" class="btn btn-success" title="নতুন মেনু"><i class="fa-solid fa-plus"></i></a>
+                <?php else: ?><span></span><?php endif; ?>
                 <span class="text-muted small">Showing 1-<?php echo count($menu_items); ?> of <?php echo count($menu_items); ?> item.</span>
             </div>
             <form method="GET" action="index.php">
@@ -607,15 +619,19 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
                                     <td><?php echo (int) $m['sort_order']; ?></td>
                                     <td><?php echo $m['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                     <td class="text-nowrap">
-                                        <?php if ((int) $m['depth'] === 0): ?>
+                                        <?php if ((int) $m['depth'] === 0 && perm_can_add($pdo, 'website_menu')): ?>
                                         <a href="index.php?page=website_menu&view=add&parent_id=<?php echo (int) $m['id']; ?>" class="btn btn-sm btn-outline-success" title="Sub Menu যোগ করুন"><i class="fa-solid fa-sitemap"></i></a>
                                         <?php endif; ?>
+                                        <?php if (perm_page_allowed($pdo, 'website_content') && perm_can_add($pdo, 'website_content')): ?>
                                         <a href="index.php?page=website_content&view=add&menu_id=<?php echo (int) $m['id']; ?>" class="btn btn-sm btn-outline-info" title="Content যোগ করুন"><i class="fa-solid fa-file-circle-plus"></i></a>
+                                        <?php endif; ?>
+                                        <?php if (perm_can_edit($pdo, 'website_menu')): ?>
                                         <button type="button" class="btn btn-sm btn-outline-secondary" title="<?php echo $m['is_active'] ? 'Hide করুন' : 'Show করুন'; ?>" onclick="return wcRowAction('index.php?page=website_menu', 'toggle_menu', <?php echo (int) $m['id']; ?>, '');"><i class="fa-solid <?php echo $m['is_active'] ? 'fa-eye' : 'fa-eye-slash'; ?>"></i></button>
-                                        <?php if ($can_edit): ?>
+                                        <?php endif; ?>
+                                        <?php if ($can_edit && perm_can_edit($pdo, 'website_menu')): ?>
                                             <a href="index.php?page=website_menu&view=edit&id=<?php echo (int) $m['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
                                         <?php endif; ?>
-                                        <?php if ($is_sa): ?>
+                                        <?php if ($is_sa && perm_can_delete($pdo, 'website_menu')): ?>
                                             <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=website_menu', 'delete_menu', <?php echo (int) $m['id']; ?>, <?php echo wcv(json_encode($m_core ? 'এটা ডিফল্ট (Core) মেনু — ডিলিট করলে ওয়েবসাইট থেকে সরে যাবে (সাব-মেনুসহ)। মুছে ফেলবেন?' : ((int) $m['depth'] === 0 ? 'মেনু ও এর সব সাব-মেনু মুছে যাবে (কন্টেন্ট থেকে যাবে)। মুছে ফেলবেন?' : 'মুছে ফেলবেন?'), JSON_UNESCAPED_UNICODE)); ?>);"><i class="fa-solid fa-trash"></i></button>
                                         <?php endif; ?>
                                     </td>
@@ -673,7 +689,9 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
                 <hr>
                 <div class="row">
                     <div class="col-sm-6 offset-sm-3">
+                        <?php if (perm_action_allowed($pdo, 'website_content', $view === 'edit' ? 'edit' : 'add')): ?>
                         <button type="submit" name="save_content" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                        <?php endif; ?>
                         <a href="index.php?page=website_content" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                     </div>
                 </div>
@@ -695,7 +713,9 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
             $content_items = $stmt->fetchAll();
         ?>
             <div class="d-flex justify-content-between align-items-center mb-3">
+                <?php if (perm_can_add($pdo, 'website_content')): ?>
                 <a href="index.php?page=website_content&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+                <?php else: ?><span></span><?php endif; ?>
                 <span class="text-muted small">Showing 1-<?php echo count($content_items); ?> of <?php echo count($content_items); ?> item.</span>
             </div>
             <form method="GET" action="index.php">
@@ -736,9 +756,13 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
                                     <td class="small text-muted"><?php echo wcv(mb_strimwidth($c['content'], 0, 80, '...')); ?></td>
                                     <td><?php echo $c['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                     <td class="text-nowrap">
+                                        <?php if (perm_can_edit($pdo, 'website_content')): ?>
                                         <button type="button" class="btn btn-sm <?php echo $c['is_active'] ? 'btn-outline-warning' : 'btn-outline-success'; ?>" title="<?php echo $c['is_active'] ? 'Hide' : 'Show'; ?>" onclick="return wcRowAction('index.php?page=website_content', 'toggle_content', <?php echo (int) $c['id']; ?>, '');"><i class="fa-solid <?php echo $c['is_active'] ? 'fa-eye-slash' : 'fa-eye'; ?>"></i></button>
                                         <a href="index.php?page=website_content&view=edit&id=<?php echo (int) $c['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                        <?php endif; ?>
+                                        <?php if (perm_can_delete($pdo, 'website_content')): ?>
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=website_content', 'delete_content', <?php echo (int) $c['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                        <?php endif; ?>
                                     </td>
                                 </tr>
                             <?php endforeach; else: ?>
@@ -781,7 +805,9 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
                 <hr>
                 <div class="row">
                     <div class="col-sm-6 offset-sm-3">
+                        <?php if (perm_action_allowed($pdo, 'website_breaking_news', $view === 'edit' ? 'edit' : 'add')): ?>
                         <button type="submit" name="save_breaking_news" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                        <?php endif; ?>
                         <a href="index.php?page=website_breaking_news" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                     </div>
                 </div>
@@ -798,7 +824,9 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
             $breaking_news_items = $stmt->fetchAll();
         ?>
             <div class="d-flex justify-content-between align-items-center mb-3">
+                <?php if (perm_can_add($pdo, 'website_breaking_news')): ?>
                 <a href="index.php?page=website_breaking_news&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+                <?php else: ?><span></span><?php endif; ?>
                 <span class="text-muted small">Showing 1-<?php echo count($breaking_news_items); ?> of <?php echo count($breaking_news_items); ?> item.</span>
             </div>
             <form method="GET" action="index.php">
@@ -829,9 +857,13 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
                                     <td><?php echo (int)$n['sort_order']; ?></td>
                                     <td><?php echo $n['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                     <td class="text-nowrap">
+                                        <?php if (perm_can_edit($pdo, 'website_breaking_news')): ?>
                                         <button type="button" class="btn btn-sm <?php echo $n['is_active'] ? 'btn-outline-warning' : 'btn-outline-success'; ?>" title="<?php echo $n['is_active'] ? 'Hide' : 'Show'; ?>" onclick="return wcRowAction('index.php?page=website_breaking_news', 'toggle_breaking_news', <?php echo (int) $n['id']; ?>, '');"><i class="fa-solid <?php echo $n['is_active'] ? 'fa-eye-slash' : 'fa-eye'; ?>"></i></button>
                                         <a href="index.php?page=website_breaking_news&view=edit&id=<?php echo (int) $n['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                        <?php endif; ?>
+                                        <?php if (perm_can_delete($pdo, 'website_breaking_news')): ?>
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=website_breaking_news', 'delete_breaking_news', <?php echo (int) $n['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                        <?php endif; ?>
                                     </td>
                                 </tr>
                             <?php endforeach; else: ?>

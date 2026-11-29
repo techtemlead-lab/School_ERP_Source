@@ -216,7 +216,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
+                    <?php if (perm_action_allowed($pdo, 'website_message', $view === 'edit' ? 'edit' : 'add')): ?>
                     <button type="submit" name="save_message" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                    <?php endif; ?>
                     <a href="index.php?page=website_message" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
@@ -233,7 +235,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $messages = $stmt->fetchAll();
     ?>
         <div class="d-flex justify-content-between align-items-center mb-3">
+            <?php if (perm_can_add($pdo, 'website_message')): ?>
             <a href="index.php?page=website_message&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+            <?php else: ?><span></span><?php endif; ?>
             <span class="text-muted small">Showing 1-<?php echo count($messages); ?> of <?php echo count($messages); ?> item.</span>
         </div>
         <form method="GET" action="index.php">
@@ -271,9 +275,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 <td><?php echo (int)$m['sort_order']; ?></td>
                                 <td><?php echo $m['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                 <td class="text-nowrap">
+                                    <?php if (perm_can_edit($pdo, 'website_message')): ?>
                                     <button type="button" class="btn btn-sm <?php echo $m['is_active'] ? 'btn-outline-warning' : 'btn-outline-success'; ?>" title="<?php echo $m['is_active'] ? 'Hide' : 'Show'; ?>" onclick="return wcRowAction('index.php?page=website_message', 'toggle_message', <?php echo (int) $m['id']; ?>, '');"><i class="fa-solid <?php echo $m['is_active'] ? 'fa-eye-slash' : 'fa-eye'; ?>"></i></button>
                                     <a href="index.php?page=website_message&view=edit&id=<?php echo (int) $m['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                    <?php endif; ?>
+                                    <?php if (perm_can_delete($pdo, 'website_message')): ?>
                                     <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=website_message', 'delete_message', <?php echo (int) $m['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; else: ?>

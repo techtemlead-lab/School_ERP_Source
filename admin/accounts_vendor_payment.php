@@ -143,7 +143,9 @@ if (!$cash_bank_accounts) {
                 </div></div>
             <hr>
             <div class="row"><div class="col-sm-6 offset-sm-3">
+                <?php if (perm_can_add($pdo, 'accounts_vendor_payment')): ?>
                 <button type="submit" name="save_payment" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;">Pay &amp; Post</button>
+                <?php endif; ?>
                 <a href="index.php?page=accounts_vendor_bills&vendor_id=<?php echo (int) $bill['vendor_id']; ?>" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
             </div></div>
         </form>

@@ -325,7 +325,7 @@ return [
         'label' => 'Transport Module',
         'children' => [
             ['type'=>'leaf','key'=>'transport_vehicles','label'=>'Vehicle Management'],
-            ['type'=>'leaf','key'=>'hr_employee_list','label'=>'Driver & Helper (HR Module)'],
+            ['type'=>'leaf','key'=>'transport_drivers','label'=>'Driver & Helper'],
             ['type'=>'leaf','key'=>'transport_routes','label'=>'Route Management'],
             ['type'=>'leaf','key'=>'transport_assign_student','label'=>'Assign Student'],
             ['type'=>'leaf','key'=>'transport_assign_staff','label'=>'Assign Staff'],

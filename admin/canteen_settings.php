@@ -43,6 +43,8 @@ $settings = canteen_get_settings($pdo);
                 চালু করলে Recipe অনুযায়ী কাঁচামাল না থাকলে POS-এ বিক্রি হবে না। বন্ধ থাকলে (ডিফল্ট) বিক্রি হবে, স্টক মাইনাসে যেতে পারে এবং "মাইনাস" সতর্কতা দেখাবে।
             </div>
         </div>
+        <?php if (canteen_can_action('edit')): ?>
         <button type="submit" name="save_settings" class="btn btn-primary fw-bold px-4" style="background-color:#1e3a8a;">সেভ করো</button>
+        <?php endif; ?>
     </form>
 </div>

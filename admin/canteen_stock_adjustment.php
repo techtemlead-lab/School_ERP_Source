@@ -100,9 +100,11 @@ $history = $csa2_stmt->fetchAll();
             <label class="form-label small fw-bold">Reason</label>
             <input type="text" name="reason" class="form-control" placeholder="যেমন: নষ্ট হয়ে গেছে">
         </div>
+        <?php if (canteen_can_action('add') || canteen_can_action('edit')): ?>
         <div class="col-md-2">
             <button type="submit" name="adjust_stock" class="btn btn-primary fw-bold w-100" style="background-color:#1e3a8a;">Submit</button>
         </div>
+        <?php endif; ?>
     </form>
 
     <h6 class="fw-bold mb-3">Adjustment History</h6>

@@ -179,6 +179,7 @@ $unpaid_rows = $unpaid_stmt->fetchAll();
                         <td><?php echo $overdue ? '<span class="badge bg-danger">' . $days_late . ' দিন দেরি</span>' : '<span class="badge bg-success">সময়মতো</span>'; ?></td>
                         <td><?php echo $est_fine > 0 ? '৳' . number_format($est_fine, 2) : '-'; ?></td>
                         <td class="text-nowrap">
+                            <?php if (perm_action_allowed($pdo, 'library_return', 'edit')): ?>
                             <form method="POST" action="index.php?page=library_return" class="d-inline-flex gap-1 align-items-center">
                                 <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                 <input type="hidden" name="issue_id" value="<?php echo (int) $row['id']; ?>">
@@ -190,6 +191,9 @@ $unpaid_rows = $unpaid_stmt->fetchAll();
                                 <input type="hidden" name="issue_id" value="<?php echo (int) $row['id']; ?>">
                                 <button type="submit" name="mark_lost" class="btn btn-sm btn-outline-danger" title="Mark as Lost"><i class="fa-solid fa-triangle-exclamation"></i></button>
                             </form>
+                            <?php else: ?>
+                            <span class="text-muted small">View only</span>
+                            <?php endif; ?>
                         </td>
                     </tr>
                 <?php endforeach; else: ?>
@@ -216,11 +220,15 @@ $unpaid_rows = $unpaid_stmt->fetchAll();
                         <td><?php echo lv($row['return_date']); ?></td>
                         <td class="fw-bold text-danger">৳<?php echo number_format((float) $row['fine_amount'], 2); ?></td>
                         <td>
+                            <?php if (perm_action_allowed($pdo, 'library_return', 'edit')): ?>
                             <form method="POST" action="index.php?page=library_return">
                                 <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                 <input type="hidden" name="issue_id" value="<?php echo (int) $row['id']; ?>">
                                 <button type="submit" name="mark_fine_paid" class="btn btn-sm btn-outline-success"><i class="fa-solid fa-check"></i> Mark Paid</button>
                             </form>
+                            <?php else: ?>
+                            <span class="text-muted small">View only</span>
+                            <?php endif; ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>

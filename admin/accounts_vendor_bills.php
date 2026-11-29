@@ -141,13 +141,17 @@ if ($vendor_id > 0) {
                 <div class="col-sm-6"><input type="text" name="description" class="form-control"></div></div>
             <hr>
             <div class="row"><div class="col-sm-6 offset-sm-3">
+                <?php if (perm_can_add($pdo, 'accounts_vendor_bills')): ?>
                 <button type="submit" name="save_bill" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;">Save &amp; Post</button>
+                <?php endif; ?>
                 <a href="index.php?page=accounts_vendor_bills<?php echo $vendor_id ? "&vendor_id=$vendor_id" : ''; ?>" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
             </div></div>
         </form>
     <?php else: ?>
         <div class="d-flex justify-content-between align-items-center mb-3">
+            <?php if (perm_can_add($pdo, 'accounts_vendor_bills')): ?>
             <a href="index.php?page=accounts_vendor_bills&view=add<?php echo $vendor_id ? "&vendor_id=$vendor_id" : ''; ?>" class="btn btn-success"><i class="fa-solid fa-plus"></i> নতুন বিল</a>
+            <?php else: ?><span></span><?php endif; ?>
             <span class="text-muted small">মোট <?php echo count($bills); ?> টা বিল</span>
         </div>
         <div class="table-responsive">
@@ -169,7 +173,7 @@ if ($vendor_id > 0) {
                                 ?>
                             </td>
                             <td>
-                                <?php if ($due > 0.005): ?>
+                                <?php if ($due > 0.005 && perm_page_allowed($pdo, 'accounts_vendor_payment') && perm_can_add($pdo, 'accounts_vendor_payment')): ?>
                                     <a href="index.php?page=accounts_vendor_payment&bill_id=<?php echo (int) $b['id']; ?>" class="btn btn-sm btn-outline-success">Pay</a>
                                 <?php endif; ?>
                             </td>

@@ -1,4 +1,8 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_page_allowed') || !perm_page_allowed($pdo, 'print_certificate')) {
+    http_response_code(403);
+    exit('Access denied.');
+}
 // admin/print_certificate.php - Print Certificate (প্রত্যয়নপত্র)
 // একটি সাধারণ/বহুমুখী সনদপত্র জেনারেটর — Merit, Achievement, Appreciation, Sports,
 // Participation, Perfect Attendance, Good Conduct অথবা সম্পূর্ণ Custom টেক্সট দিয়ে
@@ -686,7 +690,9 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
                         <?php if (!empty($config['custom_template_path'])): ?>
                             <div class="d-flex align-items-center gap-2 mb-2 p-2 border rounded">
                                 <div class="flex-grow-1 small text-muted">বর্তমান কাস্টম টেমপ্লেট আপলোড করা আছে</div>
+                                <?php if (perm_can_delete($pdo, 'print_certificate')): ?>
                                 <button type="submit" formaction="index.php?page=print_certificate" name="remove_certificate_template" class="btn btn-sm btn-outline-danger" onclick="return confirm('কাস্টম টেমপ্লেট মুছে ফেলতে চান?');">Remove</button>
+                                <?php endif; ?>
                             </div>
                         <?php endif; ?>
 
@@ -719,9 +725,11 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
                             </div>
                         </details>
 
+                        <?php if (perm_can_edit($pdo, 'print_certificate')): ?>
                         <div class="text-center mt-3">
                             <button type="submit" name="save_template_settings" class="btn btn-success btn-sm px-4 fw-bold">Save Settings</button>
                         </div>
+                        <?php endif; ?>
                     </form>
                 </div>
             </div>

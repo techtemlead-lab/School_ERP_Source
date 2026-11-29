@@ -240,7 +240,9 @@ function clv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
+                    <?php if (perm_action_allowed($pdo, 'academic_class', $view === 'edit' ? 'edit' : 'add')): ?>
                     <button type="submit" name="save_class" id="classSaveBtn" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                    <?php endif; ?>
                     <a href="index.php?page=academic_class" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
@@ -351,11 +353,15 @@ function clv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
         <?php if ($cl_err): ?><div class="alert alert-danger py-2"><?php echo htmlspecialchars($cl_err); ?></div><?php endif; ?>
 
         <div class="d-flex justify-content-between align-items-start mb-3">
+            <?php if (perm_can_add($pdo, 'academic_class')): ?>
             <a href="index.php?page=academic_class&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+            <?php else: ?><span></span><?php endif; ?>
             <div class="text-end">
+                <?php if (perm_page_allowed($pdo, 'academic_class_import') && perm_can_add($pdo, 'academic_class_import')): ?>
                 <a href="index.php?page=academic_class_import" class="btn btn-outline-primary btn-sm">
                     <i class="fa-solid fa-file-import"></i> Import Class
                 </a>
+                <?php endif; ?>
                 <div class="text-muted small mt-1">Showing 1-<?php echo count($rows); ?> of <?php echo count($rows); ?> items.</div>
             </div>
         </div>
@@ -443,8 +449,12 @@ function clv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                                 <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                                 <td class="text-nowrap">
                                     <a href="index.php?page=academic_class&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View / Edit"><i class="fa-solid fa-eye"></i></a>
+                                    <?php if (perm_can_edit($pdo, 'academic_class')): ?>
                                     <a href="index.php?page=academic_class&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                    <?php endif; ?>
+                                    <?php if (perm_can_delete($pdo, 'academic_class')): ?>
                                     <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=academic_class', 'delete_class', <?php echo (int) $row['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; else: ?>

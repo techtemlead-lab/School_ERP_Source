@@ -276,7 +276,8 @@ if ($sales) {
                           FROM canteen_sale_items si LEFT JOIN canteen_menu_items mi ON mi.id = si.menu_item_id
                           WHERE si.sale_id IN ($in) ORDER BY si.id")->fetchAll() as $r) { $items_by_sale[(int) $r['sale_id']][] = $r; }
 }
-$can_return = canteen_can_manage();
+$can_return = canteen_can_manage() && canteen_can_action('edit');
+$can_add_sale = canteen_can_action('add');
 ?>
 
 <div class="card-custom">
@@ -342,7 +343,9 @@ $can_return = canteen_can_manage();
                 </div>
                 </div>
 
+                <?php if ($can_add_sale): ?>
                 <button type="submit" name="sale_submit" class="btn btn-primary fw-bold" id="posConfirmBtn">Confirm Sale</button>
+                <?php endif; ?>
             </form>
         </div>
 

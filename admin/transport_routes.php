@@ -159,7 +159,9 @@ $vehicles = $__vs->fetchAll();
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
+                    <?php if (($view === 'edit' && perm_action_allowed($pdo, 'transport_routes', 'edit')) || ($view === 'add' && perm_action_allowed($pdo, 'transport_routes', 'add'))): ?>
                     <button type="submit" name="save_route" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create Route'; ?></button>
+                    <?php endif; ?>
                     <a href="index.php?page=transport_routes" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
@@ -186,7 +188,11 @@ $vehicles = $__vs->fetchAll();
         <?php if ($tr_err): ?><div class="alert alert-danger py-2"><?php echo lv($tr_err); ?></div><?php endif; ?>
 
         <div class="d-flex justify-content-between align-items-center mb-3">
-            <a href="index.php?page=transport_routes&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i> Add Route</a>
+            <div>
+                <?php if (perm_action_allowed($pdo, 'transport_routes', 'add')): ?>
+                <a href="index.php?page=transport_routes&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i> Add Route</a>
+                <?php endif; ?>
+            </div>
             <span class="text-muted small">Showing 1-<?php echo count($rows); ?> of <?php echo count($rows); ?> items.</span>
         </div>
 
@@ -210,12 +216,16 @@ $vehicles = $__vs->fetchAll();
                             <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                             <td class="text-nowrap">
                                 <a href="index.php?page=transport_stops&route_id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="Manage Stops"><i class="fa-solid fa-map-pin"></i></a>
+                                <?php if (perm_action_allowed($pdo, 'transport_routes', 'edit')): ?>
                                 <a href="index.php?page=transport_routes&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                <?php endif; ?>
+                                <?php if (perm_action_allowed($pdo, 'transport_routes', 'delete')): ?>
                                 <form method="POST" action="index.php?page=transport_routes" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                     <input type="hidden" name="id" value="<?php echo (int) $row['id']; ?>">
                                     <button type="submit" name="delete_route" class="btn btn-sm btn-outline-danger" title="Delete"><i class="fa-solid fa-trash"></i></button>
                                 </form>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; else: ?>

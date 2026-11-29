@@ -141,11 +141,14 @@ function wsv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
             কিছুদিন পর টোকেন এক্সপায়ার হয়ে মেসেজ পাঠানো বন্ধ হয়ে যাবে। প্রথমবার (কাস্টমারের ২৪ ঘণ্টা session window
             ছাড়া) মেসেজ পাঠাতে Meta-তে আগে থেকে Approve করা Template লাগবে।
         </div>
+        <?php if (perm_can_edit($pdo, 'whatsapp_settings')): ?>
         <div class="text-end">
             <button type="submit" name="save_whatsapp_settings" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;">Update</button>
         </div>
+        <?php endif; ?>
     </form>
 
+    <?php if (perm_can_edit($pdo, 'whatsapp_settings')): ?>
     <hr class="my-4">
     <h6 class="fw-bold text-primary mb-3"><i class="fa-solid fa-vial"></i> Test WhatsApp মেসেজ পাঠান</h6>
     <div class="small text-muted mb-2">এটা টেক্সট মেসেজ পাঠাবে (Template না), তাই শুধু ঐ নম্বর থেকে আপনার WhatsApp Business নম্বরে সম্প্রতি (২৪ ঘণ্টার মধ্যে) মেসেজ করা থাকলেই যাবে।</div>
@@ -158,6 +161,7 @@ function wsv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
             <button type="submit" name="send_test_whatsapp" class="btn btn-outline-success fw-bold w-100"><i class="fa-brands fa-whatsapp"></i> Send Test</button>
         </div>
     </form>
+    <?php endif; ?>
 
     <div class="small text-muted mt-3">
         সর্বশেষ আপডেট হয়েছে: <?php echo !empty($settings['updated_at']) ? htmlspecialchars($settings['updated_at']) : 'এখনো আপডেট হয়নি'; ?>
