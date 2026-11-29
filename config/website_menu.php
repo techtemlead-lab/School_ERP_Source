@@ -29,13 +29,14 @@ function wm_default_core_menus(): array
 
 function wm_ensure_schema(PDO $pdo): void
 {
-    static $done = false;
-    if ($done) return;
+    static $done = [];
+    $dbKey = spl_object_id($pdo) . ':' . (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
+    if (isset($done[$dbKey])) return;
 
     // দ্রুত চেক: সিড হয়ে গেলে আর কিছু করার দরকার নেই (পাবলিক পেজে প্রতি রিকোয়েস্টে ALTER চালানো হবে না)
     try {
         $ok = $pdo->query("SELECT v FROM website_menu_meta WHERE k = 'core_seed_v3'")->fetchColumn();
-        if ($ok) { $done = true; return; }
+        if ($ok) { $done[$dbKey] = true; return; }
     } catch (PDOException $e) { /* টেবিল নেই — নিচে তৈরি হবে */ }
 
     $pdo->exec(
@@ -98,7 +99,7 @@ function wm_ensure_schema(PDO $pdo): void
         }
     }
     $pdo->exec("INSERT INTO website_menu_meta (k, v) VALUES ('core_seed_v3', '1') ON DUPLICATE KEY UPDATE v = '1'");
-    $done = true;
+    $done[$dbKey] = true;
 }
 
 // মেনুর আসল URL — link ফাঁকা হলে page.php?id=..

@@ -20,11 +20,9 @@ function wd_download_categories(): array
 
 function wd_ensure_schema(PDO $pdo): void
 {
-    static $done = null;
-    if ($done === null) {
-        $done = new SplObjectStorage();
-    }
-    if ($done->offsetExists($pdo)) {
+    static $done = [];
+    $dbKey = spl_object_id($pdo) . ':' . (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
+    if (isset($done[$dbKey])) {
         return;
     }
 
@@ -73,5 +71,5 @@ function wd_ensure_schema(PDO $pdo): void
         error_log('wd_ensure_schema warning: ' . $e->getMessage());
     }
 
-    $done[$pdo] = true;
+    $done[$dbKey] = true;
 }

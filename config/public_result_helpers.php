@@ -12,11 +12,9 @@ require_once __DIR__ . '/subject_rank.php';
 
 function pr_ensure_result_tables(PDO $pdo): void
 {
-    static $done = null;
-    if ($done === null) {
-        $done = new SplObjectStorage();
-    }
-    if ($done->offsetExists($pdo)) {
+    static $done = [];
+    $dbKey = spl_object_id($pdo) . ':' . (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
+    if (isset($done[$dbKey])) {
         return;
     }
 
@@ -130,7 +128,7 @@ function pr_ensure_result_tables(PDO $pdo): void
         error_log('pr_ensure_result_tables warning: ' . $e->getMessage());
     }
 
-    $done[$pdo] = true;
+    $done[$dbKey] = true;
 }
 
 /**

@@ -74,11 +74,9 @@ function ws_defaults(): array
 
 function ws_ensure_schema(PDO $pdo): void
 {
-    static $done = null;
-    if ($done === null) {
-        $done = new SplObjectStorage();
-    }
-    if ($done->offsetExists($pdo)) {
+    static $done = [];
+    $dbKey = spl_object_id($pdo) . ':' . (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
+    if (isset($done[$dbKey])) {
         return;
     }
 
@@ -169,7 +167,7 @@ function ws_ensure_schema(PDO $pdo): void
         error_log('ws_ensure_schema error: ' . $e->getMessage());
     }
 
-    $done[$pdo] = true;
+    $done[$dbKey] = true;
 }
 
 function ws_get(PDO $pdo): array
