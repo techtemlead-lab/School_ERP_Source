@@ -8,6 +8,7 @@ require_once __DIR__ . '/config/sms.php';
 require_once __DIR__ . '/config/teacher_display.php';
 require_once __DIR__ . '/config/website_facilities.php';
 require_once __DIR__ . '/config/website_settings.php';
+require_once __DIR__ . '/config/website_templates.php';
 require_once __DIR__ . '/config/website_downloads.php';
 require_once __DIR__ . '/config/public_result_helpers.php';
 require_once __DIR__ . '/config/lang.php';
@@ -58,6 +59,9 @@ if (!$inst) {
 }
 
 $ws = ws_get($pdo);
+$wtState = wt_resolve_state($pdo);
+$website_theme = $wtState['active_theme'];
+$admission_enabled = sp_module_enabled('admission');
 $show_teachers_home  = !empty($ws['show_teachers_home']);
 $show_section_filter = !empty($ws['show_section_filter']);
 $show_count_home     = !empty($ws['show_count_home']);
@@ -127,14 +131,23 @@ try {
 }
 $student_count = (int) $pdo->query("SELECT COUNT(*) FROM students WHERE status = 'Active'")->fetchColumn();
 
-if (($inst['website_theme'] ?? 'E-Learning') === 'Govt Theme-1') {
-    include __DIR__ . '/website_theme_govt1.php';
-    exit();
+$site_downloads = [];
+if (site_table_exists($pdo, 'website_downloads')) {
+    try {
+        $site_downloads = $pdo->query("SELECT id, category, title, description, file_path, external_url, publish_date FROM website_downloads WHERE is_active = 1 ORDER BY sort_order ASC, id DESC LIMIT 8")->fetchAll();
+    } catch (PDOException $e) {
+        $site_downloads = [];
+    }
 }
 
 $pass_rate_display = trim((string) ($ws['custom_pass_rate'] ?? '')) !== ''
     ? htmlspecialchars((string) $ws['custom_pass_rate'], ENT_QUOTES, 'UTF-8')
     : (($pr_calc = pr_overall_pass_rate($pdo)) !== null ? number_format($pr_calc, 1) . '%' : '—');
+
+if ($website_theme === 'Govt Theme-1') {
+    include __DIR__ . '/website_theme_govt1.php';
+    exit();
+}
 
 $site_videos = [];
 if ($show_video_home && site_table_exists($pdo, 'elearning_recorded_classes')) {
@@ -202,23 +215,22 @@ function site_bn_day_month(string $ymd): array
         .hm-slide-inner p { font-size: 16px; line-height: 1.65; color: rgba(255,255,255,0.9); max-width: 620px; margin: 0 0 22px; }
         .hm-hero-dots { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: 8px; }
         .hm-dot { width: 10px; height: 10px; border-radius: 50%; border: none; background: rgba(255,255,255,0.45); cursor: pointer; }
-        .hm-dot.active { width: 26px; border-radius: 999px; background: var(--pub-gold); }
+        .hm-dot.active { width: 26px; border-radius: 999px; background: var(--pub-accent); }
 
         .hm-quick-strip { max-width: 1200px; margin: -28px auto 0; padding: 0 20px; position: relative; z-index: 8; }
-        .hm-quick-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; }
+        .hm-quick-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; }
         .hm-quick-item { background: #fff; border: 1px solid var(--pub-border); border-radius: 12px; padding: 16px 14px; text-decoration: none; color: var(--pub-primary); box-shadow: 0 10px 26px rgba(15,41,74,0.08); display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 14px; transition: transform 0.2s, border-color 0.2s; }
-        .hm-quick-item:hover { transform: translateY(-3px); border-color: var(--pub-accent); color: var(--pub-accent-dark); }
-        .hm-quick-ico { width: 42px; height: 42px; border-radius: 10px; background: rgba(16,185,129,0.12); color: var(--pub-accent-dark); display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0; }
-        body.theme-standard .hm-quick-ico { background: rgba(30,58,138,0.1); color: #1e3a8a; }
+        .hm-quick-item:hover { transform: translateY(-3px); border-color: var(--pub-primary); color: var(--pub-primary-dark); }
+        .hm-quick-ico { width: 42px; height: 42px; border-radius: 10px; background: var(--pub-surface); color: var(--pub-primary); display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0; }
 
         .hm-sec { max-width: 1200px; margin: 0 auto; padding: 42px 20px 0; }
         .hm-stats-band { background: var(--pub-hero-bg); border-radius: 16px; padding: 28px 24px; color: #fff; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; text-align: center; box-shadow: var(--pub-shadow); }
         .hm-stat-val { font-size: clamp(26px, 3vw, 36px); font-weight: 800; color: #fff; line-height: 1.15; }
-        .hm-stat-lbl { font-size: 13.5px; color: rgba(255,255,255,0.82); margin-top: 6px; font-weight: 600; }
+        .hm-stat-lbl { font-size: 13.5px; color: rgba(255,255,255,0.88); margin-top: 6px; font-weight: 600; }
 
         .hm-notice-row { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid #f1f5f9; }
         .hm-notice-row:last-child { border-bottom: none; }
-        .hm-date-badge { min-width: 56px; padding: 6px 8px; border-radius: 10px; background: #eff6ff; color: var(--pub-primary); text-align: center; flex-shrink: 0; }
+        .hm-date-badge { min-width: 56px; padding: 6px 8px; border-radius: 10px; background: var(--pub-surface); color: var(--pub-primary); text-align: center; flex-shrink: 0; }
         .hm-date-badge strong { display: block; font-size: 18px; line-height: 1.1; }
         .hm-date-badge span { font-size: 11px; color: var(--pub-muted); font-weight: 700; }
 
@@ -239,6 +251,12 @@ function site_bn_day_month(string $ymd): array
 </head>
 <body>
     <?php $current_page = 'home'; require __DIR__ . '/site_header.php'; ?>
+    <?php
+    $wtLayoutFile = (string) ($wtState['meta']['layout_file'] ?? '');
+    if ($website_theme !== 'E-Learning' && $wtLayoutFile !== '' && is_file(__DIR__ . '/' . $wtLayoutFile)):
+        include __DIR__ . '/' . $wtLayoutFile;
+    else:
+    ?>
 
     <section class="hm-hero" id="heroSlider">
         <?php if ($site_sliders): foreach ($site_sliders as $idx => $s):
@@ -255,7 +273,9 @@ function site_bn_day_month(string $ymd): array
                         <?php if ($sBtnLink !== '' && !empty($s['button_text'])): ?>
                             <a href="<?php echo htmlspecialchars($sBtnLink, ENT_QUOTES, 'UTF-8'); ?>" class="pub-btn"><?php echo htmlspecialchars($s['button_text'], ENT_QUOTES, 'UTF-8'); ?> <i class="fa-solid fa-arrow-right"></i></a>
                         <?php endif; ?>
-                        <a href="admission_form.php" class="pub-btn" style="background:var(--pub-gold);color:#0f172a;"><i class="fa-solid fa-file-signature"></i> <?php echo t('admission_apply_btn'); ?></a>
+                        <?php if ($admission_enabled): ?>
+                            <a href="admission_form.php" class="pub-btn pub-btn-accent"><i class="fa-solid fa-file-signature"></i> <?php echo t('admission_apply_btn'); ?></a>
+                        <?php endif; ?>
                     </div>
                 </div>
             </div>
@@ -266,7 +286,9 @@ function site_bn_day_month(string $ymd): array
                     <h2><?php echo site_val($inst['institute_name'] ?? '', 'Your School Name'); ?></h2>
                     <p><?php echo site_val($inst['slogan'] ?? '', t('about_default_text')); ?></p>
                     <div style="display:flex;gap:12px;flex-wrap:wrap;">
-                        <a href="admission_form.php" class="pub-btn"><i class="fa-solid fa-file-signature"></i> <?php echo t('admission_apply_btn'); ?></a>
+                        <?php if ($admission_enabled): ?>
+                            <a href="admission_form.php" class="pub-btn pub-btn-accent"><i class="fa-solid fa-file-signature"></i> <?php echo t('admission_apply_btn'); ?></a>
+                        <?php endif; ?>
                         <a href="about.php" class="pub-btn pub-btn-outline" style="color:#fff;border-color:rgba(255,255,255,0.55);"><?php echo t('nav_about'); ?> <i class="fa-solid fa-arrow-right"></i></a>
                     </div>
                 </div>
@@ -288,7 +310,9 @@ function site_bn_day_month(string $ymd): array
     <!-- Quick Institutional Access Strip -->
     <div class="hm-quick-strip">
         <div class="hm-quick-grid">
-            <a href="admission_form.php" class="hm-quick-item"><span class="hm-quick-ico"><i class="fa-solid fa-file-signature"></i></span><span><?php echo t('admission_apply_btn'); ?></span></a>
+            <?php if ($admission_enabled): ?>
+                <a href="admission_form.php" class="hm-quick-item"><span class="hm-quick-ico"><i class="fa-solid fa-file-signature"></i></span><span><?php echo t('admission_apply_btn'); ?></span></a>
+            <?php endif; ?>
             <a href="academic_result.php" class="hm-quick-item"><span class="hm-quick-ico"><i class="fa-solid fa-square-poll-vertical"></i></span><span><?php echo t('nav_result_academic'); ?></span></a>
             <a href="notices.php" class="hm-quick-item"><span class="hm-quick-ico"><i class="fa-solid fa-bullhorn"></i></span><span><?php echo t('all_notices'); ?></span></a>
             <a href="academics.php#downloads" class="hm-quick-item"><span class="hm-quick-ico"><i class="fa-solid fa-file-arrow-down"></i></span><span><?php echo t('nav_syllabus_downloads'); ?></span></a>
@@ -422,13 +446,17 @@ function site_bn_day_month(string $ymd): array
             <a href="academics.php" class="pub-btn pub-btn-outline" style="padding:7px 14px;font-size:13px;"><?php echo t('view_all'); ?></a>
         </div>
         <div class="pub-grid-3">
-            <?php foreach (array_slice($site_facilities, 0, 6) as $fac): ?>
+            <?php foreach (array_slice($site_facilities, 0, 6) as $fac):
+                $facTitle = function_exists('wf_text') ? wf_text($fac, 'title', current_lang()) : ($fac['title'] ?? '');
+                $facDesc  = function_exists('wf_text') ? wf_text($fac, 'description', current_lang()) : ($fac['description'] ?? '');
+                $facIcon  = !empty($fac['icon']) ? (string) $fac['icon'] : 'fa-star';
+            ?>
                 <div class="pub-card pub-card-hover">
-                    <div style="width:46px;height:46px;border-radius:12px;background:rgba(16,185,129,0.12);color:var(--pub-accent-dark);display:flex;align-items:center;justify-content:center;font-size:20px;margin-bottom:12px;">
-                        <i class="fa-solid <?php echo htmlspecialchars($fac['icon'] ?: 'fa-star', ENT_QUOTES, 'UTF-8'); ?>"></i>
+                    <div style="width:46px;height:46px;border-radius:12px;background:var(--pub-surface);color:var(--pub-primary);display:flex;align-items:center;justify-content:center;font-size:20px;margin-bottom:12px;">
+                        <i class="fa-solid <?php echo htmlspecialchars($facIcon, ENT_QUOTES, 'UTF-8'); ?>"></i>
                     </div>
-                    <h3 style="margin:0 0 6px;font-size:16px;font-weight:700;color:var(--pub-primary);"><?php echo htmlspecialchars($fac['title'], ENT_QUOTES, 'UTF-8'); ?></h3>
-                    <p style="margin:0;font-size:13.5px;color:var(--pub-muted);line-height:1.6;"><?php echo htmlspecialchars($fac['description'] ?? '', ENT_QUOTES, 'UTF-8'); ?></p>
+                    <h3 style="margin:0 0 6px;font-size:16px;font-weight:700;color:var(--pub-primary);"><?php echo htmlspecialchars($facTitle, ENT_QUOTES, 'UTF-8'); ?></h3>
+                    <p style="margin:0;font-size:13.5px;color:var(--pub-muted);line-height:1.6;"><?php echo htmlspecialchars($facDesc, ENT_QUOTES, 'UTF-8'); ?></p>
                 </div>
             <?php endforeach; ?>
         </div>
@@ -526,6 +554,7 @@ function site_bn_day_month(string $ymd): array
             <?php endforeach; ?>
         </div>
     </section>
+    <?php endif; ?>
     <?php endif; ?>
 
     <?php require __DIR__ . '/site_footer.php'; ?>

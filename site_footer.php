@@ -7,8 +7,10 @@ if (!isset($pdo)) {
     return;
 }
 require_once __DIR__ . '/config/website_settings.php';
+require_once __DIR__ . '/config/school_policy.php';
 require_once __DIR__ . '/config/map_embed.php';
 require_once __DIR__ . '/config/html_security.php';
+$ftr_admission_on = sp_module_enabled('admission');
 
 if (!isset($inst) || !is_array($inst)) {
     $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch() ?: [];
@@ -94,11 +96,13 @@ $ftr_social_icons = [
         <div>
             <h4><?php echo t('portals_label'); ?></h4>
             <ul class="pub-footer-links">
+                <?php if ($ftr_admission_on): ?>
                 <li><a href="admission_form.php"><i class="fa-solid fa-file-signature"></i> <?php echo t('admission_apply_btn'); ?></a></li>
+                <?php endif; ?>
                 <li><a href="academic_result.php"><i class="fa-solid fa-square-poll-vertical"></i> <?php echo t('nav_result_academic'); ?></a></li>
                 <li><a href="result_statistics.php"><i class="fa-solid fa-chart-column"></i> <?php echo t('nav_result_stats'); ?></a></li>
-                <li><a href="student/login.php"><i class="fa-solid fa-user-graduate"></i> <?php echo t('login_student'); ?></a></li>
-                <li><a href="teacher/login.php"><i class="fa-solid fa-chalkboard-user"></i> <?php echo t('login_teacher'); ?></a></li>
+                <li><a href="<?php echo erp_is_demo() ? '/student/' : 'student/login.php'; ?>"><i class="fa-solid fa-user-graduate"></i> <?php echo t('login_student'); ?></a></li>
+                <li><a href="<?php echo erp_is_demo() ? '/teacher/' : 'teacher/login.php'; ?>"><i class="fa-solid fa-chalkboard-user"></i> <?php echo t('login_teacher'); ?></a></li>
                 <li><a href="admin/index.php"><i class="fa-solid fa-user-shield"></i> <?php echo t('login_admin'); ?></a></li>
                 <?php foreach ($ftr_useful as $ul):
                     $uHref = erp_safe_url($ul['url'], true);
