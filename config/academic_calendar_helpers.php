@@ -4,10 +4,13 @@
 // ছুটির রেঞ্জ (শুধু ছুটি-ধরা Category) আর মাস/বছরের হিসাব (কাজের দিন, ছুটি, পরীক্ষার সম্ভাব্য দিন)।
 // Working Days ক্যালকুলেশন, Exam Routine আর Calendar (List/Month/Year/Print) সবাই একই নিয়ম ব্যবহার করে।
 
-if (!function_exists('ac_ensure_tables')) {
+if (!function_exists('acal_ensure_tables')) {
 
-function ac_ensure_tables(PDO $pdo): void
+function acal_ensure_tables(PDO $pdo): void
 {
+    if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'acal_tables')) {
+        return;
+    }
 
     $pdo->exec(
         "CREATE TABLE IF NOT EXISTS academic_holidays (
@@ -57,10 +60,13 @@ function ac_ensure_tables(PDO $pdo): void
     }
 }
 
+} // end if (!function_exists('acal_ensure_tables'))
+
 // নাম => ['id','name','color','is_holiday'] (Active Category, sort_order অনুযায়ী)
+if (!function_exists('ac_categories')) {
 function ac_categories(PDO $pdo, bool $include_inactive = false): array
 {
-    ac_ensure_tables($pdo);
+    acal_ensure_tables($pdo);
     $sql = "SELECT id, name, color, is_holiday, is_exam, status FROM academic_calendar_categories"
          . ($include_inactive ? '' : " WHERE status='Active'") . " ORDER BY sort_order ASC, id ASC";
     $out = [];
@@ -71,20 +77,26 @@ function ac_categories(PDO $pdo, bool $include_inactive = false): array
     }
     return $out;
 }
+} // end if (!function_exists('ac_categories'))
 
 // Category অনুযায়ী রং (Category মুছে ফেলা/অজানা হলে ডিফল্ট নীল)
+if (!function_exists('ac_color')) {
 function ac_color(array $cats, string $type): string
 {
     return $cats[$type]['color'] ?? '#1e3a8a';
 }
+}
 
 // Category-টা ছুটি ধরা হয় কি না (অজানা/মুছে যাওয়া Category = ছুটি, কারণ আগে সবই ছুটি ছিল)
+if (!function_exists('ac_is_holiday_type')) {
 function ac_is_holiday_type(array $cats, string $type): bool
 {
     return !isset($cats[$type]) || (int) $cats[$type]['is_holiday'] === 1;
 }
+}
 
 // Branch-এর Weekly Holiday (যেমন ['Friday']) — Working Days পেজের মতোই প্রথম Active Branch থেকে
+if (!function_exists('ac_weekly_holidays')) {
 function ac_weekly_holidays(PDO $pdo): array
 {
     try {
@@ -101,6 +113,7 @@ function ac_weekly_holidays(PDO $pdo): array
     } catch (Throwable $e) {
         return ['Friday'];
     }
+}
 }
 
 // দেওয়া দিনগুলোর (Saturday, Friday…) মধ্যে কোনগুলো সাপ্তাহিক ছুটি (Branch সেটিং অনুযায়ী)
@@ -129,15 +142,18 @@ if (!function_exists('ac_routine_holiday_js')) {
 }
 
 // দুই তারিখের মধ্যে ওভারল্যাপ করা Active এন্ট্রি (সব Category), start_date ASC
+if (!function_exists('ac_entries')) {
 function ac_entries(PDO $pdo, string $start, string $end): array
 {
-    ac_ensure_tables($pdo);
+    acal_ensure_tables($pdo);
     $st = $pdo->prepare("SELECT * FROM academic_holidays WHERE status='Active' AND start_date <= ? AND end_date >= ? ORDER BY start_date ASC, id ASC");
     $st->execute([$end, $start]);
     return $st->fetchAll(PDO::FETCH_ASSOC);
 }
+}
 
 // শুধু "ছুটি ধরা হবে" Category-র রেঞ্জ [['start_date','end_date'], ...] — Working Days ক্যালকুলেশনে বাদ যাবে
+if (!function_exists('ac_holiday_ranges')) {
 function ac_holiday_ranges(PDO $pdo, string $start, string $end): array
 {
     $cats = ac_categories($pdo, true);
@@ -149,9 +165,11 @@ function ac_holiday_ranges(PDO $pdo, string $start, string $end): array
     }
     return $out;
 }
+}
 
 // একটা সময়সীমার প্রতিটা দিনের ম্যাপ: 'Y-m-d' => ['weekly'=>bool, 'entries'=>[rows...], 'holiday'=>bool, 'primary'=>row|null]
 // primary = দিনের ঘরে যে এন্ট্রির রং দেখাবে (ছুটি-ধরা Category আগে, তারপর বাকিগুলো)
+if (!function_exists('ac_day_map')) {
 function ac_day_map(PDO $pdo, string $start, string $end, ?array $cats = null, ?array $weekly = null): array
 {
     $cats   = $cats ?? ac_categories($pdo, true);
@@ -182,12 +200,14 @@ function ac_day_map(PDO $pdo, string $start, string $end, ?array $cats = null, ?
     }
     return $days;
 }
+}
 
 // মাসভিত্তিক + বছরের হিসাব:
 //  working = সাপ্তাহিক ছুটি ও ছুটি-Category বাদে কাজের দিন
 //  weekly  = সাপ্তাহিক ছুটির দিন (Friday ইত্যাদি)
 //  holiday = সাপ্তাহিক ছুটি নয় এমন দিন যা ছুটি-Category-র আওতায়
 //  exam    = Exam-ধরনের (ছুটি নয়) এন্ট্রির সম্ভাব্য পরীক্ষার-দিন যেগুলো কাজের দিনও বটে — "possible window"
+if (!function_exists('ac_year_stats')) {
 function ac_year_stats(PDO $pdo, int $year, ?array $cats = null, ?array $weekly = null): array
 {
     $cats = $cats ?? ac_categories($pdo, true);
@@ -207,5 +227,4 @@ function ac_year_stats(PDO $pdo, int $year, ?array $cats = null, ?array $weekly 
     foreach ($stats as $s) foreach ($tot as $k => $_) $tot[$k] += $s[$k];
     return ['months' => $stats, 'total' => $tot];
 }
-
 }

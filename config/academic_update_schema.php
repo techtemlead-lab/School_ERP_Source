@@ -7,7 +7,7 @@ function erp_academic_update_schema(PDO $pdo): void
 {
     subject_rank_ensure($pdo);
     sr_ensure($pdo);
-    ac_ensure_tables($pdo);
+    acal_ensure_tables($pdo);
     foreach (['sort_order', 'religion'] as $column) {
         $q = $pdo->prepare("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='academic_subjects' AND COLUMN_NAME=?");
         $q->execute([$column]);

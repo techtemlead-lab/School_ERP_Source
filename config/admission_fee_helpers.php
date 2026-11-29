@@ -20,6 +20,9 @@
 if (!function_exists('af_ensure_columns')) {
     function af_ensure_columns(PDO $pdo): void
     {
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'af_columns')) {
+            return;
+        }
         $chk = function (string $table, string $col) use ($pdo): bool {
             return (bool) $pdo->query("SHOW COLUMNS FROM `$table` LIKE " . $pdo->quote($col))->fetch();
         };
@@ -47,6 +50,9 @@ if (!function_exists('af_ensure_columns')) {
 if (!function_exists('af_ensure_tables')) {
     function af_ensure_tables(PDO $pdo): void
     {
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'af_tables')) {
+            return;
+        }
         af_ensure_columns($pdo);
 
         // স্কুলের bKash/Nagad নাম্বার (Manual) + Auto Gateway Credential — দুটোই এক জায়গায়
@@ -127,6 +133,7 @@ if (!function_exists('af_ensure_tables')) {
                 class_id INT NOT NULL,
                 amount DECIMAL(10,2) NOT NULL DEFAULT 0,
                 method VARCHAR(30) NOT NULL,
+                provider VARCHAR(20) NULL,
                 sender_number VARCHAR(30) NULL,
                 trx_id VARCHAR(100) NULL,
                 gateway_val_id VARCHAR(100) NULL,
@@ -146,6 +153,9 @@ if (!function_exists('af_ensure_tables')) {
         };
         if (!$claim_chk('pending_submission_id')) {
             $pdo->exec("ALTER TABLE admission_fee_claims ADD COLUMN pending_submission_id INT NULL AFTER class_id");
+        }
+        if (!$claim_chk('provider')) {
+            $pdo->exec("ALTER TABLE admission_fee_claims ADD COLUMN provider VARCHAR(20) NULL AFTER method");
         }
         $null_chk = $pdo->query(
             "SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'admission_fee_claims' AND COLUMN_NAME = 'student_pk'"
@@ -183,18 +193,27 @@ if (!function_exists('af_ensure_tables')) {
 if (!function_exists('af_gateway_settings')) {
     function af_gateway_settings(PDO $pdo): array
     {
+        require_once __DIR__ . '/http_security.php';
         $row = $pdo->query("SELECT * FROM admission_fee_gateway_settings WHERE id = 1 LIMIT 1")->fetch();
-        return $row ?: [
-            'ac_head_id' => null, 'online_payment_enabled' => 1,
-            'manual_enabled' => 0, 'bkash_number' => '', 'bkash_type' => 'Personal',
-            'nagad_number' => '', 'nagad_type' => 'Personal', 'manual_instructions' => '',
-            'auto_enabled' => 0, 'auto_provider' => 'sslcommerz',
-            'sslcz_store_id' => '', 'sslcz_store_password' => '', 'sslcz_sandbox' => 1,
-            'shurjopay_username' => '', 'shurjopay_password' => '', 'shurjopay_prefix' => '', 'shurjopay_sandbox' => 1,
-            'paystation_merchant_id' => '', 'paystation_password' => '', 'paystation_sandbox' => 1,
-            'eps_merchant_id' => '', 'eps_username' => '', 'eps_password' => '', 'eps_hash_key' => '', 'eps_sandbox' => 1,
-            'online_head_ids' => '',
-        ];
+        if (!$row) {
+            return [
+                'ac_head_id' => null, 'online_payment_enabled' => 1,
+                'manual_enabled' => 0, 'bkash_number' => '', 'bkash_type' => 'Personal',
+                'nagad_number' => '', 'nagad_type' => 'Personal', 'manual_instructions' => '',
+                'auto_enabled' => 0, 'auto_provider' => 'sslcommerz',
+                'sslcz_store_id' => '', 'sslcz_store_password' => '', 'sslcz_sandbox' => 1,
+                'shurjopay_username' => '', 'shurjopay_password' => '', 'shurjopay_prefix' => '', 'shurjopay_sandbox' => 1,
+                'paystation_merchant_id' => '', 'paystation_password' => '', 'paystation_sandbox' => 1,
+                'eps_merchant_id' => '', 'eps_username' => '', 'eps_password' => '', 'eps_hash_key' => '', 'eps_sandbox' => 1,
+                'online_head_ids' => '',
+            ];
+        }
+        foreach (['sslcz_store_password', 'shurjopay_password', 'paystation_password', 'eps_password', 'eps_hash_key'] as $sk) {
+            if (!empty($row[$sk])) {
+                $row[$sk] = erp_secret_decrypt((string) $row[$sk]);
+            }
+        }
+        return $row;
     }
 }
 
@@ -357,14 +376,18 @@ if (!function_exists('af_all_class_fees')) {
 if (!function_exists('af_post_to_finance')) {
     function af_post_to_finance(PDO $pdo, array $claim, string $payment_method): int
     {
+        require_once __DIR__ . '/branch_scope.php';
+        branch_ensure_column($pdo, 'finance_fee_collections');
+
         $gw = af_gateway_settings($pdo);
         $ac_head_id = (int) ($gw['ac_head_id'] ?? 0);
         if ($ac_head_id <= 0) {
-            // Admin কোনো Account Head সিলেক্ট না করে থাকলে — ডিফল্ট "Admission Fee" নামের হেড খোঁজা হয়
             $h = $pdo->query("SELECT id FROM finance_account_heads WHERE ac_head LIKE '%Admission%' AND status='Active' ORDER BY id ASC LIMIT 1")->fetchColumn();
             $ac_head_id = $h ? (int) $h : 0;
         }
-        if ($ac_head_id <= 0) { return 0; } // কোনো Account Head-ই নেই — পোস্ট করা যাবে না, claim শুধু Approved থাকবে
+        if ($ac_head_id <= 0) {
+            error_log('af_post_to_finance: no Admission Account Head configured; posting finance_fee_collections with NULL ac_head_id');
+        }
 
         $pdo->exec(
             "CREATE TABLE IF NOT EXISTS finance_fee_collections (
@@ -386,16 +409,56 @@ if (!function_exists('af_post_to_finance')) {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
 
-        $folio_no = 'ADM' . date('ymd') . strtoupper(substr(uniqid(), -5));
-        $ins = $pdo->prepare(
-            "INSERT INTO finance_fee_collections (student_id, session_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, collected_by, status)
-             VALUES (?, ?, 'Admission', 0, ?, ?, ?, ?, ?, 'Online Admission', 'Paid')"
-        );
-        $ins->execute([
-            $claim['student_pk'], $claim['session_id'], $ac_head_id, $claim['amount'],
-            $payment_method, $claim['trx_id'], $folio_no,
-        ]);
-        return (int) $pdo->lastInsertId();
+        $trx_id = trim((string) ($claim['trx_id'] ?? ''));
+        if ($trx_id !== '' && !empty($claim['student_pk'])) {
+            $dup = $pdo->prepare(
+                "SELECT id FROM finance_fee_collections
+                 WHERE trx_id = ? AND student_id = ? AND period_type = 'Admission' AND status = 'Paid' LIMIT 1"
+            );
+            $dup->execute([$trx_id, $claim['student_pk']]);
+            $prev_id = $dup->fetchColumn();
+            if ($prev_id) {
+                return (int) $prev_id;
+            }
+        }
+
+        $branch_id = null;
+        if (!empty($claim['student_pk'])) {
+            $bst = $pdo->prepare("SELECT branch_id FROM students WHERE id = ? LIMIT 1");
+            $bst->execute([$claim['student_pk']]);
+            $bid = $bst->fetchColumn();
+            if ($bid !== false && $bid !== null) {
+                $branch_id = (int) $bid;
+            }
+        }
+
+        $folio_no = 'ADM' . date('ymd') . strtoupper(bin2hex(random_bytes(3)));
+        $ownTx = !$pdo->inTransaction();
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
+        try {
+            $ins = $pdo->prepare(
+                "INSERT INTO finance_fee_collections (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, collected_by, status)
+                 VALUES (?, ?, ?, 'Admission', 0, ?, ?, ?, ?, ?, 'Online Admission', 'Paid')"
+            );
+            $ins->execute([
+                $claim['student_pk'], $claim['session_id'], $branch_id, ($ac_head_id > 0 ? $ac_head_id : null),
+                $claim['amount'], $payment_method, $claim['trx_id'], $folio_no,
+            ]);
+            $new_id = (int) $pdo->lastInsertId();
+            $pdo->prepare("UPDATE finance_fee_collections SET receipt_no = ? WHERE id = ?")
+                ->execute(['RC' . date('ym') . '-' . str_pad((string) $new_id, 5, '0', STR_PAD_LEFT), $new_id]);
+            if ($ownTx) {
+                $pdo->commit();
+            }
+            return $new_id;
+        } catch (Throwable $e) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 }
 

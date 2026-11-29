@@ -3,6 +3,12 @@
 require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
+require_once __DIR__ . '/config/admission_fee_helpers.php';
+af_ensure_tables($pdo);
+
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+header('Referrer-Policy: no-referrer');
 
 function asv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -16,6 +22,7 @@ if (!$col_chk) {
 
 $token = trim($_GET['token'] ?? '');
 $student = null;
+$db_pay_status = '';
 if ($token !== '') {
     $stmt = $pdo->prepare(
         "SELECT s.*, c.class_name, sh.shift_name, sec.section_name, ses.session_name, g.group_name, m.medium_name
@@ -30,11 +37,33 @@ if ($token !== '') {
     );
     $stmt->execute([$token]);
     $student = $stmt->fetch();
+    if ($student) {
+        $cl_q = $pdo->prepare("SELECT status, method FROM admission_fee_claims WHERE student_pk = ? ORDER BY id DESC LIMIT 1");
+        $cl_q->execute([$student['id']]);
+        $db_claim = $cl_q->fetch();
+        if ($db_claim) {
+            if ($db_claim['status'] === 'Approved') {
+                $db_pay_status = 'success';
+            } elseif ($db_claim['status'] === 'Pending') {
+                $db_pay_status = ($db_claim['method'] === 'AutoGateway') ? 'failed' : 'pending';
+            } else {
+                $db_pay_status = 'failed';
+            }
+        }
+    }
 }
 
 $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
 if (!$inst) { $inst = ['institute_name' => '', 'phone_number' => '', 'logo_path' => null, 'website' => '']; }
-$branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
+$branch = null;
+if ($student && !empty($student['branch_id'])) {
+    $b_q = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
+    $b_q->execute([(int) $student['branch_id']]);
+    $branch = $b_q->fetch();
+}
+if (!$branch) {
+    $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -76,11 +105,11 @@ $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY i
     <?php if ($student['status'] === 'Pending'): ?>
         <div class="as-banner">Your Admission process is completed &amp; pending for admin approval, please print admission slip for further uses.</div>
     <?php endif; ?>
-    <?php if (($_GET['payment'] ?? '') === 'pending'): ?>
+    <?php if ($db_pay_status === 'pending'): ?>
         <div class="as-banner" style="background:#fff8e1;color:#8a6d00;">আপনার Admission Fee পেমেন্ট তথ্য জমা হয়েছে — Admin যাচাই করে Approve করার পর তা নিশ্চিত হবে।</div>
-    <?php elseif (($_GET['payment'] ?? '') === 'success'): ?>
+    <?php elseif ($db_pay_status === 'success'): ?>
         <div class="as-banner" style="background:#e8f5e9;color:#1b5e20;">আপনার Admission Fee পেমেন্ট সফল হয়েছে — ধন্যবাদ।</div>
-    <?php elseif (($_GET['payment'] ?? '') === 'failed'): ?>
+    <?php elseif ($db_pay_status === 'failed'): ?>
         <div class="as-banner" style="background:#fdecea;color:#b71c1c;">পেমেন্ট সম্পন্ন হয়নি — Admission আবেদন জমা হয়ে গেছে, তবে ফি এখনো বাকি আছে। স্কুলে যোগাযোগ করে ম্যানুয়ালি পরিশোধ করতে পারবেন।</div>
     <?php endif; ?>
 

@@ -39,6 +39,18 @@ $pdo->exec(
         CONSTRAINT fk_gssi_sheet FOREIGN KEY (sheet_id) REFERENCES payroll_salary_sheets(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
+branch_ensure_column($pdo, 'payroll_salary_sheets');
+if (erp_once_per_pdo($pdo, 'payroll_sheet_branch_idx')) {
+    try {
+        $old_idx = $pdo->query("SHOW INDEX FROM payroll_salary_sheets WHERE Key_name = 'uniq_payscale_month_year'")->fetchAll();
+        if ($old_idx) {
+            $cols = array_column($old_idx, 'Column_name');
+            if (!in_array('branch_id', $cols, true)) {
+                $pdo->exec("ALTER TABLE payroll_salary_sheets DROP INDEX uniq_payscale_month_year, ADD UNIQUE KEY uniq_payscale_month_year_branch (payscale_id, month, year, branch_id)");
+            }
+        }
+    } catch (Throwable $e) { /* index already updated */ }
+}
 
 $months = [1 => 'January', 2 => 'February', 3 => 'March', 4 => 'April', 5 => 'May', 6 => 'June', 7 => 'July', 8 => 'August', 9 => 'September', 10 => 'October', 11 => 'November', 12 => 'December'];
 
@@ -47,8 +59,16 @@ $months = [1 => 'January', 2 => 'February', 3 => 'March', 4 => 'April', 5 => 'Ma
 // -----------------------------------------------------------
 function gs_build_sheet(PDO $pdo, int $payscale_id, int $month, int $year, int $working_days, array $employee_ids, array $absent_days_map): array
 {
-    $existing = $pdo->prepare("SELECT id FROM payroll_salary_sheets WHERE payscale_id = ? AND month = ? AND year = ?");
-    $existing->execute([$payscale_id, $month, $year]);
+    $branch_id = branch_id_for_insert();
+    if ($branch_id === null) {
+        $ex_w = ['payscale_id = ?', 'month = ?', 'year = ?', 'branch_id IS NULL'];
+        $ex_p = [$payscale_id, $month, $year];
+    } else {
+        $ex_w = ['payscale_id = ?', 'month = ?', 'year = ?', 'branch_id = ?'];
+        $ex_p = [$payscale_id, $month, $year, $branch_id];
+    }
+    $existing = $pdo->prepare("SELECT id FROM payroll_salary_sheets WHERE " . implode(' AND ', $ex_w));
+    $existing->execute($ex_p);
     if ($existing->fetch()) {
         return ['ok' => false, 'error' => 'এই Payscale-এর জন্য এই মাসের Salary Sheet আগে থেকেই তৈরি করা আছে।'];
     }
@@ -69,14 +89,26 @@ function gs_build_sheet(PDO $pdo, int $payscale_id, int $month, int $year, int $
     $istmt->execute([$payscale_id]);
     $items = $istmt->fetchAll();
 
+    $employee_ids = array_values(array_unique(array_filter(array_map('intval', $employee_ids), fn($v) => $v > 0)));
     if (!$employee_ids) {
         return ['ok' => false, 'error' => 'অন্তত একজন Employee নির্বাচন করুন।'];
     }
 
+    $ph_ids = implode(',', array_fill(0, count($employee_ids), '?'));
+    $ev_w = ["id IN ($ph_ids)", 'employee_type_id = ?', "status = 'Active'", 'is_current = 1'];
+    $ev_p = array_merge($employee_ids, [$payscale['employee_type_id']]);
+    branch_apply_filter($ev_w, $ev_p, 'branch_id');
+    $ev_stmt = $pdo->prepare("SELECT id FROM employees WHERE " . implode(' AND ', $ev_w));
+    $ev_stmt->execute($ev_p);
+    $valid_emp_ids = array_map('intval', $ev_stmt->fetchAll(PDO::FETCH_COLUMN));
+    if (count($valid_emp_ids) !== count($employee_ids)) {
+        return ['ok' => false, 'error' => 'এক বা একাধিক নির্বাচিত Employee এই ব্রাঞ্চ বা Payscale Type-এর অন্তর্ভুক্ত নন।'];
+    }
+
     $pdo->beginTransaction();
     try {
-        $sh = $pdo->prepare("INSERT INTO payroll_salary_sheets (payscale_id, month, year, working_days) VALUES (?, ?, ?, ?)");
-        $sh->execute([$payscale_id, $month, $year, $working_days]);
+        $sh = $pdo->prepare("INSERT INTO payroll_salary_sheets (payscale_id, branch_id, month, year, working_days) VALUES (?, ?, ?, ?, ?)");
+        $sh->execute([$payscale_id, $branch_id, $month, $year, $working_days]);
         $sheet_id = (int) $pdo->lastInsertId();
 
         $ins = $pdo->prepare(
@@ -85,12 +117,11 @@ function gs_build_sheet(PDO $pdo, int $payscale_id, int $month, int $year, int $
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
         );
 
-        foreach ($employee_ids as $emp_id) {
-            $emp_id = (int) $emp_id;
-            $absent = max(0, (int) ($absent_days_map[$emp_id] ?? 0));
-            $present_ratio = $working_days > 0 ? max(0, ($working_days - $absent) / $working_days) : 1;
+        foreach ($valid_emp_ids as $emp_id) {
+            $absent = max(0, min($working_days, (int) ($absent_days_map[$emp_id] ?? 0)));
+            $present_ratio = $working_days > 0 ? max(0.0, ($working_days - $absent) / $working_days) : 1.0;
 
-            $basic = (float) $payscale['basic_salary'];
+            $basic = round((float) $payscale['basic_salary'] * $present_ratio, 2);
             $addition = 0.0;
             $deduction = 0.0;
             $breakdown = ['basic' => $basic, 'additions' => [], 'deductions' => []];
@@ -109,14 +140,14 @@ function gs_build_sheet(PDO $pdo, int $payscale_id, int $month, int $year, int $
                 }
             }
 
-            $net = $basic + $addition - $deduction;
+            $net = max(0.0, round($basic + $addition - $deduction, 2));
             $ins->execute([$sheet_id, $emp_id, $absent, $basic, $addition, $deduction, $net, json_encode($breakdown)]);
         }
 
         $pdo->commit();
         return ['ok' => true, 'sheet_id' => $sheet_id];
     } catch (Throwable $e) {
-        $pdo->rollBack();
+        if ($pdo->inTransaction()) { $pdo->rollBack(); }
         return ['ok' => false, 'error' => 'Salary Sheet তৈরি করা যায়নি: ' . $e->getMessage()];
     }
 }
@@ -164,34 +195,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isset($_POST['finalize_sheet'])) {
         $id = (int) ($_POST['id'] ?? 0);
-        $pdo->prepare("UPDATE payroll_salary_sheets SET status = 'Finalized' WHERE id = ?")->execute([$id]);
-        $_SESSION['gs_msg'] = 'Salary Sheet Finalize করা হয়েছে।';
-        $fin_row = $pdo->prepare(
-            "SELECT s.month, s.year, p.title FROM payroll_salary_sheets s LEFT JOIN payroll_payscales p ON p.id = s.payscale_id WHERE s.id = ?"
-        );
-        $fin_row->execute([$id]);
-        $fin = $fin_row->fetch();
-        sec_log_activity($pdo, 'Payroll', 'Update', "Salary Sheet Finalize করা হয়েছে: " . ($fin['title'] ?? "#$id") . ($fin ? " — {$months[(int) $fin['month']]} {$fin['year']}" : ''));
+        $fw = ['id = ?']; $fp = [$id];
+        branch_apply_filter($fw, $fp);
+        $upd = $pdo->prepare("UPDATE payroll_salary_sheets SET status = 'Finalized' WHERE " . implode(' AND ', $fw));
+        $upd->execute($fp);
+        if ($upd->rowCount() > 0) {
+            $_SESSION['gs_msg'] = 'Salary Sheet Finalize করা হয়েছে।';
+            $fin_row = $pdo->prepare(
+                "SELECT s.month, s.year, p.title FROM payroll_salary_sheets s LEFT JOIN payroll_payscales p ON p.id = s.payscale_id WHERE s.id = ?"
+            );
+            $fin_row->execute([$id]);
+            $fin = $fin_row->fetch();
+            sec_log_activity($pdo, 'Payroll', 'Update', "Salary Sheet Finalize করা হয়েছে: " . ($fin['title'] ?? "#$id") . ($fin ? " — {$months[(int) $fin['month']]} {$fin['year']}" : ''));
+        } else {
+            $_SESSION['gs_err'] = 'Salary Sheet Finalize করার অনুমতি নেই অথবা পাওয়া যায়নি।';
+        }
         header('Location: index.php?page=payroll_generate_salary_sheet&view=output&id=' . $id);
         exit();
     }
 
     if (isset($_POST['delete_sheet'])) {
         $id = (int) ($_POST['id'] ?? 0);
-        $stmt = $pdo->prepare("SELECT status FROM payroll_salary_sheets WHERE id = ?");
-        $stmt->execute([$id]);
-        $row = $stmt->fetch();
-        if ($row && $row['status'] === 'Finalized') {
+        $dw = ['s.id = ?']; $dp = [$id];
+        branch_apply_filter($dw, $dp, 's.branch_id');
+        $del_row = $pdo->prepare(
+            "SELECT s.status, s.month, s.year, p.title FROM payroll_salary_sheets s LEFT JOIN payroll_payscales p ON p.id = s.payscale_id WHERE " . implode(' AND ', $dw)
+        );
+        $del_row->execute($dp);
+        $del_sheet = $del_row->fetch();
+        if (!$del_sheet) {
+            $_SESSION['gs_err'] = 'Salary Sheet ডিলিট করার অনুমতি নেই অথবা পাওয়া যায়নি।';
+        } elseif ($del_sheet['status'] === 'Finalized') {
             $_SESSION['gs_err'] = 'Finalized Salary Sheet ডিলিট করা যাবে না।';
         } else {
-            $del_row = $pdo->prepare(
-                "SELECT s.month, s.year, p.title FROM payroll_salary_sheets s LEFT JOIN payroll_payscales p ON p.id = s.payscale_id WHERE s.id = ?"
-            );
-            $del_row->execute([$id]);
-            $del_sheet = $del_row->fetch();
             $pdo->prepare("DELETE FROM payroll_salary_sheets WHERE id = ?")->execute([$id]);
             $_SESSION['gs_msg'] = 'Salary Sheet ডিলিট করা হয়েছে।';
-            sec_log_activity($pdo, 'Payroll', 'Delete', "Salary Sheet ডিলিট করা হয়েছে: " . ($del_sheet['title'] ?? "#$id") . ($del_sheet ? " — {$months[(int) $del_sheet['month']]} {$del_sheet['year']}" : ''));
+            sec_log_activity($pdo, 'Payroll', 'Delete', "Salary Sheet ডিলিট করা হয়েছে: " . ($del_sheet['title'] ?? "#$id") . " — {$months[(int) $del_sheet['month']]} {$del_sheet['year']}");
         }
         header('Location: index.php?page=payroll_generate_salary_sheet');
         exit();
@@ -295,14 +334,16 @@ $view = $_GET['view'] ?? 'config';
     // জেনারেট হওয়া Salary Sheet দেখা (Print করা যাবে)
     // =====================================================================
     $sheet_id = (int) ($_GET['id'] ?? 0);
+    $ow = ['s.id = ?']; $op = [$sheet_id];
+    branch_apply_filter($ow, $op, 's.branch_id');
     $sstmt = $pdo->prepare(
         "SELECT s.*, p.title AS payscale_title, et.name AS employee_type_name
          FROM payroll_salary_sheets s
          LEFT JOIN payroll_payscales p ON p.id = s.payscale_id
          LEFT JOIN employee_types et ON et.id = p.employee_type_id
-         WHERE s.id = ?"
+         WHERE " . implode(' AND ', $ow)
     );
-    $sstmt->execute([$sheet_id]);
+    $sstmt->execute($op);
     $sheet = $sstmt->fetch();
 
     if (!$sheet) {
@@ -454,14 +495,20 @@ if ($fr_bid2 !== null) {
          WHERE p.status = 'Active' ORDER BY p.title ASC"
     )->fetchAll();
 
-    $sheets = $pdo->query(
+    $pgs_w = []; $pgs_p = [];
+    branch_apply_filter($pgs_w, $pgs_p, 's.branch_id');
+    $pgs_where = $pgs_w ? ('WHERE ' . implode(' AND ', $pgs_w)) : '';
+    $sheets_stmt = $pdo->prepare(
         "SELECT s.*, p.title AS payscale_title,
                 (SELECT COUNT(*) FROM payroll_salary_sheet_items si WHERE si.sheet_id = s.id) AS emp_count,
                 (SELECT COALESCE(SUM(net_salary),0) FROM payroll_salary_sheet_items si WHERE si.sheet_id = s.id) AS total_net
          FROM payroll_salary_sheets s
          LEFT JOIN payroll_payscales p ON p.id = s.payscale_id
+         $pgs_where
          ORDER BY s.year DESC, s.month DESC, s.id DESC"
-    )->fetchAll();
+    );
+    $sheets_stmt->execute($pgs_p);
+    $sheets = $sheets_stmt->fetchAll();
     ?>
     <div class="card-custom mb-3">
         <?php if ($gs_err): ?><div class="alert alert-danger py-2"><?php echo gsv($gs_err); ?></div><?php endif; ?>

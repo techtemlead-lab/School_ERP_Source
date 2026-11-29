@@ -31,25 +31,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_payment'])) {
         $p_term = (int) ($_POST['term_id'] ?? 0);
         $method = in_array($_POST['method'] ?? '', ['bKash', 'Nagad'], true) ? $_POST['method'] : 'bKash';
         $trx_id = trim($_POST['trx_id'] ?? '');
-        $cfg = ef_term_fee_config($pdo, $p_term);
+        $term_own = $pdo->prepare("SELECT id FROM exam_terms WHERE id = ? AND session_id = ? AND status = 'Active' LIMIT 1");
+        $term_own->execute([$p_term, (int) $student['session_id']]);
+        $cfg = $term_own->fetchColumn() ? ef_term_fee_config($pdo, $p_term) : ['fee_month' => 0, 'ac_head_id' => 0];
+        $auto_gw_post = af_gateway_settings($pdo);
+        $ef_gw_post = ef_gateway_settings($pdo);
 
-        if ($trx_id === '') {
-            $pay_err = 'Transaction ID লিখুন।';
+        if (empty($ef_gw_post['is_enabled'])) {
+            $pay_err = 'ম্যানুয়াল bKash/Nagad পেমেন্ট বর্তমানে বন্ধ আছে।';
+        } elseif (strlen($trx_id) < 4) {
+            $pay_err = 'সঠিক Transaction ID লিখুন।';
         } elseif ($cfg['fee_month'] <= 0 || $cfg['ac_head_id'] <= 0) {
             $pay_err = 'এই Term-এর জন্য Exam Fee সেট করা নেই।';
-        } elseif (!af_head_online_allowed(af_gateway_settings($pdo), (int) $cfg['ac_head_id'])) {
+        } elseif (!af_head_online_allowed($auto_gw_post, (int) $cfg['ac_head_id'])) {
             $pay_err = 'এই ফি অনলাইনে নেওয়া হয় না — সরাসরি স্কুল অফিসে জমা দিন।';
         } else {
-            $elig = ef_is_eligible($pdo, (int) $student['session_id'], $p_term, (int) $student['class_id'], (int) $student['id']);
-            $stmt = $pdo->prepare(
-                "INSERT INTO exam_fee_online_claims (session_id, term_id, student_id, ac_head_id, month, amount, method, trx_id, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')
-                 ON DUPLICATE KEY UPDATE ac_head_id = VALUES(ac_head_id), month = VALUES(month), amount = VALUES(amount),
-                    method = VALUES(method), trx_id = VALUES(trx_id), status = 'Pending', submitted_at = CURRENT_TIMESTAMP,
-                    verified_by = NULL, verified_at = NULL"
-            );
-            $stmt->execute([(int) $student['session_id'], $p_term, $student['id'], $cfg['ac_head_id'], $cfg['fee_month'], $elig['amount'], $method, $trx_id]);
-            $pay_msg = 'আপনার পেমেন্ট তথ্য জমা হয়েছে — স্কুল অফিস যাচাই করার পর Seat Plan এখানে দেখা যাবে।';
+            $dup1 = $pdo->prepare("SELECT id FROM exam_fee_online_claims WHERE trx_id = ? AND status IN ('Pending','Approved') AND NOT (term_id = ? AND student_id = ?) LIMIT 1");
+            $dup1->execute([$trx_id, $p_term, (int) $student['id']]);
+            $dup2 = $pdo->prepare("SELECT id FROM finance_fee_collections WHERE trx_id = ? AND status = 'Paid' LIMIT 1");
+            $dup2->execute([$trx_id]);
+            if ($dup1->fetchColumn() || $dup2->fetchColumn()) {
+                $pay_err = 'এই Transaction ID ইতিমধ্যে ব্যবহৃত হয়েছে।';
+            } else {
+                $elig = ef_is_eligible($pdo, (int) $student['session_id'], $p_term, (int) $student['class_id'], (int) $student['id']);
+                if ($elig['eligible'] || (float) ($elig['dues'] ?? 0) <= 0) {
+                    $pay_err = 'এই Term-এর Exam Fee ইতিমধ্যে পরিশোধ হয়েছে।';
+                } else {
+                    $stmt = $pdo->prepare(
+                        "INSERT INTO exam_fee_online_claims (session_id, term_id, student_id, ac_head_id, month, amount, method, trx_id, status)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')
+                         ON DUPLICATE KEY UPDATE
+                            ac_head_id = IF(status = 'Approved', ac_head_id, VALUES(ac_head_id)),
+                            month = IF(status = 'Approved', month, VALUES(month)),
+                            amount = IF(status = 'Approved', amount, VALUES(amount)),
+                            method = IF(status = 'Approved', method, VALUES(method)),
+                            trx_id = IF(status = 'Approved', trx_id, VALUES(trx_id)),
+                            status = IF(status = 'Approved', 'Approved', 'Pending'),
+                            submitted_at = IF(status = 'Approved', submitted_at, CURRENT_TIMESTAMP),
+                            verified_by = IF(status = 'Approved', verified_by, NULL),
+                            verified_at = IF(status = 'Approved', verified_at, NULL)"
+                    );
+                    $stmt->execute([(int) $student['session_id'], $p_term, $student['id'], $cfg['ac_head_id'], $cfg['fee_month'], $elig['dues'], $method, $trx_id]);
+                    $pay_msg = 'আপনার পেমেন্ট তথ্য জমা হয়েছে — স্কুল অফিস যাচাই করার পর Seat Plan এখানে দেখা যাবে।';
+                }
+            }
         }
         $sel_term = $p_term;
     }
@@ -187,6 +212,24 @@ $st_show_powered = erp_branding_resolve_show('seat_plan', !isset($sp_ac_settings
                 <div class="alert alert-danger text-center py-2">
                     আপনার আগের পেমেন্ট তথ্য Reject হয়েছে। সঠিক তথ্য দিয়ে আবার জমা দিন, অথবা সরাসরি অফিসে যোগাযোগ করুন।
                 </div>
+            <?php endif; ?>
+
+            <?php
+            $sp_auto_gw = af_gateway_settings($pdo);
+            $sp_auto_ready = af_head_online_allowed($sp_auto_gw, (int) ($eligibility['ac_head_id'] ?? 0)) && af_auto_gateway_ready($sp_auto_gw);
+            $sp_auto_label = af_provider_label($sp_auto_gw['auto_provider'] ?? 'sslcommerz');
+            ?>
+            <?php if ($sp_auto_ready): ?>
+                <div class="text-center mb-3">
+                    <a href="exam_fee_payment_init.php?term_id=<?php echo $sel_term; ?>&return=seat_plan" class="btn btn-lg fw-bold text-white" style="background:#0f766e;">
+                        <i class="fa-solid fa-globe me-1"></i> Pay Online (via <?php echo splv($sp_auto_label); ?>)
+                    </a>
+                    <p class="text-muted mt-2 mb-0" style="font-size:12.5px;">Card / bKash / Nagad / Rocket দিয়ে সরাসরি পে করুন — পেমেন্ট সফল হলে সাথে সাথেই Seat Plan আনলক হয়ে যাবে।</p>
+                </div>
+                <?php if (!empty($gateway['is_enabled']) && (trim((string) $gateway['bkash_number']) !== '' || trim((string) $gateway['nagad_number']) !== '')): ?>
+                    <hr class="my-3">
+                    <p class="text-muted text-center mb-2" style="font-size:12.5px;">অথবা ম্যানুয়ালি bKash/Nagad এ পাঠিয়ে Transaction ID জমা দিন —</p>
+                <?php endif; ?>
             <?php endif; ?>
 
             <?php if (!empty($gateway['is_enabled']) && (trim((string) $gateway['bkash_number']) !== '' || trim((string) $gateway['nagad_number']) !== '')): ?>

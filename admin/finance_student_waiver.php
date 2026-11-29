@@ -77,13 +77,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($waiver_type === 'Percentage' && $waiver_value > 100) { $waiver_value = 100; }
 
-        $sw_stu_stmt = $pdo->prepare("SELECT student_id, name_en FROM students WHERE id = ?");
+        $sw_stu_stmt = $pdo->prepare("SELECT id, student_id, name_en, class_id FROM students WHERE id = ?");
         $sw_stu_stmt->execute([$student_id]);
         $sw_stu = $sw_stu_stmt->fetch();
-        $sw_stu_lbl = $sw_stu ? ($sw_stu['student_id'] . ' - ' . $sw_stu['name_en']) : "#{$student_id}";
+        if (!$sw_stu || !branch_student_ok($pdo, $student_id)) {
+            $_SESSION['sw_err'] = 'Student পাওয়া যায়নি অথবা আপনার ব্রাঞ্চের আওতাধীন নয়।';
+            header('Location: index.php?page=finance_student_waiver');
+            exit();
+        }
+        $class_id = (int) $sw_stu['class_id'];
+        $sw_stu_lbl = $sw_stu['student_id'] . ' - ' . $sw_stu['name_en'];
         $sw_waiver_lbl = $waiver_type === 'Percentage' ? number_format($waiver_value, 2) . '%' : '৳' . number_format($waiver_value, 2);
 
         if ($id > 0) {
+            $old_chk = $pdo->prepare("SELECT student_id FROM finance_student_waivers WHERE id = ?");
+            $old_chk->execute([$id]);
+            $old_sid = (int) $old_chk->fetchColumn();
+            if (!$old_sid || !branch_student_ok($pdo, $old_sid)) {
+                $_SESSION['sw_err'] = 'এই Waiver এন্ট্রি আপডেট করার অনুমতি নেই।';
+                header('Location: index.php?page=finance_student_waiver');
+                exit();
+            }
             $stmt = $pdo->prepare(
                 "UPDATE finance_student_waivers
                  SET student_id=?, session_id=?, class_id=?, month=?, ac_head_id=?, waiver_type=?, waiver_value=?, status=?
@@ -111,6 +125,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         );
         $sw_del_stmt->execute([$id]);
         $sw_del_row = $sw_del_stmt->fetch();
+        if (!$sw_del_row || !branch_student_ok($pdo, (int) $sw_del_row['student_id'])) {
+            $_SESSION['sw_err'] = 'এই Waiver এন্ট্রি মুছে ফেলার অনুমতি নেই।';
+            header('Location: index.php?page=finance_student_waiver');
+            exit();
+        }
         $pdo->prepare("DELETE FROM finance_student_waivers WHERE id = ?")->execute([$id]);
         if ($sw_del_row) {
             $sw_del_stu_lbl = $sw_del_row['student_code'] ? ($sw_del_row['student_code'] . ' - ' . $sw_del_row['student_name']) : ('#' . $sw_del_row['student_id']);
@@ -143,6 +162,9 @@ $view = $_GET['view'] ?? 'list';
         $stmt = $pdo->prepare("SELECT * FROM finance_student_waivers WHERE id = ?");
         $stmt->execute([$edit_id]);
         $edit_row = $stmt->fetch();
+        if ($edit_row && !branch_student_ok($pdo, (int) $edit_row['student_id'])) {
+            $edit_row = null;
+        }
     }
     $c = $edit_row ?: [
         'id' => 0, 'session_id' => $current_session_id, 'class_id' => 0, 'student_id' => 0,

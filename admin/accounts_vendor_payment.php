@@ -22,25 +22,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment'])) {
     }
 
     $bill_id     = (int) ($_POST['bill_id'] ?? 0);
-    $vendor_id   = (int) ($_POST['vendor_id'] ?? 0);
-    $amount      = (float) ($_POST['amount'] ?? 0);
-    $pay_date    = $_POST['payment_date'] ?? date('Y-m-d');
+    $amount      = round((float) ($_POST['amount'] ?? 0), 2);
+    $pay_date    = trim($_POST['payment_date'] ?? date('Y-m-d'));
     $pay_account = (int) ($_POST['payment_account_id'] ?? 0);
 
-    $bstmt = $pdo->prepare("SELECT b.*, v.name AS vendor_name FROM accounts_vendor_bills b JOIN accounts_vendors v ON v.id = b.vendor_id WHERE b.id = ?");
-    $bstmt->execute([$bill_id]);
-    $bill = $bstmt->fetch();
-
-    if (!$bill || $amount <= 0 || $pay_account <= 0) {
-        $_SESSION['vp_err'] = 'বিল, পরিমাণ ও পেমেন্ট Account সব ঠিক থাকতে হবে।';
+    if ($bill_id <= 0 || $amount <= 0 || $pay_account <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $pay_date)) {
+        $_SESSION['vp_err'] = 'বিল, পরিমাণ, তারিখ ও পেমেন্ট Account সব ঠিক থাকতে হবে।';
         header('Location: index.php?page=accounts_vendor_payment' . ($bill_id ? "&bill_id=$bill_id" : ''));
-        exit();
-    }
-
-    $due = (float) $bill['amount'] - (float) $bill['paid_amount'];
-    if ($amount > $due + 0.005) {
-        $_SESSION['vp_err'] = 'পেমেন্ট বিলের বাকি পরিমাণের (' . vp_money($due) . ') বেশি হতে পারবে না।';
-        header('Location: index.php?page=accounts_vendor_payment&bill_id=' . $bill_id);
         exit();
     }
 
@@ -50,17 +38,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment'])) {
         exit();
     }
 
-    // দ্রষ্টব্যঃ ac_post_journal() নিজেই একটা transaction চালায়, তাই এখানে বাড়তি
-    // beginTransaction/commit না করে পেমেন্ট ইনসার্টের পর journal পোস্ট করা হয়েছে;
-    // ব্যর্থ হলে সদ্য-তৈরি পেমেন্ট রো ম্যানুয়ালি ডিলিট করে দেওয়া হয়।
-    $payment_id = null;
+    $vendor_id = 0;
+    $pdo->beginTransaction();
     try {
+        $bstmt = $pdo->prepare("SELECT b.*, v.name AS vendor_name FROM accounts_vendor_bills b JOIN accounts_vendors v ON v.id = b.vendor_id WHERE b.id = ? FOR UPDATE");
+        $bstmt->execute([$bill_id]);
+        $bill = $bstmt->fetch();
+        if (!$bill) {
+            throw new RuntimeException('বিল খুঁজে পাওয়া যায়নি।');
+        }
+        $vendor_id = (int) $bill['vendor_id'];
+
+        $pa_chk = $pdo->prepare("SELECT id FROM accounts_chart WHERE id = ? AND account_type = 'Asset' AND is_group = 0 AND status = 'Active' LIMIT 1");
+        $pa_chk->execute([$pay_account]);
+        if (!$pa_chk->fetchColumn()) {
+            throw new RuntimeException('সঠিক সক্রিয় Asset (Cash/Bank) অ্যাকাউন্ট নির্বাচন করুন।');
+        }
+
+        $due = round((float) $bill['amount'] - (float) $bill['paid_amount'], 2);
+        if ($amount > $due + 0.005) {
+            throw new RuntimeException('পেমেন্ট বিলের বাকি পরিমাণের (' . vp_money($due) . ') বেশি হতে পারবে না।');
+        }
+
         $pdo->prepare(
             "INSERT INTO accounts_vendor_payments (vendor_id, bill_id, amount, payment_date, payment_account_id) VALUES (?, ?, ?, ?, ?)"
         )->execute([$vendor_id, $bill_id, $amount, $pay_date, $pay_account]);
         $payment_id = (int) $pdo->lastInsertId();
 
-        $by = $_SESSION['admin_name'] ?? $_SESSION['admin_username'] ?? 'Admin';
+        $by = $_SESSION['admin_user'] ?? $_SESSION['admin_name'] ?? 'Admin';
         $narration = "ভেন্ডর পেমেন্ট — {$bill['vendor_name']} (বিল #{$bill['bill_no']})";
         $lines = [
             ['account_id' => $ap_account_id, 'debit' => $amount, 'credit' => 0, 'remarks' => $bill['vendor_name']],
@@ -69,15 +74,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment'])) {
         $journal_id = ac_post_journal($pdo, 'Payment', $pay_date, $narration, $lines, (string) $by, 'vendor_payment', $payment_id);
         $pdo->prepare("UPDATE accounts_vendor_payments SET journal_id = ? WHERE id = ?")->execute([$journal_id, $payment_id]);
 
-        $new_paid = (float) $bill['paid_amount'] + $amount;
+        $new_paid = round((float) $bill['paid_amount'] + $amount, 2);
         $new_status = $new_paid >= (float) $bill['amount'] - 0.005 ? 'Paid' : ($new_paid > 0 ? 'Partial' : 'Unpaid');
         $pdo->prepare("UPDATE accounts_vendor_bills SET paid_amount = ?, status = ? WHERE id = ?")->execute([$new_paid, $new_status, $bill_id]);
 
+        $pdo->commit();
         $_SESSION['vp_msg'] = 'পেমেন্ট সফলভাবে পোস্ট হয়েছে।';
         sec_log_activity($pdo, 'Accounts', 'Create', "ভেন্ডর পেমেন্ট পোস্ট হয়েছে: {$bill['vendor_name']} — বিল #{$bill['bill_no']} — {$amount}");
     } catch (Throwable $e) {
-        if ($payment_id) {
-            $pdo->prepare("DELETE FROM accounts_vendor_payments WHERE id = ?")->execute([$payment_id]);
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
         }
         $_SESSION['vp_err'] = 'পেমেন্ট পোস্ট করা যায়নি: ' . $e->getMessage();
     }
@@ -124,7 +130,7 @@ if (!$cash_bank_accounts) {
             <input type="hidden" name="bill_id" value="<?php echo (int) $bill['id']; ?>">
             <input type="hidden" name="vendor_id" value="<?php echo (int) $bill['vendor_id']; ?>">
             <div class="row mb-3"><label class="col-sm-3 col-form-label fw-bold text-end">পরিমাণ <span class="text-danger">*</span></label>
-                <div class="col-sm-6"><input type="number" step="0.01" name="amount" class="form-control" value="<?php echo vp_money($due); ?>" max="<?php echo vp_money($due); ?>" required></div></div>
+                <div class="col-sm-6"><input type="number" step="0.01" name="amount" class="form-control" value="<?php echo number_format($due, 2, '.', ''); ?>" max="<?php echo number_format($due, 2, '.', ''); ?>" required></div></div>
             <div class="row mb-3"><label class="col-sm-3 col-form-label fw-bold text-end">তারিখ</label>
                 <div class="col-sm-6"><input type="date" name="payment_date" class="form-control" value="<?php echo date('Y-m-d'); ?>"></div></div>
             <div class="row mb-3"><label class="col-sm-3 col-form-label fw-bold text-end">পেমেন্ট Account <span class="text-danger">*</span></label>

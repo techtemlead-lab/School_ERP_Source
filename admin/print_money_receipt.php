@@ -23,12 +23,16 @@ require_once __DIR__ . '/../config/branch_scope.php'; // branch_current_id()
 require_once __DIR__ . '/../config/permissions.php';  // perm_page_allowed()
 require_once __DIR__ . '/../config/money_receipt_render.php'; // mr_render_copy() / mr_receipt_css() — money_receipt.php (public) এর সাথেও শেয়ার্ড
 
+require_once __DIR__ . '/../config/security_helpers.php';
+
 if (!isset($_SESSION['admin_logged'])) {
     die('আপনি লগইন করা নেই। প্রথমে লগইন করুন।');
 }
+sec_enforce_session($pdo, 'admin');
 if (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'print_money_receipt')) {
     die('এই পেজে আপনার অ্যাক্সেস নেই।');
 }
+branch_ensure_column($pdo, 'finance_fee_collections');
 
 // bfcache থেকে পুরনো পেজ না দেখিয়ে সবসময় সার্ভার থেকে টাটকা রিলোড
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
@@ -75,6 +79,9 @@ $mr_paper = $mr_settings['paper_size'] ?: 'a4_portrait';
 $folio_no = trim($_GET['folio_no'] ?? '');
 $rows = [];
 if ($folio_no !== '') {
+    $pmr_w = ['fc.folio_no = ?', "fc.status = 'Paid'"];
+    $pmr_p = [$folio_no];
+    branch_apply_filter($pmr_w, $pmr_p, 'COALESCE(fc.branch_id, s.branch_id)');
     $stmt = $pdo->prepare(
         "SELECT fc.*, s.student_id AS student_code, s.name_en AS student_name, s.roll_no, s.father_name,
                 s.guardian_phone, s.class_id, s.session_id AS student_session_id,
@@ -85,10 +92,10 @@ if ($folio_no !== '') {
          LEFT JOIN academic_sessions ses ON ses.id = fc.session_id
          LEFT JOIN finance_account_heads fh ON fh.id = fc.ac_head_id
          LEFT JOIN academic_shifts sh ON sh.id = s.shift_id
-         WHERE fc.folio_no = ?
+         WHERE " . implode(' AND ', $pmr_w) . "
          ORDER BY fc.id ASC"
     );
-    $stmt->execute([$folio_no]);
+    $stmt->execute($pmr_p);
     $rows = $stmt->fetchAll();
 }
 
@@ -102,11 +109,6 @@ $first = $rows[0] ?? null;
 $total_amount = 0.0;
 foreach ($rows as $r) { $total_amount += (float) $r['amount']; }
 
-// -----------------------------------------------------------
-// Waiver/ছাড় থাকলে রিসিটে Fee (ছাড়ের আগে), Waiver ও Paid আলাদা দেখানো হয়।
-// তিনটা কপিতেই (Office/Bank/Student) হুবহু একই অঙ্ক — Paid সবসময় আসল আদায় করা টাকা।
-// Waiver শুধু ওই Fee Head-এর প্রথম Collection লাইনে ধরা হয়, যাতে কিস্তিতে দিলে ডাবল না দেখায়।
-// -----------------------------------------------------------
 $mr_waiver_on = false;
 $mr_row_fin = [];
 $total_fee = 0.0;
@@ -117,7 +119,7 @@ if ($first && ($mr_wv_office || $mr_wv_student)) {
     require_once __DIR__ . '/finance_due_report_common.php';
     $mr_fee_heads = $pdo->query("SELECT id, ac_code, ac_head FROM finance_account_heads")->fetchAll();
     $mr_period_cache = [];
-    $mr_first_stmt = $pdo->prepare("SELECT MIN(id) FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND month = ? AND ac_head_id = ?");
+    $mr_first_stmt = $pdo->prepare("SELECT MIN(id) FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND month = ? AND ac_head_id = ? AND status = 'Paid'");
     foreach ($rows as $r) {
         $hid = (int) $r['ac_head_id'];
         if ($hid <= 0) continue;

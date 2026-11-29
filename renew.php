@@ -4,7 +4,10 @@ erp_session_start();
 require_once __DIR__ . '/config/master_db.php'; // $pdo_master
 require_once __DIR__ . '/config/tenant.php';
 require_once __DIR__ . '/config/csrf.php';
+require_once __DIR__ . '/config/auth_rate_limit.php';
+require_once __DIR__ . '/master/_access.php';
 
+ensureBillingTables($pdo_master);
 $pay = require __DIR__ . '/config/payment_settings.php';
 
 $school_code = trim($_GET['school'] ?? $_POST['school_code'] ?? '');
@@ -12,13 +15,14 @@ $tenant = null;
 $error = '';
 $success = false;
 
-if ($school_code) {
-    $stmt = $pdo_master->prepare('SELECT * FROM tenants WHERE school_code = ? LIMIT 1');
+if ($school_code !== '') {
+    $stmt = $pdo_master->prepare('SELECT * FROM tenants WHERE school_code = ? AND deleted_at IS NULL LIMIT 1');
     $stmt->execute([$school_code]);
     $tenant = $stmt->fetch();
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_payment'])) {
+    erp_login_limit($pdo_master, 'renew-submit', $school_code ?: null);
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $error = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, আবার চেষ্টা করো।';
     } elseif (!$tenant) {
@@ -27,19 +31,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_payment'])) {
         $method = $_POST['method'] ?? '';
         $sender = trim($_POST['sender_number'] ?? '');
         $txn    = trim($_POST['transaction_id'] ?? '');
-        $amount = trim($_POST['amount'] ?? '');
+        $amount = round((float) ($_POST['amount'] ?? 0), 2);
         $months = (int) ($_POST['months'] ?? 1);
-        $note   = trim($_POST['note'] ?? '');
+        $note   = mb_substr(trim($_POST['note'] ?? ''), 0, 250);
 
-        if (!in_array($method, ['bKash', 'Nagad'], true) || $sender === '' || $txn === '' || $amount === '') {
-            $error = 'সব ফিল্ড পূরণ করো।';
+        if (!in_array($method, ['bKash', 'Nagad'], true) || !preg_match('/^[0-9+\-\s]{11,15}$/', $sender) || strlen($txn) < 4) {
+            $error = 'পেমেন্ট মাধ্যম, সঠিক মোবাইল নাম্বার (১১-১৫ ডিজিট) এবং Transaction ID দাও।';
+        } elseif ($amount <= 0) {
+            $error = 'টাকার পরিমাণ ০-এর বেশি হতে হবে।';
+        } elseif ($months < 1 || $months > 24) {
+            $error = 'মাসের সংখ্যা ১ থেকে ২৪-এর মধ্যে হতে হবে।';
         } else {
-            $ins = $pdo_master->prepare(
-                'INSERT INTO payment_requests (tenant_id, method, sender_number, transaction_id, amount, months, note, status)
-                 VALUES (?,?,?,?,?,?,?,\'Pending\')'
-            );
-            $ins->execute([$tenant['id'], $method, $sender, $txn, $amount, max(1, $months), $note]);
-            $success = true;
+            $dup = $pdo_master->prepare("SELECT id FROM payment_requests WHERE transaction_id = ? AND status IN ('Pending','Approved') LIMIT 1");
+            $dup->execute([$txn]);
+            if ($dup->fetchColumn()) {
+                $error = 'এই Transaction ID দিয়ে ইতিমধ্যে রিকোয়েস্ট জমা আছে।';
+            } else {
+                $ins = $pdo_master->prepare(
+                    'INSERT INTO payment_requests (tenant_id, method, sender_number, transaction_id, amount, months, note, status)
+                     VALUES (?,?,?,?,?,?,?,\'Pending\')'
+                );
+                $ins->execute([$tenant['id'], $method, $sender, $txn, $amount, $months, $note]);
+                $success = true;
+            }
         }
     }
 }

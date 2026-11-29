@@ -52,8 +52,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_transfer'])) 
     $stu_stmt->execute([$student_id]);
     $student_row = $stu_stmt->fetch();
 
-    if (!$student_row) {
-        $_SESSION['sbt_err'] = 'স্টুডেন্ট খুঁজে পাওয়া যায়নি।';
+    if (!$student_row || !branch_student_ok($pdo, $student_id)) {
+        $_SESSION['sbt_err'] = 'স্টুডেন্ট খুঁজে পাওয়া যায়নি অথবা আপনার ব্রাঞ্চের আওতাধীন নয়।';
     } elseif ($to_branch_id <= 0 || !in_array($to_branch_id, $valid_branch_ids, true)) {
         $_SESSION['sbt_err'] = 'সঠিক Branch সিলেক্ট করুন।';
     } elseif ((int) $student_row['branch_id'] === $to_branch_id) {
@@ -61,12 +61,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_transfer'])) 
     } else {
         $from_branch_id = $student_row['branch_id'] !== null ? (int) $student_row['branch_id'] : null;
 
-        $pdo->prepare("UPDATE students SET branch_id = ? WHERE id = ?")->execute([$to_branch_id, $student_id]);
-
-        $log_stmt = $pdo->prepare(
-            "INSERT INTO student_branch_transfer_logs (student_id, from_branch_id, to_branch_id, transferred_by) VALUES (?, ?, ?, ?)"
-        );
-        $log_stmt->execute([$student_id, $from_branch_id, $to_branch_id, $_SESSION['admin_user'] ?? null]);
+        branch_ensure_column($pdo, 'finance_fee_collections');
+        $pdo->beginTransaction();
+        try {
+            if ($from_branch_id !== null) {
+                $pdo->prepare("UPDATE finance_fee_collections SET branch_id = ? WHERE student_id = ? AND branch_id IS NULL")
+                    ->execute([$from_branch_id, $student_id]);
+            }
+            $pdo->prepare("UPDATE students SET branch_id = ? WHERE id = ?")->execute([$to_branch_id, $student_id]);
+            $log_stmt = $pdo->prepare(
+                "INSERT INTO student_branch_transfer_logs (student_id, from_branch_id, to_branch_id, transferred_by) VALUES (?, ?, ?, ?)"
+            );
+            $log_stmt->execute([$student_id, $from_branch_id, $to_branch_id, $_SESSION['admin_user'] ?? null]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            throw $e;
+        }
 
         $to_branch_name = '';
         foreach ($branches as $b) { if ((int) $b['id'] === $to_branch_id) { $to_branch_name = $b['branch_name']; break; } }

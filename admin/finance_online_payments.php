@@ -33,29 +33,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['claim_action'])) {
         $claim_id = (int) ($_POST['claim_id'] ?? 0);
         $admin_name = $_SESSION['admin_user'] ?? 'Admin';
 
-        $c_stmt = $pdo->prepare("SELECT * FROM monthly_fee_online_claims WHERE id = ? AND status = 'Pending' LIMIT 1");
-        $c_stmt->execute([$claim_id]);
-        $claim = $c_stmt->fetch();
-
-        if (!$claim) {
-            $_SESSION['fop_err'] = 'এই সাবমিশন আর Pending নেই।';
-        } elseif ($_POST['claim_action'] === 'approve') {
-            // Finance-এ আসল Paid এন্ট্রি — প্রতিটা Account Head-এর জন্য আলাদা রো, একই Folio No
-            $result = mf_post_to_finance($pdo, $claim, $claim['method']);
-            if ($result['count'] <= 0) {
-                $_SESSION['fop_err'] = 'এই মাসে এখন আর কোনো Due নেই (সম্ভবত ইতিমধ্যে জমা হয়ে গেছে) — তাই নতুন কোনো এন্ট্রি বসানো হয়নি।';
-            } else {
-                $pdo->prepare(
-                    "UPDATE monthly_fee_online_claims SET status = 'Approved', verified_by = ?, verified_at = NOW(), folio_no = ? WHERE id = ?"
-                )->execute([$admin_name, $result['folio_no'], $claim_id]);
-                sec_log_activity($pdo, 'Finance', 'Update', "Online Fee Payment Approve করা হয়েছে: Student ID {$claim['student_id']}, Trx ID {$claim['trx_id']}");
-                $_SESSION['fop_msg'] = 'Payment Approve করা হয়েছে — Finance-এ ' . (int) $result['count'] . ' টি Paid এন্ট্রি যোগ হয়েছে (Folio: ' . $result['folio_no'] . ')।';
+        $pdo->beginTransaction();
+        try {
+            $c_stmt = $pdo->prepare("SELECT * FROM monthly_fee_online_claims WHERE id = ? AND status = 'Pending' LIMIT 1 FOR UPDATE");
+            $c_stmt->execute([$claim_id]);
+            $claim = $c_stmt->fetch();
+            if ($claim && !branch_student_ok($pdo, (int) $claim['student_id'])) {
+                $claim = false;
             }
-        } elseif ($_POST['claim_action'] === 'reject') {
-            $pdo->prepare("UPDATE monthly_fee_online_claims SET status = 'Rejected', verified_by = ?, verified_at = NOW() WHERE id = ?")
-                ->execute([$admin_name, $claim_id]);
-            sec_log_activity($pdo, 'Finance', 'Update', "Online Fee Payment Reject করা হয়েছে: Student ID {$claim['student_id']}, Trx ID {$claim['trx_id']}");
-            $_SESSION['fop_msg'] = 'Payment Reject করা হয়েছে।';
+
+            if (!$claim) {
+                $pdo->rollBack();
+                $_SESSION['fop_err'] = 'এই সাবমিশন আর Pending নেই।';
+            } elseif ($_POST['claim_action'] === 'approve') {
+                // Finance-এ আসল Paid এন্ট্রি — প্রতিটা Account Head-এর জন্য আলাদা রো, একই Folio No
+                $result = mf_post_to_finance($pdo, $claim, $claim['method']);
+                if ($result['count'] <= 0) {
+                    $pdo->rollBack();
+                    $_SESSION['fop_err'] = 'এই মাসে এখন আর কোনো Due নেই (সম্ভবত ইতিমধ্যে জমা হয়ে গেছে) — তাই নতুন কোনো এন্ট্রি বসানো হয়নি।';
+                } else {
+                    $pdo->prepare(
+                        "UPDATE monthly_fee_online_claims SET status = 'Approved', verified_by = ?, verified_at = NOW(), folio_no = ? WHERE id = ? AND status = 'Pending'"
+                    )->execute([$admin_name, $result['folio_no'], $claim_id]);
+                    $pdo->commit();
+                    sec_log_activity($pdo, 'Finance', 'Update', "Online Fee Payment Approve করা হয়েছে: Student ID {$claim['student_id']}, Trx ID {$claim['trx_id']}");
+                    $_SESSION['fop_msg'] = 'Payment Approve করা হয়েছে — Finance-এ ' . (int) $result['count'] . ' টি Paid এন্ট্রি যোগ হয়েছে (Folio: ' . $result['folio_no'] . ')।';
+                }
+            } elseif ($_POST['claim_action'] === 'reject') {
+                $pdo->prepare("UPDATE monthly_fee_online_claims SET status = 'Rejected', verified_by = ?, verified_at = NOW() WHERE id = ? AND status = 'Pending'")
+                    ->execute([$admin_name, $claim_id]);
+                $pdo->commit();
+                sec_log_activity($pdo, 'Finance', 'Update', "Online Fee Payment Reject করা হয়েছে: Student ID {$claim['student_id']}, Trx ID {$claim['trx_id']}");
+                $_SESSION['fop_msg'] = 'Payment Reject করা হয়েছে।';
+            } else {
+                $pdo->rollBack();
+            }
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            error_log('Online fee claim error: ' . $e->getMessage());
+            $_SESSION['fop_err'] = 'প্রসেস করা যায়নি, আবার চেষ্টা করুন।';
         }
     }
     header('Location: index.php?page=finance_online_payments');
@@ -68,7 +84,7 @@ $pending_list = $pdo->query(
      FROM monthly_fee_online_claims
      LEFT JOIN students ON students.id = monthly_fee_online_claims.student_id
      LEFT JOIN academic_classes ON academic_classes.id = monthly_fee_online_claims.class_id
-     WHERE monthly_fee_online_claims.status = 'Pending' AND monthly_fee_online_claims.method <> 'AutoGateway'
+     WHERE monthly_fee_online_claims.status = 'Pending' AND monthly_fee_online_claims.method <> 'AutoGateway'" . branch_sql_inline('students.branch_id') . "
      ORDER BY monthly_fee_online_claims.submitted_at DESC"
 )->fetchAll();
 
@@ -76,7 +92,7 @@ $recent_list = $pdo->query(
     "SELECT monthly_fee_online_claims.*, students.name_en, students.student_id AS student_code
      FROM monthly_fee_online_claims
      LEFT JOIN students ON students.id = monthly_fee_online_claims.student_id
-     WHERE monthly_fee_online_claims.status <> 'Pending'
+     WHERE monthly_fee_online_claims.status <> 'Pending'" . branch_sql_inline('students.branch_id') . "
      ORDER BY monthly_fee_online_claims.verified_at DESC LIMIT 20"
 )->fetchAll();
 

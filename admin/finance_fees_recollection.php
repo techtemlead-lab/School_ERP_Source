@@ -81,13 +81,12 @@ function fr_resolve_payable(PDO $pdo, int $student_id, int $session_id, int $cla
     // period = 0 (Admission)-এর জন্যও ওয়েভার লুকআপ হবে — "if ($period > 0)" গার্ড থাকায়
     // Admission Fee-এর ওয়েভার Recollection-এ আগে কখনো এপ্লাই হতো না
     $waived = 0.0;
-    $w = $pdo->prepare("SELECT waiver_type, waiver_value FROM finance_student_waivers WHERE student_id = ? AND session_id = ? AND month = ? AND ac_head_id = ? AND status = 'Active' LIMIT 1");
+    $w = $pdo->prepare("SELECT waiver_type, waiver_value FROM finance_student_waivers WHERE student_id = ? AND session_id = ? AND month = ? AND ac_head_id = ? AND status = 'Active'");
     $w->execute([$student_id, $session_id, $period, $ac_head_id]);
-    $wr = $w->fetch();
-    if ($wr) {
-        $waived = $wr['waiver_type'] === 'Percentage' ? round($base * (float) $wr['waiver_value'] / 100, 2) : (float) $wr['waiver_value'];
-        $waived = min($waived, $base);
+    foreach ($w->fetchAll() as $wr) {
+        $waived += $wr['waiver_type'] === 'Percentage' ? round($base * (float) $wr['waiver_value'] / 100, 2) : (float) $wr['waiver_value'];
     }
+    $waived = min(round($waived, 2), $base);
     return max(0, round($base - $waived, 2));
 }
 
@@ -103,142 +102,173 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isset($_POST['update_item'])) {
         $id = (int) ($_POST['id'] ?? 0);
-        $new_amount = (float) ($_POST['new_amount'] ?? 0);
+        $new_amount = round((float) ($_POST['new_amount'] ?? 0), 2);
         $new_method = trim($_POST['new_payment_method'] ?? 'Cash');
         if (!in_array($new_method, ['Cash', 'Bank', 'bKash', 'Nagad'], true)) { $new_method = 'Cash'; }
 
-        $stmt = $pdo->prepare("SELECT * FROM finance_fee_collections WHERE id = ?");
-        $stmt->execute([$id]);
-        $row = $stmt->fetch();
+        $pdo->beginTransaction();
+        try {
+            $stmt = $pdo->prepare("SELECT * FROM finance_fee_collections WHERE id = ? AND status = 'Paid' FOR UPDATE");
+            $stmt->execute([$id]);
+            $row = $stmt->fetch();
 
-        if (!$row) {
-            $_SESSION['fr_err'] = 'এই Collection এন্ট্রি পাওয়া যায়নি।';
-        } elseif ($new_amount <= 0) {
-            $_SESSION['fr_err'] = 'সঠিক Amount দিন।';
-        } else {
-            $stu = $pdo->prepare("SELECT class_id FROM students WHERE id = ?");
-            $stu->execute([(int) $row['student_id']]);
-            $class_id = (int) $stu->fetchColumn();
+            if (!$row || !branch_student_ok($pdo, (int) $row['student_id'])) {
+                $pdo->rollBack();
+                $_SESSION['fr_err'] = 'এই Collection এন্ট্রি পাওয়া যায়নি অথবা আপনার ব্রাঞ্চের আওতাধীন নয়।';
+            } elseif ($new_amount <= 0) {
+                $pdo->rollBack();
+                $_SESSION['fr_err'] = 'সঠিক Amount দিন।';
+            } else {
+                $stu = $pdo->prepare("SELECT student_id, name_en, class_id FROM students WHERE id = ?");
+                $stu->execute([(int) $row['student_id']]);
+                $fr_stu_row = $stu->fetch();
+                $class_id = $fr_stu_row ? (int) $fr_stu_row['class_id'] : 0;
 
-            $period = (int) $row['month'];
-            $ac_head_id = (int) $row['ac_head_id'];
-            $payable = $ac_head_id > 0 ? fr_resolve_payable($pdo, (int) $row['student_id'], (int) $row['session_id'], $class_id, $period, $ac_head_id) : $new_amount;
+                $period = (int) $row['month'];
+                $ac_head_id = (int) $row['ac_head_id'];
+                $payable = $ac_head_id > 0 ? fr_resolve_payable($pdo, (int) $row['student_id'], (int) $row['session_id'], $class_id, $period, $ac_head_id) : $new_amount;
 
-            $others = $pdo->prepare(
-                "SELECT COALESCE(SUM(amount),0) FROM finance_fee_collections
-                 WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? AND ac_head_id = ? AND id != ?"
-            );
-            $others->execute([(int) $row['student_id'], (int) $row['session_id'], $row['period_type'], $period, $ac_head_id, $id]);
-            $paid_others = (float) $others->fetchColumn();
+                $others = $pdo->prepare(
+                    "SELECT COALESCE(SUM(amount),0) FROM finance_fee_collections
+                     WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? AND ac_head_id = ? AND status = 'Paid' AND id != ?"
+                );
+                $others->execute([(int) $row['student_id'], (int) $row['session_id'], $row['period_type'], $period, $ac_head_id, $id]);
+                $paid_others = (float) $others->fetchColumn();
 
-            $max_allowed = max(0, round($payable - $paid_others, 2));
-            if ($ac_head_id > 0 && $new_amount > $max_allowed) { $new_amount = $max_allowed; }
+                $max_allowed = max(0, round($payable - $paid_others, 2));
+                if ($ac_head_id > 0 && $new_amount > $max_allowed) { $new_amount = $max_allowed; }
 
-            $pdo->prepare("UPDATE finance_fee_collections SET amount = ?, payment_method = ? WHERE id = ?")
-                ->execute([$new_amount, $new_method, $id]);
+                $pdo->prepare("UPDATE finance_fee_collections SET amount = ?, payment_method = ? WHERE id = ?")
+                    ->execute([$new_amount, $new_method, $id]);
+                $pdo->commit();
 
-            $fr_stu = $pdo->prepare("SELECT student_id, name_en FROM students WHERE id = ?");
-            $fr_stu->execute([(int) $row['student_id']]);
-            $fr_stu_row = $fr_stu->fetch();
-            $fr_stu_lbl = $fr_stu_row ? ($fr_stu_row['student_id'] . ' - ' . $fr_stu_row['name_en']) : ('#' . $row['student_id']);
-            sec_log_activity($pdo, 'Finance', 'Update', "Fee Collection এন্ট্রি সংশোধন করা হয়েছে: {$fr_stu_lbl}, পূর্বে ৳" . fr_money($row['amount']) . " → নতুন ৳" . fr_money($new_amount) . " (Folio: " . ($_POST['folio_no'] ?? '') . ")");
+                $fr_stu_lbl = $fr_stu_row ? ($fr_stu_row['student_id'] . ' - ' . $fr_stu_row['name_en']) : ('#' . $row['student_id']);
+                sec_log_activity($pdo, 'Finance', 'Update', "Fee Collection এন্ট্রি সংশোধন করা হয়েছে: {$fr_stu_lbl}, পূর্বে ৳" . fr_money($row['amount']) . " → নতুন ৳" . fr_money($new_amount) . " (Folio: " . ($row['folio_no'] ?? '') . ")");
 
-            $_SESSION['fr_msg'] = 'এন্ট্রি সংশোধন করা হয়েছে। নতুন Amount: ' . fr_money($new_amount);
+                $_SESSION['fr_msg'] = 'এন্ট্রি সংশোধন করা হয়েছে। নতুন Amount: ' . fr_money($new_amount);
+            }
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            $_SESSION['fr_err'] = 'সংশোধন করা যায়নি।';
         }
         header('Location: index.php?page=finance_fees_recollection&folio_no=' . urlencode($_POST['folio_no'] ?? '') . '&do_search=1');
         exit();
     } elseif (isset($_POST['delete_item'])) {
         $id = (int) ($_POST['id'] ?? 0);
-        $del_stmt = $pdo->prepare(
-            "SELECT fc.amount, fc.student_id, s.student_id AS student_code, s.name_en AS student_name
-             FROM finance_fee_collections fc LEFT JOIN students s ON s.id = fc.student_id WHERE fc.id = ?"
-        );
-        $del_stmt->execute([$id]);
-        $del_row = $del_stmt->fetch();
-        $pdo->prepare("DELETE FROM finance_fee_collections WHERE id = ?")->execute([$id]);
-        if ($del_row) {
-            $del_stu_lbl = $del_row['student_code'] ? ($del_row['student_code'] . ' - ' . $del_row['student_name']) : ('#' . $del_row['student_id']);
-            sec_log_activity($pdo, 'Finance', 'Delete', "Fee Collection এন্ট্রি Void করা হয়েছে: {$del_stu_lbl}, পরিমাণ ৳" . fr_money($del_row['amount']) . " (Folio: " . ($_POST['folio_no'] ?? '') . ")");
+        $pdo->beginTransaction();
+        try {
+            $del_stmt = $pdo->prepare(
+                "SELECT fc.*, s.student_id AS student_code, s.name_en AS student_name
+                 FROM finance_fee_collections fc LEFT JOIN students s ON s.id = fc.student_id WHERE fc.id = ? AND fc.status = 'Paid' FOR UPDATE"
+            );
+            $del_stmt->execute([$id]);
+            $del_row = $del_stmt->fetch();
+            if (!$del_row || !branch_student_ok($pdo, (int) $del_row['student_id'])) {
+                $pdo->rollBack();
+                $_SESSION['fr_err'] = 'এই এন্ট্রি Void করার অনুমতি নেই অথবা আগে থেকেই Void।';
+            } else {
+                $pdo->prepare("UPDATE finance_fee_collections SET status = 'Void' WHERE id = ?")->execute([$id]);
+                if (!empty($del_row['folio_no']) && !empty($del_row['ac_head_id'])) {
+                    $pdo->prepare(
+                        "UPDATE finance_student_waivers SET status = 'Inactive'
+                         WHERE folio_no = ? AND student_id = ? AND month = ? AND ac_head_id = ? AND status = 'Active'"
+                    )->execute([$del_row['folio_no'], (int) $del_row['student_id'], (int) $del_row['month'], (int) $del_row['ac_head_id']]);
+                }
+                $pdo->commit();
+                $del_stu_lbl = $del_row['student_code'] ? ($del_row['student_code'] . ' - ' . $del_row['student_name']) : ('#' . $del_row['student_id']);
+                sec_log_activity($pdo, 'Finance', 'Delete', "Fee Collection এন্ট্রি Void করা হয়েছে: {$del_stu_lbl}, পরিমাণ ৳" . fr_money($del_row['amount']) . " (Folio: " . ($del_row['folio_no'] ?? '') . ")");
+                $_SESSION['fr_msg'] = 'এন্ট্রি Void করা হয়েছে।';
+            }
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            $_SESSION['fr_err'] = 'Void করা যায়নি।';
         }
-        $_SESSION['fr_msg'] = 'এন্ট্রি Void করা হয়েছে (মুছে ফেলা হয়েছে)।';
         header('Location: index.php?page=finance_fees_recollection&folio_no=' . urlencode($_POST['folio_no'] ?? '') . '&do_search=1');
         exit();
     } elseif (isset($_POST['collect_due'])) {
-        // একই Period+Head-এর বাকি থাকা Due এখান থেকেই সরাসরি কালেক্ট করা — নতুন Folio/আলাদা
-        // Money Receipt তৈরি না করে, একই এন্ট্রির amount-এই যোগ হয়ে যায় (যেমন 200+50=250,
-        // Due 0), তাই একই পুরনো Folio/Receipt-এই সব টাকা একসাথে দেখা যাবে। এই একই Folio-র
-        // Receipt Token দিয়েই (পুরনো এন্ট্রিতে টোকেন না থাকলে নতুন বানিয়ে ওই Folio-র সব
-        // রো-তে বসিয়ে দেওয়া হয়) অভিভাবকের কাছে Money Receipt লিংকসহ SMS যায়।
         $id = (int) ($_POST['id'] ?? 0);
-        $collect_amount = (float) ($_POST['collect_amount'] ?? 0);
+        $collect_amount = round((float) ($_POST['collect_amount'] ?? 0), 2);
         $collect_method = trim($_POST['collect_payment_method'] ?? 'Cash');
         if (!in_array($collect_method, ['Cash', 'Bank', 'bKash', 'Nagad'], true)) { $collect_method = 'Cash'; }
 
-        $stmt = $pdo->prepare(
-            "SELECT fc.*, fh.ac_head FROM finance_fee_collections fc
-             LEFT JOIN finance_account_heads fh ON fh.id = fc.ac_head_id
-             WHERE fc.id = ?"
-        );
-        $stmt->execute([$id]);
-        $row = $stmt->fetch();
-
-        if (!$row) {
-            $_SESSION['fr_err'] = 'এই Collection এন্ট্রি পাওয়া যায়নি।';
-        } elseif ($collect_amount <= 0) {
-            $_SESSION['fr_err'] = 'সঠিক Amount দিন।';
-        } else {
-            $student_id = (int) $row['student_id'];
-            $session_id = (int) $row['session_id'];
-            $period = (int) $row['month'];
-            $ac_head_id = (int) $row['ac_head_id'];
-
-            $stu = $pdo->prepare("SELECT class_id FROM students WHERE id = ?");
-            $stu->execute([$student_id]);
-            $class_id = (int) $stu->fetchColumn();
-
-            $payable = $ac_head_id > 0 ? fr_resolve_payable($pdo, $student_id, $session_id, $class_id, $period, $ac_head_id) : 0.0;
-            $paid_total = $pdo->prepare(
-                "SELECT COALESCE(SUM(amount),0) FROM finance_fee_collections
-                 WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? AND ac_head_id = ?"
+        $pdo->beginTransaction();
+        try {
+            $stmt = $pdo->prepare(
+                "SELECT fc.*, fh.ac_head FROM finance_fee_collections fc
+                 LEFT JOIN finance_account_heads fh ON fh.id = fc.ac_head_id
+                 WHERE fc.id = ? AND fc.status = 'Paid' FOR UPDATE"
             );
-            $paid_total->execute([$student_id, $session_id, $row['period_type'], $period, $ac_head_id]);
-            $due = max(0, round($payable - (float) $paid_total->fetchColumn(), 2));
+            $stmt->execute([$id]);
+            $row = $stmt->fetch();
 
-            if ($due <= 0) {
-                $_SESSION['fr_err'] = 'এই Period/Fee Type-এর কোনো Due নেই — কালেক্ট করার প্রয়োজন নেই।';
+            if (!$row || !branch_student_ok($pdo, (int) $row['student_id'])) {
+                $pdo->rollBack();
+                $_SESSION['fr_err'] = 'এই Collection এন্ট্রি পাওয়া যায়নি অথবা আপনার ব্রাঞ্চের আওতাধীন নয়।';
+            } elseif ($collect_amount <= 0) {
+                $pdo->rollBack();
+                $_SESSION['fr_err'] = 'সঠিক Amount দিন।';
             } else {
-                $collect_amount = min($collect_amount, $due); // Due-এর বেশি নেওয়া যাবে না (সার্ভার-সাইড ক্ল্যাম্প)
-                $old_amount = (float) $row['amount'];
-                $merged_amount = round($old_amount + $collect_amount, 2);
-                $folio_no_this = (string) $row['folio_no'];
+                $student_id = (int) $row['student_id'];
+                $session_id = (int) $row['session_id'];
+                $period = (int) $row['month'];
+                $ac_head_id = (int) $row['ac_head_id'];
 
-                // এই Folio-র (এই একটা রো না — পুরো Folio-র) Receipt Token — পুরনো এন্ট্রি হলে
-                // টোকেন না-ও থাকতে পারে (এই ফিচার আসার আগে কালেক্ট করা), তখন নতুন বানিয়ে
-                // ঐ Folio-র সবগুলো রো-তেই বসিয়ে দেওয়া হয় যাতে money_receipt.php লিংক কাজ করে
-                $token_stmt = $pdo->prepare("SELECT receipt_token FROM finance_fee_collections WHERE folio_no = ? AND receipt_token IS NOT NULL AND receipt_token != '' LIMIT 1");
-                $token_stmt->execute([$folio_no_this]);
-                $folio_token = $token_stmt->fetchColumn();
-                if (!$folio_token) {
-                    $folio_token = fc_new_receipt_token();
-                    $pdo->prepare("UPDATE finance_fee_collections SET receipt_token = ? WHERE folio_no = ?")->execute([$folio_token, $folio_no_this]);
+                $stu = $pdo->prepare("SELECT student_id, name_en, class_id, branch_id FROM students WHERE id = ?");
+                $stu->execute([$student_id]);
+                $fr_stu_row = $stu->fetch();
+                $class_id = $fr_stu_row ? (int) $fr_stu_row['class_id'] : 0;
+
+                $payable = $ac_head_id > 0 ? fr_resolve_payable($pdo, $student_id, $session_id, $class_id, $period, $ac_head_id) : 0.0;
+                $paid_total = $pdo->prepare(
+                    "SELECT COALESCE(SUM(amount),0) FROM finance_fee_collections
+                     WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? AND ac_head_id = ? AND status = 'Paid'"
+                );
+                $paid_total->execute([$student_id, $session_id, $row['period_type'], $period, $ac_head_id]);
+                $due = max(0, round($payable - (float) $paid_total->fetchColumn(), 2));
+
+                if ($due <= 0) {
+                    $pdo->rollBack();
+                    $_SESSION['fr_err'] = 'এই Period/Fee Type-এর কোনো Due নেই — কালেক্ট করার প্রয়োজন নেই।';
+                } else {
+                    $collect_amount = min($collect_amount, $due);
+                    $old_amount = (float) $row['amount'];
+                    $merged_amount = round($old_amount + $collect_amount, 2);
+                    $folio_no_this = (string) $row['folio_no'];
+
+                    $token_stmt = $pdo->prepare("SELECT receipt_token FROM finance_fee_collections WHERE folio_no = ? AND receipt_token IS NOT NULL AND receipt_token != '' LIMIT 1");
+                    $token_stmt->execute([$folio_no_this]);
+                    $folio_token = $token_stmt->fetchColumn();
+                    if (!$folio_token) {
+                        $folio_token = fc_new_receipt_token();
+                        $pdo->prepare("UPDATE finance_fee_collections SET receipt_token = ? WHERE folio_no = ?")->execute([$folio_token, $folio_no_this]);
+                    }
+
+                    if ($collect_method === $row['payment_method']) {
+                        $pdo->prepare("UPDATE finance_fee_collections SET amount = ? WHERE id = ?")->execute([$merged_amount, $id]);
+                    } else {
+                        $row_bid = $row['branch_id'] ?? ($fr_stu_row['branch_id'] ?? null);
+                        $ins_due = $pdo->prepare(
+                            "INSERT INTO finance_fee_collections (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, folio_no, receipt_token, collected_by, status)
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Paid')"
+                        );
+                        $ins_due->execute([$student_id, $session_id, $row_bid, $row['period_type'], $period, $ac_head_id ?: null, $collect_amount, $collect_method, $folio_no_this, $folio_token, $_SESSION['admin_user'] ?? '']);
+                        $new_due_id = (int) $pdo->lastInsertId();
+                        $pdo->prepare("UPDATE finance_fee_collections SET receipt_no = ? WHERE id = ?")
+                            ->execute(['RC' . date('ym') . '-' . str_pad((string) $new_due_id, 5, '0', STR_PAD_LEFT), $new_due_id]);
+                    }
+                    $pdo->commit();
+
+                    $fr_stu_lbl = $fr_stu_row ? ($fr_stu_row['student_id'] . ' - ' . $fr_stu_row['name_en']) : ('#' . $student_id);
+                    sec_log_activity($pdo, 'Finance', 'Update', "Due Collection (Re-collection পেজ থেকে, Folio: {$folio_no_this}): {$fr_stu_lbl}, {$row['ac_head']}, +৳" . fr_money($collect_amount) . " ({$collect_method})");
+
+                    fc_send_receipt_sms($pdo, $student_id, $folio_no_this, $folio_token, $collect_amount, [(string) ($row['ac_head'] ?: 'Fees')]);
+
+                    $_SESSION['fr_msg'] = 'বাকি ৳' . fr_money($collect_amount) . ' (' . htmlspecialchars($collect_method) . ') Folio-তে (' . htmlspecialchars($folio_no_this) . ') যোগ হয়েছে।';
                 }
-
-                // পুরনো এন্ট্রির amount-এই যোগ হয়ে যাচ্ছে (200+50=250) — নতুন এন্ট্রি না, নতুন Folio না
-                $pdo->prepare("UPDATE finance_fee_collections SET amount = ? WHERE id = ?")->execute([$merged_amount, $id]);
-
-                $fr_stu = $pdo->prepare("SELECT student_id, name_en FROM students WHERE id = ?");
-                $fr_stu->execute([$student_id]);
-                $fr_stu_row = $fr_stu->fetch();
-                $fr_stu_lbl = $fr_stu_row ? ($fr_stu_row['student_id'] . ' - ' . $fr_stu_row['name_en']) : ('#' . $student_id);
-                sec_log_activity($pdo, 'Finance', 'Update', "Due Collection (Re-collection পেজ থেকে, একই Folio-তে যোগ): {$fr_stu_lbl}, {$row['ac_head']}, ৳" . fr_money($old_amount) . " + ৳" . fr_money($collect_amount) . " = ৳" . fr_money($merged_amount) . " (Folio: {$folio_no_this})");
-
-                // SMS-এ এই মুহূর্তে যা কালেক্ট হলো শুধু সেই amount-টাই দেখানো হয় (মোট amount না),
-                // যাতে অভিভাবক বুঝতে পারেন এইবার ঠিক কত টাকা জমা দিলেন — লিংকে ক্লিক করলে অবশ্য
-                // Money Receipt-এ Folio-র সম্পূর্ণ (মার্জ হওয়া) মোট টাকাই দেখাবে
-                fc_send_receipt_sms($pdo, $student_id, $folio_no_this, $folio_token, $collect_amount, [(string) ($row['ac_head'] ?: 'Fees')]);
-
-                $_SESSION['fr_msg'] = 'বাকি ৳' . fr_money($collect_amount) . ' একই Folio-তে (' . $folio_no_this . ') যোগ হয়েছে — এন্ট্রির Amount এখন ৳' . fr_money($merged_amount) . '। অভিভাবককে Money Receipt লিংকসহ SMS পাঠানো হয়েছে (SMS Settings-এ টগল অন থাকলে)।';
             }
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            $_SESSION['fr_err'] = 'Due কালেক্ট করা যায়নি।';
         }
         header('Location: index.php?page=finance_fees_recollection&folio_no=' . urlencode($_POST['folio_no'] ?? '') . '&do_search=1');
         exit();
@@ -253,7 +283,7 @@ $do_search = isset($_GET['do_search']);
 
 $rows = [];
 if ($do_search && $folio_no !== '') {
-    $frc_where = ['fc.folio_no = ?']; $frc_params = [$folio_no];
+    $frc_where = ['fc.folio_no = ?', "fc.status = 'Paid'"]; $frc_params = [$folio_no];
     branch_apply_filter($frc_where, $frc_params, 's.branch_id');
     $stmt = $pdo->prepare(
         "SELECT fc.*, s.student_id AS student_code, s.name_en AS student_name, s.roll_no, s.class_id,
@@ -272,14 +302,9 @@ if ($do_search && $folio_no !== '') {
 $grand_total = 0.0;
 foreach ($rows as $r) { $grand_total += (float) $r['amount']; }
 
-// -----------------------------------------------------------
-// প্রতিটা লাইন-আইটেমের Period+Head-এর জন্য বাকি Due — এই ফলিও ছাড়াও ঐ Student-এর
-// সবগুলো Folio মিলিয়ে (Payable - সব মিলিয়ে Paid) হিসাব করা হয়, যাতে কিস্তিতে
-// একাধিকবার পেমেন্ট করা থাকলেও ডাবল-কাউন্ট না হয়
-// -----------------------------------------------------------
 $fr_dues = [];
 $fr_grand_due = 0.0;
-$fr_due_cache = []; // একই Period+Head একাধিক কিস্তিতে (একাধিক রো) পেইড হলেও Due একবারই কাউন্ট হবে
+$fr_due_cache = [];
 foreach ($rows as $r) {
     $ac_head_id = (int) $r['ac_head_id'];
     if ($ac_head_id <= 0) { $fr_dues[$r['id']] = 0.0; continue; }
@@ -288,7 +313,7 @@ foreach ($rows as $r) {
         $payable = fr_resolve_payable($pdo, (int) $r['student_id'], (int) $r['session_id'], (int) $r['class_id'], (int) $r['month'], $ac_head_id);
         $paid_total_stmt = $pdo->prepare(
             "SELECT COALESCE(SUM(amount),0) FROM finance_fee_collections
-             WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? AND ac_head_id = ?"
+             WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? AND ac_head_id = ? AND status = 'Paid'"
         );
         $paid_total_stmt->execute([(int) $r['student_id'], (int) $r['session_id'], $r['period_type'], (int) $r['month'], $ac_head_id]);
         $fr_due_cache[$ckey] = max(0, round($payable - (float) $paid_total_stmt->fetchColumn(), 2));

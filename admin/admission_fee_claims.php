@@ -21,28 +21,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['claim_action'])) {
         $claim_id = (int) ($_POST['claim_id'] ?? 0);
         $admin_name = $_SESSION['admin_user'] ?? 'Admin';
 
-        $c_stmt = $pdo->prepare("SELECT * FROM admission_fee_claims WHERE id = ? AND status = 'Pending' LIMIT 1");
-        $c_stmt->execute([$claim_id]);
-        $claim = $c_stmt->fetch();
+        $pdo->beginTransaction();
+        try {
+            $c_stmt = $pdo->prepare("SELECT * FROM admission_fee_claims WHERE id = ? AND status = 'Pending' LIMIT 1 FOR UPDATE");
+            $c_stmt->execute([$claim_id]);
+            $claim = $c_stmt->fetch();
+            if ($claim && !empty($claim['student_pk']) && !branch_student_ok($pdo, (int) $claim['student_pk'])) {
+                $claim = false;
+            }
 
-        if (!$claim) {
-            $_SESSION['afc_err'] = 'এই সাবমিশন আর Pending নেই।';
-        } elseif ($_POST['claim_action'] === 'approve') {
-            // ১) Finance Module-এর আসল টেবিলে Paid এন্ট্রি বসানো হচ্ছে (period_type='Admission')
-            $fc_id = af_post_to_finance($pdo, $claim, $claim['method']);
-            // ২) Claim টা Approved হিসেবে মার্ক + student-এর status কে 'Pending' থেকে আটকে রাখা হচ্ছে না —
-            //    সেটা এডমিশন টেস্ট/লটারি/রেজাল্ট মডিউল থেকেই নিয়ন্ত্রিত হয়, পেমেন্ট শুধু ফি হিসাবের অংশ
-            $pdo->prepare("UPDATE admission_fee_claims SET status = 'Approved', verified_by = ?, verified_at = NOW(), finance_collection_id = ? WHERE id = ?")
-                ->execute([$admin_name, $fc_id ?: null, $claim_id]);
-            sec_log_activity($pdo, 'Admission', 'Update', "Admission Fee Claim Approve করা হয়েছে: Trx ID {$claim['trx_id']}, Amount {$claim['amount']}");
-            $_SESSION['afc_msg'] = $fc_id
-                ? 'Payment Approve করা হয়েছে — Finance-এ Paid এন্ট্রি যোগ হয়েছে।'
-                : 'Payment Approve করা হয়েছে, তবে কোনো Account Head সেট করা নেই বলে Finance-এ পোস্ট করা যায়নি — আগে Online Payment Settings থেকে Account Head সিলেক্ট করে নিন।';
-        } elseif ($_POST['claim_action'] === 'reject') {
-            $pdo->prepare("UPDATE admission_fee_claims SET status = 'Rejected', verified_by = ?, verified_at = NOW() WHERE id = ?")
-                ->execute([$admin_name, $claim_id]);
-            sec_log_activity($pdo, 'Admission', 'Update', "Admission Fee Claim Reject করা হয়েছে: Trx ID {$claim['trx_id']}, Amount {$claim['amount']}");
-            $_SESSION['afc_msg'] = 'Payment Reject করা হয়েছে।';
+            if (!$claim) {
+                $pdo->rollBack();
+                $_SESSION['afc_err'] = 'এই সাবমিশন আর Pending নেই।';
+            } elseif ($_POST['claim_action'] === 'approve') {
+                // ১) Finance Module-এর আসল টেবিলে Paid এন্ট্রি বসানো হচ্ছে (period_type='Admission')
+                $fc_id = af_post_to_finance($pdo, $claim, $claim['method']);
+                // ২) Claim টা Approved হিসেবে মার্ক
+                $pdo->prepare("UPDATE admission_fee_claims SET status = 'Approved', verified_by = ?, verified_at = NOW(), finance_collection_id = ? WHERE id = ? AND status = 'Pending'")
+                    ->execute([$admin_name, $fc_id ?: null, $claim_id]);
+                $pdo->commit();
+                sec_log_activity($pdo, 'Admission', 'Update', "Admission Fee Claim Approve করা হয়েছে: Trx ID {$claim['trx_id']}, Amount {$claim['amount']}");
+                $_SESSION['afc_msg'] = 'Payment Approve করা হয়েছে — Finance-এ Paid এন্ট্রি যোগ হয়েছে।';
+            } elseif ($_POST['claim_action'] === 'reject') {
+                $pdo->prepare("UPDATE admission_fee_claims SET status = 'Rejected', verified_by = ?, verified_at = NOW() WHERE id = ? AND status = 'Pending'")
+                    ->execute([$admin_name, $claim_id]);
+                $pdo->commit();
+                sec_log_activity($pdo, 'Admission', 'Update', "Admission Fee Claim Reject করা হয়েছে: Trx ID {$claim['trx_id']}, Amount {$claim['amount']}");
+                $_SESSION['afc_msg'] = 'Payment Reject করা হয়েছে।';
+            } else {
+                $pdo->rollBack();
+            }
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            error_log('Admission claim error: ' . $e->getMessage());
+            $_SESSION['afc_err'] = 'প্রসেস করা যায়নি, আবার চেষ্টা করুন।';
         }
     }
     header('Location: index.php?page=admission_fee_claims');
@@ -56,7 +68,7 @@ $pending_stmt = $pdo->query(
      LEFT JOIN students ON students.id = admission_fee_claims.student_pk
      LEFT JOIN academic_classes ON academic_classes.id = admission_fee_claims.class_id
      LEFT JOIN academic_sessions ON academic_sessions.id = admission_fee_claims.session_id
-     WHERE admission_fee_claims.status = 'Pending' AND admission_fee_claims.method != 'AutoGateway'
+     WHERE admission_fee_claims.status = 'Pending' AND admission_fee_claims.method != 'AutoGateway'" . branch_sql_inline('students.branch_id') . "
      ORDER BY admission_fee_claims.submitted_at DESC"
 );
 $pending_list = $pending_stmt->fetchAll();
@@ -68,7 +80,7 @@ $recent_stmt = $pdo->query(
      LEFT JOIN students ON students.id = admission_fee_claims.student_pk
      LEFT JOIN academic_classes ON academic_classes.id = admission_fee_claims.class_id
      LEFT JOIN academic_sessions ON academic_sessions.id = admission_fee_claims.session_id
-     WHERE admission_fee_claims.status != 'Pending'
+     WHERE admission_fee_claims.status != 'Pending'" . branch_sql_inline('students.branch_id') . "
      ORDER BY admission_fee_claims.submitted_at DESC LIMIT 30"
 );
 $recent_list = $recent_stmt->fetchAll();
@@ -80,7 +92,7 @@ $auto_pending_stmt = $pdo->query(
      LEFT JOIN students ON students.id = admission_fee_claims.student_pk
      LEFT JOIN academic_classes ON academic_classes.id = admission_fee_claims.class_id
      LEFT JOIN academic_sessions ON academic_sessions.id = admission_fee_claims.session_id
-     WHERE admission_fee_claims.status = 'Pending' AND admission_fee_claims.method = 'AutoGateway'
+     WHERE admission_fee_claims.status = 'Pending' AND admission_fee_claims.method = 'AutoGateway'" . branch_sql_inline('students.branch_id') . "
      ORDER BY admission_fee_claims.submitted_at DESC"
 );
 $auto_pending_list = $auto_pending_stmt->fetchAll();

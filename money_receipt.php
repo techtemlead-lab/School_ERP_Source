@@ -67,7 +67,7 @@ if ($token !== '') {
          LEFT JOIN academic_sessions ses ON ses.id = fc.session_id
          LEFT JOIN finance_account_heads fh ON fh.id = fc.ac_head_id
          LEFT JOIN academic_shifts sh ON sh.id = s.shift_id
-         WHERE fc.receipt_token = ?
+         WHERE fc.receipt_token = ? AND fc.status = 'Paid'
          ORDER BY fc.id ASC"
     );
     $stmt->execute([$token]);
@@ -100,7 +100,7 @@ if ($first && $mr_wv_student) {
     require_once __DIR__ . '/admin/finance_due_report_common.php';
     $mr_fee_heads = $pdo->query("SELECT id, ac_code, ac_head FROM finance_account_heads")->fetchAll();
     $mr_period_cache = [];
-    $mr_first_stmt = $pdo->prepare("SELECT MIN(id) FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND month = ? AND ac_head_id = ?");
+    $mr_first_stmt = $pdo->prepare("SELECT MIN(id) FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND month = ? AND ac_head_id = ? AND status = 'Paid'");
     foreach ($rows as $r) {
         $hid = (int) $r['ac_head_id'];
         if ($hid <= 0) continue;

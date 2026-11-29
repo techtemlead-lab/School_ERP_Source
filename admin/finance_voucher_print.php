@@ -3,6 +3,10 @@
 require_once __DIR__ . '/../config/portal_access.php';
 erp_portal_controller_role(['admin']);
 erp_portal_require_role($pdo, 'admin', 'finance_voucher_print');
+if (function_exists('sec_enforce_session')) {
+    sec_enforce_session($pdo, 'admin');
+}
+branch_ensure_column($pdo, 'finance_vouchers');
 function vpv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 function vp_money($n): string { return number_format((float) $n, 2); }
 
@@ -47,8 +51,10 @@ vp_ensure_column($pdo, 'finance_vouchers', 'cheque_no', "VARCHAR(60) NULL AFTER 
 vp_ensure_column($pdo, 'finance_vouchers', 'party_name', "VARCHAR(150) NULL AFTER cheque_no");
 
 $id = (int) ($_GET['id'] ?? 0);
-$stmt = $pdo->prepare("SELECT * FROM finance_vouchers WHERE id = ?");
-$stmt->execute([$id]);
+$fvp_w = ['id = ?']; $fvp_p = [$id];
+branch_apply_filter($fvp_w, $fvp_p);
+$stmt = $pdo->prepare("SELECT * FROM finance_vouchers WHERE " . implode(' AND ', $fvp_w));
+$stmt->execute($fvp_p);
 $voucher = $stmt->fetch();
 
 $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();

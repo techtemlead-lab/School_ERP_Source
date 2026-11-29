@@ -124,14 +124,31 @@ if ($mother_name === '') $errors[] = "Mother's Name";
 if ($guardian_name === '') $errors[] = "Guardian's Name";
 if (!preg_match('/^01[0-9]{9}$/', $guardian_phone)) $errors[] = "Guardian's Phone (সঠিক ১১ ডিজিটের নম্বর)";
 
-// ---- Admission Fee > 0 হলে Payment method + প্রয়োজনীয় তথ্য বাধ্যতামূলক ----
-if ($af_fee_amount > 0) {
+// ---- Admission Fee > 0 হলে অনলাইন পেমেন্ট চালু থাকলে তবেই Payment method বাধ্যতামূলক ----
+$af_gw_cfg = $af_fee_amount > 0 ? af_gateway_settings($pdo) : [];
+$af_manual_ready = !empty($af_gw_cfg['manual_enabled']) && (trim((string) ($af_gw_cfg['bkash_number'] ?? '')) !== '' || trim((string) ($af_gw_cfg['nagad_number'] ?? '')) !== '');
+$af_auto_ready = !empty($af_gw_cfg['auto_enabled']) && af_auto_gateway_ready($af_gw_cfg);
+$af_online_step_active = ($af_fee_amount > 0) && !empty($af_gw_cfg['online_payment_enabled']) && ($af_manual_ready || $af_auto_ready);
+
+if ($af_online_step_active) {
     if ($pay_method !== 'Manual' && $pay_method !== 'Auto') {
         $errors[] = 'Payment Method (Manual/Online)';
     } elseif ($pay_method === 'Manual') {
-        if ($pay_sender_number === '' || $pay_trx_id === '') {
-            $errors[] = 'Payment Sender Number / Transaction ID';
+        if (!$af_manual_ready) {
+            $errors[] = 'Manual Payment (currently disabled)';
+        } elseif (!preg_match('/^01[0-9]{9}$/', $pay_sender_number) || strlen($pay_trx_id) < 4) {
+            $errors[] = 'Payment Sender Number (11 digits) / Transaction ID';
+        } else {
+            $dup_adm = $pdo->prepare("SELECT id FROM admission_fee_claims WHERE trx_id = ? AND status IN ('Pending','Approved') LIMIT 1");
+            $dup_adm->execute([$pay_trx_id]);
+            $dup_fc = $pdo->prepare("SELECT id FROM finance_fee_collections WHERE trx_id = ? AND status = 'Paid' LIMIT 1");
+            $dup_fc->execute([$pay_trx_id]);
+            if ($dup_adm->fetchColumn() || $dup_fc->fetchColumn()) {
+                $errors[] = 'Transaction ID ইতিমধ্যে ব্যবহৃত হয়েছে';
+            }
         }
+    } elseif ($pay_method === 'Auto' && !$af_auto_ready) {
+        $errors[] = 'Auto Online Payment Gateway (currently unavailable)';
     }
 }
 
@@ -299,10 +316,11 @@ try {
     }
 
     // ------------------------------------------------------------
-    // Admission Fee > 0 হলে Payment claim রেকর্ড করে সেই অনুযায়ী পরের পেজে পাঠানো হয়।
-    // ফি না থাকলে (0/খালি) — আগের মতোই সরাসরি Admission Slip পেজে যাবে।
+    // Admission Fee > 0 হলে এবং অনলাইন পেমেন্ট সক্রিয় থাকলে Payment claim রেকর্ড করা হয়।
     // ------------------------------------------------------------
-    if ($af_fee_amount > 0 && $pay_method === 'Manual') {
+    $_SESSION['af_last_slip_token'] = $slip_token;
+
+    if ($af_online_step_active && $pay_method === 'Manual') {
         $method_label = 'Manual-' . ($pay_sender_method === 'Nagad' ? 'Nagad' : 'bKash');
         $pdo->prepare(
             "INSERT INTO admission_fee_claims (student_pk, session_id, class_id, amount, method, sender_number, trx_id, status)
@@ -313,7 +331,7 @@ try {
         exit();
     }
 
-    if ($af_fee_amount > 0 && $pay_method === 'Auto') {
+    if ($af_online_step_active && $pay_method === 'Auto') {
         $pdo->prepare(
             "INSERT INTO admission_fee_claims (student_pk, session_id, class_id, amount, method, status)
              VALUES (?, ?, ?, ?, 'AutoGateway', 'Pending')"
