@@ -217,3 +217,31 @@ function td_script(bool $section_mode, string $init): string
     @media (max-width: 768px) { .td-avatar-wrap { height: 110px; } .td-avatar-wrap.td-avatar-compact { height: 68px; } .td-avatar-fallback { font-size: 20px; } }
     </style>';
 }
+
+/** website_settings + fetched employees থেকে td_card/td_filters/td_grids-এর অপশন অ্যারে তৈরি করে */
+function td_options_from_ws(array $ws, array $teachers, array $extra = []): array
+{
+    $has_directors = false;
+    $has_committee = false;
+    foreach ($teachers as $t) {
+        if (($t['type'] ?? '') === 'Board Of Directors') $has_directors = true;
+        if (($t['type'] ?? '') === 'Academic Committee') $has_committee = true;
+    }
+    return array_merge([
+        'show_photo'         => !empty($ws['show_emp_photo']),
+        'show_name'          => !empty($ws['show_emp_name']),
+        'show_designation'   => !empty($ws['show_emp_designation']),
+        'show_department'    => !empty($ws['show_emp_department']),
+        'show_qualification' => !empty($ws['show_emp_qualification']),
+        'show_mobile'        => !empty($ws['show_emp_mobile']),
+        'show_email'         => !empty($ws['show_emp_email']),
+        'show_address'       => !empty($ws['show_emp_address']),
+        'show_blood_group'   => !empty($ws['show_emp_blood_group']),
+        'show_joining_date'  => !empty($ws['show_emp_joining_date']),
+        'section_mode'       => !empty($ws['show_section_filter']),
+        'show_teachers'      => !empty($ws['show_type_teachers']),
+        'show_staffs'        => !empty($ws['show_type_staffs']),
+        'has_directors'      => $has_directors && !empty($ws['show_type_directors']),
+        'has_committee'      => $has_committee && !empty($ws['show_type_committee']),
+    ], $extra);
+}

@@ -1,67 +1,83 @@
 <?php
-// about.php - পাবলিক পেজ: মেনুবারের "আমাদের সম্পর্কে" ক্লিক করলে আসে —
-// Global Settings > General Information (Institute Settings) এর Short Description ফিল্ডের
-// সম্পূর্ণ কনটেন্ট দেখায়। (why_choose.php এর প্যাটার্ন অনুসরণ করে বানানো)
+// about.php - পাবলিক পেজ: আমাদের সম্পর্কে (প্রতিষ্ঠানের পূর্ণ পরিচিতি ও সুবিধাসমূহ)
 require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/config/lang.php';
-require_once __DIR__ . '/config/html_security.php';
+require_once __DIR__ . '/config/website_settings.php';
+require_once __DIR__ . '/config/website_facilities.php';
 
-$inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
-if (!$inst) {
-    $inst = ['institute_name' => 'Your School Name', 'favicon_path' => '', 'logo_path' => '', 'short_description' => ''];
-}
+ws_ensure_schema($pdo);
+$inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch() ?: ['institute_name' => 'Your School Name', 'favicon_path' => '', 'logo_path' => '', 'short_description' => ''];
 
-function ab_val($v, $fallback = '') { return !empty($v) ? htmlspecialchars($v) : $fallback; }
+$about_contents = [];
+try {
+    if ($pdo->query("SHOW TABLES LIKE 'website_contents'")->fetch()) {
+        $about_contents = $pdo->query("SELECT * FROM website_contents WHERE is_active = 1 AND menu_id = 0 ORDER BY sort_order ASC, id ASC")->fetchAll();
+    }
+} catch (PDOException $e) {}
+
+$facilities = wf_get_active($pdo);
 ?>
 <!DOCTYPE html>
 <html lang="<?php echo current_lang(); ?>">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title><?php echo t('nav_about'); ?> - <?php echo ab_val($inst['institute_name'], 'Your School Name'); ?></title>
-<?php if (!empty($inst['favicon_path'])): ?>
-    <link rel="icon" href="<?php echo htmlspecialchars($inst['favicon_path']); ?>">
-<?php endif; ?>
-<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
-<style>
-    :root { --accent: #10b981; --navy: #1e3a8a; --text-dark: #1f2937; --text-light: #64748b; }
-    * { box-sizing: border-box; }
-    body { font-family: 'Segoe UI', Arial, sans-serif; margin: 0; background: #f4f6f9; color: #1f2937; }
-
-    .ab-banner { background: #5b6478; color: #fff; text-align: center; padding: 28px 10px; font-size: 24px; font-weight: 700; letter-spacing: 1px; }
-    .ab-wrap { max-width: 900px; margin: -20px auto 50px; padding: 0 15px; }
-    .ab-card { background: #fff; border-radius: 8px; box-shadow: 0 4px 18px rgba(0,0,0,0.08); padding: 30px; }
-
-    .ab-content { font-size: 15px; color: #475569; line-height: 1.9; }
-    .ab-content ul { padding-left: 22px; }
-    .ab-content li { margin-bottom: 6px; }
-    .ab-empty { text-align: center; padding: 50px 0; color: #64748b; }
-
-    .ab-back { display: inline-block; margin-top: 22px; color: var(--navy); text-decoration: none; font-weight: 600; font-size: 14px; }
-    .site-footer { background: #0a2540; color: #cbd5e1; text-align: center; padding: 22px 15px; font-size: 13px; margin-top: 40px; }
-    .site-footer a { color: #a5f3fc; text-decoration: none; margin: 0 8px; }
-</style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title><?php echo t('nav_about'); ?> - <?php echo htmlspecialchars($inst['institute_name'] ?? 'Your School Name'); ?></title>
+    <?php if (!empty($inst['favicon_path'])): ?>
+        <link rel="icon" href="<?php echo htmlspecialchars($inst['favicon_path']); ?>">
+    <?php endif; ?>
 </head>
 <body>
     <?php $current_page = 'about'; require __DIR__ . '/site_header.php'; ?>
-    <div class="ab-banner"><?php echo t('about_institution'); ?></div>
 
-    <div class="ab-wrap">
-        <div class="ab-card">
-            <?php if (!empty($inst['short_description'])): ?>
-                <div class="ab-content"><?php echo erp_sanitize_html((string) $inst['short_description']); ?></div>
-            <?php else: ?>
-                <div class="ab-empty"><?php echo t('about_empty'); ?></div>
-            <?php endif; ?>
+    <section class="pub-page-hero">
+        <div class="pub-hero-inner">
+            <div class="pub-breadcrumb"><a href="index.php"><?php echo t('nav_home'); ?></a> <span>/</span> <span><?php echo t('nav_about'); ?></span></div>
+            <h1><?php echo t('about_heading'); ?></h1>
+            <p><?php echo t('page_about_sub'); ?></p>
         </div>
-        <a href="index.php" class="ab-back">&larr; <?php echo t('back_to_home'); ?></a>
-    </div>
+    </section>
 
-    <footer class="site-footer">
-        <div>&copy; <?php echo date('Y'); ?> <?php echo ab_val($inst['institute_name'], 'Your School Name'); ?> — <?php echo t('all_rights_reserved'); ?></div>
-        <div style="margin-top:6px;"><a href="index.php"><?php echo t('home_label'); ?></a>|<a href="about.php"><?php echo t('nav_about'); ?></a></div>
-    </footer>
+    <main class="pub-container">
+        <div class="pub-card" style="margin-bottom:32px;">
+            <div style="font-size:15.5px;line-height:1.95;color:#334155;">
+                <?php if (!empty($inst['short_description'])): ?>
+                    <p style="margin:0 0 14px;"><?php echo nl2br(htmlspecialchars($inst['short_description'])); ?></p>
+                <?php elseif (!$about_contents): ?>
+                    <p style="margin:0;color:var(--pub-muted);"><?php echo t('about_default_text'); ?></p>
+                <?php endif; ?>
+                <?php foreach ($about_contents as $ac): ?>
+                    <div style="margin-top:20px;padding-top:18px;border-top:1px solid var(--pub-border);">
+                        <h3 style="font-size:19px;font-weight:700;color:var(--pub-primary);margin:0 0 8px;"><?php echo htmlspecialchars($ac['title']); ?></h3>
+                        <div><?php echo nl2br(htmlspecialchars($ac['content'])); ?></div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+            <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:24px;padding-top:18px;border-top:1px solid var(--pub-border);">
+                <a href="why_choose.php" class="pub-btn"><?php echo t('why_choose_us'); ?></a>
+                <a href="messages.php" class="pub-btn pub-btn-outline"><?php echo t('nav_messages'); ?></a>
+                <a href="branches.php" class="pub-btn pub-btn-outline"><?php echo t('nav_branches'); ?></a>
+            </div>
+        </div>
+
+        <?php if ($facilities): ?>
+        <div class="pub-section-head"><h2><?php echo t('nav_facilities'); ?></h2></div>
+        <div class="pub-grid-3">
+            <?php foreach ($facilities as $fac): ?>
+                <div class="pub-card pub-card-hover">
+                    <div style="width:44px;height:44px;border-radius:10px;background:rgba(16,185,129,0.12);color:var(--pub-accent-dark);display:flex;align-items:center;justify-content:center;font-size:18px;margin-bottom:10px;">
+                        <i class="fa-solid <?php echo htmlspecialchars($fac['icon'] ?: 'fa-star', ENT_QUOTES, 'UTF-8'); ?>"></i>
+                    </div>
+                    <h3 style="font-size:16px;font-weight:700;color:var(--pub-primary);margin:0 0 6px;"><?php echo htmlspecialchars($fac['title']); ?></h3>
+                    <p style="font-size:13.5px;color:var(--pub-muted);line-height:1.65;margin:0;"><?php echo htmlspecialchars($fac['description'] ?? ''); ?></p>
+                </div>
+            <?php endforeach; ?>
+        </div>
+        <?php endif; ?>
+    </main>
+
+    <?php require __DIR__ . '/site_footer.php'; ?>
 </body>
 </html>

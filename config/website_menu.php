@@ -13,17 +13,17 @@ function wm_default_core_menus(): array
 {
     // [title_key, বাংলা নাম, link, icon, sort]
     return [
-        ['nav_home',     'হোম',              'index.php',    'fa-house',              10],
-        ['nav_about',    'আমাদের সম্পর্কে',   'about.php',    'fa-circle-info',        20],
-        ['nav_academic', 'একাডেমিক',          '#academic',    'fa-book-open',          30],
-        ['nav_teachers', 'শিক্ষক ও স্টাফ',    'teachers.php', 'fa-chalkboard-user',    40],
-        ['nav_notice',   'নোটিশ',             'notices.php',  'fa-bullhorn',           50],
-        ['nav_result',   'ফলাফল',             '#result',      'fa-square-poll-vertical', 60],
-        ['nav_video',    'ভিডিও ক্লাস',        '#videos',      'fa-circle-play',        70],
-        ['nav_news',     'নিউজ',              '#news',        'fa-newspaper',          80],
-        ['nav_career',   'ক্যারিয়ার',          '#career',      'fa-briefcase',          90],
-        ['nav_gallery',  'গ্যালারি',           'gallery.php',  'fa-images',            100],
-        ['nav_contact',  'যোগাযোগ',           '#contact',     'fa-envelope',          110],
+        ['nav_home',     'হোম',              'index.php',     'fa-house',                10],
+        ['nav_about',    'আমাদের সম্পর্কে',   'about.php',     'fa-circle-info',          20],
+        ['nav_academic', 'একাডেমিক',          'academics.php', 'fa-book-open',            30],
+        ['nav_teachers', 'শিক্ষক ও স্টাফ',    'teachers.php',  'fa-chalkboard-user',      40],
+        ['nav_notice',   'নোটিশ',             'notices.php',   'fa-bullhorn',             50],
+        ['nav_result',   'ফলাফল',             '#result',       'fa-square-poll-vertical', 60],
+        ['nav_video',    'ভিডিও ক্লাস',        'videos.php',    'fa-circle-play',          70],
+        ['nav_news',     'নিউজ',              'news.php',      'fa-newspaper',            80],
+        ['nav_career',   'ক্যারিয়ার',          'careers.php',   'fa-briefcase',            90],
+        ['nav_gallery',  'গ্যালারি',           'gallery.php',   'fa-images',              100],
+        ['nav_contact',  'যোগাযোগ',           'contact.php',   'fa-envelope',            110],
     ];
 }
 
@@ -34,7 +34,7 @@ function wm_ensure_schema(PDO $pdo): void
 
     // দ্রুত চেক: সিড হয়ে গেলে আর কিছু করার দরকার নেই (পাবলিক পেজে প্রতি রিকোয়েস্টে ALTER চালানো হবে না)
     try {
-        $ok = $pdo->query("SELECT v FROM website_menu_meta WHERE k = 'core_seed_v2'")->fetchColumn();
+        $ok = $pdo->query("SELECT v FROM website_menu_meta WHERE k = 'core_seed_v3'")->fetchColumn();
         if ($ok) { $done = true; return; }
     } catch (PDOException $e) { /* টেবিল নেই — নিচে তৈরি হবে */ }
 
@@ -81,17 +81,23 @@ function wm_ensure_schema(PDO $pdo): void
     // আগে থেকে যোগ করা কাস্টম মেনুগুলো আগের জায়গাতেই (ভিডিও ক্লাস ও নিউজের মাঝে) থাকুক — এই একবারই
     $pdo->exec("UPDATE website_menu_items SET sort_order = 70 + LEAST(GREATEST(sort_order, 0), 9) WHERE is_core = 0 AND parent_id = 0");
 
-    // ডিফল্ট মেনু একবারই সিড/মাইগ্রেট — পরে Super Admin ডিলিট করলে আর ফেরত আসবে না
-    $find = $pdo->prepare("SELECT id FROM website_menu_items WHERE is_core = 1 AND (title_key = ? OR (title_key IS NULL AND link = ?)) LIMIT 1");
+    // ডিফল্ট মেনু একবারই সিড/মাইগ্রেট — তবে পুরনো #academic/#videos/#news/#career/#contact লিংক রিয়েল পেজে আপগ্রেড হবে
+    $find = $pdo->prepare("SELECT id, link FROM website_menu_items WHERE is_core = 1 AND (title_key = ? OR (title_key IS NULL AND link = ?)) LIMIT 1");
     $upd  = $pdo->prepare("UPDATE website_menu_items SET title_key = ?, icon = ?, sort_order = ?, link = ? WHERE id = ?");
     $ins  = $pdo->prepare("INSERT INTO website_menu_items (title, link, is_core, title_key, icon, sort_order) VALUES (?, ?, 1, ?, ?, ?)");
     foreach (wm_default_core_menus() as [$key, $title, $link, $icon, $sort]) {
         $find->execute([$key, $link]);
-        $id = (int) $find->fetchColumn();
-        if ($id) $upd->execute([$key, $icon, $sort, $link, $id]);
-        else     $ins->execute([$title, $link, $key, $icon, $sort]);
+        $row = $find->fetch();
+        $id = $row ? (int) $row['id'] : 0;
+        if ($id) {
+            $curLink = trim((string) ($row['link'] ?? ''));
+            $newLink = ($curLink === '' || ($curLink[0] === '#' && $key !== 'nav_result')) ? $link : $curLink;
+            $upd->execute([$key, $icon, $sort, $newLink, $id]);
+        } else {
+            $ins->execute([$title, $link, $key, $icon, $sort]);
+        }
     }
-    $pdo->exec("INSERT INTO website_menu_meta (k, v) VALUES ('core_seed_v2', '1') ON DUPLICATE KEY UPDATE v = '1'");
+    $pdo->exec("INSERT INTO website_menu_meta (k, v) VALUES ('core_seed_v3', '1') ON DUPLICATE KEY UPDATE v = '1'");
     $done = true;
 }
 

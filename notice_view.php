@@ -74,13 +74,18 @@ if (!$notice) { http_response_code(404); }
 </head>
 <body>
     <?php $current_page = 'notices'; require __DIR__ . '/site_header.php'; ?>
-    <div class="nv-banner"><?php echo t('notice_page_label'); ?></div>
+    <section class="pub-page-hero">
+        <div class="pub-hero-inner">
+            <div class="pub-breadcrumb"><a href="index.php"><?php echo t('nav_home'); ?></a> <span>/</span> <a href="notices.php"><?php echo t('all_notices'); ?></a> <span>/</span> <span><?php echo t('notice_page_label'); ?></span></div>
+            <h1><?php echo $notice ? htmlspecialchars($notice['title']) : t('notice_page_label'); ?></h1>
+        </div>
+    </section>
 
-    <div class="nv-wrap">
+    <div class="pub-container" style="max-width:860px;">
         <?php if (!$notice): ?>
-            <div class="nv-empty"><?php echo t('notice_not_found'); ?></div>
+            <div class="pub-empty"><?php echo t('notice_not_found'); ?></div>
         <?php else: ?>
-            <div class="nv-card">
+            <div class="pub-card">
                 <div class="nv-title"><?php echo htmlspecialchars($notice['title']); ?></div>
                 <div class="nv-meta">
                     <span><i class="fa-regular fa-calendar"></i> <?php echo date('d F Y', strtotime($notice['notice_date'])); ?></span>
@@ -101,9 +106,6 @@ if (!$notice) { http_response_code(404); }
         <a href="notices.php" class="nv-back">&larr; <?php echo t('back_to_all_notices'); ?></a>
     </div>
 
-    <footer class="site-footer">
-        <div>&copy; <?php echo date('Y'); ?> <?php echo nv_val($inst['institute_name'], 'Your School Name'); ?> — <?php echo t('all_rights_reserved'); ?></div>
-        <div style="margin-top:6px;"><a href="index.php"><?php echo t('home_label'); ?></a>|<a href="notices.php"><?php echo t('all_notices'); ?></a></div>
-    </footer>
+    <?php require __DIR__ . '/site_footer.php'; ?>
 </body>
 </html>
