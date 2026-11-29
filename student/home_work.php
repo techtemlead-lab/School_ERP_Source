@@ -166,6 +166,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_homework'])) {
 // -----------------------------------------------------------------
 // লিস্ট — নিজের Class/Section এর সব Active হোমওয়ার্ক + নিজের সাবমিশন (থাকলে)
 // -----------------------------------------------------------------
+$hw_w = ["h.status = 'Active'", 'h.class_id = ?', '(h.section_id IS NULL OR h.section_id = ?)'];
+$hw_p = [$student['id'], $student['class_id'], $student['section_id']];
+branch_apply_filter($hw_w, $hw_p, 'h.branch_id');
 $stmt = $pdo->prepare(
     "SELECT h.*, sub.subject_name,
             s.id AS submission_id, s.submission_text, s.attachment_path AS my_attachment,
@@ -173,11 +176,10 @@ $stmt = $pdo->prepare(
      FROM elearning_homework h
      LEFT JOIN academic_subjects sub ON sub.id = h.subject_id
      LEFT JOIN elearning_homework_submissions s ON s.homework_id = h.id AND s.student_id = ?
-     WHERE h.status = 'Active' AND h.class_id = ?
-       AND (h.section_id IS NULL OR h.section_id = ?)
+     WHERE " . implode(' AND ', $hw_w) . "
      ORDER BY h.deadline IS NULL, h.deadline ASC, h.created_at DESC"
 );
-$stmt->execute([$student['id'], $student['class_id'], $student['section_id']]);
+$stmt->execute($hw_p);
 $shw_list = $stmt->fetchAll();
 ?>
 

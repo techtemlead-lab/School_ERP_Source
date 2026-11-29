@@ -1264,7 +1264,7 @@ function site_bn_day_month(string $ymd): array
                         <h2><?php echo htmlspecialchars($sl['title']); ?></h2>
                         <?php if (!empty($sl['subtitle'])): ?><p><?php echo htmlspecialchars($sl['subtitle']); ?></p><?php endif; ?>
                         <?php if (!empty($sl['button_text'])): ?>
-                            <a href="<?php echo htmlspecialchars($sl['button_link'] ?: '#'); ?>" class="btn-primary"><?php echo htmlspecialchars($sl['button_text']); ?></a>
+                            <a href="<?php echo htmlspecialchars(erp_safe_url($sl['button_link'] ?? '', true) ?: '#'); ?>" class="btn-primary"><?php echo htmlspecialchars($sl['button_text']); ?></a>
                         <?php endif; ?>
                     </div>
                 </div>
@@ -1689,7 +1689,7 @@ function site_bn_day_month(string $ymd): array
                     <?php if (!empty($cr['department'])): ?><span class="career-dept"><?php echo htmlspecialchars($cr['department']); ?></span><?php endif; ?>
                     <?php if (!empty($cr['deadline_date'])): ?><div class="career-deadline"><?php echo t('deadline_label'); ?> <?php echo site_bn_date($cr['deadline_date']); ?></div><?php endif; ?>
                 </div>
-                <?php if (!empty($cr['apply_link'])): ?><a href="<?php echo htmlspecialchars($cr['apply_link']); ?>" target="_blank" rel="noopener" class="btn-apply-career"><?php echo t('apply_now'); ?></a><?php endif; ?>
+                <?php $cr_href = erp_safe_url($cr['apply_link'] ?? '', false); if ($cr_href !== ''): ?><a href="<?php echo htmlspecialchars($cr_href); ?>" target="_blank" rel="noopener noreferrer" class="btn-apply-career"><?php echo t('apply_now'); ?></a><?php endif; ?>
             </div>
             <?php endforeach; ?>
         </div>
@@ -1743,7 +1743,7 @@ function site_bn_day_month(string $ymd): array
                 <h4><?php echo t('important_links_lbl'); ?></h4>
                 <ul class="useful-links-list">
                     <?php if ($site_useful_links): foreach ($site_useful_links as $ul): ?>
-                    <li><a href="<?php echo htmlspecialchars($ul['url']); ?>" target="_blank">➔ <?php echo htmlspecialchars($ul['title']); ?></a></li>
+                    <?php $ul_href = erp_safe_url($ul['url'] ?? '', true); if ($ul_href !== ''): ?><li><a href="<?php echo htmlspecialchars($ul_href); ?>" target="_blank" rel="noopener noreferrer">➔ <?php echo htmlspecialchars($ul['title']); ?></a></li><?php endif; ?>
                     <?php endforeach; else: ?>
                     <li><a href="https://moedu.gov.bd" target="_blank" rel="noopener noreferrer">➔ <?php echo t('ministry_of_edu'); ?></a></li>
                     <li><a href="https://www.dshe.gov.bd" target="_blank" rel="noopener noreferrer">➔ <?php echo t('dshe_link'); ?></a></li>
@@ -1794,11 +1794,11 @@ function site_bn_day_month(string $ymd): array
                 <p style="font-size: 13px; margin-bottom: 8px;"><?php echo t('follow_our_page'); ?></p>
                 <div class="social-links-grid">
                     <?php if ($site_social_media): foreach ($site_social_media as $sm): ?>
-                    <a href="<?php echo htmlspecialchars($sm['url']); ?>" target="_blank" class="social-btn <?php echo site_social_class($sm['platform']); ?>" title="<?php echo htmlspecialchars($sm['platform']); ?>">
+                    <?php $sm_href = erp_safe_url($sm['url'] ?? '', false); if ($sm_href === '') continue; ?><a href="<?php echo htmlspecialchars($sm_href); ?>" target="_blank" rel="noopener noreferrer" class="social-btn <?php echo site_social_class($sm['platform']); ?>" title="<?php echo htmlspecialchars($sm['platform']); ?>">
                         <?php echo site_social_icon_svg($sm['platform']); ?>
                     </a>
                     <?php endforeach; else: ?>
-                    <a href="<?php echo site_val($inst['facebook_page'], 'https://www.facebook.com'); ?>" target="_blank" class="social-btn fb" title="Facebook">
+                    <a href="<?php echo htmlspecialchars(erp_safe_url($inst['facebook_page'] ?? '', false) ?: 'https://www.facebook.com'); ?>" target="_blank" rel="noopener noreferrer" class="social-btn fb" title="Facebook">
                         <?php echo site_social_icon_svg('Facebook'); ?>
                     </a>
                     <?php endif; ?>

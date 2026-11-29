@@ -280,7 +280,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif (isset($_POST['save_breaking_news'])) {
         $id   = (int) ($_POST['id'] ?? 0);
         $text = trim($_POST['news_text'] ?? '');
-        $link = trim($_POST['link'] ?? '');
+        $link = erp_safe_url(trim($_POST['link'] ?? ''), true);
         $sort = (int) ($_POST['sort_order'] ?? 0);
 
         if ($text === '') {

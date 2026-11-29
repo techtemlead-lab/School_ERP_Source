@@ -23,15 +23,8 @@ require_once __DIR__ . '/../config/branch_scope.php'; // branch_current_id()
 require_once __DIR__ . '/../config/permissions.php';  // perm_page_allowed()
 require_once __DIR__ . '/../config/money_receipt_render.php'; // mr_render_copy() / mr_receipt_css() — money_receipt.php (public) এর সাথেও শেয়ার্ড
 
-require_once __DIR__ . '/../config/security_helpers.php';
-
-if (!isset($_SESSION['admin_logged'])) {
-    die('আপনি লগইন করা নেই। প্রথমে লগইন করুন।');
-}
-sec_enforce_session($pdo, 'admin');
-if (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'print_money_receipt')) {
-    die('এই পেজে আপনার অ্যাক্সেস নেই।');
-}
+require_once __DIR__ . '/../config/portal_access.php';
+erp_portal_require_role($pdo, 'admin', 'print_money_receipt');
 branch_ensure_column($pdo, 'finance_fee_collections');
 
 // bfcache থেকে পুরনো পেজ না দেখিয়ে সবসময় সার্ভার থেকে টাটকা রিলোড

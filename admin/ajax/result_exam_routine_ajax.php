@@ -18,9 +18,8 @@ if (!isset($_SESSION['admin_logged']) && empty($_SESSION['teacher_logged'])) {
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../config/portal_access.php';
 require_once __DIR__ . '/../../config/security_helpers.php';
-$__er_role = erp_portal_controller_role(['admin', 'teacher']);
+$__er_role = erp_portal_link_role(['admin', 'teacher']);
 erp_portal_require_role($pdo, $__er_role, 'result_exam_routine');
-sec_enforce_session($pdo, $__er_role);
 require_once __DIR__ . '/../../config/subject_rank.php'; subject_rank_ensure($pdo);
 require_once __DIR__ . '/../../config/branch_scope.php';
 require_once __DIR__ . '/../../config/permissions.php';

@@ -11,16 +11,10 @@ if (!isset($_SESSION['admin_logged'])) {
 }
 
 require_once __DIR__ . '/../../config/db.php';
-require_once __DIR__ . '/../../config/security_helpers.php';
-require_once __DIR__ . '/../../config/permissions.php';
+require_once __DIR__ . '/../../config/portal_access.php';
 require_once __DIR__ . '/../../config/branch_scope.php';
 
-sec_enforce_session($pdo, 'admin');
-if (!perm_page_allowed($pdo, 'inventory_sales')) {
-    http_response_code(403);
-    echo json_encode(['success' => false, 'message' => 'এই তথ্য দেখার অনুমতি নেই।']);
-    exit();
-}
+erp_portal_require_role($pdo, 'admin', 'inventory_sales');
 
 $action = $_GET['action'] ?? '';
 

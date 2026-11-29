@@ -62,7 +62,8 @@ function erp_image_upload(string $field, bool $required, string $sub = 'website'
         return ['ok' => false, 'path' => null, 'error' => $msgs[$err] ?? 'ছবি আপলোডে সমস্যা হয়েছে (কোড ' . $err . ')।'];
     }
     if ($file['size'] > $max_bytes) {
-        return ['ok' => false, 'path' => null, 'error' => 'ছবির সাইজ ' . (int) ($max_bytes / 1048576) . 'MB এর বেশি হওয়া যাবে না।'];
+        $limLabel = $max_bytes >= 1048576 ? round($max_bytes / 1048576, 1) . 'MB' : (int) round($max_bytes / 1024) . 'KB';
+        return ['ok' => false, 'path' => null, 'error' => 'ছবির সাইজ ' . $limLabel . ' এর বেশি হওয়া যাবে না।'];
     }
     $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
     $allowed = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
@@ -118,8 +119,8 @@ function erp_image_upload(string $field, bool $required, string $sub = 'website'
             }
         }
     }
-    if (!$saved && !@move_uploaded_file($file['tmp_name'], $dest)) {
-        return ['ok' => false, 'path' => null, 'error' => 'ছবি সেভ করা যায়নি (ফাইল সরানো ব্যর্থ) — ডিস্কের জায়গা/অনুমতি দেখুন।'];
+    if (!$saved) {
+        return ['ok' => false, 'path' => null, 'error' => 'ছবিটি যাচাই/রি-এনকোড করা যায়নি — বৈধ JPG/PNG/WebP ছবি দিন।'];
     }
     @chmod($dest, 0644);
     return ['ok' => true, 'path' => tenant_upload_rel($sub) . '/' . $name, 'error' => null];

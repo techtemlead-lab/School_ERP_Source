@@ -448,10 +448,13 @@ $recent_logs = $pdo->query(
      LEFT JOIN attendance_devices d ON d.id = l.device_id
      LEFT JOIN students s ON l.person_type = 'student' AND (s.rfid_card_no = l.person_uid OR s.student_id = l.person_uid OR s.device_serial = l.person_uid OR s.tracking_id = l.person_uid)
      LEFT JOIN employees e ON l.person_type = 'employee' AND (e.rfid_card_no = l.person_uid OR e.employee_id = l.person_uid OR e.device_serial = l.person_uid OR e.tracking_id = l.person_uid)
+     WHERE 1=1 " . branch_sql_and('d.branch_id') . "
      ORDER BY l.punch_time DESC LIMIT 50"
 )->fetchAll();
 
-$pending_count = (int) $pdo->query("SELECT COUNT(*) FROM device_attendance_logs WHERE person_type IS NULL AND is_processed = 0")->fetchColumn();
+$pending_count = (int) $pdo->query(
+    "SELECT COUNT(*) FROM device_attendance_logs l LEFT JOIN attendance_devices d ON d.id = l.device_id WHERE l.person_type IS NULL AND l.is_processed = 0 " . branch_sql_and('d.branch_id')
+)->fetchColumn();
 
 function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 ?>

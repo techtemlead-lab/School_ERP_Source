@@ -210,7 +210,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $title    = trim($_POST['title'] ?? '');
         $subtitle = trim($_POST['subtitle'] ?? '');
         $btn_text = trim($_POST['button_text'] ?? '');
-        $btn_link = trim($_POST['button_link'] ?? '');
+        $btn_link = erp_safe_url(trim($_POST['button_link'] ?? ''), true);
         $sort     = (int) ($_POST['sort_order'] ?? 0);
 
         if ($title === '') {

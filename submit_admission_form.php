@@ -166,35 +166,14 @@ if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
 // ------------------------------------------------------------
 function af_handle_upload(string $field, array $old): ?string
 {
-    if (!isset($_FILES[$field]) || $_FILES[$field]['error'] === UPLOAD_ERR_NO_FILE) {
+    if (!isset($_FILES[$field]) || ($_FILES[$field]['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
         return null;
     }
-    $file = $_FILES[$field];
-    if ($file['error'] !== UPLOAD_ERR_OK) {
-        back_with_error('ছবি আপলোডে সমস্যা হয়েছে, আবার চেষ্টা করুন।', $old);
+    $res = erp_image_upload($field, false, 'students', 300 * 1024, 1200);
+    if (!$res['ok']) {
+        back_with_error($res['error'] ?? 'ছবি আপলোডে সমস্যা হয়েছে।', $old);
     }
-    if ($file['size'] > 300 * 1024) {
-        back_with_error('ছবির সাইজ সর্বোচ্চ 300 KB হতে হবে।', $old);
-    }
-    $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-    $allowed_mimes = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png'];
-    if (!isset($allowed_mimes[$ext])) {
-        back_with_error('শুধু jpg/png ছবি আপলোড করা যাবে।', $old);
-    }
-    $finfo = finfo_open(FILEINFO_MIME_TYPE);
-    $mime = finfo_file($finfo, $file['tmp_name']);
-    finfo_close($finfo);
-    if ($mime !== $allowed_mimes[$ext]) {
-        back_with_error('ছবির প্রকৃত কনটেন্ট এক্সটেনশনের সাথে মিলছে না।', $old);
-    }
-
-    $upload_dir = tenant_upload_abs(__DIR__, 'students');
-    if (!is_dir($upload_dir)) { mkdir($upload_dir, 0755, true); }
-    $random_name = bin2hex(random_bytes(16)) . '.' . $ext;
-    if (!move_uploaded_file($file['tmp_name'], $upload_dir . $random_name)) {
-        back_with_error('ছবি সেভ করা যায়নি, আবার চেষ্টা করুন।', $old);
-    }
-    return tenant_upload_rel('students') . '/' . $random_name;
+    return $res['path'];
 }
 
 $photo_path = af_handle_upload('photo', $old);

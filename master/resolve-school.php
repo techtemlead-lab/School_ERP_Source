@@ -43,8 +43,36 @@ try {
     require_once __DIR__ . '/../config/master_db.php';
     require_once __DIR__ . '/../config/auth_rate_limit.php';
     require_once __DIR__ . '/_features.php';
-    if (erp_login_limit($pdo_master, 'resolve-school', 60, 300) !== null) {
+    if (erp_once_per_pdo($pdo_master, 'resolve_auth_limits')) {
+        $pdo_master->exec("CREATE TABLE IF NOT EXISTS auth_limits(bucket CHAR(64) PRIMARY KEY,window_start BIGINT NOT NULL,attempts INT NOT NULL DEFAULT 0) ENGINE=InnoDB");
+    }
+    $rlSecret = erp_env_nonempty('AUTH_RATE_SECRET', erp_env_nonempty('LEAD_REQUEST_SALT', erp_env_nonempty('MASTER_DB_PASS', '')));
+    if (strlen($rlSecret) < 32) {
+        $rlSecret = hash('sha256', __DIR__ . '|' . erp_host() . '|' . $rlSecret);
+    }
+    $rlBucket = hash_hmac('sha256', 'resolve-school|ip|' . erp_rate_limit_client_ip(), $rlSecret);
+    $rlWindow = intdiv(time(), 300) * 300;
+    $rlExceeded = false;
+    $pdo_master->beginTransaction();
+    try {
+        $pdo_master->prepare('INSERT IGNORE INTO auth_limits(bucket,window_start,attempts) VALUES(?,?,0)')->execute([$rlBucket, $rlWindow]);
+        $rlQ = $pdo_master->prepare('SELECT window_start,attempts FROM auth_limits WHERE bucket=? FOR UPDATE');
+        $rlQ->execute([$rlBucket]);
+        $rlRow = $rlQ->fetch(PDO::FETCH_ASSOC);
+        $rlAttempts = ((int) ($rlRow['window_start'] ?? 0) === $rlWindow) ? (int) ($rlRow['attempts'] ?? 0) : 0;
+        if ($rlAttempts >= 60) {
+            $rlExceeded = true;
+        } else {
+            $pdo_master->prepare('UPDATE auth_limits SET window_start=?,attempts=? WHERE bucket=?')->execute([$rlWindow, $rlAttempts + 1, $rlBucket]);
+        }
+        $pdo_master->commit();
+    } catch (Throwable $rlErr) {
+        if ($pdo_master->inTransaction()) { $pdo_master->rollBack(); }
+        throw $rlErr;
+    }
+    if ($rlExceeded) {
         http_response_code(429);
+        header('Retry-After: ' . ($rlWindow + 300 - time()));
         echo json_encode([
             'success' => false,
             'message' => 'অনেকগুলো অনুরোধ পাঠানো হয়েছে, কিছুক্ষণ পর চেষ্টা করুন'

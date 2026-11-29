@@ -1009,7 +1009,7 @@ function demo_seed_features(PDO $pdo): void
             'teacher_id' => $employeeId,
             'title' => 'Recorded science lesson',
             'video_type' => 'youtube',
-            'video_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'video_url' => 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
             'status' => 'Active',
         ], ['title' => 'Recorded science lesson']);
     }

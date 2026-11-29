@@ -59,8 +59,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['update_institute']) 
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['institute_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
     } elseif (isset($_POST['update_institute'])) {
-        $facebook_page = trim($_POST['facebook_page'] ?? '');
-        $youtube_video = trim($_POST['youtube_video'] ?? '');
+        $facebook_page = erp_safe_url(trim($_POST['facebook_page'] ?? ''), false);
+        $youtube_video = erp_safe_url(trim($_POST['youtube_video'] ?? ''), false);
         $admin_theme   = trim($_POST['admin_theme'] ?? 'Deep Green');
         $website_theme = trim($_POST['website_theme'] ?? 'E-Learning');
 

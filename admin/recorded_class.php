@@ -54,6 +54,7 @@ $pdo->exec(
 
 require_once __DIR__ . '/../config/portal_access.php';
 require_once __DIR__ . '/../config/branch_scope.php';
+require_once __DIR__ . '/../config/html_security.php';
 branch_ensure_column($pdo, 'elearning_recorded_classes');
 $rc_role = erp_portal_controller_role(['admin', 'teacher']);
 erp_portal_require_role($pdo, $rc_role, 'recorded_class');
@@ -104,7 +105,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $video_url   = trim($_POST['video_url'] ?? '');
 
         $valid = $class_id && $subject_id && $title !== '' && $video_url !== '';
-        if ($valid && rc_to_embed_url($video_url, $video_type) === '') {
+        if ($valid && (erp_safe_url($video_url, false) === '' || rc_to_embed_url($video_url, $video_type) === '')) {
             $valid = false;
             $_SESSION['rc_err'] = 'শুধু বৈধ YouTube অথবা Vimeo ভিডিও লিংক ব্যবহার করুন।';
         }
@@ -337,7 +338,7 @@ $rc_list = $stmt->fetchAll();
                             <td><?php echo rc_e($r['title']); ?></td>
                             <td><?php echo rc_e($r['class_name']); ?><?php echo $r['section_name'] ? ' / ' . rc_e($r['section_name']) : ' (সব সেকশন)'; ?></td>
                             <td><?php echo rc_e($r['subject_name']); ?></td>
-                            <td><a href="<?php echo rc_e($r['video_url']); ?>" target="_blank"><?php echo ucfirst($r['video_type']); ?> লিংক</a></td>
+                            <td><?php $rc_link = erp_safe_url($r['video_url'] ?? '', false); ?><?php if ($rc_link !== ''): ?><a href="<?php echo rc_e($rc_link); ?>" target="_blank" rel="noopener noreferrer"><?php echo ucfirst($r['video_type']); ?> লিংক</a><?php else: ?><span class="text-muted">Invalid URL</span><?php endif; ?></td>
                             <td>
                                 <form method="POST" class="d-inline">
                                     <?php echo csrf_field(); ?>
