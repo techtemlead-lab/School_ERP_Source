@@ -5,10 +5,21 @@ ob_start(); // admin/index.php এর মতোই — include হওয়া �
             // করলে যাতে "headers already sent" warning না আসে
 sp_require_login();
 
-// Logout
+// Logout (শুধু Student পোর্টাল লগআউট — অন্য পোর্টাল লগইন থাকলে সেগুলো সচল থাকবে)
+function sp_clear_portal_session(): void
+{
+    foreach (['student_logged', 'student_pk', 'student_code', 'student_name', 's_login_attempts', 's_login_locked_until'] as $sk) {
+        unset($_SESSION[$sk]);
+    }
+    if (!empty($_SESSION['admin_logged']) || !empty($_SESSION['teacher_logged'])) {
+        session_regenerate_id(true);
+    } else {
+        $_SESSION = [];
+        session_destroy();
+    }
+}
 if (isset($_GET['logout'])) {
-    $_SESSION = [];
-    session_destroy();
+    sp_clear_portal_session();
     header('Location: login.php');
     exit();
 }
@@ -18,8 +29,7 @@ $stmt = $pdo->prepare('SELECT * FROM students WHERE id = ? LIMIT 1');
 $stmt->execute([$_SESSION['student_pk']]);
 $student = $stmt->fetch();
 if (!$student || $student['status'] !== 'Active') {
-    $_SESSION = [];
-    session_destroy();
+    sp_clear_portal_session();
     header('Location: login.php');
     exit();
 }
@@ -45,6 +55,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             $hashed = password_hash($new_pass, PASSWORD_DEFAULT);
             $pdo->prepare('UPDATE students SET password = ?, must_change_password = 0 WHERE id = ?')
                 ->execute([$hashed, $student['id']]);
+            session_regenerate_id(true);
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
             $student['must_change_password'] = 0;
             $pass_msg = 'Password changed successfully!';
         }

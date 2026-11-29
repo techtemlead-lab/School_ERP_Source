@@ -7,12 +7,14 @@
 
 // পুরনো সেশনে (এই ফিচার আসার আগে লগইন করা) is_super_admin সেট নাই — সেক্ষেত্রে
 // ব্যাকওয়ার্ড-কম্প্যাটিবিলিটির জন্য Super Admin হিসেবেই ধরা হচ্ছে
-$is_super_admin = $_SESSION['is_super_admin'] ?? true;
+$is_super_admin = !empty($_SESSION['is_super_admin']);
 $is_admin_type  = ($_SESSION['user_role'] ?? '') === 'Admin'; // system_users এর 'Admin' টাইপ (Super Admin না)
 if (!$is_super_admin && !$is_admin_type) {
     echo '<div class="card-custom"><div class="alert alert-danger mb-0"><i class="fa-solid fa-lock me-2"></i>শুধুমাত্র <b>Super Admin</b> অথবা <b>Admin</b> User Management অ্যাক্সেস করতে পারবেন।</div></div>';
     return;
 }
+$my_branch_id = branch_current_id();
+$my_system_uid = (int) ($_SESSION['system_user_id'] ?? 0);
 
 $ul_err = $_SESSION['ul_err'] ?? '';
 $ul_msg = $_SESSION['ul_msg'] ?? '';
@@ -79,26 +81,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $retype    = (string) ($_POST['retype_password'] ?? '');
         $status    = ($_POST['status'] ?? 'Active') === 'Inactive' ? 'Inactive' : 'Active';
         $expires_at_raw = trim($_POST['expires_at'] ?? ''); // datetime-local ইনপুট থেকে, e.g. 2026-09-01T18:00
-        $expires_at = $expires_at_raw !== '' ? date('Y-m-d H:i:s', strtotime($expires_at_raw)) : null;
+        $expires_ts = $expires_at_raw !== '' ? strtotime($expires_at_raw) : false;
+        $expires_at = ($expires_at_raw !== '' && $expires_ts !== false) ? date('Y-m-d H:i:s', $expires_ts) : null;
 
-        if (!in_array($user_type, $user_types, true) || $username === '') {
+        $existing_row = null;
+        if ($id > 0) {
+            $ex_st = $pdo->prepare("SELECT * FROM system_users WHERE id = ? LIMIT 1");
+            $ex_st->execute([$id]);
+            $existing_row = $ex_st->fetch();
+        }
+        $has_branches = !empty(branch_list_active($pdo));
+        $posted_branch_id = trim($_POST['branch_id'] ?? '');
+        $selected_branch_id = $posted_branch_id !== '' ? (int) $posted_branch_id : null;
+        if (!$is_super_admin) {
+            $selected_branch_id = $my_branch_id;
+        }
+
+        if ($id > 0 && !$existing_row) {
+            $_SESSION['ul_err'] = 'ইউজার খুঁজে পাওয়া যায়নি।';
+        } elseif (!$is_super_admin && $has_branches && $my_branch_id === null) {
+            $_SESSION['ul_err'] = 'আপনার অ্যাকাউন্টে নির্দিষ্ট ব্রাঞ্চ নির্ধারিত নেই।';
+        } elseif (!$is_super_admin && $existing_row && $my_branch_id !== null && (int) ($existing_row['branch_id'] ?? 0) !== $my_branch_id) {
+            $_SESSION['ul_err'] = 'অন্য ব্রাঞ্চের ইউজার পরিবর্তন করার অনুমতি নেই।';
+        } elseif (!$is_super_admin && $existing_row && $existing_row['user_type'] === 'Demo') {
+            $_SESSION['ul_err'] = 'শুধুমাত্র Super Admin Demo ইউজার পরিবর্তন করতে পারবেন।';
+        } elseif (!$is_super_admin && $id > 0 && $id === $my_system_uid && ($user_type !== $existing_row['user_type'] || $status !== 'Active')) {
+            $_SESSION['ul_err'] = 'নিজের Role বা স্ট্যাটাস পরিবর্তন করা যাবে না।';
+        } elseif (!in_array($user_type, $user_types, true) || $username === '') {
             $_SESSION['ul_err'] = 'User Type ও Username আবশ্যক।';
         } elseif ($user_type === 'Demo' && !$is_super_admin) {
-            // Admin টাইপ ইউজার সরাসরি POST রিকোয়েস্ট craft করে Demo ইউজার বানানোর চেষ্টা করলেও ব্লক করা হচ্ছে
             $_SESSION['ul_err'] = 'শুধুমাত্র Super Admin Demo ইউজার তৈরি/আপডেট করতে পারবেন।';
+        } elseif (!$is_super_admin && $user_type === 'Admin' && $has_branches && $selected_branch_id !== $my_branch_id) {
+            $_SESSION['ul_err'] = 'অন্য ব্রাঞ্চের জন্য Admin ইউজার তৈরি করা যাবে না।';
         } elseif ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $_SESSION['ul_err'] = 'সঠিক Email দিন।';
         } elseif ($id <= 0 && $password === '') {
             $_SESSION['ul_err'] = 'নতুন User তৈরির জন্য Password আবশ্যক।';
         } elseif ($password !== '' && $password !== $retype) {
             $_SESSION['ul_err'] = 'Password এবং Retype Password মিলছে না।';
-        } elseif ($password !== '' && strlen($password) < 6) {
-            $_SESSION['ul_err'] = 'Password কমপক্ষে ৬ ক্যারেক্টার হতে হবে।';
-        } elseif ($expires_at_raw !== '' && $expires_at === null) {
+        } elseif ($password !== '' && strlen($password) < 8) {
+            $_SESSION['ul_err'] = 'Password কমপক্ষে ৮ ক্যারেক্টার হতে হবে।';
+        } elseif ($expires_at_raw !== '' && $expires_ts === false) {
             $_SESSION['ul_err'] = 'Expiry তারিখ/সময় সঠিক ফরম্যাটে দিন।';
-        } elseif (trim($_POST['branch_id'] ?? '') === '' && branch_list_active($pdo)) {
-            // অন্তত একটা Branch তৈরি থাকলে, User-এর জন্য Branch সিলেক্ট করা বাধ্যতামূলক —
-            // নাহলে "এই user শুধু তার নিজের branch-এই লগইন করবে" নিয়মটা কখনো কাজ করবে না
+        } elseif ($selected_branch_id === null && $has_branches) {
             $_SESSION['ul_err'] = 'অনুগ্রহ করে এই User-এর জন্য একটা Branch সিলেক্ট করুন।';
         } else {
             // Username ইউনিক কিনা যাচাই (নিজের id বাদে)
@@ -107,16 +132,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($chk->fetch()) {
                 $_SESSION['ul_err'] = 'এই Username ইতিমধ্যে ব্যবহৃত হয়েছে। অন্য একটি Username দিন।';
             } else {
-                // ফর্মে Branch সিলেক্ট করা থাকলে সেটাই সেভ হবে। কিছু সিলেক্ট না করলে (বা branch
-                // field-ই না থাকলে, single-branch সিস্টেমে) branch_id NULL থাকবে — কোনো ডিফল্ট
-                // branch এ silently বসানো হয় না, কারণ তাহলে "login-এ branch সিলেক্ট করতে হবে"
-                // এই নিয়মটাই কখনো ট্রিগার হতো না।
-                $posted_branch_id = trim($_POST['branch_id'] ?? '');
-                $selected_branch_id = $posted_branch_id !== '' ? (int) $posted_branch_id : null;
-
                 if ($id > 0) {
                     if ($password !== '') {
-                        $hash = password_hash($password, PASSWORD_BCRYPT);
+                        $hash = password_hash($password, PASSWORD_DEFAULT);
                         $stmt = $pdo->prepare(
                             "UPDATE system_users SET branch_id=?, user_type=?, username=?, email=?, password=?, status=?, expires_at=? WHERE id=?"
                         );
@@ -127,10 +145,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         );
                         $stmt->execute([$selected_branch_id, $user_type, $username, $email ?: null, $status, $expires_at, $id]);
                     }
+                    if ($status !== 'Active') {
+                        $pdo->prepare("UPDATE active_sessions SET status = 'ForceLogout' WHERE username = ? AND user_type = ? AND status = 'Active'")->execute([$username, $user_type]);
+                    }
                     $_SESSION['ul_msg'] = 'User আপডেট করা হয়েছে।';
                     sec_log_activity($pdo, 'User Management', 'Update', "User আপডেট করা হয়েছে: {$username} ({$user_type})");
                 } else {
-                    $hash = password_hash($password, PASSWORD_BCRYPT);
+                    $hash = password_hash($password, PASSWORD_DEFAULT);
                     $stmt = $pdo->prepare(
                         "INSERT INTO system_users (branch_id, user_type, username, email, password, status, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
                     );
@@ -142,27 +163,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 exit();
             }
         }
-        // এরর হলে ফর্মেই ফেরত পাঠানো হবে, ইনপুট করা ডেটা সহ
-        $_SESSION['ul_old'] = $_POST;
+        // এরর হলে ফর্মেই ফেরত পাঠানো হবে, তবে পাসওয়ার্ড সেশনে সংরক্ষণ করা হয় না
+        $ul_old_clean = $_POST;
+        unset($ul_old_clean['password'], $ul_old_clean['retype_password']);
+        $_SESSION['ul_old'] = $ul_old_clean;
         $redirect = $id > 0 ? "index.php?page=users_list&view=edit&id={$id}" : "index.php?page=users_list&view=add";
         header("Location: {$redirect}");
         exit();
     } elseif (isset($_POST['toggle_status'])) {
-        // এক ক্লিকে Block/Unblock — status Active <-> Inactive টগল করা হয়,
-        // পুরো Edit ফর্মে ঢুকতে হয় না। login (admin/index.php) ইতিমধ্যেই
-        // status !== 'Active' হলে লগইন ব্লক করে, তাই এটাই আসলে "Block user"।
         $id = (int) ($_POST['id'] ?? 0);
-        $target = $pdo->prepare("SELECT username, user_type, status FROM system_users WHERE id = ?");
+        $target = $pdo->prepare("SELECT id, branch_id, username, user_type, status FROM system_users WHERE id = ?");
         $target->execute([$id]);
         $target_row = $target->fetch();
 
         if (!$target_row) {
             $_SESSION['ul_err'] = 'ইউজার খুঁজে পাওয়া যায়নি।';
+        } elseif (!$is_super_admin && $id === $my_system_uid) {
+            $_SESSION['ul_err'] = 'নিজের অ্যাকাউন্ট ব্লক করা যাবে না।';
         } elseif ($target_row['user_type'] === 'Demo' && !$is_super_admin) {
             $_SESSION['ul_err'] = 'শুধুমাত্র Super Admin Demo ইউজারের স্ট্যাটাস পরিবর্তন করতে পারবেন।';
+        } elseif (!$is_super_admin && $my_branch_id !== null && (int) ($target_row['branch_id'] ?? 0) !== $my_branch_id) {
+            $_SESSION['ul_err'] = 'অন্য ব্রাঞ্চের ইউজার ব্লক/আনব্লক করার অনুমতি নেই।';
         } else {
             $new_status = $target_row['status'] === 'Active' ? 'Inactive' : 'Active';
             $pdo->prepare("UPDATE system_users SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            if ($new_status === 'Inactive') {
+                $pdo->prepare("UPDATE active_sessions SET status = 'ForceLogout' WHERE username = ? AND user_type = ? AND status = 'Active'")
+                    ->execute([$target_row['username'], $target_row['user_type']]);
+            }
             $_SESSION['ul_msg'] = $new_status === 'Inactive'
                 ? "User ব্লক করা হয়েছে: {$target_row['username']}"
                 : "User আনব্লক করা হয়েছে: {$target_row['username']}";
@@ -170,16 +198,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } elseif (isset($_POST['delete_user'])) {
         $id = (int) ($_POST['id'] ?? 0);
-        $target = $pdo->prepare("SELECT user_type FROM system_users WHERE id = ?");
+        $target = $pdo->prepare("SELECT id, branch_id, username, user_type FROM system_users WHERE id = ?");
         $target->execute([$id]);
-        $target_type = $target->fetchColumn();
+        $target_row = $target->fetch();
+        $target_type = $target_row['user_type'] ?? '';
 
-        if ($target_type === 'Demo' && !$is_super_admin) {
+        if (!$target_row) {
+            $_SESSION['ul_err'] = 'ইউজার খুঁজে পাওয়া যায়নি।';
+        } elseif (!$is_super_admin && $id === $my_system_uid) {
+            $_SESSION['ul_err'] = 'নিজের অ্যাকাউন্ট মুছে ফেলা যাবে না।';
+        } elseif ($target_type === 'Demo' && !$is_super_admin) {
             $_SESSION['ul_err'] = 'শুধুমাত্র Super Admin Demo ইউজার ডিলিট করতে পারবেন।';
+        } elseif (!$is_super_admin && $my_branch_id !== null && (int) ($target_row['branch_id'] ?? 0) !== $my_branch_id) {
+            $_SESSION['ul_err'] = 'অন্য ব্রাঞ্চের ইউজার মুছে ফেলার অনুমতি নেই।';
         } else {
-            $del_username_row = $pdo->prepare("SELECT username FROM system_users WHERE id = ?");
-            $del_username_row->execute([$id]);
-            $del_username = $del_username_row->fetchColumn();
+            $del_username = $target_row['username'];
+            $pdo->prepare("UPDATE active_sessions SET status = 'ForceLogout' WHERE username = ? AND user_type = ? AND status = 'Active'")
+                ->execute([$del_username, $target_type]);
+            $pdo->prepare("DELETE FROM user_menu_permissions WHERE system_user_id = ?")->execute([$id]);
             $pdo->prepare("DELETE FROM system_users WHERE id = ?")->execute([$id]);
             $_SESSION['ul_msg'] = 'User মুছে ফেলা হয়েছে।';
             sec_log_activity($pdo, 'User Management', 'Delete', "User মুছে ফেলা হয়েছে: " . ($del_username ?: "#$id") . " ($target_type)");
@@ -205,14 +241,17 @@ unset($_SESSION['ul_old']);
         $stmt->execute([$edit_id]);
         $edit_row = $stmt->fetch();
 
-        // Demo ইউজার শুধু Super Admin-ই দেখতে/এডিট করতে পারবে — Admin টাইপ ইউজারের জন্য ব্লক
-        if ($edit_row && $edit_row['user_type'] === 'Demo' && !$is_super_admin) {
-            echo '<div class="card-custom"><div class="alert alert-danger mb-0"><i class="fa-solid fa-lock me-2"></i>শুধুমাত্র <b>Super Admin</b> Demo ইউজার দেখতে/এডিট করতে পারবেন।</div></div>';
+        // Demo ইউজার এবং অন্য ব্রাঞ্চের ইউজার Admin টাইপের জন্য ব্লক
+        if ($edit_row && !$is_super_admin && ($edit_row['user_type'] === 'Demo' || ($my_branch_id !== null && (int) ($edit_row['branch_id'] ?? 0) !== $my_branch_id))) {
+            echo '<div class="card-custom"><div class="alert alert-danger mb-0"><i class="fa-solid fa-lock me-2"></i>এই ইউজার দেখার বা এডিট করার অনুমতি আপনার নেই।</div></div>';
             return;
         }
     }
-    $d = $old ?: ($edit_row ?: ['id' => 0, 'user_type' => '', 'username' => '', 'email' => '', 'status' => 'Active', 'expires_at' => '']);
+    $d = $old ?: ($edit_row ?: ['id' => 0, 'user_type' => '', 'username' => '', 'email' => '', 'status' => 'Active', 'expires_at' => '', 'branch_id' => $my_branch_id]);
     $d['id'] = $edit_row['id'] ?? ($old['id'] ?? 0);
+    if (!$is_super_admin && $my_branch_id !== null) {
+        $d['branch_id'] = $my_branch_id;
+    }
     ?>
     <div class="card-custom">
         <?php if ($ul_err): ?><div class="alert alert-danger py-2"><?php echo ulv($ul_err); ?></div><?php endif; ?>
@@ -265,12 +304,15 @@ unset($_SESSION['ul_old']);
                 <div class="row mb-3 align-items-center">
                     <label class="col-sm-3 col-form-label fw-bold text-end">Branch <span class="text-danger">*</span></label>
                     <div class="col-sm-6">
-                        <select name="branch_id" class="form-select" required>
+                        <select name="branch_id" class="form-select" required <?php echo (!$is_super_admin && $my_branch_id !== null) ? 'disabled' : ''; ?>>
                             <option value="">-- Branch সিলেক্ট করুন --</option>
                             <?php foreach ($ul_branches as $ulb): ?>
                                 <option value="<?php echo (int) $ulb['id']; ?>" <?php echo (int) ($d['branch_id'] ?? 0) === (int) $ulb['id'] ? 'selected' : ''; ?>><?php echo ulv($ulb['branch_name']); ?></option>
                             <?php endforeach; ?>
                         </select>
+                        <?php if (!$is_super_admin && $my_branch_id !== null): ?>
+                            <input type="hidden" name="branch_id" value="<?php echo (int) $my_branch_id; ?>">
+                        <?php endif; ?>
                         <small class="text-muted">এই ইউজার লগইন করার পর শুধু এই branch-এর ডাটাই দেখতে/এডিট করতে পারবে।</small>
                     </div>
                 </div>
@@ -345,7 +387,10 @@ unset($_SESSION['ul_old']);
     if ($f_uname !== '')     { $where[] = 'system_users.username LIKE ?'; $params[] = "%$f_uname%"; }
     if ($f_email !== '')     { $where[] = 'system_users.email LIKE ?'; $params[] = "%$f_email%"; }
     if ($f_status !== 'All') { $where[] = 'system_users.status = ?'; $params[] = $f_status; }
-    if (!$is_super_admin) { $where[] = "system_users.user_type != 'Demo'"; } // Demo ইউজার Admin টাইপের কাছে লিস্টেই দেখাবে না
+    if (!$is_super_admin) {
+        $where[] = "system_users.user_type != 'Demo'";
+        branch_apply_filter($where, $params, 'system_users.branch_id');
+    }
 
     $sql = "SELECT system_users.*, branches.branch_name FROM system_users
             LEFT JOIN branches ON branches.id = system_users.branch_id";

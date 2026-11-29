@@ -26,6 +26,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $hash = password_hash($new1, PASSWORD_DEFAULT);
             $upd = $pdo_master->prepare('UPDATE master_users SET password = ? WHERE id = ?');
             $upd->execute([$hash, $row['id']]);
+            session_regenerate_id(true);
+            if (function_exists('logActivity')) {
+                logActivity($pdo_master, 'Master User', 'Change Password', 'Master password updated');
+            }
             $success = true;
         }
     }

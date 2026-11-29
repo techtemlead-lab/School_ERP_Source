@@ -6,7 +6,7 @@
 // ট্রান্সফার হলে)। শুধু Super Admin-ই এই কাজ করতে পারবে — সাধারণ (branch-locked)
 // ইউজারের নিজের branch-এর বাইরে কোনো অ্যাক্সেসই নেই, তাই তাকে এই ফিচার দেখানো
 // বা ব্যবহার করতে দেওয়া নিরাপদ না।
-$is_super_admin = $_SESSION['is_super_admin'] ?? true;
+$is_super_admin = !empty($_SESSION['is_super_admin']);
 
 if (!$is_super_admin) {
     echo '<div class="card-custom"><div class="alert alert-danger mb-0"><i class="fa-solid fa-lock"></i> এই ফিচার শুধু Super Admin-ই ব্যবহার করতে পারবে।</div></div>';

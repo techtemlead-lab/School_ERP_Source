@@ -63,7 +63,10 @@ function branch_apply_filter(array &$where, array &$params, string $column = 'br
 {
     $bid = branch_current_id();
     if ($bid === null) {
-        return; // All Branch mode — কোনো ফিল্টার নেই
+        if (!branch_is_super_admin() && !defined('PORTAL_BRANCH_ID')) {
+            $where[] = '0=1';
+        }
+        return; // Super Admin All Branch mode — কোনো ফিল্টার নেই
     }
     // Teacher/Student পোর্টালে (PORTAL_BRANCH_ID সেট থাকলে) branch_id = NULL থাকা পুরনো
     // রেকর্ডগুলোও দেখানো হয় — না হলে branch ফিচার চালু হওয়ার আগে তৈরি হওয়া ছাত্র/ডাটা
@@ -81,9 +84,12 @@ function branch_apply_filter(array &$where, array &$params, string $column = 'br
 // টেবিলটাই এখনো তৈরি না হয়ে থাকলে (fresh install, মডিউল কখনো ভিজিট করা হয়নি) চুপচাপ স্কিপ করে
 function branch_ensure_column(PDO $pdo, string $table): void
 {
-    static $checked = [];
-    if (isset($checked[$table])) return;
-    $checked[$table] = true;
+    if (!preg_match('/^[a-zA-Z0-9_]+$/', $table)) {
+        return;
+    }
+    if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'branch_col_' . $table)) {
+        return;
+    }
 
     $tbl_chk = $pdo->prepare(
         "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?"
@@ -148,7 +154,9 @@ if (!function_exists('branch_sql_inline')) {
     function branch_sql_inline(string $column): string
     {
         $bid = branch_current_id();
-        if ($bid === null) { return ''; }
+        if ($bid === null) {
+            return (!branch_is_super_admin() && !defined('PORTAL_BRANCH_ID')) ? ' AND 0=1' : '';
+        }
         $bid = (int) $bid;
         return defined('PORTAL_BRANCH_ID') ? " AND ($column = $bid OR $column IS NULL)" : " AND $column = $bid";
     }

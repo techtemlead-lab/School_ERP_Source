@@ -8,12 +8,14 @@
 // এখানে শুধু কোন পেজ allowed সেটা সেভ করা হয়। ঠিক সেভাবেই sidebar.php-এ
 // module-level এ perm_module_allowed() দিয়ে হোল মডিউল hide করা হয়।
 
-$is_super_admin = $_SESSION['is_super_admin'] ?? true; // পুরনো সেশন ব্যাকওয়ার্ড-কম্প্যাটিবিলিটি
+$is_super_admin = !empty($_SESSION['is_super_admin']);
 $is_admin_type  = !$is_super_admin && ($_SESSION['user_role'] ?? '') === 'Admin';
 if (!$is_super_admin && !$is_admin_type) {
     echo '<div class="card-custom"><div class="alert alert-danger mb-0"><i class="fa-solid fa-lock me-2"></i>শুধুমাত্র <b>Super Admin</b> বা <b>Admin</b> User Permission অ্যাক্সেস করতে পারবে।</div></div>';
     return;
 }
+$my_branch_id = branch_current_id();
+$my_system_uid = (int) ($_SESSION['system_user_id'] ?? 0);
 // Admin টাইপ ইউজার অন্য ইউজার/Role-এর পারমিশন সেট করতে পারে, কিন্তু 'Admin' টাইপ ইউজার/Role-এর নয়
 // (নিজেকে বা অন্য Admin-কে আটকানো/ক্ষমতা বাড়ানো শুধু Super Admin পারবে)।
 
@@ -38,16 +40,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_permissions'])) 
     }
 
     $uid = (int) ($_POST['uid'] ?? 0);
-    $chk = $pdo->prepare("SELECT id, user_type FROM system_users WHERE id = ?");
+    $chk = $pdo->prepare("SELECT id, branch_id, username, user_type FROM system_users WHERE id = ?");
     $chk->execute([$uid]);
     $chk_row = $chk->fetch();
-    if ($chk_row && $is_admin_type && $chk_row['user_type'] === 'Admin') {
-        $_SESSION['up_err'] = 'Admin টাইপ ইউজারের পারমিশন শুধু Super Admin বদলাতে পারে।';
+    if (!$chk_row) {
+        $_SESSION['up_err'] = 'ইউজার খুঁজে পাওয়া যায়নি।';
         header('Location: index.php?page=user_permissions');
         exit();
     }
-    if (!$chk_row) {
-        $_SESSION['up_err'] = 'ইউজার খুঁজে পাওয়া যায়নি।';
+    if ($is_admin_type && ($chk_row['user_type'] === 'Admin' || $chk_row['user_type'] === 'Demo' || $uid === $my_system_uid || ($my_branch_id === null && !empty(branch_list_active($pdo))) || ($my_branch_id !== null && (int) ($chk_row['branch_id'] ?? 0) !== $my_branch_id))) {
+        $_SESSION['up_err'] = 'নিজের, Admin/Demo ইউজারের অথবা অন্য ব্রাঞ্চের পারমিশন পরিবর্তন করার অনুমতি নেই।';
         header('Location: index.php?page=user_permissions');
         exit();
     }
@@ -75,28 +77,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_permissions'])) 
     $p_edit = array_map('strval', (array) ($_POST['perm_edit'] ?? []));
     $p_del  = array_map('strval', (array) ($_POST['perm_del'] ?? []));
 
-    $pdo->beginTransaction();
-    $pdo->prepare("UPDATE system_users SET permissions_restricted = ? WHERE id = ?")->execute([$restricted, $uid]);
-    $pdo->prepare("DELETE FROM user_menu_permissions WHERE system_user_id = ?")->execute([$uid]);
-    if ($restricted && $keys) {
-        $ins = $pdo->prepare("INSERT INTO user_menu_permissions (system_user_id, page_key, can_add, can_edit, can_delete) VALUES (?, ?, ?, ?, ?)");
-        foreach ($keys as $k) {
-            $ins->execute([$uid, $k, in_array($k, $p_add, true) ? 1 : 0, in_array($k, $p_edit, true) ? 1 : 0, in_array($k, $p_del, true) ? 1 : 0]);
+    try {
+        $pdo->beginTransaction();
+        $pdo->prepare("UPDATE system_users SET permissions_restricted = ? WHERE id = ?")->execute([$restricted, $uid]);
+        $pdo->prepare("DELETE FROM user_menu_permissions WHERE system_user_id = ?")->execute([$uid]);
+        if ($restricted && $keys) {
+            $ins = $pdo->prepare("INSERT INTO user_menu_permissions (system_user_id, page_key, can_add, can_edit, can_delete) VALUES (?, ?, ?, ?, ?)");
+            foreach ($keys as $k) {
+                $ins->execute([$uid, $k, in_array($k, $p_add, true) ? 1 : 0, in_array($k, $p_edit, true) ? 1 : 0, in_array($k, $p_del, true) ? 1 : 0]);
+            }
         }
+        $pdo->commit();
+        if (function_exists('sec_log_activity')) {
+            sec_log_activity($pdo, 'User Management', 'Update', "ইউজার পারমিশন আপডেট: " . ($chk_row['username'] ?? "#$uid"));
+        }
+        $_SESSION['up_msg'] = 'পারমিশন সেভ হয়েছে।';
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) { $pdo->rollBack(); }
+        $_SESSION['up_err'] = 'পারমিশন সেভ করতে সমস্যা হয়েছে।';
     }
-    $pdo->commit();
-
-    $_SESSION['up_msg'] = 'পারমিশন সেভ হয়েছে।';
     header('Location: index.php?page=user_permissions&uid=' . $uid);
     exit();
 }
 
 // -----------------------------------------------------------
-// Role অনুযায়ী সেভ (POST) — একটা Role-এর সব ইউজারের জন্য ডিফল্ট পারমিশন
+// Role অনুযায়ী সেভ (POST) — শুধুমাত্র Super Admin (সব ব্রাঞ্চে প্রযোজ্য হয় বলে)
 // -----------------------------------------------------------
-$perm_roles = ['Accountant', 'Admin', 'Canteen Staff', 'Data Entry Operator', 'Demo', 'Human Resource', 'Teacher'];
-if ($is_admin_type) { $perm_roles = array_values(array_diff($perm_roles, ['Admin'])); }
+$perm_roles = $is_super_admin
+    ? ['Accountant', 'Admin', 'Canteen Staff', 'Data Entry Operator', 'Demo', 'Human Resource', 'Student', 'Teacher']
+    : [];
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_role_permissions'])) {
+    if (!$is_super_admin) {
+        $_SESSION['up_err'] = 'Role ভিত্তিক গ্লোবাল পারমিশন শুধুমাত্র Super Admin পরিবর্তন করতে পারবেন।';
+        header('Location: index.php?page=user_permissions');
+        exit();
+    }
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['up_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
         header('Location: index.php?page=user_permissions&mode=role');
@@ -141,9 +156,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_role_permissions
 // -----------------------------------------------------------
 // ইউজার লিস্ট + সিলেক্টেড ইউজার
 // -----------------------------------------------------------
-$users = $pdo->query(
-    "SELECT id, username, user_type, status FROM system_users" . ($is_admin_type ? " WHERE user_type <> 'Admin'" : "") . " ORDER BY user_type ASC, username ASC"
-)->fetchAll();
+$u_where = [];
+$u_params = [];
+if ($is_admin_type) {
+    $u_where[] = "user_type NOT IN ('Admin', 'Demo')";
+    $u_where[] = "id != ?";
+    $u_params[] = $my_system_uid;
+    branch_apply_filter($u_where, $u_params, 'branch_id');
+}
+$u_sql = "SELECT id, username, user_type, status FROM system_users"
+    . ($u_where ? " WHERE " . implode(' AND ', $u_where) : "")
+    . " ORDER BY user_type ASC, username ASC";
+$u_st = $pdo->prepare($u_sql);
+$u_st->execute($u_params);
+$users = $u_st->fetchAll();
 
 $selected_uid = (int) ($_GET['uid'] ?? 0);
 $selected_user = null;
@@ -164,7 +190,7 @@ if ($selected_user) {
     $stmt2->execute([$selected_uid]);
     $allowed_keys = $stmt2->fetchAll(PDO::FETCH_COLUMN);
 }
-$mode = (($_GET['mode'] ?? '') === 'role') ? 'role' : 'user';
+$mode = ($is_super_admin && ($_GET['mode'] ?? '') === 'role') ? 'role' : 'user';
 $selected_role = (string) ($_GET['role'] ?? '');
 if (!in_array($selected_role, $perm_roles, true)) { $selected_role = ''; }
 $role_users_count = [];
@@ -194,7 +220,9 @@ $show_form = ($mode === 'role') ? ($selected_role !== '') : (bool) $selected_use
 
     <ul class="nav nav-pills mb-3">
         <li class="nav-item"><a class="nav-link <?php echo $mode === 'user' ? 'active' : ''; ?>" href="index.php?page=user_permissions"><i class="fa-solid fa-user me-1"></i> ইউজার অনুযায়ী</a></li>
+        <?php if ($is_super_admin): ?>
         <li class="nav-item"><a class="nav-link <?php echo $mode === 'role' ? 'active' : ''; ?>" href="index.php?page=user_permissions&mode=role"><i class="fa-solid fa-user-shield me-1"></i> Role অনুযায়ী</a></li>
+        <?php endif; ?>
     </ul>
 
     <?php if ($mode === 'role'): ?>

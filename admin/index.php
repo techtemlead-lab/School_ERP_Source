@@ -8,7 +8,7 @@ ob_start(); // পুরো পেজ output buffer করা হচ্ছে, �
             // sent" এরর ছাড়াই)
 require_once __DIR__ . '/../config/db.php';   // $pdo (PDO) এখানে সেট হয়
 require_once __DIR__.'/../config/auth_rate_limit.php';
-if(isset($_POST['login']))erp_login_limit($pdo,'school-admin');
+if(isset($_POST['login']))erp_login_limit($pdo,'school-admin',(string)($_POST['username']??''));
 require_once __DIR__ . '/../config/csrf.php'; // csrf_token() / csrf_field() / csrf_verify()
 require_once __DIR__ . '/../config/captcha.php'; // captcha_new() / captcha_verify() / captcha_svg_markup()
 require_once __DIR__ . '/../config/branch_scope.php'; // branch_current_id() / branch_apply_filter() ইত্যাদি (Branch-wise ডাটা আলাদা করার হেল্পার)
@@ -89,17 +89,24 @@ $pdo->exec(
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
 
-// ইউজারের আসল IP বের করা (শেয়ার্ড হোস্টিং/প্রক্সির পেছনে থাকলেও চেষ্টা করে)
+// ইউজারের আসল IP বের করা (শুধু trusted proxy হলে forwarding header পড়া হয়)
 function ix_client_ip(): string
 {
-    foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_X_FORWARDED_FOR', 'HTTP_CLIENT_IP', 'REMOTE_ADDR'] as $key) {
-        if (!empty($_SERVER[$key])) {
-            $val = $_SERVER[$key];
-            if ($key === 'HTTP_X_FORWARDED_FOR') { $val = trim(explode(',', $val)[0]); }
-            if (filter_var($val, FILTER_VALIDATE_IP)) { return $val; }
+    $remote = (string) ($_SERVER['REMOTE_ADDR'] ?? 'Unknown');
+    $isTrustedProxy = filter_var($remote, FILTER_VALIDATE_IP) !== false
+        && filter_var($remote, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
+    if ($isTrustedProxy) {
+        if (!empty($_SERVER['HTTP_X_REAL_IP']) && filter_var((string) $_SERVER['HTTP_X_REAL_IP'], FILTER_VALIDATE_IP)) {
+            return (string) $_SERVER['HTTP_X_REAL_IP'];
+        }
+        if (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
+            $first = trim(explode(',', (string) $_SERVER['HTTP_X_FORWARDED_FOR'])[0]);
+            if (filter_var($first, FILTER_VALIDATE_IP)) {
+                return $first;
+            }
         }
     }
-    return $_SERVER['REMOTE_ADDR'] ?? 'Unknown';
+    return $remote;
 }
 
 // User-Agent স্ট্রিং থেকে সহজ Device/Browser/OS বের করা (কোনো এক্সটার্নাল লাইব্রেরি ছাড়াই)
@@ -208,6 +215,7 @@ if (!isset($_SESSION['admin_logged'])) {
                     $login_error = $sa_branch_error;
                 } else {
                     session_regenerate_id(true); // session fixation প্রতিরোধ
+                    $_SESSION['csrf_token']      = bin2hex(random_bytes(32));
                     $_SESSION['admin_logged']    = true;
                     $_SESSION['admin_user']      = $row['username'];
                     $_SESSION['is_super_admin']  = true;
@@ -267,6 +275,7 @@ if (!isset($_SESSION['admin_logged'])) {
                         $login_error = $branch_login_error;
                     } else {
                         session_regenerate_id(true); // session fixation প্রতিরোধ
+                        $_SESSION['csrf_token']      = bin2hex(random_bytes(32));
                         $_SESSION['admin_logged']    = true;
                         $_SESSION['admin_user']      = $su_row['username'];
                         $_SESSION['is_super_admin']  = false;
@@ -378,13 +387,47 @@ if (!isset($_SESSION['admin_logged'])) {
     exit();
 }
 
+// শুধু Admin পোর্টাল লগআউট — Teacher/Student পোর্টাল সেশন থাকলে অক্ষুণ্ণ রাখা হয়
+function ix_clear_admin_session(): void
+{
+    foreach ([
+        'admin_logged', 'admin_user', 'is_super_admin', 'user_role', 'system_user_id',
+        'branch_id', 'active_branch_id', 'institute_branch', 'login_attempts',
+        'login_locked_until', 'sec_registered_hash',
+    ] as $ak) {
+        unset($_SESSION[$ak]);
+    }
+    if (!empty($_SESSION['teacher_logged']) || !empty($_SESSION['student_logged'])) {
+        session_regenerate_id(true);
+    } else {
+        $_SESSION = [];
+        session_destroy();
+    }
+}
+
 // Logout Handler
 if (isset($_GET['logout'])) {
     sec_end_session($pdo);
-    $_SESSION = [];
-    session_destroy();
+    ix_clear_admin_session();
     header("Location: index.php");
     exit();
+}
+
+// প্রতিটা অথেন্টিকেটেড রিকোয়েস্টে non-Super-Admin ইউজার এখনো Active ও non-expired কিনা যাচাই করা
+if (!empty($_SESSION['admin_logged']) && empty($_SESSION['is_super_admin'])) {
+    $su_chk = $pdo->prepare("SELECT status, expires_at FROM system_users WHERE id = ? AND username = ? LIMIT 1");
+    $su_chk->execute([(int) ($_SESSION['system_user_id'] ?? 0), (string) ($_SESSION['admin_user'] ?? '')]);
+    $su_active_row = $su_chk->fetch();
+    $su_expired = !$su_active_row || $su_active_row['status'] !== 'Active'
+        || (!empty($su_active_row['expires_at']) && strtotime((string) $su_active_row['expires_at']) < time());
+    if ($su_expired) {
+        sec_end_session($pdo);
+        ix_clear_admin_session();
+        erp_session_start();
+        $_SESSION['login_kick_msg'] = 'আপনার অ্যাকাউন্টটি নিষ্ক্রিয় বা মেয়াদোত্তীর্ণ হয়েছে — আবার লগইন করুন।';
+        header('Location: index.php');
+        exit();
+    }
 }
 
 // -----------------------------------------------------------
@@ -405,10 +448,9 @@ if (!empty($_SESSION['admin_logged'])) {
                 $sec_kicked_user . ' - কারণ: ' . ($sec_kick_reason === 'timeout' ? 'Session Timeout (নিষ্ক্রিয়তা)' : 'Force Logout (Administrator)')
             );
         }
-        $_SESSION = [];
-        session_destroy();
+        ix_clear_admin_session();
         require_once __DIR__ . '/../config/runtime.php';
-erp_session_start();
+        erp_session_start();
         $_SESSION['login_kick_msg'] = $sec_kick_reason === 'timeout'
             ? 'আপনার সেশনের মেয়াদ শেষ হয়ে গেছে (নিষ্ক্রিয়তার কারণে) — আবার লগইন করুন।'
             : 'একজন Administrator আপনাকে জোরপূর্বক লগআউট করে দিয়েছেন — আবার লগইন করুন।';
@@ -443,22 +485,23 @@ if ($idx_students_exists) {
 }
 
 // Change Password Handler
-$pass_msg = '';
-$pass_err = '';
+$pass_msg = $_SESSION['adm_pass_msg'] ?? '';
+$pass_err = $_SESSION['adm_pass_err'] ?? '';
+unset($_SESSION['adm_pass_msg'], $_SESSION['adm_pass_err']);
 if (!erp_is_demo() && isset($_POST['change_password'])) {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
-        $pass_err = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+        $_SESSION['adm_pass_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
     } else {
         $current_pass = $_POST['current_password'] ?? '';
         $new_pass = $_POST['new_password'] ?? '';
         $confirm_pass = $_POST['confirm_password'] ?? '';
         $username = $_SESSION['admin_user'];
 
-        if (strlen($new_pass) < 6) {
-            $pass_err = 'নতুন পাসওয়ার্ড কমপক্ষে ৬ ক্যারেক্টার হতে হবে!';
+        if (strlen($new_pass) < 12) {
+            $_SESSION['adm_pass_err'] = 'নতুন পাসওয়ার্ড কমপক্ষে ১২ ক্যারেক্টার হতে হবে!';
         } elseif ($new_pass !== $confirm_pass) {
-            $pass_err = 'New password and confirm password do not match!';
-        } elseif ($_SESSION['is_super_admin'] ?? true) {
+            $_SESSION['adm_pass_err'] = 'New password and confirm password do not match!';
+        } elseif (!empty($_SESSION['is_super_admin'])) {
             $stmt = $pdo->prepare('SELECT * FROM admin WHERE username = ? LIMIT 1');
             $stmt->execute([$username]);
             $row = $stmt->fetch();
@@ -467,9 +510,15 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 $hashed_new_pass = password_hash($new_pass, PASSWORD_DEFAULT);
                 $update = $pdo->prepare('UPDATE admin SET password = ? WHERE username = ?');
                 $update->execute([$hashed_new_pass, $username]);
-                $pass_msg = 'Password changed successfully!';
+                session_regenerate_id(true);
+                $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+                if (function_exists('sec_start_session')) {
+                    $pdo->prepare("UPDATE active_sessions SET session_key = ? WHERE username = ? AND user_type = 'Super Admin' AND status = 'Active'")->execute([sec_session_key(), $username]);
+                    $_SESSION['sec_registered_hash'] = sec_session_key();
+                }
+                $_SESSION['adm_pass_msg'] = 'Password changed successfully!';
             } else {
-                $pass_err = 'Current password is incorrect!';
+                $_SESSION['adm_pass_err'] = 'Current password is incorrect!';
             }
         } else {
             // system_users ভিত্তিক লগইন (Admin/Teacher/Student/Accountant/HR/Data Entry Operator)
@@ -481,12 +530,21 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 $hashed_new_pass = password_hash($new_pass, PASSWORD_DEFAULT);
                 $update = $pdo->prepare('UPDATE system_users SET password = ? WHERE username = ?');
                 $update->execute([$hashed_new_pass, $username]);
-                $pass_msg = 'Password changed successfully!';
+                session_regenerate_id(true);
+                $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+                if (function_exists('sec_start_session')) {
+                    $pdo->prepare("UPDATE active_sessions SET session_key = ? WHERE username = ? AND user_type = ? AND status = 'Active'")->execute([sec_session_key(), $username, $row['user_type']]);
+                    $_SESSION['sec_registered_hash'] = sec_session_key();
+                }
+                $_SESSION['adm_pass_msg'] = 'Password changed successfully!';
             } else {
-                $pass_err = 'Current password is incorrect!';
+                $_SESSION['adm_pass_err'] = 'Current password is incorrect!';
             }
         }
     }
+    $cp_page = isset($_GET['page']) && is_string($_GET['page']) && preg_match('/^[a-zA-Z0-9_]+$/', $_GET['page']) ? '?page=' . urlencode($_GET['page']) : '';
+    header('Location: index.php' . $cp_page);
+    exit();
 }
 ?>
 
@@ -1089,13 +1147,13 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             <?php if($pass_msg): ?>
                 <div class="alert alert-success alert-dismissible fade show" role="alert">
                     <i class="fa-solid fa-check-circle me-2"></i> <?php echo htmlspecialchars($pass_msg); ?>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                 </div>
             <?php endif; ?>
             <?php if($pass_err): ?>
                 <div class="alert alert-danger alert-dismissible fade show" role="alert">
                     <i class="fa-solid fa-triangle-exclamation me-2"></i> <?php echo htmlspecialchars($pass_err); ?>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                 </div>
             <?php endif; ?>
 

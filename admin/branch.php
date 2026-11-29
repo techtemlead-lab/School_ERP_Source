@@ -6,7 +6,7 @@
 //   - অন্য সবাই (Admin/Teacher/Accountant/HR/Data Entry Operator ইত্যাদি): শুধু
 //     View + Edit করতে পারবে — নতুন ব্রাঞ্চ Add বা Delete করতে পারবে না
 //     (এটা users_list.php/sms_users_*.php-এ ব্যবহৃত একই is_super_admin প্যাটার্ন)
-$is_super_admin = $_SESSION['is_super_admin'] ?? true;
+$is_super_admin = !empty($_SESSION['is_super_admin']);
 
 $branch_msg = $_SESSION['branch_msg'] ?? '';
 $branch_err = $_SESSION['branch_err'] ?? '';

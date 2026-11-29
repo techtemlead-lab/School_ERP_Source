@@ -22,6 +22,9 @@
 if (!function_exists('sec_ensure_tables')) {
     function sec_ensure_tables(PDO $pdo): void
     {
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'sec_tables')) {
+            return;
+        }
         $pdo->exec(
             "CREATE TABLE IF NOT EXISTS active_sessions (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -72,14 +75,21 @@ if (!function_exists('sec_ensure_tables')) {
 if (!function_exists('sec_client_ip')) {
     function sec_client_ip(): string
     {
-        foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_X_FORWARDED_FOR', 'HTTP_CLIENT_IP', 'REMOTE_ADDR'] as $key) {
-            if (!empty($_SERVER[$key])) {
-                $val = $_SERVER[$key];
-                if ($key === 'HTTP_X_FORWARDED_FOR') { $val = trim(explode(',', $val)[0]); }
-                if (filter_var($val, FILTER_VALIDATE_IP)) { return $val; }
+        $remote = (string) ($_SERVER['REMOTE_ADDR'] ?? 'Unknown');
+        $isTrustedProxy = filter_var($remote, FILTER_VALIDATE_IP) !== false
+            && filter_var($remote, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
+        if ($isTrustedProxy) {
+            if (!empty($_SERVER['HTTP_X_REAL_IP']) && filter_var((string) $_SERVER['HTTP_X_REAL_IP'], FILTER_VALIDATE_IP)) {
+                return (string) $_SERVER['HTTP_X_REAL_IP'];
+            }
+            if (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
+                $first = trim(explode(',', (string) $_SERVER['HTTP_X_FORWARDED_FOR'])[0]);
+                if (filter_var($first, FILTER_VALIDATE_IP)) {
+                    return $first;
+                }
             }
         }
-        return $_SERVER['REMOTE_ADDR'] ?? 'Unknown';
+        return $remote;
     }
 }
 
@@ -116,8 +126,9 @@ if (!function_exists('sec_get_settings')) {
         sec_ensure_tables($pdo);
         $row = $pdo->query("SELECT * FROM security_settings WHERE id = 1")->fetch();
         if (!$row) {
-            $pdo->exec("INSERT INTO security_settings (id, session_timeout_minutes, force_single_session) VALUES (1, 60, 0)");
-            $row = ['id' => 1, 'session_timeout_minutes' => 60, 'force_single_session' => 0, 'updated_by' => null, 'updated_at' => null];
+            $pdo->exec("INSERT IGNORE INTO security_settings (id, session_timeout_minutes, force_single_session) VALUES (1, 60, 0)");
+            $row = $pdo->query("SELECT * FROM security_settings WHERE id = 1")->fetch()
+                ?: ['id' => 1, 'session_timeout_minutes' => 60, 'force_single_session' => 0, 'updated_by' => null, 'updated_at' => null];
         }
         return $row;
     }
@@ -141,7 +152,7 @@ if (!function_exists('sec_log_activity')) {
 if (!function_exists('sec_session_key')) {
     function sec_session_key(): string
     {
-        return session_id() ?: 'unknown-session';
+        return hash('sha256', session_id() ?: 'unknown-session');
     }
 }
 
@@ -154,9 +165,10 @@ if (!function_exists('sec_start_session')) {
         $settings = sec_get_settings($pdo);
 
         if (!empty($settings['force_single_session'])) {
-            $pdo->prepare("UPDATE active_sessions SET status = 'ForceLogout' WHERE username = ? AND status = 'Active'")->execute([$username]);
+            $pdo->prepare("UPDATE active_sessions SET status = 'ForceLogout' WHERE username = ? AND user_type = ? AND status = 'Active'")->execute([$username, $user_type]);
         }
 
+        $key = sec_session_key();
         $ua = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
         [$device, $browser, $os] = sec_parse_user_agent($ua);
         $pdo->prepare(
@@ -165,8 +177,9 @@ if (!function_exists('sec_start_session')) {
              ON DUPLICATE KEY UPDATE username = VALUES(username), user_type = VALUES(user_type), ip_address = VALUES(ip_address),
                  device_type = VALUES(device_type), browser = VALUES(browser), os = VALUES(os), status = 'Active',
                  login_time = CURRENT_TIMESTAMP, last_activity = CURRENT_TIMESTAMP"
-        )->execute([sec_session_key(), $username, $user_type, sec_client_ip(), $device, $browser, $os]);
+        )->execute([$key, $username, $user_type, sec_client_ip(), $device, $browser, $os]);
 
+        $_SESSION['sec_registered_hash'] = $key;
         sec_log_activity($pdo, 'Auth', 'Login', $username . ' লগইন করেছেন (' . $user_type . ')');
     }
 }
@@ -212,14 +225,17 @@ if (!function_exists('sec_enforce_session')) {
         $row = $stmt->fetch();
 
         if (!$row) {
-            // এই ফিচার চালু হওয়ার আগে থেকে যারা লগইন করা আছে, তাদের কোনো active_sessions
-            // রো নেই — জোর করে লগআউট না করে, এখনই একটা নতুন Active রো তৈরি করে দেওয়া হচ্ছে
+            if (($_SESSION['sec_registered_hash'] ?? '') === $key) {
+                return 'force_logout';
+            }
+            // এই ফিচার চালু হওয়ার আগে থেকে যারা লগইন করা আছে (বা CLI/test সেশন), তাদের জন্য একবার Active রো তৈরি করে দেওয়া হচ্ছে
             $ua = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
             [$device, $browser, $os] = sec_parse_user_agent($ua);
             $pdo->prepare(
-                "INSERT INTO active_sessions (session_key, username, user_type, ip_address, device_type, browser, os, status)
+                "INSERT IGNORE INTO active_sessions (session_key, username, user_type, ip_address, device_type, browser, os, status)
                  VALUES (?, ?, ?, ?, ?, ?, ?, 'Active')"
             )->execute([$key, $_SESSION['admin_user'] ?? 'Unknown', $_SESSION['user_role'] ?? 'Unknown', sec_client_ip(), $device, $browser, $os]);
+            $_SESSION['sec_registered_hash'] = $key;
             return null;
         }
 

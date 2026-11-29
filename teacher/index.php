@@ -7,22 +7,32 @@ ob_start(); // পুরো পেজ output buffer করা হচ্ছে (a
             // সেটা যাতে "headers already sent" warning ছাড়াই কাজ করে
 tp_require_login();
 
-// Logout
+// Logout (শুধু Teacher পোর্টাল লগআউট — অন্য পোর্টাল লগইন থাকলে সেগুলো সচল থাকবে)
+function tp_clear_portal_session(): void
+{
+    foreach (['teacher_logged', 'teacher_id', 'teacher_employee_id', 'teacher_name', 'teacher_photo', 't_login_attempts', 't_login_locked_until'] as $tk) {
+        unset($_SESSION[$tk]);
+    }
+    if (!empty($_SESSION['admin_logged']) || !empty($_SESSION['student_logged'])) {
+        session_regenerate_id(true);
+    } else {
+        $_SESSION = [];
+        session_destroy();
+    }
+}
 if (isset($_GET['logout'])) {
-    $_SESSION = [];
-    session_destroy();
+    tp_clear_portal_session();
     header('Location: login.php');
     exit();
 }
 
 // আবার প্রতিটা রিকোয়েস্টে নিজের সবশেষ তথ্য DB থেকে রিফ্রেশ (নাম/ছবি বদলে থাকলে)
-$stmt = $pdo->prepare('SELECT * FROM employees WHERE id = ? LIMIT 1');
+$stmt = $pdo->prepare("SELECT * FROM employees WHERE id = ? AND type = 'Teachers' LIMIT 1");
 $stmt->execute([$_SESSION['teacher_id']]);
 $teacher = $stmt->fetch();
 if (!$teacher || $teacher['status'] !== 'Active') {
     // এমপ্লয়ি ডিলিট/ইনঅ্যাক্টিভ হয়ে গেলে সাথে সাথে লগআউট
-    $_SESSION = [];
-    session_destroy();
+    tp_clear_portal_session();
     header('Location: login.php');
     exit();
 }
@@ -48,6 +58,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             $hashed = password_hash($new_pass, PASSWORD_DEFAULT);
             $pdo->prepare('UPDATE employees SET password = ?, must_change_password = 0 WHERE id = ?')
                 ->execute([$hashed, $teacher['id']]);
+            session_regenerate_id(true);
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
             $teacher['must_change_password'] = 0;
             $pass_msg = 'Password changed successfully!';
         }

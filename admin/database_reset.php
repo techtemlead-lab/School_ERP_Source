@@ -4,7 +4,7 @@
 // টিক দেওয়া হবে, শুধু সেই টেবিলগুলোই মুছে যাবে — বাকি সব ডেটা অক্ষত থাকবে।
 // `admin` টেবিল (Super Admin লগইন) কখনোই মোছা হয় না, তালিকাতেও দেখানো হয় না।
 
-$is_super_admin = $_SESSION['is_super_admin'] ?? true;
+$is_super_admin = !empty($_SESSION['is_super_admin']);
 if (!$is_super_admin) {
     echo '<div class="card-custom"><div class="alert alert-danger mb-0"><i class="fa-solid fa-lock me-2"></i>শুধুমাত্র <b>Super Admin</b> Database Reset অ্যাক্সেস করতে পারবেন।</div></div>';
     return;

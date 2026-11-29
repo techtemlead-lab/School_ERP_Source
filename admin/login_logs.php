@@ -5,7 +5,7 @@
 // শুধুমাত্র Super Admin এই পেজ দেখতে পারবে।
 require_once __DIR__ . '/../config/table_print.php';
 
-$is_super_admin = $_SESSION['is_super_admin'] ?? true;
+$is_super_admin = !empty($_SESSION['is_super_admin']);
 if (!$is_super_admin) {
     echo '<div class="card-custom"><div class="alert alert-danger mb-0"><i class="fa-solid fa-lock me-2"></i>শুধুমাত্র <b>Super Admin</b> Login Log অ্যাক্সেস করতে পারবেন।</div></div>';
     return;
