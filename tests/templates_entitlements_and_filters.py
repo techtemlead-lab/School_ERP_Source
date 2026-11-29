@@ -332,15 +332,47 @@ try:
 
     s, rb_dash, _ = rb_school.get('/admin/index.php?page=dashboard')
     check(s == 200, 'restricted user dashboard renders')
-    check(b'title="Users"' not in rb_dash and b'title="Transactions"' not in rb_dash and b'title="Staffs"' in rb_dash,
-          'top-bar hides Users & Transactions icons while keeping permitted Staffs icon')
-    check(b'transport_drivers' not in rb_dash and b'page=users_list' not in rb_dash,
-          'sidebar hides unpermitted transport_drivers and users_list')
+    check(b'title="Users"' not in rb_dash and b'title="Transactions"' not in rb_dash and b'title="Staffs"' not in rb_dash,
+          'top-bar removes redundant Users, Transactions & Staffs shortcut icons')
+    check(b'page=hr_employee_list' in rb_dash and b'transport_drivers' not in rb_dash and b'page=users_list' not in rb_dash,
+          'sidebar keeps permitted hr_employee_list and hides unpermitted transport_drivers and users_list')
     check(b"Today's Collection" not in rb_dash and b'finance_vouchers_list' not in rb_dash,
           'dashboard hides unpermitted financial summaries & links')
     s, rb_stu, _ = rb_school.get('/admin/index.php?page=current_student_list')
     check(s == 200 and b'page=student_admission' not in rb_stu and b'"add":false' in rb_stu and b'"delete":false' in rb_stu,
           'restricted user current_student_list omits Add button and sets perm_ui add/delete=false')
+
+    # Fail-closed (Zero-Trust) default RBAC for non-Admin staff users with permissions_restricted=0 and no role override
+    acc_user = 'acc_locked_' + secrets.token_hex(4)
+    acc_pw = secrets.token_hex(12)
+    php(
+        "require 'config/master_db.php';"
+        "$t=$pdo_master->prepare('SELECT * FROM tenants WHERE id=?');$t->execute([" + str(tenant_id) + "]);$r=$t->fetch();"
+        "$tp=new PDO('mysql:host=db;dbname='.$r['db_name'].';charset=utf8mb4',$r['db_user'],$r['db_pass'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);"
+        "require 'config/permissions.php';perm_ensure_tables($tp);"
+        "$tp->prepare(\"INSERT INTO system_users (branch_id, user_type, username, password, status, permissions_restricted) VALUES (1, 'Accountant', ?, ?, 'Active', 0)\")->execute([" + json.dumps(acc_user) + ", password_hash(" + json.dumps(acc_pw) + ", PASSWORD_DEFAULT)]);",
+    )
+    acc_browser = Browser(8087, f'{code}.schoolmng.localhost')
+    s_ac1, acc_login_raw, _ = acc_browser.get('/admin/')
+    s_ac2, _, _ = acc_browser.get('/admin/', {
+        'csrf_token': csrf(acc_login_raw),
+        'login': '1',
+        'username': acc_user,
+        'password': acc_pw,
+        'verification_code': captcha(acc_login_raw),
+        'branch_id': '1',
+    })
+    check(s_ac2 == 302, 'unconfigured Accountant logs in cleanly')
+    sc_ad, acc_dash, _ = acc_browser.get('/admin/index.php?page=dashboard')
+    check(sc_ad == 200 and b'hr_employee_list' not in acc_dash and b'finance_vouchers_list' not in acc_dash and b'users_list' not in acc_dash,
+          'fail-closed RBAC hides all unpermitted modules from unconfigured Accountant dashboard & sidebar')
+    denied_bn = 'এই পেজটি অ্যাক্সেস করার অনুমতি আপনার নেই'.encode('utf-8')
+    sc_stf, acc_stf_html, _ = acc_browser.get('/admin/index.php?page=hr_employee_list')
+    sc_vch, acc_vch_html, _ = acc_browser.get('/admin/index.php?page=finance_vouchers_list')
+    check(sc_stf == 200 and denied_bn in acc_stf_html and b'Add Employee' not in acc_stf_html,
+          'fail-closed RBAC blocks direct hr_employee_list access for unconfigured Accountant')
+    check(sc_vch == 200 and denied_bn in acc_vch_html and b'Voucher No' not in acc_vch_html,
+          'fail-closed RBAC blocks direct finance_vouchers_list access for unconfigured Accountant')
 
 finally:
     if tenant_id and tenant:
