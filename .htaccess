@@ -2,9 +2,9 @@ Options -Indexes
 RewriteEngine On
 RewriteRule ^uploads/(?:demo/)?[^/]+/teacher_questions(?:/|$) - [F,L,NC]
 RewriteRule ^uploads/(?:demo/)?[^/]+/tmp(?:/|$) - [F,L,NC]
-RewriteRule ^admin/(?!(?:index|captcha_refresh|print_money_receipt|canteen_invoice_print|inventory_invoice_print|zk_agent_list|zk_receiver)\.php$)[^/]+\.php$ - [F,L,NC]
-RewriteRule ^teacher/(?!(?:index|login|captcha_refresh)\.php$).+\.php$ - [F,L,NC]
-RewriteRule ^student/(?!(?:index|login|captcha_refresh|fee_payment_init|fee_payment_callback|exam_fee_payment_init|exam_fee_payment_callback|live_class_status)\.php$).+\.php$ - [F,L,NC]
+RewriteRule ^admin/(?!(?:index|captcha_refresh|print_money_receipt|canteen_invoice_print|inventory_invoice_print|zk_agent_list|zk_receiver)\.php$)[^/]+\.php$ - [R=404,L,NC]
+RewriteRule ^teacher/(?!(?:index|login|captcha_refresh)\.php$).+\.php$ - [R=404,L,NC]
+RewriteRule ^student/(?!(?:index|login|captcha_refresh|fee_payment_init|fee_payment_callback|exam_fee_payment_init|exam_fee_payment_callback|live_class_status)\.php$).+\.php$ - [R=404,L,NC]
 RewriteRule ^(?:config|sql|cron|tests|deployment|logs|docs|landing)(?:/|$) - [F,L,NC]
 RewriteRule ^(?:\.env|\.git|\.user\.ini)(?:/|$) - [F,L,NC]
 RewriteRule ^uploads/.*\.(?:php[0-9]*|pht|phtml|phar|shtml|xhtml|cgi|pl|html?|svg|xml|js|json|txt)$ - [F,L,NC]

@@ -9,7 +9,7 @@ $rules=[
  'purge_tenant.php'=>['trash','edit'], 'deploy.php'=>['deploy','edit'],
  'migrate_existing_tenant.php'=>['migrate_tenant','add'],
  'domain_save.php'=>['domain_tracker', !empty($_POST['id']) ? 'edit' : 'add'], 'domain_delete.php'=>['domain_tracker','edit'],
- 'settings.php'=>['settings',$write?'edit':'view'],
+ 'settings.php'=>['settings','edit'],
  'demo_requests.php'=>['demo_requests',$write?'edit':'view'],
  '_install_billing.php'=>['settings','edit'],
  'billing.php'=>['billing',$write?'edit':'view'],
