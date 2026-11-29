@@ -738,17 +738,6 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             <div class="top-navbar">
                 <div class="d-flex align-items-center gap-3">
                     <button type="button" class="mobile-menu-btn d-lg-none" id="mobileSidebarToggle" aria-label="Toggle Menu"><i class="fa-solid fa-bars"></i></button>
-                    <div class="nav-icons d-none d-md-flex" style="gap: 14px;">
-                        <?php if ((!empty($_SESSION['is_super_admin']) || ($_SESSION['user_role'] ?? '') === 'Admin') && sp_page_enabled('users_list') && perm_page_allowed($pdo, 'users_list')): ?>
-                        <a href="index.php?page=users_list" title="Users"><i class="fa-solid fa-user-plus"></i></a>
-                        <?php endif; ?>
-                        <?php if (sp_page_enabled('finance_vouchers_list') && perm_page_allowed($pdo, 'finance_vouchers_list')): ?>
-                        <a href="index.php?page=finance_vouchers_list" title="Transactions"><i class="fa-solid fa-coins"></i></a>
-                        <?php endif; ?>
-                        <?php if (sp_page_enabled('hr_employee_list') && perm_page_allowed($pdo, 'hr_employee_list')): ?>
-                        <a href="index.php?page=hr_employee_list" title="Staffs"><i class="fa-solid fa-user-tie"></i></a>
-                        <?php endif; ?>
-                    </div>
                 </div>
 
                 <div class="nav-icons">

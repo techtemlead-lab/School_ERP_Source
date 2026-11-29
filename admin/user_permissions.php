@@ -55,6 +55,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_permissions'])) 
     }
 
     $restricted = isset($_POST['restricted']) ? 1 : 0;
+    if (!perm_is_privileged_role((string) ($chk_row['user_type'] ?? ''))) {
+        $role_rows_chk = perm_role_allowed_rows($pdo, (string) $chk_row['user_type']);
+        if ($role_rows_chk === null) {
+            $restricted = 1;
+        }
+    }
     $keys = $_POST['perm_keys'] ?? [];
     if (!is_array($keys)) $keys = [];
 
@@ -124,6 +130,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_role_permissions
         exit();
     }
     $restricted = isset($_POST['restricted']) ? 1 : 0;
+    if (!perm_is_privileged_role((string) ($chk_row['user_type'] ?? ''))) {
+        $role_rows_chk = perm_role_allowed_rows($pdo, (string) $chk_row['user_type']);
+        if ($role_rows_chk === null) {
+            $restricted = 1;
+        }
+    }
     $keys = $_POST['perm_keys'] ?? [];
     if (!is_array($keys)) $keys = [];
     $valid_keys = [];
@@ -202,6 +214,9 @@ if ($mode === 'role' && $selected_role !== '') {
     $allowed_keys = $role_keys_now ?? [];
 } elseif ($mode === 'user' && $selected_user) {
     $user_role_default = perm_role_allowed_rows($pdo, (string) $selected_user['user_type']);
+    if (!perm_is_privileged_role((string) $selected_user['user_type']) && $user_role_default === null) {
+        $is_restricted = true;
+    }
 }
 $allowed_lookup = array_flip($allowed_keys);
 $action_lookup = [];
@@ -288,12 +303,29 @@ $show_form = ($mode === 'role') ? ($selected_role !== '') : (bool) $selected_use
                 <?php endif; ?>
             <?php endif; ?>
 
+            <?php
+                $up_is_priv = ($mode === 'role')
+                    ? perm_is_privileged_role($selected_role)
+                    : perm_is_privileged_role((string) ($selected_user['user_type'] ?? ''));
+                $up_force_locked = ($mode === 'user' && !$up_is_priv && $user_role_default === null);
+            ?>
             <div class="form-check form-switch mb-3">
-                <input class="form-check-input" type="checkbox" role="switch" id="upRestrictedToggle" name="restricted" value="1" <?php echo $is_restricted ? 'checked' : ''; ?> onchange="document.getElementById('upTreeWrap').classList.toggle('opacity-50', !this.checked)">
+                <input class="form-check-input" type="checkbox" role="switch" id="upRestrictedToggle" name="restricted" value="1" <?php echo ($is_restricted || $up_force_locked) ? 'checked' : ''; ?> <?php echo $up_force_locked ? 'disabled' : ''; ?> onchange="document.getElementById('upTreeWrap').classList.toggle('opacity-50', !this.checked)">
+                <?php if ($up_force_locked): ?><input type="hidden" name="restricted" value="1"><?php endif; ?>
                 <label class="form-check-label fw-bold" for="upRestrictedToggle">
                     <?php echo $mode === 'role' ? 'এই Role-এর জন্য Menu Permission সীমাবদ্ধ করুন (Restrict)' : 'এই ইউজারের জন্য Menu Permission সীমাবদ্ধ করুন (Restrict)'; ?>
                 </label>
-                <div class="text-muted small"><?php echo $mode === 'role' ? 'অফ থাকলে এই Role-এর ইউজারদের কোনো সীমা থাকবে না (আগের মতো সব পেজ)। অন করলে নিচে টিক দেওয়া পেজ ছাড়া বাকি সব মেনু এই Role-এর সব ইউজারের জন্য লুকানো থাকবে। ইউজারের নিজস্ব Restrict থাকলে সেটা আগে প্রযোজ্য।' : ''; ?><?php echo $mode === 'user' ? 'অফ থাকলে এই ইউজার আগের মতোই তার Role অনুযায়ী সব মেনু/পেজ দেখতে ও ব্যবহার করতে পারবে। অন করলে নিচে টিক দেওয়া পেজগুলো ছাড়া বাকি সব মেনু sidebar থেকে লুকানো থাকবে এবং সরাসরি লিংক দিয়েও ঢোকা যাবে না।' : ''; ?></div>
+                <div class="text-muted small">
+                    <?php if ($mode === 'role'): ?>
+                        <?php echo $up_is_priv
+                            ? 'অফ থাকলে এই Role-এর ইউজারদের কোনো সীমা থাকবে না। অন করলে নিচে টিক দেওয়া পেজ ছাড়া বাকি সব মেনু লুকানো থাকবে।'
+                            : 'নন-অ্যাডমিন স্টাফ Role-এর জন্য সিস্টেম ডিফল্টভাবে লক (Zero-Trust) থাকে: অন করে Role ভিত্তিক নির্দিষ্ট মেনু দিন, অথবা অফ রাখলে প্রতিটি ইউজারের নিজস্ব লকড পারমিশন প্রযোজ্য হবে।'; ?>
+                    <?php else: ?>
+                        <?php echo $up_force_locked
+                            ? 'নিরাপত্তার স্বার্থে নন-অ্যাডমিন স্টাফ ইউজার ডিফল্টভাবে লক থাকে — নিচে শুধু যেসব পেজে টিক দেবেন, ইউজার কেবল সেগুলোই দেখবে (টিক না দিলে শুধু ড্যাশবোর্ড দেখবে)।'
+                            : 'অফ থাকলে এই ইউজার তার Role-এর পারমিশন অনুযায়ী মেনু দেখবে। অন করলে শুধু নিচে টিক দেওয়া পেজগুলোই দেখতে পাবে।'; ?>
+                    <?php endif; ?>
+                </div>
             </div>
 
             <div id="upTreeWrap" class="<?php echo $is_restricted ? '' : 'opacity-50'; ?>">
