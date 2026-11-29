@@ -1,6 +1,7 @@
 <?php
 // admin/admission_seat_plan.php - Admission Module > Admission Test/Lottery > Seat Plan
 require_once __DIR__ . '/../config/school_policy.php';
+require_once __DIR__ . '/../config/seat_card_helper.php';
 if (!sp_module_enabled('admission')) {
     echo '<div class="alert alert-warning">Admission মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
     return;
@@ -48,6 +49,23 @@ try {
 $cur_bid = (int) (branch_current_id() ?? 0);
 
 $institute = $pdo->query("SELECT institute_name, logo_path FROM institute_settings WHERE id = 1")->fetch();
+if ($cur_bid > 0) {
+    $adsp_br_st = $pdo->prepare("SELECT branch_name FROM branches WHERE id = ? LIMIT 1");
+    $adsp_br_st->execute([$cur_bid]);
+    $adsp_branch = $adsp_br_st->fetch();
+} else {
+    $adsp_branch = $pdo->query("SELECT branch_name FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
+}
+$adsp_ac_settings = ac_load_settings($pdo, $cur_bid > 0 ? $cur_bid : null, 'admission');
+$adsp_inst_name = trim((string) ($adsp_ac_settings['custom_institute_name'] ?? ''))
+    ?: (trim((string) ($adsp_branch['branch_name'] ?? '')) ?: trim((string) ($institute['institute_name'] ?? '')));
+$adsp_logo_path = trim((string) ($adsp_ac_settings['logo_path'] ?? ''))
+    ?: trim((string) ($institute['logo_path'] ?? ''));
+$adsp_show_powered = erp_branding_resolve_show('seat_plan', !isset($adsp_ac_settings['show_powered_by_seat']) || !empty($adsp_ac_settings['show_powered_by_seat']));
+$adsp_templates = [
+    'modern_card' => 'Modern Card (QR + Photo)',
+    'ribbon_10up' => 'Ribbon Compact (2×5 — 10 Cards/Page)',
+];
 $sessions  = $pdo->query("SELECT id, session_name FROM academic_sessions WHERE status = 'Active' ORDER BY id DESC")->fetchAll();
 $mediums   = $pdo->query("SELECT id, medium_name FROM academic_mediums WHERE status = 'Active' ORDER BY id ASC")->fetchAll();
 
@@ -88,6 +106,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_seat_plan'])
         exit();
     }
 
+    $adsp_tpl = (($_POST['template'] ?? 'modern_card') === 'ribbon_10up') ? 'ribbon_10up' : 'modern_card';
     $_SESSION['adsp_generate'] = [
         'session_id' => $f_session_id,
         'medium_id'  => (int) ($_POST['medium_id'] ?? 0),
@@ -96,6 +115,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_seat_plan'])
         'section_id' => (int) ($_POST['section_id'] ?? 0),
         'room'       => trim($_POST['room'] ?? ''),
         'exam_date'  => trim($_POST['exam_date'] ?? ''),
+        'template'   => $adsp_tpl,
+        'color_mode' => (($_POST['color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color',
+        'show_photo' => array_key_exists('show_photo', $_POST) ? (!empty($_POST['show_photo']) ? 1 : 0) : 1,
     ];
     header('Location: index.php?page=admission_seat_plan&view=cards');
     exit();
@@ -108,8 +130,20 @@ $view = $_GET['view'] ?? 'plan';
 // =================================================================
 if ($view === 'cards'):
     $g = $_SESSION['adsp_generate'] ?? [];
-    unset($_SESSION['adsp_generate']);
     if (!$g) { header('Location: index.php?page=admission_seat_plan'); exit(); }
+
+    $card_tpl = isset($_GET['template'])
+        ? (($_GET['template'] === 'ribbon_10up') ? 'ribbon_10up' : 'modern_card')
+        : (($g['template'] ?? 'modern_card') === 'ribbon_10up' ? 'ribbon_10up' : 'modern_card');
+    $card_color = isset($_GET['color_mode'])
+        ? (($_GET['color_mode'] === 'grayscale') ? 'grayscale' : 'color')
+        : (($g['color_mode'] ?? 'color') === 'grayscale' ? 'grayscale' : 'color');
+    $card_photo = isset($_GET['show_photo'])
+        ? (!empty($_GET['show_photo']) ? 1 : 0)
+        : (array_key_exists('show_photo', $g) ? (int) $g['show_photo'] : 1);
+    $_SESSION['adsp_generate']['template'] = $card_tpl;
+    $_SESSION['adsp_generate']['color_mode'] = $card_color;
+    $_SESSION['adsp_generate']['show_photo'] = $card_photo;
 
     $where = ["students.session_id = ?", "students.class_id = ?", "students.status = 'Pending'", "students.admission_result IS NULL"];
     $params = [$g['session_id'], $g['class_id']];
@@ -117,10 +151,12 @@ if ($view === 'cards'):
     if (!empty($g['shift_id']))   { $where[] = 'students.shift_id = ?';   $params[] = $g['shift_id']; }
     if (!empty($g['section_id'])) { $where[] = 'students.section_id = ?'; $params[] = $g['section_id']; }
 
-    $sql = "SELECT students.*, academic_classes.class_name, academic_sections.section_name
+    $sql = "SELECT students.*, academic_classes.class_name, academic_sections.section_name, academic_shifts.shift_name, academic_groups.group_name
             FROM students
             LEFT JOIN academic_classes ON academic_classes.id = students.class_id
             LEFT JOIN academic_sections ON academic_sections.id = students.section_id
+            LEFT JOIN academic_shifts ON academic_shifts.id = students.shift_id
+            LEFT JOIN academic_groups ON academic_groups.id = students.group_id
             WHERE " . implode(' AND ', $where) . "
             ORDER BY (students.roll_no + 0) ASC, students.roll_no ASC";
     $stmt = $pdo->prepare($sql);
@@ -129,12 +165,15 @@ if ($view === 'cards'):
     $room = trim((string) ($g['room'] ?? ''));
     $exam_date = trim((string) ($g['exam_date'] ?? ''));
     ?>
+    <?php if ($card_tpl === 'ribbon_10up'): ?>
+        <?php echo sc_css('ribbon_10up'); ?>
+    <?php else: ?>
     <style>
         @media print { .no-print { display: none !important; } body { background: #fff; } }
         .seatcard {
             width: 330px; border: 1px solid #333; border-radius: 4px; padding: 12px 14px;
             display: inline-block; vertical-align: top; margin: 6px; font-family: Arial, sans-serif;
-            page-break-inside: avoid; background: #fff;
+            page-break-inside: avoid; background: #fff; text-align: left;
         }
         .seatcard .sc-top { display: flex; justify-content: space-between; align-items: flex-start; }
         .seatcard .sc-qr { width: 60px; height: 60px; }
@@ -148,29 +187,85 @@ if ($view === 'cards'):
         }
         .seatcard .sc-info { font-size: 12.5px; line-height: 1.9; }
         .seatcard .sc-info .row2 { display: flex; justify-content: space-between; }
+        .adsp-gray img, .adsp-gray canvas { filter: grayscale(100%); -webkit-filter: grayscale(100%); }
     </style>
+    <?php endif; ?>
 
-    <div class="no-print d-flex justify-content-between align-items-center mb-3">
+    <div class="no-print d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
         <a href="index.php?page=admission_seat_plan" class="btn btn-secondary"><i class="fa-solid fa-arrow-left"></i> Back</a>
-        <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-download"></i> Print / Download PDF</button>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <form method="GET" class="d-flex align-items-center gap-2 flex-wrap">
+                <input type="hidden" name="page" value="admission_seat_plan">
+                <input type="hidden" name="view" value="cards">
+                <select name="template" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+                    <?php foreach ($adsp_templates as $tk => $tlbl): ?>
+                        <option value="<?php echo adsp_v($tk); ?>"<?php echo $card_tpl === $tk ? ' selected' : ''; ?>><?php echo adsp_v($tlbl); ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <select name="color_mode" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+                    <option value="color"<?php echo $card_color === 'color' ? ' selected' : ''; ?>>Color</option>
+                    <option value="grayscale"<?php echo $card_color === 'grayscale' ? ' selected' : ''; ?>>Grayscale (B&amp;W)</option>
+                </select>
+                <select name="show_photo" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()">
+                    <option value="1"<?php echo $card_photo === 1 ? ' selected' : ''; ?>>With Photo</option>
+                    <option value="0"<?php echo $card_photo === 0 ? ' selected' : ''; ?>>Without Photo</option>
+                </select>
+            </form>
+            <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-download"></i> Print / Download PDF</button>
+        </div>
     </div>
 
     <?php if (!$cand_students): ?>
         <div class="card-custom"><p class="text-muted mb-0">নির্বাচিত ফিল্টারে কোনো Pending আবেদনকারী পাওয়া যায়নি।</p></div>
+    <?php elseif ($card_tpl === 'ribbon_10up'): ?>
+        <?php
+        $adsp_cards = [];
+        foreach ($cand_students as $st) {
+            $adsp_cards[] = [
+                'institute'       => $adsp_inst_name,
+                'logo'            => $adsp_logo_path,
+                'room'            => $room,
+                'term'            => 'Admission Test' . ($exam_date !== '' ? ' (' . $exam_date . ')' : ''),
+                'part'            => '',
+                'year'            => date('Y'),
+                'name'            => $st['name_en'],
+                'class'           => $st['class_name'] ?? '',
+                'shift'           => $st['shift_name'] ?? '',
+                'section'         => $st['section_name'] ?? '',
+                'group'           => $st['group_name'] ?? '',
+                'roll'            => $st['roll_no'],
+                'student_id'      => $st['student_id'],
+                'photo'           => $st['photo_path'] ?? '',
+                'show_photo'      => ($card_photo === 1),
+                'show_powered_by' => $adsp_show_powered,
+                'is_admission'    => true,
+            ];
+        }
+        echo sc_render_seat_plan($adsp_cards, [
+            'template'        => 'ribbon_10up',
+            'color_mode'      => $card_color,
+            'institute'       => $adsp_inst_name,
+            'logo'            => $adsp_logo_path,
+            'show_photo'      => ($card_photo === 1),
+            'show_powered_by' => $adsp_show_powered,
+        ]);
+        ?>
     <?php else: ?>
-        <div class="text-center">
+        <div class="text-center<?php echo $card_color === 'grayscale' ? ' adsp-gray' : ''; ?>">
             <?php foreach ($cand_students as $i => $st): ?>
                 <div class="seatcard">
                     <div class="sc-top">
                         <div class="sc-qr" id="adspqr-<?php echo (int) $i; ?>"></div>
                         <div class="sc-inst">
-                            <?php echo adsp_v($institute['institute_name'] ?? ''); ?>
+                            <?php echo adsp_v($adsp_inst_name); ?>
                             <?php if ($room !== ''): ?><small>Room : <?php echo adsp_v($room); ?></small><?php endif; ?>
                         </div>
-                        <?php if (!empty($st['photo_path'])): ?>
-                            <img class="sc-photo" src="../<?php echo adsp_v($st['photo_path']); ?>">
-                        <?php else: ?>
-                            <div class="sc-photo d-flex align-items-center justify-content-center text-muted" style="font-size:9px;">Photo</div>
+                        <?php if ($card_photo === 1): ?>
+                            <?php if (!empty($st['photo_path'])): ?>
+                                <img class="sc-photo" src="../<?php echo adsp_v($st['photo_path']); ?>">
+                            <?php else: ?>
+                                <div class="sc-photo d-flex align-items-center justify-content-center text-muted" style="font-size:9px;">Photo</div>
+                            <?php endif; ?>
                         <?php endif; ?>
                     </div>
 
@@ -188,6 +283,11 @@ if ($view === 'cards'):
                             <span><strong>Applicant ID :</strong> <?php echo adsp_v($st['student_id']); ?></span>
                         </div>
                     </div>
+                    <?php if ($adsp_show_powered): ?>
+                    <div style="text-align:right;font-size:8px;color:#64748b;margin-top:4px;border-top:1px solid #f1f5f9;padding-top:3px;">
+                        <em>Powered by TechTeam</em>
+                    </div>
+                    <?php endif; ?>
                 </div>
             <?php endforeach; ?>
         </div>
@@ -368,6 +468,16 @@ if ($sr_session_id) {
                 <div class="row mb-3 align-items-center">
                     <label class="col-sm-4 col-form-label fw-bold text-end">Room</label>
                     <div class="col-sm-8"><input type="text" name="room" class="form-control" placeholder="যেমন: 101"></div>
+                </div>
+                <div class="row mb-3 align-items-center">
+                    <label class="col-sm-4 col-form-label fw-bold text-end">Template</label>
+                    <div class="col-sm-8">
+                        <select name="template" class="form-select">
+                            <?php foreach ($adsp_templates as $tk => $tlbl): ?>
+                                <option value="<?php echo adsp_v($tk); ?>"><?php echo adsp_v($tlbl); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
                 </div>
             </div>
         </div>

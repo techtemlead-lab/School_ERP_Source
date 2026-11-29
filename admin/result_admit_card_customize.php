@@ -310,8 +310,8 @@ $header_fields = [
     ['show_institute_name', 'custom_institute_name', 'প্রতিষ্ঠানের নাম (Institute / Branch Name)', $db_inst_name, 'যেমন: ABC Ideal School', 'all', ''],
     ['show_slogan',         'custom_slogan',         'ট্যাগলাইন / স্লোগান (Tagline / Slogan)',   $db_slogan,    'ফাঁকা রাখলে Institute Settings এর ট্যাগলাইন বসবে (না থাকলে লুকানো থাকবে)', 'all', ''],
     ['show_address',        'custom_address',        'প্রতিষ্ঠানের ঠিকানা (Address)',              $db_addr,      'ফাঁকা রাখলে Branch ঠিকানা বসবে', 'all', ''],
-    ['show_phone',          'custom_phone',          'মোবাইল / ফোন নম্বর (+88 সহ)',              $db_phone,     'ফাঁকা রাখলে +88 সহ অটো DB ফোন নম্বর বসবে', '1full_modern,1full_classic,2half', 'কার্ডে প্রদর্শনের সময় নম্বরের শুরুতে স্বয়ংক্রিয়ভাবে +88 বসবে'],
-    ['show_email',          'custom_email',          'ইমেইল অ্যাড্রেস (Email Address)',           $db_email,     'ফাঁকা রাখলে Institute/Branch ইমেইল বসবে (না থাকলে লুকানো থাকবে)', '1full_modern,1full_classic,2half', ''],
+    ['show_phone',          'custom_phone',          'মোবাইল / ফোন নম্বর (+88 সহ)',              $db_phone,     'ফাঁকা রাখলে +88 সহ অটো DB ফোন নম্বর বসবে', '1full_modern,1full_classic,2ornate_filigree,2modern_qr,2half', 'কার্ডে প্রদর্শনের সময় নম্বরের শুরুতে স্বয়ংক্রিয়ভাবে +88 বসবে'],
+    ['show_email',          'custom_email',          'ইমেইল অ্যাড্রেস (Email Address)',           $db_email,     'ফাঁকা রাখলে Institute/Branch ইমেইল বসবে (না থাকলে লুকানো থাকবে)', '1full_modern,1full_classic,2ornate_filigree,2modern_qr,2half', ''],
     ['show_website',        'custom_website',        'ওয়েবসাইট (Website URL)',                    $db_website,   'ফাঁকা রাখলে Institute ওয়েবসাইট বসবে (না থাকলে লুকানো থাকবে)', 'all', ''],
     ['show_eiin',           'custom_eiin',           'EIIN / কোড (Classic ১-পেজ)',               $db_eiin,      'ফাঁকা রাখলে EIIN বসবে', '1full_classic', ''],
 ];
@@ -319,22 +319,22 @@ $header_fields = [
 // প্রতিটি ফিল্ডের সাথে প্রযোজ্য টেম্পলেটগুলো (data-layouts)
 $student_toggles = [
     ['show_photo',             'শিক্ষার্থীর ছবি (Photo)',               'all'],
-    ['show_qr',                'QR Code',                               '1full_modern,3rect,4rect,4sq,custom'],
+    ['show_qr',                'QR Code',                               '1full_modern,2ornate_filigree,2modern_qr,3rect,4rect,4sq,custom'],
     ['show_student_id',        'Student ID / Reg. No.',                 'all'],
     ['show_roll',              $admit_type === 'admission' ? 'Admission Roll No.' : 'Roll No.', 'all'],
     ['show_class',             'Class',                                 'all'],
-    ['show_group',             'Group',                                 '1full_modern,1full_classic,2half'],
+    ['show_group',             'Group',                                 '1full_modern,1full_classic,2ornate_filigree,2modern_qr,2half'],
     ['show_shift',             'Shift',                                 'all'],
-    ['show_section',           'Section',                               '1full_classic,2half,3rect,4rect,4sq,custom'],
-    ['show_version',           'Version',                               '1full_modern'],
+    ['show_section',           'Section',                               '1full_classic,2ornate_filigree,2modern_qr,2half,3rect,4rect,4sq,custom'],
+    ['show_version',           'Version / Medium',                      '1full_modern,2ornate_filigree'],
     ['show_category',          'Category',                              '1full_modern'],
     ['show_branch',            'Branch / Centre Name',                  '1full_classic,2half'],
-    ['show_session',           'Academic Session',                      '1full_modern,1full_classic,2half'],
+    ['show_session',           'Academic Session',                      '1full_modern,1full_classic,2ornate_filigree,2modern_qr,2half'],
     ['show_dob',               'Date of Birth',                         '1full_modern,1full_classic'],
     ['show_age',               'Age / বয়স',                             '1full_modern'],
     ['show_birth_reg',         'Birth Reg. No.',                        '1full_modern'],
     ['show_student_mobile',    'Student Mobile (+88 সহ)',               '1full_modern'],
-    ['show_father_name',       "Father's Name",                         '1full_modern,1full_classic'],
+    ['show_father_name',       "Father's Name",                         '1full_modern,1full_classic,2ornate_filigree'],
     ['show_mother_name',       "Mother's Name",                         '1full_modern,1full_classic'],
     ['show_student_address',   'Present / Candidate Address',           '1full_modern,1full_classic'],
     ['show_permanent_address', 'Permanent Address',                     '1full_modern'],
@@ -484,8 +484,8 @@ $student_toggles = [
                     <label class="form-label fw-bold small mb-1">কার্ডের শিরোনাম (Card Title)</label>
                     <input type="text" name="card_title" maxlength="80" class="form-control form-control-sm" value="<?php echo accv($S['card_title']); ?>" placeholder="<?php echo $admit_type === 'admission' ? 'Admission Admit Card' : 'Admit Card'; ?>">
                 </div>
-                <div class="col-md-4" data-layouts="1full_modern">
-                    <label class="form-label fw-bold small mb-1">ভার্সন ওভাররাইড (Version)</label>
+                <div class="col-md-4" data-layouts="1full_modern,2ornate_filigree">
+                    <label class="form-label fw-bold small mb-1">ভার্সন ওভাররাইড (Version / Medium)</label>
                     <input type="text" name="custom_version" list="accVerList" maxlength="60" class="form-control form-control-sm" value="<?php echo accv($S['custom_version'] ?? ''); ?>" placeholder="ফাঁকা রাখলে স্কুলের ভার্সন (অথবা All) অটো আসবে">
                     <datalist id="accVerList">
                         <option value="All">
@@ -512,11 +512,11 @@ $student_toggles = [
                     </div>
                     <input type="text" name="compact_note_text" maxlength="255" class="form-control form-control-sm" value="<?php echo accv($S['compact_note_text']); ?>">
                 </div>
-                <div class="col-12" data-layouts="1full_modern">
+                <div class="col-12" data-layouts="1full_modern,2modern_qr">
                     <div class="border rounded p-2 px-3 bg-light d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <div class="form-check form-switch mb-0">
                             <input class="form-check-input" type="checkbox" role="switch" id="sw_show_powered_by_modern" name="show_powered_by_modern"<?php echo $eff_pow_mod ? ' checked' : ''; ?><?php echo $pol_pow_mod !== 'allow' ? ' disabled' : ''; ?>>
-                            <label class="form-check-label fw-bold small" for="sw_show_powered_by_modern">টেম্পলেট ২ (Modern ১-পেজ) কার্ডে নিচে "Powered by TechTeam" দেখাবে</label>
+                            <label class="form-check-label fw-bold small" for="sw_show_powered_by_modern">টেম্পলেট ২ (Modern / 2-Up Executive) কার্ডে নিচে "Powered by TechTeam" দেখাবে</label>
                         </div>
                         <?php if ($pol_pow_mod === 'force_on'): ?>
                             <span class="badge bg-warning text-dark"><i class="fa-solid fa-lock me-1"></i>সুপার অ্যাডমিন কর্তৃক লকড (ON)</span>
@@ -525,11 +525,11 @@ $student_toggles = [
                         <?php endif; ?>
                     </div>
                 </div>
-                <div class="col-12" data-layouts="1full_classic">
+                <div class="col-12" data-layouts="1full_classic,2ornate_filigree">
                     <div class="border rounded p-2 px-3 bg-light d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <div class="form-check form-switch mb-0">
                             <input class="form-check-input" type="checkbox" role="switch" id="sw_show_powered_by_classic" name="show_powered_by_classic"<?php echo $eff_pow_cls ? ' checked' : ''; ?><?php echo $pol_pow_cls !== 'allow' ? ' disabled' : ''; ?>>
-                            <label class="form-check-label fw-bold small" for="sw_show_powered_by_classic">টেম্পলেট ১ (Classic ১-পেজ) কার্ডে নিচে "Powered by TechTeam" দেখাবে</label>
+                            <label class="form-check-label fw-bold small" for="sw_show_powered_by_classic">টেম্পলেট ১ / Ornate Filigree কার্ডে নিচে "Powered by TechTeam" দেখাবে</label>
                         </div>
                         <?php if ($pol_pow_cls === 'force_on'): ?>
                             <span class="badge bg-warning text-dark"><i class="fa-solid fa-lock me-1"></i>সুপার অ্যাডমিন কর্তৃক লকড (ON)</span>
@@ -711,7 +711,7 @@ $student_toggles = [
                     </div>
                 </div>
 
-                <div class="col-md-6" data-layouts="2half,3rect,4rect,4sq,custom">
+                <div class="col-md-6" data-layouts="2ornate_filigree,2modern_qr,2half,3rect,4rect,4sq,custom">
                     <div class="border rounded p-3 h-100">
                         <div class="d-flex justify-content-between align-items-center mb-2">
                             <span class="fw-bold small">দ্বিতীয় স্বাক্ষর (Class Teacher / Controller)</span>
@@ -834,9 +834,9 @@ $student_toggles = [
 
     <!-- ৫. এক্সাম রুটিন (শুধু General + টেম্পলেট ২ এর জন্য) -->
     <?php if ($admit_type === 'general'): ?>
-    <div class="acc-panel card-custom mb-3 collapsed" id="dacRoutineSection" data-layouts="1full_modern">
+    <div class="acc-panel card-custom mb-3 collapsed" id="dacRoutineSection" data-layouts="1full_modern,2modern_qr">
         <div class="acc-panel-hd" onclick="accTogglePanel(this)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();accTogglePanel(this);}" role="button" tabindex="0">
-            <h6 class="acc-panel-title"><i class="fa-solid fa-calendar-days text-primary"></i> ৫. এক্সাম রুটিন (টেম্পলেট ২ — ১-পেজ লেআউট)</h6>
+            <h6 class="acc-panel-title"><i class="fa-solid fa-calendar-days text-primary"></i> ৫. এক্সাম রুটিন (Modern ১-পেজ ও ২-আপ লেআউট)</h6>
             <div class="d-flex align-items-center gap-3">
                 <div class="form-check form-switch mb-0" onclick="event.stopPropagation()">
                     <input class="form-check-input" type="checkbox" role="switch" id="sw_show_routine" name="show_routine"<?php echo !empty($S['show_routine']) ? ' checked' : ''; ?>>
