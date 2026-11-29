@@ -483,13 +483,13 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
 
         <form method="POST" action="index.php?page=result_attendance_blank_sheet" data-no-class-scope>
             <?php echo csrf_field(); ?>
-            <input type="hidden" name="exam_date_manual" id="babExamDateManual" value="<?php echo !empty($prev_g['exam_date_manual']) ? '1' : '0'; ?>">
+            <input type="hidden" name="exam_date_manual" id="babExamDateManual" value="0">
             <div class="row g-3 mb-4">
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Session <span class="text-danger">*</span></label>
                     <select name="session_id" id="babSessionSelect" class="form-select form-select-sm" required onchange="onBabSessionChange()">
                         <option value="">Select Session</option>
-                        <?php $def_sid = !empty($prev_g['session_id']) ? (int) $prev_g['session_id'] : $current_session_id; ?>
+                        <?php $def_sid = $current_session_id; ?>
                         <?php foreach ($sessions as $s): ?>
                             <option value="<?php echo (int) $s['id']; ?>" <?php echo (int) $s['id'] === $def_sid ? 'selected' : ''; ?>><?php echo babv($s['session_name']); ?></option>
                         <?php endforeach; ?>
@@ -500,7 +500,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                     <select name="class_id" id="babClassSelect" class="form-select form-select-sm" required onchange="onBabClassChange()">
                         <option value="">Select Class</option>
                         <?php foreach ($classes as $c): ?>
-                            <option value="<?php echo (int) $c['id']; ?>" <?php echo (int) ($prev_g['class_id'] ?? 0) === (int) $c['id'] ? 'selected' : ''; ?>><?php echo babv($c['class_name']); ?></option>
+                            <option value="<?php echo (int) $c['id']; ?>"><?php echo babv($c['class_name']); ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -536,27 +536,27 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Room / Hall No.</label>
-                    <input type="text" name="room_no" class="form-control form-control-sm" placeholder="যেমন: 101" value="<?php echo babv($prev_g['room_no'] ?? ''); ?>">
+                    <input type="text" name="room_no" class="form-control form-control-sm" placeholder="যেমন: 101" value="">
                 </div>
+                <?php $cfg_tpl = 'govt_board'; $cfg_paper = 'A4'; $cfg_col = 'color'; $cfg_df = 'd M Y'; $is_multi_selected = false; ?>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Choose Template</label>
                     <select name="template" id="babTemplateSelect" data-ss="off" class="form-select form-select-sm" onchange="toggleBabSubjectField()">
                         <?php foreach ($att_templates as $tk => $tmeta): ?>
-                            <option value="<?php echo babv($tk); ?>"<?php echo $opt_tpl === $tk ? ' selected' : ''; ?>><?php echo babv($tmeta['name'] . ' — ' . $tmeta['badge']); ?></option>
+                            <option value="<?php echo babv($tk); ?>"<?php echo $cfg_tpl === $tk ? ' selected' : ''; ?>><?php echo babv($tmeta['name'] . ' — ' . $tmeta['badge']); ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
-                <?php $is_multi_selected = ($opt_tpl === 'private_matrix' || $opt_tpl === 'private_matrix_photo'); ?>
-                <div class="col-lg-3 col-md-4 col-sm-6" id="babSubjectWrap"<?php echo $is_multi_selected ? ' style="display:none;"' : ''; ?>>
+                <div class="col-lg-3 col-md-4 col-sm-6" id="babSubjectWrap">
                     <label class="form-label fw-bold small mb-1">Subject (ঐচ্ছিক)</label>
-                    <select name="subject_id" id="babSubjectSelect" class="form-select form-select-sm"<?php echo $is_multi_selected ? ' disabled' : ''; ?> onchange="onBabSingleSubjectChange()">
+                    <select name="subject_id" id="babSubjectSelect" class="form-select form-select-sm" onchange="onBabSingleSubjectChange()">
                         <option value="0">-- হাতে লেখার জন্য ফাঁকা (Blank) --</option>
                     </select>
                 </div>
-                <div class="col-lg-3 col-md-4 col-sm-6" id="babExamDateWrap"<?php echo $is_multi_selected ? ' style="display:none;"' : ''; ?>>
+                <div class="col-lg-3 col-md-4 col-sm-6" id="babExamDateWrap">
                     <label class="form-label fw-bold small mb-1">Exam Date (ঐচ্ছিক)</label>
                     <div class="input-group input-group-sm">
-                        <input type="text" name="exam_date" id="babExamDateInput" data-fp-format="d M Y" autocomplete="off" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['exam_date'] ?? ''); ?>"<?php echo $is_multi_selected ? ' disabled' : ''; ?>>
+                        <input type="text" name="exam_date" id="babExamDateInput" data-fp-format="d M Y" autocomplete="off" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="">
                         <button type="button" class="btn btn-outline-secondary" onclick="clearBabSingleDate()" title="তারিখ মুছুন"><i class="fa-solid fa-xmark"></i></button>
                     </div>
                 </div>
@@ -564,22 +564,22 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                     <label class="form-label fw-bold small mb-1">Paper Size</label>
                     <select name="paper_size" data-ss="off" class="form-select form-select-sm">
                         <?php foreach (['A4', 'Legal', 'Letter'] as $ps): ?>
-                            <option value="<?php echo $ps; ?>"<?php echo $opt_paper === $ps ? ' selected' : ''; ?>><?php echo $ps; ?></option>
+                            <option value="<?php echo $ps; ?>"<?php echo $cfg_paper === $ps ? ' selected' : ''; ?>><?php echo $ps; ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Print Mode</label>
                     <select name="color_mode" data-ss="off" class="form-select form-select-sm">
-                        <option value="color"<?php echo $opt_col === 'color' ? ' selected' : ''; ?>>Color (রঙিন)</option>
-                        <option value="grayscale"<?php echo $opt_col === 'grayscale' ? ' selected' : ''; ?>>Grayscale (সাদা-কালো B&amp;W)</option>
+                        <option value="color"<?php echo $cfg_col === 'color' ? ' selected' : ''; ?>>Color (রঙিন)</option>
+                        <option value="grayscale"<?php echo $cfg_col === 'grayscale' ? ' selected' : ''; ?>>Grayscale (সাদা-কালো B&amp;W)</option>
                     </select>
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Date Format (স্টাইল)</label>
                     <select name="date_format" data-ss="off" class="form-select form-select-sm">
                         <?php foreach ($date_formats as $dfk => $dflbl): ?>
-                            <option value="<?php echo babv($dfk); ?>"<?php echo $opt_df === $dfk ? ' selected' : ''; ?>><?php echo babv($dflbl); ?></option>
+                            <option value="<?php echo babv($dfk); ?>"<?php echo $cfg_df === $dfk ? ' selected' : ''; ?>><?php echo babv($dflbl); ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -635,17 +635,17 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
         'parts'    => array_map(static fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['part_name'], 'session_id' => (int) $r['session_id']], $parts),
         'routines' => $routine_rows,
         'prev'     => [
-            'session_id'       => !empty($prev_g['session_id']) ? (int) $prev_g['session_id'] : $current_session_id,
-            'class_id'         => (int) ($prev_g['class_id'] ?? 0),
-            'shift_id'         => (int) ($prev_g['shift_id'] ?? 0),
-            'section_id'       => (int) ($prev_g['section_id'] ?? 0),
-            'group_id'         => (int) ($prev_g['group_id'] ?? 0),
-            'term_id'          => (int) ($prev_g['term_id'] ?? 0),
-            'part_id'          => (int) ($prev_g['part_id'] ?? 0),
-            'subject_id'       => (int) ($prev_g['subject_id'] ?? 0),
-            'exam_date'        => (string) ($prev_g['exam_date'] ?? ''),
-            'exam_date_manual' => !empty($prev_g['exam_date_manual']),
-            'subject_dates'    => is_array($prev_g['subject_dates'] ?? null) ? $prev_g['subject_dates'] : new stdClass(),
+            'session_id'       => $current_session_id,
+            'class_id'         => 0,
+            'shift_id'         => 0,
+            'section_id'       => 0,
+            'group_id'         => 0,
+            'term_id'          => 0,
+            'part_id'          => 0,
+            'subject_id'       => 0,
+            'exam_date'        => '',
+            'exam_date_manual' => false,
+            'subject_dates'    => new stdClass(),
         ],
     ];
     ?>
