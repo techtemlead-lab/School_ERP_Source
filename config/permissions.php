@@ -94,6 +94,14 @@ function perm_is_super_admin(): bool
     return !empty($_SESSION['is_super_admin']);
 }
 
+// শুধু Admin এবং Demo রোল ডিফল্টভাবে (পারমিশন সেট না থাকলে) আনরেস্ট্রিক্টেড থাকে;
+// অন্যান্য সব স্টাফ/অপারেটর রোল (Accountant, HR, Data Entry Operator, Canteen Staff ইত্যাদি)
+// fail-closed থাকে যতক্ষণ না User বা Role Permission থেকে মডিউল অনুমতি দেওয়া হয়।
+function perm_is_privileged_role(?string $user_type): bool
+{
+    return in_array(trim((string) ($user_type ?? '')), ['Admin', 'Demo'], true);
+}
+
 // একটা Role (user_type) এর পারমিশন: restricted না হলে null (মানে Role-এ কোনো সীমা নেই), হলে allowed page_key-এর তালিকা
 function perm_role_allowed_rows(PDO $pdo, string $user_type): ?array
 {
@@ -128,28 +136,44 @@ function perm_load(PDO $pdo, int $system_user_id): array
     $stmt = $pdo->prepare("SELECT permissions_restricted, user_type FROM system_users WHERE id = ?");
     $stmt->execute([$system_user_id]);
     $urow = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    $utype = trim((string) ($urow['user_type'] ?? ''));
     $restricted = !empty($urow['permissions_restricted']);
     $source = $restricted ? 'user' : 'none';
 
     $allowed = []; $actions = [];
-    if ($restricted) {
-        $stmt2 = $pdo->prepare("SELECT page_key, can_add, can_edit, can_delete FROM user_menu_permissions WHERE system_user_id = ?");
-        $stmt2->execute([$system_user_id]);
-        foreach ($stmt2->fetchAll(PDO::FETCH_ASSOC) as $r) {
-            $allowed[] = $r['page_key'];
-            $actions[$r['page_key']] = ['add' => (bool) $r['can_add'], 'edit' => (bool) $r['can_edit'], 'delete' => (bool) $r['can_delete']];
+    $load_user_rows = static function (PDO $pdo, int $uid): array {
+        $st = $pdo->prepare("SELECT page_key, can_add, can_edit, can_delete FROM user_menu_permissions WHERE system_user_id = ?");
+        $st->execute([$uid]);
+        $al = []; $ac = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $al[] = $r['page_key'];
+            $ac[$r['page_key']] = ['add' => (bool) $r['can_add'], 'edit' => (bool) $r['can_edit'], 'delete' => (bool) $r['can_delete']];
         }
-    } elseif (!empty($urow['user_type'])) {
+        return [$al, $ac];
+    };
+
+    if ($restricted) {
+        [$allowed, $actions] = $load_user_rows($pdo, $system_user_id);
+    } elseif ($utype !== '') {
         // ইউজারের নিজস্ব Restrict নেই — তার Role-এর পারমিশন থাকলে সেটা প্রযোজ্য
-        $rows = perm_role_allowed_rows($pdo, (string) $urow['user_type']);
-        if ($rows !== null) { $allowed = array_keys($rows); $actions = $rows; $restricted = true; $source = 'role'; }
+        $rows = perm_role_allowed_rows($pdo, $utype);
+        if ($rows !== null) {
+            $allowed = array_keys($rows);
+            $actions = $rows;
+            $restricted = true;
+            $source = 'role';
+        } elseif (!perm_is_privileged_role($utype)) {
+            // Fail-closed: নন-অ্যাডমিন স্টাফ ইউজারের জন্য কোনো Role বা User পারমিশন না থাকলে সব মডিউল বন্ধ
+            [$allowed, $actions] = $load_user_rows($pdo, $system_user_id);
+            $restricted = true;
+            $source = 'default_locked';
+        }
     }
 
     return $cache[$system_user_id] = ['restricted' => $restricted, 'allowed' => $allowed, 'actions' => $actions, 'source' => $source];
 }
 
-// একটা নির্দিষ্ট পেজ (page_map এর key) এ বর্তমান লগইন করা ইউজারের এক্সেস আছে কিনা
-function perm_parent_page(string $page_key): ?string
+function perm_child_page_map(): array
 {
     static $map = [
         'live_class_host'                  => 'live_class',
@@ -169,6 +193,13 @@ function perm_parent_page(string $page_key): ?string
         'transport_stops'                  => 'transport_routes',
         'result_merit_tiebreaker'          => 'result_settings',
     ];
+    return $map;
+}
+
+// একটা নির্দিষ্ট পেজ (page_map এর key) এ বর্তমান লগইন করা ইউজারের এক্সেস আছে কিনা
+function perm_parent_page(string $page_key): ?string
+{
+    $map = perm_child_page_map();
     return $map[$page_key] ?? null;
 }
 

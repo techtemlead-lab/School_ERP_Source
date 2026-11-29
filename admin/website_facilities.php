@@ -126,6 +126,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <?php if ($wf_msg): ?><div class="alert alert-success py-2"><?php echo wfv($wf_msg); ?></div><?php endif; ?>
     <?php if ($wf_err): ?><div class="alert alert-danger py-2"><?php echo wfv($wf_err); ?></div><?php endif; ?>
 
+    <?php
+    require_once __DIR__ . '/../config/website_templates.php';
+    $wf_theme = wt_resolve_state($pdo)['active_theme'];
+    ?>
+    <ul class="nav nav-tabs mb-4">
+        <?php if (wt_template_has($wf_theme, 'albums')): ?>
+        <li class="nav-item"><a class="nav-link" href="index.php?page=website_album">Album List</a></li>
+        <?php endif; ?>
+        <?php if (wt_template_has($wf_theme, 'news')): ?>
+        <li class="nav-item"><a class="nav-link" href="index.php?page=website_news">News List</a></li>
+        <?php endif; ?>
+        <?php if (wt_template_has($wf_theme, 'events')): ?>
+        <li class="nav-item"><a class="nav-link" href="index.php?page=website_events">Events List</a></li>
+        <?php endif; ?>
+        <li class="nav-item"><a class="nav-link active fw-bold" href="index.php?page=website_facilities">Facilities List</a></li>
+    </ul>
+
     <?php if ($view === 'add' || $view === 'edit'):
         $d = ['id' => 0, 'title' => '', 'title_en' => '', 'description' => '', 'description_en' => '', 'image_path' => '', 'sort_order' => 0];
         if ($view === 'edit') {

@@ -103,18 +103,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
             return '';
         })(),
     ];
-    $rpp_in = (string) ($_POST['rows_per_page'] ?? '12');
-    if (!in_array($rpp_in, ['10', '12', '13', '15', '20', 'all', 'auto'], true)) {
-        $rpp_in = '12';
-    }
-
     $_SESSION['bab_opts'] = [
         'template'        => isset($att_templates[$tpl_in]) ? $tpl_in : 'govt_board',
         'paper'           => in_array($paper_in, ['A4', 'Legal', 'Letter'], true) ? $paper_in : 'A4',
         'ori'             => 'auto',
         'color_mode'      => $col_in,
         'date_format'     => isset($date_formats[$_POST['date_format'] ?? '']) ? (string) $_POST['date_format'] : 'd M Y',
-        'rows_per_page'   => $rpp_in,
         'show_powered_by' => 1,
     ];
     header('Location: index.php?page=result_attendance_blank_sheet&view=output');
@@ -138,9 +132,6 @@ $opt_col = isset($_GET['color_mode'])
 $opt_df = isset($_GET['date_format']) && isset($date_formats[$_GET['date_format']])
     ? (string) $_GET['date_format']
     : (isset($date_formats[$bab_opts['date_format'] ?? '']) ? (string) $bab_opts['date_format'] : 'd M Y');
-$opt_rpp = isset($_GET['rows_per_page']) && in_array($_GET['rows_per_page'], ['10', '12', '13', '15', '20', 'all', 'auto'], true)
-    ? (string) $_GET['rows_per_page']
-    : (in_array($bab_opts['rows_per_page'] ?? '', ['10', '12', '13', '15', '20', 'all', 'auto'], true) ? (string) $bab_opts['rows_per_page'] : '12');
 $opt_pow = $can_pow_tog
     ? (isset($_GET['show_powered_by']) ? (!empty($_GET['show_powered_by']) ? 1 : 0) : (!array_key_exists('show_powered_by', $bab_opts) || !empty($bab_opts['show_powered_by']) ? 1 : 0))
     : 1;
@@ -150,7 +141,6 @@ $_SESSION['bab_opts'] = [
     'ori'             => $opt_ori,
     'color_mode'      => $opt_col,
     'date_format'     => $opt_df,
-    'rows_per_page'   => $opt_rpp,
     'show_powered_by' => $opt_pow,
 ];
 
@@ -417,17 +407,6 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                 <input type="hidden" name="subject_id" value="<?php echo (int) $active_subject_id; ?>">
                 <input type="hidden" name="exam_date" value="<?php echo babv($active_exam_date); ?>">
             <?php endif; ?>
-            <?php if ($opt_tpl !== 'single_student_diploma'): ?>
-                <label class="small fw-bold mb-0">Rows/Page:</label>
-                <select name="rows_per_page" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="প্রতি পৃষ্ঠায় শিক্ষার্থীর সংখ্যা (CMS Settings)">
-                    <option value="12"<?php echo $opt_rpp === '12' ? ' selected' : ''; ?>>12 Rows (Default)</option>
-                    <option value="10"<?php echo $opt_rpp === '10' ? ' selected' : ''; ?>>10 Rows (Spacious)</option>
-                    <option value="13"<?php echo $opt_rpp === '13' ? ' selected' : ''; ?>>13 Rows (Standard)</option>
-                    <option value="15"<?php echo $opt_rpp === '15' ? ' selected' : ''; ?>>15 Rows</option>
-                    <option value="20"<?php echo $opt_rpp === '20' ? ' selected' : ''; ?>>20 Rows</option>
-                    <option value="all"<?php echo $opt_rpp === 'all' ? ' selected' : ''; ?>>All (Single Flow)</option>
-                </select>
-            <?php endif; ?>
             <select name="paper_size" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Paper Size">
                 <?php foreach (['A4', 'Legal', 'Letter'] as $ps): ?>
                     <option value="<?php echo $ps; ?>"<?php echo $opt_paper === $ps ? ' selected' : ''; ?>><?php echo $ps; ?></option>
@@ -477,7 +456,6 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
         'subject_code'    => $subject_code,
         'room_no'         => trim((string) ($g['room_no'] ?? '')),
         'exam_date'       => trim((string) ($g['exam_date'] ?? '')),
-        'rows_per_page'   => $opt_rpp,
         'color_mode'      => $opt_col,
         'date_format'     => $opt_df,
         'show_powered_by' => ($opt_pow === 1),
@@ -605,17 +583,6 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                         <?php foreach ($date_formats as $dfk => $dflbl): ?>
                             <option value="<?php echo babv($dfk); ?>"<?php echo $cfg_df === $dfk ? ' selected' : ''; ?>><?php echo babv($dflbl); ?></option>
                         <?php endforeach; ?>
-                    </select>
-                </div>
-                <div class="col-lg-3 col-md-4 col-sm-6">
-                    <label class="form-label fw-bold small mb-1">Rows per Page (CMS Option)</label>
-                    <select name="rows_per_page" data-ss="off" class="form-select form-select-sm" title="প্রতি পাতায় শিক্ষার্থীর সংখ্যা নির্ধারণ করুন">
-                        <option value="12" selected>১২ জন / পাতা (ডিফল্ট - স্ট্যান্ডার্ড)</option>
-                        <option value="10">১০ জন / পাতা (প্রশস্ত / কমফোর্ট)</option>
-                        <option value="13">১৩ জন / পাতা (১২–১৩ জন রিকমেন্ডেড)</option>
-                        <option value="15">১৫ জন / পাতা</option>
-                        <option value="20">২০ জন / পাতা (মাঝারি)</option>
-                        <option value="all">সব শিক্ষার্থী এক ফ্লো-তে (অটো)</option>
                     </select>
                 </div>
             </div>

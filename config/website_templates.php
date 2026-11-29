@@ -20,65 +20,167 @@ if (!function_exists('wt_catalog')) {
         return [
             'E-Learning' => [
                 'key'             => 'E-Learning',
-                'name'            => 'E-Learning Classic',
+                'name'            => 'E-Learning Digital Academy',
                 'tagline'         => 'Digital Academy & Interactive Portal',
-                'badge'           => 'Classic Default',
-                'description'     => 'Balanced hero showcase, live stats, Principal message, notice board, facilities & quick links.',
+                'badge'           => 'Classic Full Site',
+                'description'     => 'Traditional top utility strip + crest bar + classic multi-link navbar, full-width hero slider, video lessons, unified staff directory, and 4-column dark footer.',
                 'layout_file'     => null, // Native E-Learning homepage in index.php
+                'header_shell'    => 'default',
+                'footer_shell'    => 'default',
+                'directory_mode'  => 'unified',
                 'default_palette' => 'default',
                 'preview_bg'      => 'linear-gradient(135deg, #004e54 0%, #0f766e 60%, #d97706 100%)',
+                'nav_style_lbl'   => 'Top Bar + Brand Crest + Horizontal Menu',
+                'page_set_lbl'    => 'Full Standard Pages (About, Why Choose, Unified Teachers, Videos, Careers)',
+                'features'        => ['sliders', 'ticker', 'about', 'why_choose', 'messages', 'menus', 'notices', 'events', 'news', 'gallery', 'albums', 'facilities', 'downloads', 'board_results', 'careers', 'useful_links', 'social', 'inquiries', 'videos', 'stats'],
             ],
             'Standard' => [
                 'key'             => 'Standard',
-                'name'            => 'Standard Heritage',
-                'tagline'         => 'Authoritative Academic Institution Layout',
-                'badge'           => 'Heritage Academic',
-                'description'     => 'Structured notice sidebar, principal statement, student/teacher metrics, academic wing cards & admissions callout.',
+                'name'            => 'Polytechnic & Heritage College',
+                'tagline'         => 'Institutional Mega-Menu & Separate Directories',
+                'badge'           => 'Polytechnic / College',
+                'description'     => 'Grand institutional banner header, deep-primary mega-navbar with SEPARATE Teachers & Officers/Staffs & Governing Body pages, Academic Wings, Notice/Tender dock & structured 4-col footer.',
                 'layout_file'     => 'templates/home_standard.php',
+                'header_shell'    => 'standard',
+                'footer_shell'    => 'standard',
+                'directory_mode'  => 'split',
                 'default_palette' => 'emerald_navy',
                 'preview_bg'      => 'linear-gradient(135deg, #065f46 0%, #0f172a 75%, #ca8a04 100%)',
+                'nav_style_lbl'   => 'Institutional Crest Banner + Mega-Dropdown Nav',
+                'page_set_lbl'    => 'Separate Teachers / Officers & Staffs / Committee, Departments, Syllabus, Notices',
+                'features'        => ['sliders', 'ticker', 'about', 'why_choose', 'messages', 'menus', 'notices', 'events', 'news', 'gallery', 'albums', 'facilities', 'downloads', 'board_results', 'careers', 'useful_links', 'social', 'inquiries', 'stats'],
             ],
             'International' => [
                 'key'             => 'International',
-                'name'            => 'International Baccalaureate',
-                'tagline'         => 'Editorial Full-Bleed Campus Experience',
-                'badge'           => 'Global Campus',
-                'description'     => 'Full-bleed editorial hero, learning pillars, video story, faculty spotlight, admissions pathway & campus gallery.',
+                'name'            => 'International IB / Cambridge Campus',
+                'tagline'         => 'Minimalist Glassmorphic Editorial Website',
+                'badge'           => 'Global Editorial',
+                'description'     => 'Ultra-clean single-tier glass navbar & editorial magazine header (NO breaking news ticker, NO cluttered About Us/Career links) — focuses on Philosophy, Learning Pathways, Faculty & Campus Life.',
                 'layout_file'     => 'templates/home_international.php',
+                'header_shell'    => 'international',
+                'footer_shell'    => 'international',
+                'directory_mode'  => 'unified',
                 'default_palette' => 'oxford_gold',
                 'preview_bg'      => 'linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #b45309 100%)',
+                'nav_style_lbl'   => 'Minimalist Glass Bar + Editorial Split Footer',
+                'page_set_lbl'    => 'Curated Editorial (Pathways, Faculty, Campus Life, Events, Results — No Ticker/Careers)',
+                'features'        => ['sliders', 'messages', 'notices', 'events', 'gallery', 'albums', 'facilities', 'downloads', 'social', 'inquiries', 'videos', 'stats'],
             ],
             'Metro' => [
                 'key'             => 'Metro',
-                'name'            => 'Metro Editorial Dock',
-                'tagline'         => 'Compact Dual-Column Magazine & Quick Actions',
-                'badge'           => 'Modern Compact',
-                'description'     => 'Split hero paired with live Notice & Downloads dock, tabbed news/events, leadership & useful portals.',
+                'name'            => 'Metro Tech & Urban Institute',
+                'tagline'         => 'Dual-Deck Command Header & Search Dock',
+                'badge'           => 'Urban Tech',
+                'description'     => 'Dark command-deck top bar with portal chips + compact sticky navbar with inline notice search & separate Faculty / Staffs directories, tabbed Action Dock & modern split footer.',
                 'layout_file'     => 'templates/home_metro.php',
+                'header_shell'    => 'metro',
+                'footer_shell'    => 'metro',
+                'directory_mode'  => 'split',
                 'default_palette' => 'royal_crimson',
                 'preview_bg'      => 'linear-gradient(135deg, #881337 0%, #1e293b 65%, #e11d48 100%)',
+                'nav_style_lbl'   => 'Dark Command Deck + Inline Notice Search Nav',
+                'page_set_lbl'    => 'Separate Faculty & Staffs, Action Dock, Tabbed News/Events, Board Results (No Why Choose/About)',
+                'features'        => ['sliders', 'ticker', 'messages', 'notices', 'events', 'news', 'facilities', 'downloads', 'board_results', 'useful_links', 'social', 'inquiries', 'stats'],
             ],
             'Vibrant' => [
                 'key'             => 'Vibrant',
-                'name'            => 'Vibrant Bento Campus',
-                'tagline'         => 'Energetic Bento Showcase & Achievements',
-                'badge'           => 'K-12 Modern',
-                'description'     => 'Modern rounded bento cards, live KPI strip, interactive notice/download tabs, student life gallery & inquiry card.',
+                'name'            => 'Vibrant K-12 Bento Campus',
+                'tagline'         => 'Floating Pill Navbar & Rounded Bento Website',
+                'badge'           => 'Modern Bento',
+                'description'     => 'Floating capsule pill navigation bar, playful K-12 rounded bento sections, Programs & Photo Stories, Parent Helpdesk (omits formal About/Career/Board Result menus) & rounded Bento footer.',
                 'layout_file'     => 'templates/home_vibrant.php',
+                'header_shell'    => 'vibrant',
+                'footer_shell'    => 'vibrant',
+                'directory_mode'  => 'unified',
                 'default_palette' => 'teal_coral',
                 'preview_bg'      => 'linear-gradient(135deg, #0d9488 0%, #0f766e 55%, #f97316 100%)',
+                'nav_style_lbl'   => 'Floating Capsule Pill Navbar + Rounded Bento Footer',
+                'page_set_lbl'    => 'K-12 Focus (Programs, Educators, Photo Stories, Events, Parent Inquiry — No Formal Career/About Nav)',
+                'features'        => ['sliders', 'notices', 'events', 'news', 'gallery', 'albums', 'facilities', 'downloads', 'social', 'inquiries', 'videos', 'stats'],
             ],
             'Govt Theme-1' => [
                 'key'             => 'Govt Theme-1',
                 'name'            => 'Govt Theme-1 (National Portal)',
                 'tagline'         => 'Bangladesh Govt & MPO Standard Portal',
                 'badge'           => 'National Portal',
-                'description'     => 'Traditional 2-column institutional portal with National Anthem block, APA, Suddhachar & sidebar notice directory.',
+                'description'     => 'Complete Bangladesh National Portal architecture across ALL pages: Official sky/green crest banner, bordered Govt dropdown navbar, Separate Teachers/Staffs, Citizen e-Services, APA & Suddhachar.',
                 'layout_file'     => 'website_theme_govt1.php',
+                'header_shell'    => 'govt',
+                'footer_shell'    => 'govt',
+                'directory_mode'  => 'split',
                 'default_palette' => 'forest_sage',
                 'preview_bg'      => 'linear-gradient(135deg, #166534 0%, #15803d 65%, #dc2626 100%)',
+                'nav_style_lbl'   => 'National Portal Banner + Bordered Govt Menu',
+                'page_set_lbl'    => 'Full Govt Portal (Separate Teachers/Staffs/Committee, APA, Suddhachar, Ministry Links)',
+                'features'        => ['ticker', 'about', 'why_choose', 'messages', 'notices', 'events', 'news', 'gallery', 'albums', 'downloads', 'board_results', 'careers', 'useful_links', 'social', 'inquiries', 'govt_apa', 'stats'],
             ],
         ];
+    }
+}
+
+if (!function_exists('wt_template_features')) {
+    function wt_template_features(string $theme): array
+    {
+        $cat = wt_catalog();
+        $key = wt_normalize_theme($theme);
+        return $cat[$key]['features'] ?? ($cat['E-Learning']['features'] ?? []);
+    }
+}
+
+if (!function_exists('wt_template_has')) {
+    function wt_template_has(string $theme, string $feature): bool
+    {
+        return in_array($feature, wt_template_features($theme), true);
+    }
+}
+
+if (!function_exists('wt_homepage_has')) {
+    /**
+     * Checks whether a specific homepage control/field in Website Settings is relevant
+     * to the active Website Template so unused controls can be hidden cleanly in CMS.
+     */
+    function wt_homepage_has(string $theme, string $control): bool
+    {
+        $t = wt_normalize_theme($theme);
+        switch ($control) {
+            case 'show_notices_home':
+                return wt_template_has($t, 'notices');
+            case 'show_events_home':
+                return wt_template_has($t, 'events') && $t !== 'Govt Theme-1';
+            case 'show_count_home':
+            case 'founded_year':
+            case 'custom_pass_rate':
+                return wt_template_has($t, 'stats');
+            case 'show_edu_links_home':
+            case 'eiin_portal_url':
+                return in_array($t, ['E-Learning', 'Standard', 'Metro', 'Govt Theme-1'], true);
+            case 'show_video_home':
+                return wt_template_has($t, 'videos');
+            case 'show_gallery_home':
+                return in_array($t, ['E-Learning', 'Standard', 'International', 'Vibrant'], true);
+            case 'show_teachers_home':
+                return $t !== 'Govt Theme-1';
+            case 'breaking_news_position':
+                return in_array($t, ['E-Learning', 'Standard', 'Metro'], true);
+            default:
+                return true;
+        }
+    }
+}
+
+if (!function_exists('wt_directory_is_split')) {
+    function wt_directory_is_split(string $theme, array $ws = []): bool
+    {
+        $override = trim((string) ($ws['directory_split_mode'] ?? 'template'));
+        if ($override === 'split') {
+            return true;
+        }
+        if ($override === 'unified') {
+            return false;
+        }
+        $cat = wt_catalog();
+        $key = wt_normalize_theme($theme);
+        return (($cat[$key]['directory_mode'] ?? 'unified') === 'split');
     }
 }
 

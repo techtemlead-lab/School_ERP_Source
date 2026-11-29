@@ -91,7 +91,7 @@ $vp_is_recv = $voucher && $voucher['voucher_type'] === 'Receive';
         .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; width: 100% !important; min-height: 0 !important; }
         .content-body { padding: 0 !important; margin: 0 !important; }
         .card-custom { box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 !important; }
-        .voucher-print-wrap { box-shadow: none !important; border: none !important; max-width: 100% !important; padding: 0 !important; min-height: 270mm !important; }
+        .voucher-print-wrap { box-shadow: none !important; border: none !important; max-width: 100% !important; padding: 0 !important; min-height: 0 !important; height: auto !important; }
         .vp-table tr { page-break-inside: avoid; }
     }
     /* ডিজাইন: Money Receipt-এর সাথে হুবহু মিল (navy পিল, আউটলাইন পিল, বক্সড গ্রিড, হালকা নীল টেবিল হেডার) */

@@ -155,11 +155,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     sec_log_activity($pdo, 'User Management', 'Update', "User আপডেট করা হয়েছে: {$username} ({$user_type})");
                 } else {
                     $hash = password_hash($password, PASSWORD_DEFAULT);
+                    $default_restricted = perm_is_privileged_role($user_type) ? 0 : 1;
                     $stmt = $pdo->prepare(
-                        "INSERT INTO system_users (branch_id, user_type, username, email, password, status, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                        "INSERT INTO system_users (branch_id, user_type, username, email, password, status, permissions_restricted, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
                     );
-                    $stmt->execute([$selected_branch_id, $user_type, $username, $email ?: null, $hash, $status, $expires_at]);
-                    $_SESSION['ul_msg'] = 'নতুন User তৈরি করা হয়েছে।';
+                    $stmt->execute([$selected_branch_id, $user_type, $username, $email ?: null, $hash, $status, $default_restricted, $expires_at]);
+                    $_SESSION['ul_msg'] = $default_restricted
+                        ? 'নতুন User তৈরি করা হয়েছে। নিরাপত্তার স্বার্থে নন-অ্যাডমিন ইউজারের পারমিশন ডিফল্টভাবে লক রাখা হয়েছে — User Permission থেকে প্রয়োজনীয় মডিউলগুলো অনুমতি দিন।'
+                        : 'নতুন User তৈরি করা হয়েছে।';
                     sec_log_activity($pdo, 'User Management', 'Create', "নতুন User তৈরি করা হয়েছে: {$username} ({$user_type})");
                 }
                 header('Location: index.php?page=users_list');

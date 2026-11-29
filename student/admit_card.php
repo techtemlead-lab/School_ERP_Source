@@ -261,9 +261,11 @@ $st_ac_color = isset($_GET['color_mode'])
     ?>
     <?php echo ac_css($st_ac_layout); ?>
     <style>
-        .sp-admit-stage .ac-page { width: auto !important; border: none !important; padding: 4px !important; margin: 0 auto !important; display: flex !important; justify-content: center; }
+        @media screen {
+            .sp-admit-stage .ac-page { width: auto !important; border: none !important; padding: 4px !important; margin: 0 auto !important; display: flex !important; justify-content: center; }
+        }
         @media print {
-            .sp-admit-stage .ac-page { display: grid !important; width: 100% !important; }
+            .sp-admit-stage .ac-page { display: grid !important; width: 100% !important; min-height: 0 !important; }
         }
     </style>
 

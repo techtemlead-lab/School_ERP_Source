@@ -7,9 +7,11 @@ if (!isset($pdo)) {
     return;
 }
 require_once __DIR__ . '/config/website_settings.php';
+require_once __DIR__ . '/config/website_templates.php';
 require_once __DIR__ . '/config/school_policy.php';
 require_once __DIR__ . '/config/map_embed.php';
 require_once __DIR__ . '/config/html_security.php';
+require_once __DIR__ . '/config/agency_credit.php';
 $ftr_admission_on = sp_module_enabled('admission');
 
 if (!isset($inst) || !is_array($inst)) {
@@ -18,6 +20,7 @@ if (!isset($inst) || !is_array($inst)) {
 if (!isset($ws) || !is_array($ws)) {
     $ws = ws_get($pdo);
 }
+$wtState = $wtState ?? wt_resolve_state($pdo);
 if (!isset($sms_settings_hdr) || !is_array($sms_settings_hdr)) {
     $sms_settings_hdr = $pdo->query("SELECT * FROM sms_settings WHERE id = 1")->fetch() ?: [];
 }
@@ -47,6 +50,12 @@ $ftr_social_icons = [
     'WhatsApp'    => 'fa-brands fa-whatsapp',
     'TikTok'      => 'fa-brands fa-tiktok',
 ];
+
+$ftr_shell = $wtState['meta']['footer_shell'] ?? 'default';
+if ($ftr_shell !== 'default' && is_file(__DIR__ . '/templates/shells/footer_' . $ftr_shell . '.php')) {
+    include __DIR__ . '/templates/shells/footer_' . $ftr_shell . '.php';
+    return;
+}
 ?>
 <footer class="pub-footer">
     <div class="pub-footer-grid">
@@ -135,7 +144,8 @@ $ftr_social_icons = [
         </div>
     </div>
 
-    <div class="pub-footer-bottom">
-        &copy; <?php echo date('Y'); ?> <?php echo $ftr_name; ?> — <?php echo t('all_rights_reserved'); ?> | <?php echo t('eiin_label'); ?>: <?php echo htmlspecialchars($inst['eiin_no'] ?? '123456', ENT_QUOTES, 'UTF-8'); ?>
+    <div class="pub-footer-bottom" style="display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px 18px;">
+        <span>&copy; <?php echo date('Y'); ?> <?php echo $ftr_name; ?> — <?php echo t('all_rights_reserved'); ?> | <?php echo t('eiin_label'); ?>: <?php echo htmlspecialchars($inst['eiin_no'] ?? '123456', ENT_QUOTES, 'UTF-8'); ?></span>
+        <?php echo erp_render_agency_footer_credit('dark'); ?>
     </div>
 </footer>

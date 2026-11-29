@@ -357,7 +357,17 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
     ?>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Great+Vibes&display=swap');
-        @media print { .no-print { display: none !important; } .cert-page { page-break-after: always; box-shadow:none !important; } }
+        @page { size: A4 portrait; margin: 0; }
+        @media print {
+            .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer, .sidebar-overlay { display: none !important; }
+            html, body { background: #fff !important; margin: 0 !important; padding: 0 !important; height: auto !important; overflow: visible !important; }
+            .main-wrapper, .main-wrapper.expanded, .content-body { margin: 0 !important; padding: 0 !important; width: 100% !important; min-height: 0 !important; }
+            * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .cert-page { margin: 0 auto !important; min-height: 0 !important; height: auto !important; box-shadow: none !important; page-break-inside: avoid; break-inside: avoid; page-break-after: always; break-after: page; }
+            .cert-page.cert-legacy-fixed { height: 294mm !important; }
+            .cert-page:last-child { page-break-after: auto !important; break-after: auto !important; }
+            .gc-flow-wrap { min-height: 292mm !important; }
+        }
         .cert-page { width: 8.27in; min-height: 11.69in; margin: 0 auto 30px; background: #fff; position: relative; box-shadow: 0 0 6px rgba(0,0,0,0.25); font-family: Georgia, serif; overflow: hidden; }
         .cert-page.cert-legacy-fixed { height: 11.69in; }
         .cert-inner-border { position:absolute; inset:0.3in; border: 3px solid #1d70b8; }

@@ -45,11 +45,8 @@ $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch() ?:
             <div style="display:grid;gap:20px;">
                 <?php foreach ($messages as $m): ?>
                     <article class="pub-card pub-card-hover ml-row">
-                        <?php if (!empty($m['photo_path'])): ?>
-                            <img src="<?php echo htmlspecialchars($m['photo_path']); ?>" alt="<?php echo htmlspecialchars($m['name']); ?>">
-                        <?php else: ?>
-                            <div class="ml-empty-img"><i class="fa-solid fa-user"></i></div>
-                        <?php endif; ?>
+                        <?php $msgAv = av_resolve_photo($m, $ws, true); ?>
+                        <img src="<?php echo htmlspecialchars($msgAv['src'], ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($m['name']); ?>" onerror="this.onerror=null;this.src='<?php echo htmlspecialchars($msgAv['fallback'], ENT_QUOTES, 'UTF-8'); ?>';">
                         <div>
                             <h2 style="font-size:19px;font-weight:800;color:var(--pub-primary);margin:0 0 4px;"><?php echo htmlspecialchars($m['name']); ?></h2>
                             <div style="font-size:13.5px;font-weight:700;color:var(--pub-accent-dark);margin-bottom:10px;"><?php echo htmlspecialchars($m['designation']); ?></div>

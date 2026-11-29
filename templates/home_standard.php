@@ -521,11 +521,8 @@ endif; ?>
                         <?php foreach (array_slice($site_messages, 0, 2) as $hm): ?>
                             <article class="std-msg-card">
                                 <div class="std-msg-top">
-                                    <?php if (!empty($hm['photo_path'])): ?>
-                                        <img src="<?php echo ws_e($hm['photo_path']); ?>" alt="<?php echo ws_e($hm['name']); ?>" class="std-msg-avatar">
-                                    <?php else: ?>
-                                        <div class="std-msg-avatar-fallback"><i class="fa-solid fa-user-tie" aria-hidden="true"></i></div>
-                                    <?php endif; ?>
+                                    <?php $stdMsgAv = av_resolve_photo($hm, $ws, true); ?>
+                                    <img src="<?php echo ws_e($stdMsgAv['src']); ?>" alt="<?php echo ws_e($hm['name']); ?>" class="std-msg-avatar" onerror="this.onerror=null;this.src='<?php echo ws_e($stdMsgAv['fallback']); ?>';">
                                     <div>
                                         <h3 style="margin:0;font-size:17px;font-weight:800;color:var(--pub-primary);"><?php echo ws_e($hm['name']); ?></h3>
                                         <div style="font-size:13px;font-weight:700;color:var(--pub-accent-ink);margin-top:3px;"><?php echo ws_e($hm['designation']); ?></div>

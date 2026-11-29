@@ -2,9 +2,11 @@
 /**
  * config/teacher_display.php
  * -----------------------------------------------------------
- * ওয়েবসাইটে (হোমপেজ index.php + teachers.php) Teacher/Staff/Committee দেখানোর কমন কোড।
- * Website Module > Website Settings থেকে প্রতিটি ফিল্ড ও ক্যাটাগরি নিয়ন্ত্রণযোগ্য।
+ * ওয়েবসাইটে (হোমপেজ index.php + teachers.php + staffs.php + committee.php) Teacher/Staff/Committee দেখানোর কমন কোড।
+ * Website Module > Website Settings থেকে প্রতিটি ফিল্ড, ক্যাটাগরি এবং স্মার্ট SVG অ্যাভাটার নিয়ন্ত্রণযোগ্য।
  */
+
+require_once __DIR__ . '/avatar_helpers.php';
 
 const TD_ORDER_BY = "FIELD(e.type, 'Board Of Directors', 'Academic Committee', 'Teachers', 'Staffs'), (e.`rank` IS NULL OR e.`rank` = 0), e.`rank` ASC, e.name ASC";
 
@@ -70,31 +72,33 @@ function td_card(array $t, array $o, bool $with_badge): string
     $showJoin   = $o['show_joining_date'] ?? false;
 
     $rawName = (string) ($t['name'] ?? '');
-    $initials = td_initials($rawName !== '' ? $rawName : td_role_label((string) ($t['type'] ?? 'Teachers')));
-    $photo = $showPhoto ? trim((string) ($t['photo_path'] ?? '')) : '';
+    $ws = is_array($o['ws'] ?? null) ? $o['ws'] : ['avatar_preset' => 'general', 'avatar_mode' => 'serial'];
+    $av = av_resolve_photo($t, $ws, (bool) $showPhoto);
+    $avatarMode = (string) ($o['avatar_mode'] ?? ($ws['avatar_mode'] ?? 'serial'));
 
     $branchAttr = $h((string) ($t['branch_id'] ?? ''));
-    $searchBlob = $h(mb_strtolower(trim($rawName . ' ' . ($t['designation_title'] ?? '') . ' ' . ($t['major_subject'] ?? '') . ' ' . ($t['qualification'] ?? ''))));
+    $desigRaw   = trim((string) ($t['designation_title'] ?? ''));
+    $deptRaw    = trim((string) ($t['major_subject'] ?? ''));
+    $desigAttr  = $h(mb_strtolower($desigRaw, 'UTF-8'));
+    $deptAttr   = $h(mb_strtolower($deptRaw, 'UTF-8'));
+    $searchBlob = $h(mb_strtolower(trim($rawName . ' ' . $desigRaw . ' ' . $deptRaw . ' ' . ($t['qualification'] ?? '')), 'UTF-8'));
+    $altLabel   = ($showName && $rawName !== '') ? $rawName : td_role_label((string) ($t['type'] ?? 'Teachers'));
+    $wrapClass  = 'td-avatar-wrap' . (!$showPhoto ? ' td-avatar-compact' : '') . (!empty($av['is_avatar']) ? ' is-svg-avatar' : '');
+    $poolAttr   = ($avatarMode === 'auto_rotate' && !empty($av['is_avatar']) && count($av['pool']) > 1)
+        ? ' data-av-pool="' . $h(json_encode(array_values($av['pool']))) . '"'
+        : '';
 
-    $out = '<div class="teacher-card" data-role="' . $role . '" data-branch="' . $branchAttr . '" data-search="' . $searchBlob . '">';
-    if ($showPhoto) {
-        if ($photo !== '') {
-            $out .= '<div class="td-avatar-wrap"><img src="' . $h($photo) . '" alt="' . $h($showName ? $rawName : 'Staff Photo') . '" onerror="this.style.display=\'none\';if(this.nextElementSibling)this.nextElementSibling.style.display=\'flex\';"><div class="td-avatar-fallback" style="display:none;">' . $h($initials) . '</div></div>';
-        } else {
-            $out .= '<div class="td-avatar-wrap"><div class="td-avatar-fallback">' . $h($initials) . '</div></div>';
-        }
-    } else {
-        $out .= '<div class="td-avatar-wrap td-avatar-compact"><div class="td-avatar-fallback">' . $h($initials) . '</div></div>';
-    }
+    $out = '<div class="teacher-card" data-role="' . $role . '" data-branch="' . $branchAttr . '" data-desig="' . $desigAttr . '" data-dept="' . $deptAttr . '" data-gender="' . $h(strtolower($av['gender'])) . '" data-search="' . $searchBlob . '">';
+    $out .= '<div class="' . $wrapClass . '"><img src="' . $h($av['src']) . '" alt="' . $h($altLabel) . '"' . $poolAttr . ' onerror="this.onerror=null;this.src=\'' . $h($av['fallback']) . '\';"></div>';
 
     if ($showName && $rawName !== '') {
         $out .= '<h5>' . $h($rawName) . '</h5>';
     }
-    if ($showDesg && !empty($t['designation_title'])) {
-        $out .= '<p class="designation">' . $h($t['designation_title']) . '</p>';
+    if ($showDesg && $desigRaw !== '') {
+        $out .= '<p class="designation">' . $h($desigRaw) . '</p>';
     }
-    if ($showDept && !empty($t['major_subject'])) {
-        $out .= '<p class="teacher-dept"><i class="fa-solid fa-book-open"></i> ' . $h($t['major_subject']) . '</p>';
+    if ($showDept && $deptRaw !== '') {
+        $out .= '<p class="teacher-dept"><i class="fa-solid fa-book-open"></i> ' . $h($deptRaw) . '</p>';
     }
     if ($showQual && !empty($t['qualification'])) {
         $out .= '<p class="teacher-qual"><i class="fa-solid fa-graduation-cap"></i> ' . $h($t['qualification']) . '</p>';
@@ -122,6 +126,61 @@ function td_card(array $t, array $o, bool $with_badge): string
     return $out . '</div>';
 }
 
+/** পলিটেকনিক-স্টাইল ডিপার্টমেন্ট, পদবি, ব্রাঞ্চ ও সার্চ ফিল্টার বার */
+function td_polytechnic_filter_bar(array $items, array $branches = [], array $opts = []): string
+{
+    $h = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+    $depts = [];
+    $desigs = [];
+    foreach ($items as $it) {
+        $dpt = trim((string) ($it['major_subject'] ?? ''));
+        if ($dpt !== '') {
+            $depts[mb_strtolower($dpt, 'UTF-8')] = $dpt;
+        }
+        $dsg = trim((string) ($it['designation_title'] ?? ''));
+        if ($dsg !== '') {
+            $desigs[mb_strtolower($dsg, 'UTF-8')] = $dsg;
+        }
+    }
+    asort($depts, SORT_NATURAL | SORT_FLAG_CASE);
+    asort($desigs, SORT_NATURAL | SORT_FLAG_CASE);
+
+    $allDeptLbl  = function_exists('t') ? t('all_departments') : 'All Departments / Subjects';
+    $allDesigLbl = function_exists('t') ? t('all_designations') : 'All Designations';
+    $searchPh    = function_exists('t') ? (t('search_btn') . '...') : 'Search...';
+    $showDeptSel = $opts['show_dept'] ?? true;
+
+    $html = '<div class="pub-filter-bar td-poly-filter">';
+    $html .= '<input type="search" id="tdSearchInput" class="pub-input" style="flex:1.4;min-width:200px;" placeholder="' . $h($searchPh) . '" oninput="window.__tdApplyFilters && window.__tdApplyFilters()">';
+    if ($showDeptSel && $depts) {
+        $html .= '<select id="tdDeptSelect" class="pub-select" onchange="window.__tdApplyFilters && window.__tdApplyFilters()">';
+        $html .= '<option value="">' . $h($allDeptLbl) . '</option>';
+        foreach ($depts as $k => $lbl) {
+            $html .= '<option value="' . $h($k) . '">' . $h($lbl) . '</option>';
+        }
+        $html .= '</select>';
+    }
+    if ($desigs) {
+        $html .= '<select id="tdDesigSelect" class="pub-select" onchange="window.__tdApplyFilters && window.__tdApplyFilters()">';
+        $html .= '<option value="">' . $h($allDesigLbl) . '</option>';
+        foreach ($desigs as $k => $lbl) {
+            $html .= '<option value="' . $h($k) . '">' . $h($lbl) . '</option>';
+        }
+        $html .= '</select>';
+    }
+    if (count($branches) > 1) {
+        $html .= '<select id="tdBranchSelect" class="pub-select" onchange="window.__tdApplyFilters && window.__tdApplyFilters()">';
+        $html .= '<option value="">' . $h(function_exists('t') ? t('all_branch') : 'All Branches') . '</option>';
+        foreach ($branches as $br) {
+            $html .= '<option value="' . (int) $br['id'] . '">' . $h($br['branch_name']) . '</option>';
+        }
+        $html .= '</select>';
+    }
+    $html .= '<button type="button" class="pub-btn pub-btn-outline" style="padding:8px 14px;" onclick="window.__tdResetFilters && window.__tdResetFilters()"><i class="fa-solid fa-rotate-left"></i></button>';
+    $html .= '</div>';
+    return $html;
+}
+
 /** ফিল্টার বাটনের সারি */
 function td_filters(array $o): string
 {
@@ -142,6 +201,7 @@ function td_filters(array $o): string
 /** গ্রিড(গুলো) + JS */
 function td_grids(array $teachers, array $o): string
 {
+    av_reset_serial();
     $limit = (int) ($o['limit'] ?? 0);
     $cut = fn(array $a) => $limit > 0 ? array_slice($a, 0, $limit) : $a;
     $empty = '<div class="tl-empty" style="grid-column:1/-1;text-align:center;color:#94a3b8;">' . htmlspecialchars(t('no_teacher_staff')) . '</div>';
@@ -182,13 +242,24 @@ function td_script(bool $section_mode, string $init): string
     window.__tdApplyFilters = function () {
         var q = (document.getElementById("tdSearchInput")?.value || "").toLowerCase().trim();
         var br = document.getElementById("tdBranchSelect")?.value || "";
+        var desig = (document.getElementById("tdDesigSelect")?.value || "").toLowerCase().trim();
+        var dept = (document.getElementById("tdDeptSelect")?.value || "").toLowerCase().trim();
         var role = window.__tdRole || "all";
         document.querySelectorAll(".teacher-card").forEach(function (c) {
             var okRole = (role === "all" || c.getAttribute("data-role") === role);
             var okBranch = (!br || c.getAttribute("data-branch") === br);
+            var okDesig = (!desig || (c.getAttribute("data-desig") || "") === desig);
+            var okDept = (!dept || (c.getAttribute("data-dept") || "") === dept);
             var okQ = (!q || (c.getAttribute("data-search") || "").indexOf(q) !== -1);
-            c.style.display = (okRole && okBranch && okQ) ? "" : "none";
+            c.style.display = (okRole && okBranch && okDesig && okDept && okQ) ? "" : "none";
         });
+    };
+    window.__tdResetFilters = function () {
+        ["tdSearchInput", "tdBranchSelect", "tdDesigSelect", "tdDeptSelect"].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) el.value = "";
+        });
+        window.__tdApplyFilters();
     };
     function tdFilter(key, btn) {
         document.querySelectorAll(".teacher-filter-btns .filter-btn").forEach(function (b) { b.classList.remove("active"); });
@@ -207,14 +278,14 @@ function td_script(bool $section_mode, string $init): string
     <style>
     .td-group-title { margin: 18px 0 10px; font-size: 16px; font-weight: 700; color: #0f2942; border-left: 4px solid #0d9488; padding-left: 10px; }
     .td-panel .teachers-grid { margin-bottom: 8px; }
-    .td-avatar-wrap { width: 100%; height: 185px; border-radius: 8px; overflow: hidden; margin-bottom: 12px; background: #f1f5f9; display: flex; align-items: center; justify-content: center; }
-    .td-avatar-wrap.td-avatar-compact { height: 92px; background: linear-gradient(135deg, #e0f2fe, #ecfdf5); }
+    .td-avatar-wrap { width: 100%; height: 185px; border-radius: 10px; overflow: hidden; margin-bottom: 12px; background: #f1f5f9; display: flex; align-items: center; justify-content: center; }
+    .td-avatar-wrap.td-avatar-compact { height: 128px; background: linear-gradient(135deg, #e0f2fe, #ecfdf5); }
     .td-avatar-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .td-avatar-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 800; color: #0f2942; background: linear-gradient(135deg, #dbeafe, #ccfbf1); letter-spacing: 1px; }
+    .td-avatar-wrap.is-svg-avatar img { object-fit: contain; object-position: center bottom; background: transparent; }
     .teacher-dept, .teacher-qual { font-size: 12px; color: #0f766e; font-weight: 600; margin: 4px 0 0; }
     .teacher-card .teacher-meta a { color: inherit; text-decoration: none; }
     .teacher-card .teacher-meta a:hover { text-decoration: underline; }
-    @media (max-width: 768px) { .td-avatar-wrap { height: 110px; } .td-avatar-wrap.td-avatar-compact { height: 68px; } .td-avatar-fallback { font-size: 20px; } }
+    @media (max-width: 768px) { .td-avatar-wrap { height: 128px; } .td-avatar-wrap.td-avatar-compact { height: 92px; } }
     </style>';
 }
 
@@ -228,6 +299,8 @@ function td_options_from_ws(array $ws, array $teachers, array $extra = []): arra
         if (($t['type'] ?? '') === 'Academic Committee') $has_committee = true;
     }
     return array_merge([
+        'ws'                 => $ws,
+        'avatar_mode'        => $ws['avatar_mode'] ?? 'serial',
         'show_photo'         => !empty($ws['show_emp_photo']),
         'show_name'          => !empty($ws['show_emp_name']),
         'show_designation'   => !empty($ws['show_emp_designation']),

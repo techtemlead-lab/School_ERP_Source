@@ -359,12 +359,53 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
         <div class="alert alert-danger py-2"><?php echo htmlspecialchars($wc_err); ?></div>
     <?php endif; ?>
 
+    <?php
+    require_once __DIR__ . '/../config/website_templates.php';
+    $wc_theme = wt_resolve_state($pdo)['active_theme'];
+    $wc_tab_feat = ['content' => 'about', 'menu' => 'menus', 'why_choose' => 'why_choose', 'breaking_news' => 'ticker'];
+    $wc_any_tab = false;
+    foreach ($wc_tab_feat as $tk => $fk) {
+        if (wt_template_has($wc_theme, $fk)) {
+            $wc_any_tab = true;
+            break;
+        }
+    }
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST' && isset($wc_tab_feat[$active_tab]) && !wt_template_has($wc_theme, $wc_tab_feat[$active_tab])) {
+        foreach ($wc_tab_feat as $tk => $fk) {
+            if (wt_template_has($wc_theme, $fk)) {
+                $active_tab = $tk;
+                break;
+            }
+        }
+        if (!wt_template_has($wc_theme, $wc_tab_feat[$active_tab])) {
+            $active_tab = '_none';
+        }
+    }
+    ?>
     <ul class="nav nav-tabs mb-4">
-        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'why_choose' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_why_choose">Why Choose Image</a></li>
+        <?php if (wt_template_has($wc_theme, 'about')): ?>
+        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'content' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_content">Pages &amp; Content</a></li>
+        <?php endif; ?>
+        <?php if (wt_template_has($wc_theme, 'messages')): ?>
+        <li class="nav-item"><a class="nav-link" href="index.php?page=website_message">Message Corner</a></li>
+        <?php endif; ?>
+        <?php if (wt_template_has($wc_theme, 'menus')): ?>
         <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'menu' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_menu">Menu List</a></li>
-        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'content' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_content">Content List</a></li>
+        <?php endif; ?>
+        <?php if (wt_template_has($wc_theme, 'why_choose')): ?>
+        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'why_choose' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_why_choose">Why Choose Image</a></li>
+        <?php endif; ?>
+        <?php if (wt_template_has($wc_theme, 'ticker')): ?>
         <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'breaking_news' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_breaking_news">Breaking News</a></li>
+        <?php endif; ?>
     </ul>
+
+    <?php if ($active_tab === '_none' || (!$wc_any_tab && $_SERVER['REQUEST_METHOD'] !== 'POST')): ?>
+        <div class="alert alert-info mb-0">
+            <i class="fa-solid fa-circle-info me-2"></i>
+            বর্তমান সক্রিয় টেমপ্লেট (<strong><?php echo htmlspecialchars($wc_theme, ENT_QUOTES, 'UTF-8'); ?></strong>)-এর জন্য আলাদা Custom Menu, About Pages, Why Choose বা Breaking News সেকশন প্রয়োজন নেই। আপনি <a href="index.php?page=website_settings" class="fw-bold">Website Settings</a> থেকে টেমপ্লেট বা হোমপেজ অপশন পরিচালনা করতে পারেন।
+        </div>
+    <?php endif; ?>
 
     <?php // ============================== WHY CHOOSE IMAGE ============================== ?>
     <?php if ($active_tab === 'why_choose'): ?>

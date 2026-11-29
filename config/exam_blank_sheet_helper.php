@@ -243,28 +243,27 @@ if (!function_exists('ebs_css')) {
     .content-body { padding: 0 !important; margin: 0 !important; }
     * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     .ebs-sheet {
-        max-width: 100% !important; width: 100% !important; margin: 0 !important;
+        display: block !important; max-width: 100% !important; width: 100% !important; margin: 0 !important;
         padding: 0 !important; border: none !important; box-shadow: none !important; border-radius: 0 !important;
-        min-height: calc(100vh - 16mm) !important; display: flex !important; flex-direction: column !important;
-        justify-content: space-between !important; page-break-after: always !important; break-after: page !important;
+        min-height: 0 !important; height: auto !important;
+        page-break-after: always !important; break-after: page !important;
         box-sizing: border-box !important;
     }
     .ebs-sheet:last-child { page-break-after: auto !important; break-after: auto !important; }
-    .ebs-tbl thead { display: table-header-group; }
-    .ebs-tbl tr { break-inside: avoid; page-break-inside: avoid; }
-    .ebs-bottom-block { margin-top: auto !important; break-inside: avoid !important; page-break-inside: avoid !important; width: 100% !important; }
+    .ebs-tbl { width: 100% !important; page-break-inside: auto !important; break-inside: auto !important; }
+    .ebs-tbl thead { display: table-header-group !important; }
+    .ebs-tbl tr { break-inside: avoid !important; page-break-inside: avoid !important; }
+    .ebs-bottom-block { margin-top: 12px !important; break-inside: avoid !important; page-break-inside: avoid !important; width: 100% !important; }
     .ebs-summary-box, .ebs-sig-grid, .ebs-foot { break-inside: avoid; page-break-inside: avoid; }
 }
 .ebs-sheet {
     background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 16px 20px 14px;
     margin: 0 auto 24px; box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
     font-family: 'Segoe UI', 'Noto Sans Bengali', Arial, sans-serif; color: #111827; box-sizing: border-box;
-    display: flex; flex-direction: column; justify-content: space-between;
+    display: block; min-height: 0;
 }
-.ebs-sheet.ebs-sheet-portrait { min-height: 272mm; }
-.ebs-sheet.ebs-sheet-landscape { min-height: 186mm; }
-.ebs-sheet-content { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; }
-.ebs-bottom-block { margin-top: auto !important; width: 100%; }
+.ebs-sheet-content { display: block; width: 100%; }
+.ebs-bottom-block { margin-top: 14px; width: 100%; }
 .ebs-head {
     display: flex; align-items: center; gap: 12px; padding-bottom: 7px;
     border-bottom: 2px solid #1e3a8a; margin-bottom: 8px;
@@ -324,15 +323,15 @@ if (!function_exists('ebs_css')) {
 .ebs-tpl-compact_clean .ebs-tbl tbody tr td { height: 22px; }
 .ebs-tpl-compact_clean .ebs-sign-box { height: 20px; }
 
-/* Multi-subject Matrix Styling (Clean, Legible Font, Adequate Height) */
+/* Multi-subject Matrix Styling (Clean, Legible Font, Compact Vertical Density) */
 .ebs-tpl-private_matrix .ebs-tbl th,
-.ebs-tpl-private_matrix .ebs-tbl td,
+.ebs-tpl-private_matrix .ebs-tbl td { padding: 5px 4.5px; font-size: 10.5px; }
 .ebs-tpl-private_matrix_photo .ebs-tbl th,
-.ebs-tpl-private_matrix_photo .ebs-tbl td { padding: 5.5px 4.5px; font-size: 10.5px; }
-.ebs-tpl-private_matrix .ebs-tbl tbody tr td,
-.ebs-tpl-private_matrix_photo .ebs-tbl tbody tr td { height: 28px; }
-.ebs-tpl-private_matrix_photo .ebs-photo { width: 30px; height: 36px; }
-.ebs-tpl-private_matrix_photo .ebs-photo-empty { width: 30px; height: 36px; font-size: 8px; }
+.ebs-tpl-private_matrix_photo .ebs-tbl td { padding: 4px 4px; font-size: 10px; }
+.ebs-tpl-private_matrix .ebs-tbl tbody tr td { height: 27px; }
+.ebs-tpl-private_matrix_photo .ebs-tbl tbody tr td { height: 26px; }
+.ebs-tpl-private_matrix_photo .ebs-photo { width: 28px; height: 34px; }
+.ebs-tpl-private_matrix_photo .ebs-photo-empty { width: 28px; height: 34px; font-size: 7.5px; }
 .ebs-tbl-scroll { overflow-x: auto; width: 100%; }
 .ebs-mat-table { table-layout: fixed; width: 100%; }
 .ebs-mat-table th, .ebs-mat-table td { word-break: break-word; overflow-wrap: anywhere; }
@@ -670,19 +669,6 @@ if (!function_exists('ebs_render_attendance_sheet')) {
             $col_chunks = [[]];
         }
         $total_col_parts = count($col_chunks);
-
-        // Row pagination (CMS option: default 12 rows per page)
-        $rpp_raw = $ctx['rows_per_page'] ?? '12';
-        if ($rpp_raw === 'all' || $rpp_raw === 'auto' || $rpp_raw === '0') {
-            $rows_per_page = count($students) > 0 ? count($students) : 1;
-        } else {
-            $rows_per_page = max(1, (int) $rpp_raw);
-            if ($rows_per_page <= 0) { $rows_per_page = 12; }
-        }
-
-        $student_chunks = array_chunk($students, $rows_per_page);
-        if (!$student_chunks) { $student_chunks = [[]]; }
-        $total_stu_pages = count($student_chunks);
         $total_enrolled = count($students);
 
         ob_start();
@@ -705,28 +691,19 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                 $name_w_style = 'text-align:left; width:' . $name_w . ';';
             }
             $tbl_cls = 'ebs-tbl' . ($is_matrix ? ' ebs-mat-table' : '');
+            $is_last_sheet = ($part_num === $total_col_parts);
+            $pb_cls = !$is_last_sheet ? ' ebs-page-break' : '';
 
-            foreach ($student_chunks as $page_idx => $page_students):
-                $page_num = $page_idx + 1;
-                $is_last_page = ($page_num === $total_stu_pages);
-                $start_sl = ($page_idx * $rows_per_page) + 1;
-                $end_sl = $start_sl + count($page_students) - 1;
-                $is_last_sheet = ($part_num === $total_col_parts) && $is_last_page;
-                $pb_cls = !$is_last_sheet ? ' ebs-page-break' : '';
-
-                $part_title = $title;
-                if ($is_matrix && $total_col_parts > 1) {
-                    $part_title .= ' — Part ' . $part_num . '/' . $total_col_parts;
-                }
-                if ($total_stu_pages > 1) {
-                    $part_title .= ' (Page ' . $page_num . '/' . $total_stu_pages . ')';
-                }
-                ?>
+            $part_title = $title;
+            if ($is_matrix && $total_col_parts > 1) {
+                $part_title .= ' — Part ' . $part_num . '/' . $total_col_parts;
+            }
+            ?>
             <div class="ebs-sheet ebs-tpl-<?php echo ebs_e($tpl) . $density_cls . $gray_cls . $ori_cls . $pb_cls; ?>">
                 <div class="ebs-sheet-content">
                     <?php echo ebs_render_header($inst, $part_title, $meta); ?>
 
-                    <?php if (!$page_students): ?>
+                    <?php if (!$students): ?>
                         <p class="text-muted text-center py-5 mb-0">নির্বাচিত ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি।</p>
                     <?php else: ?>
                         <div class="<?php echo $is_matrix ? 'ebs-tbl-scroll' : ''; ?>">
@@ -763,7 +740,7 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                                 </tr>
                             </thead>
                             <tbody>
-                                <?php $srl = $start_sl; foreach ($page_students as $stu): ?>
+                                <?php $srl = 1; foreach ($students as $stu): ?>
                                     <?php $ph = ac_asset_url($stu['photo_path'] ?? ''); ?>
                                     <tr>
                                         <td class="ebs-tc"><?php echo $srl++; ?></td>
@@ -798,32 +775,12 @@ if (!function_exists('ebs_render_attendance_sheet')) {
 
                 <div class="ebs-bottom-block">
                     <?php if ($total_enrolled > 0): ?>
-                        <?php if ($total_stu_pages === 1): ?>
-                            <div class="ebs-summary-box">
-                                <span class="ebs-sum-line"><strong>Total Enrolled:</strong> <?php echo $total_enrolled; ?></span>
-                                <span class="ebs-sum-line"><strong>Total Present:</strong> <span class="ebs-fill-blank"></span></span>
-                                <span class="ebs-sum-line"><strong>Total Absent:</strong> <span class="ebs-fill-blank"></span></span>
-                                <span class="ebs-sum-line"><strong>Answer Scripts Collected:</strong> <span class="ebs-fill-blank"></span></span>
-                            </div>
-                        <?php else: ?>
-                            <?php if (!$is_last_page): ?>
-                                <div class="ebs-summary-box" style="background:#f1f5f9; border-color:#94a3b8;">
-                                    <span class="ebs-sum-line"><strong>Page:</strong> <?php echo $page_num; ?> of <?php echo $total_stu_pages; ?></span>
-                                    <span class="ebs-sum-line"><strong>This Page Enrolled:</strong> <?php echo count($page_students); ?> (Sl. <?php echo $start_sl; ?> - <?php echo $end_sl; ?>)</span>
-                                    <span class="ebs-sum-line"><strong>Total Class Enrolled:</strong> <?php echo $total_enrolled; ?></span>
-                                    <span class="ebs-sum-line"><strong>Page Present:</strong> <span class="ebs-fill-blank"></span></span>
-                                    <span class="ebs-sum-line"><strong>Page Absent:</strong> <span class="ebs-fill-blank"></span></span>
-                                </div>
-                            <?php else: ?>
-                                <div class="ebs-summary-box" style="border:1.6px solid #1e3a8a; background:#eff6ff;">
-                                    <span class="ebs-sum-line"><span style="background:#1e3a8a; color:#fff; font-size:9.5px; font-weight:800; padding:2px 7px; border-radius:3px; letter-spacing:.5px;">FINAL SUMMARY</span> &nbsp;<strong>Total Enrolled:</strong> <?php echo $total_enrolled; ?></span>
-                                    <span class="ebs-sum-line"><strong>Total Present:</strong> <span class="ebs-fill-blank"></span></span>
-                                    <span class="ebs-sum-line"><strong>Total Absent:</strong> <span class="ebs-fill-blank"></span></span>
-                                    <span class="ebs-sum-line"><strong>Answer Scripts Collected:</strong> <span class="ebs-fill-blank"></span></span>
-                                    <span class="ebs-sum-line" style="margin-left:auto; color:#1e3a8a; font-weight:700;">Page <?php echo $page_num; ?> of <?php echo $total_stu_pages; ?> (This Page: <?php echo count($page_students); ?>)</span>
-                                </div>
-                            <?php endif; ?>
-                        <?php endif; ?>
+                        <div class="ebs-summary-box">
+                            <span class="ebs-sum-line"><strong>Total Enrolled:</strong> <?php echo $total_enrolled; ?></span>
+                            <span class="ebs-sum-line"><strong>Total Present:</strong> <span class="ebs-fill-blank"></span></span>
+                            <span class="ebs-sum-line"><strong>Total Absent:</strong> <span class="ebs-fill-blank"></span></span>
+                            <span class="ebs-sum-line"><strong>Answer Scripts Collected:</strong> <span class="ebs-fill-blank"></span></span>
+                        </div>
 
                         <div class="ebs-sig-grid cols-2">
                             <div class="ebs-sig-item">
@@ -841,7 +798,6 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                 </div>
             </div>
             <?php
-            endforeach;
         endforeach;
         return ob_get_clean();
     }

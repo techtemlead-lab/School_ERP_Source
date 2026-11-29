@@ -8,7 +8,15 @@ if (!$__pu_uid) { return; }
 $__pu = perm_load($pdo, $__pu_uid);
 if (empty($__pu['restricted'])) { return; }
 $__pu_act = $__pu['actions'][$page ?? ''] ?? ['add' => true, 'edit' => true, 'delete' => true];
-$__pu_cfg = ['pages' => array_values($__pu['allowed']), 'act' => $__pu_act];
+$__pu_allowed_all = array_values($__pu['allowed']);
+$__pu_lookup = array_flip($__pu_allowed_all);
+foreach (perm_child_page_map() as $__pu_child => $__pu_parent) {
+    if (isset($__pu_lookup[$__pu_parent]) && !isset($__pu_lookup[$__pu_child]) && sp_page_enabled($__pu_child)) {
+        $__pu_allowed_all[] = $__pu_child;
+        $__pu_lookup[$__pu_child] = true;
+    }
+}
+$__pu_cfg = ['pages' => $__pu_allowed_all, 'act' => $__pu_act];
 ?>
 <script>
 (function () {
@@ -28,6 +36,14 @@ $__pu_cfg = ['pages' => array_values($__pu['allowed']), 'act' => $__pu_act];
         }
         function hide(sel) { document.querySelectorAll(sel).forEach(function (el) { el.style.display = 'none'; el.setAttribute('data-perm-hidden', '1'); }); }
         var main = document.querySelector('.content-body') || document.body;
+        // পেজের ভেতরেও অনুমতি-না-থাকা ক্রস-মডিউল লিংক/বাটন লুকানো
+        main.querySelectorAll('a[href*="page="]').forEach(function (a) {
+            var pg = pageOf(a.getAttribute('href'));
+            if (pg && pg !== 'dashboard' && cfg.pages.indexOf(pg) === -1) {
+                a.style.display = 'none';
+                a.setAttribute('data-perm-hidden', '1');
+            }
+        });
         function q(sel) { return main.querySelectorAll(sel); }
         function hideIn(sel) { q(sel).forEach(function (el) { el.style.display = 'none'; el.setAttribute('data-perm-hidden', '1'); }); }
         if (!cfg.act.delete) {

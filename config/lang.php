@@ -497,6 +497,25 @@ function site_i18n_dictionary(): array
         'no_board_results'          => ['bn' => 'বোর্ড ফলাফলের লিংক শীঘ্রই যুক্ত হবে।', 'en' => 'Board result links will be published soon.'],
         'watch_video_btn'           => ['bn' => 'ভিডিও দেখুন', 'en' => 'Watch Video'],
         'explore_academics_btn'     => ['bn' => 'একাডেমিক তথ্য', 'en' => 'Explore Academics'],
+
+        // ---------- FULL WEBSITE SHELLS & SPLIT DIRECTORIES ----------
+        'nav_only_teachers'         => ['bn' => 'শিক্ষকমণ্ডলী', 'en' => 'Teachers & Faculty'],
+        'nav_only_staffs'           => ['bn' => 'কর্মকর্তা ও স্টাফ', 'en' => 'Officers & Staffs'],
+        'nav_committee'             => ['bn' => 'পরিচালনা পর্ষদ', 'en' => 'Governing Body'],
+        'page_teachers_only_title'  => ['bn' => 'শিক্ষকমণ্ডলী (Faculty Directory)', 'en' => 'Faculty & Teachers Directory'],
+        'page_teachers_only_sub'    => ['bn' => 'বিভাগ, পদবি ও শাখা অনুযায়ী আমাদের অভিজ্ঞ শিক্ষকমণ্ডলী খুঁজুন', 'en' => 'Browse and filter our academic faculty by department, designation, and campus'],
+        'page_staffs_title'         => ['bn' => 'কর্মকর্তা ও স্টাফ তালিকা', 'en' => 'Officers & Administrative Staff'],
+        'page_staffs_sub'           => ['bn' => 'প্রতিষ্ঠানের প্রশাসনিক কর্মকর্তা ও সহায়ক স্টাফদের ডিরেক্টরি', 'en' => 'Directory of administrative officers, office executives, and support staff'],
+        'page_committee_title'      => ['bn' => 'পরিচালনা পর্ষদ ও একাডেমিক কমিটি', 'en' => 'Governing Body & Academic Committee'],
+        'page_committee_sub'        => ['bn' => 'প্রতিষ্ঠানের সম্মানিত গভর্নিং বডি ও একাডেমিক উপদেষ্টামণ্ডলী', 'en' => 'Honourable governing body members and academic council leadership'],
+        'all_designations'          => ['bn' => 'সব পদবি (Designation)', 'en' => 'All Designations'],
+        'all_departments'           => ['bn' => 'সব বিভাগ / বিষয় (Department)', 'en' => 'All Departments / Subjects'],
+        'all_directory_pill'        => ['bn' => 'সমন্বিত তালিকা (সবাই)', 'en' => 'Unified Directory'],
+        'nav_discover'              => ['bn' => 'ডিসকভার', 'en' => 'Discover'],
+        'nav_programs'              => ['bn' => 'প্রোগ্রাম ও পাঠদান', 'en' => 'Programs & Learning'],
+        'nav_campus_life'           => ['bn' => 'ক্যাম্পাস লাইফ', 'en' => 'Campus Life'],
+        'govt_ministry_notice'      => ['bn' => 'গণপ্রজাতন্ত্রী বাংলাদেশ সরকার অনুমোদিত শিক্ষাপ্রতিষ্ঠান পোর্টাল', 'en' => 'Approved Educational Institution Web Portal'],
+        'quick_notice_search'       => ['bn' => 'নোটিশ খুঁজুন...', 'en' => 'Search notices...'],
     ];
 }
 

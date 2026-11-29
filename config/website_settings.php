@@ -10,6 +10,8 @@
  *  - হোমপেজ সেকশন টগল ও প্রাতিষ্ঠানিক তথ্য (Founded Year, EIIN Portal Link, Custom Pass Rate)
  */
 
+require_once __DIR__ . '/avatar_helpers.php';
+
 if (!function_exists('ws_e')) {
     function ws_e($v): string
     {
@@ -69,6 +71,11 @@ function ws_defaults(): array
         'custom_pass_rate'       => '',
         'founded_year'           => '',
         'eiin_portal_url'        => '',
+        'avatar_preset'          => 'general',
+        'avatar_mode'            => 'serial',
+        'avatar_male_pool'       => '',
+        'avatar_female_pool'     => '',
+        'directory_split_mode'   => 'template',
     ];
 }
 
@@ -127,9 +134,28 @@ function ws_ensure_schema(PDO $pdo): void
                 custom_pass_rate VARCHAR(30) NULL,
                 founded_year VARCHAR(20) NULL,
                 eiin_portal_url VARCHAR(255) NULL,
+                avatar_preset VARCHAR(30) NOT NULL DEFAULT 'general',
+                avatar_mode VARCHAR(30) NOT NULL DEFAULT 'serial',
+                avatar_male_pool TEXT NULL,
+                avatar_female_pool TEXT NULL,
+                directory_split_mode VARCHAR(20) NOT NULL DEFAULT 'template',
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
+
+        $wsCols = $pdo->query("SHOW COLUMNS FROM website_settings")->fetchAll(PDO::FETCH_COLUMN);
+        $wsAlter = [
+            'avatar_preset'        => "ALTER TABLE website_settings ADD COLUMN avatar_preset VARCHAR(30) NOT NULL DEFAULT 'general'",
+            'avatar_mode'          => "ALTER TABLE website_settings ADD COLUMN avatar_mode VARCHAR(30) NOT NULL DEFAULT 'serial'",
+            'avatar_male_pool'     => "ALTER TABLE website_settings ADD COLUMN avatar_male_pool TEXT NULL",
+            'avatar_female_pool'   => "ALTER TABLE website_settings ADD COLUMN avatar_female_pool TEXT NULL",
+            'directory_split_mode' => "ALTER TABLE website_settings ADD COLUMN directory_split_mode VARCHAR(20) NOT NULL DEFAULT 'template'",
+        ];
+        foreach ($wsAlter as $col => $ddl) {
+            if (!in_array($col, $wsCols, true)) {
+                try { $pdo->exec($ddl); } catch (Throwable $e) {}
+            }
+        }
 
         $exists = (int) $pdo->query("SELECT COUNT(*) FROM website_settings WHERE id = 1")->fetchColumn();
         if ($exists === 0) {
@@ -211,6 +237,12 @@ function ws_get(PDO $pdo): array
     $d['custom_pass_rate'] = trim((string) $d['custom_pass_rate']);
     $d['founded_year'] = trim((string) $d['founded_year']);
     $d['eiin_portal_url'] = trim((string) $d['eiin_portal_url']);
+    $d['avatar_preset'] = array_key_exists((string) $d['avatar_preset'], av_presets()) ? (string) $d['avatar_preset'] : 'general';
+    $d['avatar_mode'] = array_key_exists((string) $d['avatar_mode'], av_modes()) ? (string) $d['avatar_mode'] : 'serial';
+    $d['avatar_male_pool'] = trim((string) ($d['avatar_male_pool'] ?? ''));
+    $d['avatar_female_pool'] = trim((string) ($d['avatar_female_pool'] ?? ''));
+    $d['directory_split_mode'] = in_array((string) ($d['directory_split_mode'] ?? 'template'), ['template', 'split', 'unified'], true)
+        ? (string) $d['directory_split_mode'] : 'template';
 
     return $d;
 }
@@ -354,13 +386,16 @@ function ws_initials(string $name): string
  * পাবলিক ওয়েবসাইটের জন্য সক্রিয় শিক্ষক, স্টাফ ও কমিটির তালিকা —
  * CMS-এ যে ক্যাটাগরি ও যে যে ফিল্ড চালু আছে, সার্ভার থেকেই শুধু সেগুলোই রিটার্ন করে।
  */
-function ws_query_public_employees(PDO $pdo, array $ws, ?int $branch_id = null): array
+function ws_query_public_employees(PDO $pdo, array $ws, ?int $branch_id = null, ?array $only_types = null): array
 {
     $enabledTypes = [];
     if (!empty($ws['show_type_teachers'])) { $enabledTypes[] = 'Teachers'; }
     if (!empty($ws['show_type_staffs'])) { $enabledTypes[] = 'Staffs'; }
     if (!empty($ws['show_type_directors'])) { $enabledTypes[] = 'Board Of Directors'; }
     if (!empty($ws['show_type_committee'])) { $enabledTypes[] = 'Academic Committee'; }
+    if ($only_types !== null) {
+        $enabledTypes = array_values(array_intersect($enabledTypes, $only_types));
+    }
     if (!$enabledTypes) {
         return [];
     }
@@ -389,7 +424,7 @@ function ws_query_public_employees(PDO $pdo, array $ws, ?int $branch_id = null):
         $brJoin = $hasBranches ? "LEFT JOIN branches br ON br.id = e.branch_id" : "";
         $brCol = $hasBranches ? "br.branch_name AS branch_name" : "NULL AS branch_name";
 
-        $sql = "SELECT e.id, e.name, e.mobile, e.email, e.present_address, e.photo_path, e.type, e.section_level,
+        $sql = "SELECT e.id, e.name, e.gender, e.mobile, e.email, e.present_address, e.photo_path, e.type, e.section_level,
                        e.major_subject, e.extra_qualification, e.blood_group, e.joining_date, e.branch_id,
                        d.title AS designation_title, {$eduCol}, {$brCol}
                 FROM employees e
@@ -424,6 +459,11 @@ function ws_query_public_employees(PDO $pdo, array $ws, ?int $branch_id = null):
         $qual = trim((string) ($r['extra_qualification'] ?? ''));
         $eduDeg = trim((string) ($r['edu_degrees'] ?? ''));
         $fullQual = trim($eduDeg . ($eduDeg && $qual ? ' · ' : '') . $qual);
+        $resolvedGender = av_detect_gender([
+            'gender' => $r['gender'] ?? '',
+            'name' => $r['name'] ?? '',
+            'designation_title' => $r['designation_title'] ?? '',
+        ]);
 
         $out[] = [
             'id'                => (int) $r['id'],
@@ -431,6 +471,7 @@ function ws_query_public_employees(PDO $pdo, array $ws, ?int $branch_id = null):
             'section_level'     => $r['section_level'] ?? '',
             'branch_id'         => $r['branch_id'] !== null ? (int) $r['branch_id'] : null,
             'branch_name'       => $r['branch_name'] ?? '',
+            'gender'            => $resolvedGender,
             'name'              => $showName ? (string) $r['name'] : '',
             'photo_path'        => $showPhoto ? (string) ($r['photo_path'] ?? '') : '',
             'designation_title' => $showDesg ? (string) ($r['designation_title'] ?? '') : '',
