@@ -38,11 +38,15 @@ class Browser:
             hdr.update(headers)
         body = urllib.parse.urlencode(data).encode() if isinstance(data, dict) else data
         req = urllib.request.Request(f'http://127.0.0.1:{self.port}{path}', data=body, headers=hdr)
-        try:
-            resp = self.opener.open(req, timeout=45)
-        except urllib.error.HTTPError as err:
-            resp = err
-        return resp.code, resp.read(), resp.headers
+        for attempt in range(31):
+            try:
+                resp = self.opener.open(req, timeout=45)
+            except urllib.error.HTTPError as err:
+                resp = err
+            raw = resp.read()
+            if resp.code != 503 or b'All demo sessions are busy' not in raw or attempt == 30:
+                return resp.code, raw, resp.headers
+            time.sleep(2)
 
 
 def php(code: str, service: str = 'worker') -> bytes:
