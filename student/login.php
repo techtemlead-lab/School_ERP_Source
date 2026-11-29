@@ -21,6 +21,7 @@ $branches = [];
 try {
     $branches = $pdo->query("SELECT id, branch_name FROM branches WHERE status = 'Active' ORDER BY branch_name")->fetchAll();
 } catch (\Throwable $e) { /* table হয়তো এখনো নাই */ }
+$single_branch_id = (count($branches) === 1) ? (int) $branches[0]['id'] : 0;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
     if (time() < $_SESSION['s_login_locked_until']) {
@@ -31,6 +32,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
         $login_error = 'ভেরিফিকেশন কোড সঠিক নয়!';
     } else {
         $branch_id  = (int) ($_POST['branch_id'] ?? 0);
+        if ($branch_id <= 0 && $single_branch_id > 0) {
+            $branch_id = $single_branch_id;
+        }
         $student_id = trim($_POST['student_id'] ?? '');
         $password   = $_POST['password'] ?? '';
 
@@ -120,14 +124,18 @@ $lg_logo = login_ui_logo_url($pdo, '../');
             <form method="POST" autocomplete="on">
                 <?php echo csrf_field(); ?>
 
-                <?php if ($branches): ?>
+                <?php if ($branches):
+                    $selected_stu_branch = $_POST['branch_id'] ?? ($single_branch_id > 0 ? (string) $single_branch_id : '');
+                ?>
                 <div class="lg-field">
                     <label class="lg-label">Branch</label>
                     <div class="lg-input"><i class="fa-solid fa-building-columns"></i>
                         <select name="branch_id" required>
-                            <option value="">-- Branch সিলেক্ট করুন --</option>
+                            <?php if ($single_branch_id <= 0): ?>
+                                <option value="">-- Branch সিলেক্ট করুন --</option>
+                            <?php endif; ?>
                             <?php foreach ($branches as $b): ?>
-                                <option value="<?php echo (int) $b['id']; ?>"><?php echo sp_e($b['branch_name']); ?></option>
+                                <option value="<?php echo (int) $b['id']; ?>" <?php echo ((string) $selected_stu_branch === (string) $b['id']) ? 'selected' : ''; ?>><?php echo sp_e($b['branch_name']); ?></option>
                             <?php endforeach; ?>
                         </select></div>
                 </div>
@@ -136,7 +144,7 @@ $lg_logo = login_ui_logo_url($pdo, '../');
                 <div class="lg-field">
                     <label class="lg-label">User Name (Student ID)</label>
                     <div class="lg-input"><i class="fa-solid fa-user"></i>
-                        <input type="text" name="student_id" placeholder="যেমন: 260101003" required autofocus></div>
+                        <input type="text" name="student_id" placeholder="যেমন: 260101003" value="<?php echo sp_e($_POST['student_id'] ?? ''); ?>" required autofocus></div>
                 </div>
                 <div class="lg-field">
                     <label class="lg-label">Password</label>

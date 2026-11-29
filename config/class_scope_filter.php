@@ -23,10 +23,14 @@ try {
     if (function_exists('branch_apply_filter')) {
         branch_apply_filter($cs_w, $cs_p);
     }
-    $cs_st = $pdo->prepare("SELECT id, class_id, shift_id FROM academic_sections WHERE " . implode(' AND ', $cs_w));
+    $cs_has_branch = (bool) $pdo->query("SHOW COLUMNS FROM academic_sections LIKE 'branch_id'")->fetch();
+    $cs_sel = $cs_has_branch
+        ? "SELECT id, class_id, COALESCE(shift_id, 0), COALESCE(branch_id, 0) FROM academic_sections WHERE "
+        : "SELECT id, class_id, COALESCE(shift_id, 0), 0 FROM academic_sections WHERE ";
+    $cs_st = $pdo->prepare($cs_sel . implode(' AND ', $cs_w));
     $cs_st->execute($cs_p);
     foreach ($cs_st->fetchAll(PDO::FETCH_NUM) as $r) {
-        $__cs_rows[] = [(int) $r[0], (int) $r[1], (int) $r[2]];
+        $__cs_rows[] = [(int) $r[0], (int) $r[1], (int) $r[2], (int) $r[3]];
     }
 } catch (Throwable $e) {
     $__cs_rows = []; // টেবিল না থাকলে (নতুন ইনস্টলেশন) স্ক্রিপ্ট কিছুই করবে না
@@ -35,17 +39,25 @@ if (!$__cs_rows) { return; }
 ?>
 <script>
 (function () {
-    // [section_id, class_id, shift_id]
+    // [section_id, class_id, shift_id, branch_id]
     var MAP = <?php echo json_encode($__cs_rows); ?>;
 
     function isId(v) { return /^[0-9]+$/.test(String(v)) && Number(v) > 0; }
+
+    function shouldAutoSelectSingle(sel) {
+        if (!sel || sel.multiple || sel.disabled || sel.dataset.autoSelect === 'off') { return false; }
+        if (sel.required || sel.dataset.autoSelect === 'on') { return true; }
+        var ph = sel.options && sel.options[0] ? String(sel.options[0].textContent || '').trim() : '';
+        if (/(all|সব|সকল|any|none|combined|কোনো)/i.test(ph)) { return false; }
+        return /(select|সিলেক্ট|বেছে নিন|choose)/i.test(ph);
+    }
 
     // ---- ফর্ম অনুযায়ী জোড়া খোঁজা ----
     var forms = [];
     var groups = {};
     document.querySelectorAll('select[name]').forEach(function (el) {
         if (el.multiple) { return; }
-        var m = el.name.match(/^(.*?)(class|shift|section)(?:_id)?$/);
+        var m = el.name.match(/^(.*?)(branch|class|shift|section)(?:_id)?$/);
         if (!m) { return; }
         var form = el.form;
         if (form && form.hasAttribute('data-no-class-scope')) { return; }
@@ -73,7 +85,7 @@ if (!$__cs_rows) { return; }
             return st;
         }
         function rebuild(sel, allowed) {
-            if (!sel) { return; }
+            if (!sel) { return false; }
             var st = remember(sel);
             var cur = sel.value;
             var keep = [];
@@ -90,40 +102,60 @@ if (!$__cs_rows) { return; }
                 sel.disabled = wasDisabled;
             }
             var stillThere = keep.some(function (o) { return o.value === cur; });
-            if (stillThere) { sel.value = cur; }
-            else if (sel.options.length) { sel.selectedIndex = 0; } // বাছাই করা মান আর প্রযোজ্য নয় — প্লেসহোল্ডারে ফিরে যাওয়া
+            if (stillThere && isId(cur)) {
+                sel.value = cur;
+            } else {
+                var validIds = keep.filter(function (o) { return isId(o.value) && !o.disabled && !o.hidden; });
+                if (validIds.length === 1 && shouldAutoSelectSingle(sel)) {
+                    sel.value = validIds[0].value;
+                    return sel.value !== cur;
+                } else if (stillThere) {
+                    sel.value = cur;
+                } else if (sel.options.length) {
+                    sel.selectedIndex = 0; // বাছাই করা মান আর প্রযোজ্য নয় — প্লেসহোল্ডারে ফিরে যাওয়া
+                }
+            }
+            return false;
         }
         function apply() {
             if (busy) { return; }
             busy = true;
             try {
+                var bid = g.branch && isId(g.branch.value) ? Number(g.branch.value) : 0;
                 var cid = isId(g['class'].value) ? Number(g['class'].value) : 0;
-                // ১) Shift — ওই Class-এর Section-এ যে Shift আছে শুধু সেগুলো (কোনো Section-ই না থাকলে সব দেখায়)
+                // ১) Shift — ওই Class (+ Branch) এর Section-এ যে Shift আছে শুধু সেগুলো
                 if (g.shift) {
                     var allowShift = null;
-                    if (cid) {
+                    if (cid || bid) {
                         var s = {}, any = false;
-                        MAP.forEach(function (r) { if (r[1] === cid) { any = true; s[r[2]] = true; } });
+                        MAP.forEach(function (r) {
+                            if ((!cid || r[1] === cid) && (!bid || !r[3] || r[3] === bid) && r[2] > 0) {
+                                any = true; s[r[2]] = true;
+                            }
+                        });
                         if (any) { allowShift = s; }
                     }
                     rebuild(g.shift, allowShift);
                 }
-                // ২) Section — Class (এবং Shift সিলেক্ট থাকলে Shift) মিলিয়ে
+                // ২) Section — Branch + Class (+ Shift সিলেক্ট থাকলে) মিলিয়ে
                 if (g.section) {
                     var sid = g.shift && isId(g.shift.value) ? Number(g.shift.value) : 0;
                     var allowSec = null;
-                    if (cid || sid) {
-                        var a = {};
+                    if (cid || sid || bid) {
+                        var a = {}, anySec = false;
                         MAP.forEach(function (r) {
-                            if ((!cid || r[1] === cid) && (!sid || r[2] === sid)) { a[r[0]] = true; }
+                            if ((!cid || r[1] === cid) && (!sid || r[2] === sid) && (!bid || !r[3] || r[3] === bid)) {
+                                anySec = true; a[r[0]] = true;
+                            }
                         });
-                        allowSec = a;
+                        if (cid || sid || anySec) { allowSec = a; }
                     }
                     rebuild(g.section, allowSec);
                 }
             } finally { busy = false; }
         }
 
+        if (g.branch) { g.branch.addEventListener('change', apply); }
         g['class'].addEventListener('change', apply);
         if (g.shift) { g.shift.addEventListener('change', apply); }
 

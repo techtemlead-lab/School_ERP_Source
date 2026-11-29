@@ -334,7 +334,7 @@ $osel = fn($key, $value) => (($old[$key] ?? '') == $value) ? 'selected' : '';
             </div>
             <div class="af-field">
                 <label><?php echo t('af_class'); ?> <span class="req">*</span></label>
-                <select name="class_id" id="classSelect" required onchange="afFilterSections()">
+                <select name="class_id" id="classSelect" required>
                     <option value=""><?php echo t('af_select_class'); ?></option>
                     <?php foreach ($classes as $c): ?>
                         <option value="<?php echo (int) $c['id']; ?>" <?php echo $osel('class_id', $c['id']); ?>><?php echo afv($c['class_name']); ?></option>
@@ -537,20 +537,7 @@ $osel = fn($key, $value) => (($old[$key] ?? '') == $value) ? 'selected' : '';
 </div>
 
 <script>
-function afFilterSections() {
-    const classId = document.getElementById('classSelect').value;
-    const select = document.getElementById('sectionSelect');
-    let resetNeeded = false;
-    Array.from(select.options).forEach(opt => {
-        if (!opt.value) { opt.hidden = false; opt.disabled = false; return; }
-        const hide = Boolean(classId && opt.dataset.class !== classId);
-        opt.hidden = hide;
-        opt.disabled = hide;
-        if (hide && opt.selected) resetNeeded = true;
-    });
-    if (resetNeeded) select.value = '';
-}
-afFilterSections();
+// Branch / Class / Shift / Section ডিপেন্ডেন্ট ফিল্টার ও সিঙ্গেল-অপশন অটো-সিলেক্ট নিচের class_scope_filter.php থেকে চলে
 
 // ---- Admission Fee / Payment section (Session+Class অনুযায়ী দেখানো হয়) ----
 <?php if ($af_payment_active): ?>
@@ -636,5 +623,7 @@ document.querySelectorAll('.phone-11').forEach(function (input) {
     input.addEventListener('blur', checkPhone11);
 });
 </script>
+<?php if (isset($pdo)) { include __DIR__ . '/config/class_scope_filter.php'; } ?>
+<?php require_once __DIR__ . '/config/searchable_select.php'; echo searchable_select_assets(); ?>
 </body>
 </html>
