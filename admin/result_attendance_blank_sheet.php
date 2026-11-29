@@ -103,12 +103,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
             return '';
         })(),
     ];
+    $rpp_in = (string) ($_POST['rows_per_page'] ?? '12');
+    if (!in_array($rpp_in, ['10', '12', '13', '15', '20', 'all', 'auto'], true)) {
+        $rpp_in = '12';
+    }
+
     $_SESSION['bab_opts'] = [
         'template'        => isset($att_templates[$tpl_in]) ? $tpl_in : 'govt_board',
         'paper'           => in_array($paper_in, ['A4', 'Legal', 'Letter'], true) ? $paper_in : 'A4',
         'ori'             => 'auto',
         'color_mode'      => $col_in,
         'date_format'     => isset($date_formats[$_POST['date_format'] ?? '']) ? (string) $_POST['date_format'] : 'd M Y',
+        'rows_per_page'   => $rpp_in,
         'show_powered_by' => 1,
     ];
     header('Location: index.php?page=result_attendance_blank_sheet&view=output');
@@ -132,6 +138,9 @@ $opt_col = isset($_GET['color_mode'])
 $opt_df = isset($_GET['date_format']) && isset($date_formats[$_GET['date_format']])
     ? (string) $_GET['date_format']
     : (isset($date_formats[$bab_opts['date_format'] ?? '']) ? (string) $bab_opts['date_format'] : 'd M Y');
+$opt_rpp = isset($_GET['rows_per_page']) && in_array($_GET['rows_per_page'], ['10', '12', '13', '15', '20', 'all', 'auto'], true)
+    ? (string) $_GET['rows_per_page']
+    : (in_array($bab_opts['rows_per_page'] ?? '', ['10', '12', '13', '15', '20', 'all', 'auto'], true) ? (string) $bab_opts['rows_per_page'] : '12');
 $opt_pow = $can_pow_tog
     ? (isset($_GET['show_powered_by']) ? (!empty($_GET['show_powered_by']) ? 1 : 0) : (!array_key_exists('show_powered_by', $bab_opts) || !empty($bab_opts['show_powered_by']) ? 1 : 0))
     : 1;
@@ -141,6 +150,7 @@ $_SESSION['bab_opts'] = [
     'ori'             => $opt_ori,
     'color_mode'      => $opt_col,
     'date_format'     => $opt_df,
+    'rows_per_page'   => $opt_rpp,
     'show_powered_by' => $opt_pow,
 ];
 
@@ -287,7 +297,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
     $g['exam_date'] = $active_exam_date;
     $_SESSION['bab_generate']['exam_date'] = $active_exam_date;
 
-    $out_sub_sql = "SELECT id, subject_name FROM academic_subjects WHERE class_id = ? AND status = 'Active'";
+    $out_sub_sql = "SELECT id, subject_name, subject_code FROM academic_subjects WHERE class_id = ? AND status = 'Active'";
     $out_sub_params = [$g['class_id']];
     if (!empty($g['group_id'])) {
         $out_sub_sql .= " AND (group_id IS NULL OR group_id = 0 OR group_id = ?)";
@@ -315,7 +325,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
         }
     }
 
-    // Exam Routine থেকে Multi-Subject Schedule Matrix কলাম লোড (সব Active বিষয়, কাস্টম/ফাঁকা তারিখসহ)
+    // Exam Routine থেকে Multi-Subject Schedule Matrix / Docket কলাম লোড (সব Active বিষয়, কাস্টম/ফাঁকা তারিখসহ)
     $routine_cols = [];
     try {
         $er_map = [];
@@ -360,10 +370,12 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
             }
             $ts = ($d_raw !== '' && strtotime($d_raw) !== false) ? strtotime($d_raw) : PHP_INT_MAX;
             $routine_cols[] = [
-                'subject' => trim((string) ($csrow['subject_name'] ?? 'Sub')),
-                'date'    => $d_raw,
-                '_ts'     => $ts,
-                '_idx'    => (int) $idx,
+                'subject_id'   => $csid,
+                'subject'      => trim((string) ($csrow['subject_name'] ?? 'Sub')),
+                'subject_code' => trim((string) ($csrow['subject_code'] ?? '')),
+                'date'         => $d_raw,
+                '_ts'          => $ts,
+                '_idx'         => (int) $idx,
             ];
         }
         usort($routine_cols, static function (array $a, array $b): int {
@@ -392,7 +404,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                     <option value="<?php echo babv($tk); ?>"<?php echo $opt_tpl === $tk ? ' selected' : ''; ?>><?php echo babv($tmeta['name']); ?> (<?php echo babv($tmeta['badge']); ?>)</option>
                 <?php endforeach; ?>
             </select>
-            <?php $is_multi_tpl = ($opt_tpl === 'private_matrix' || $opt_tpl === 'private_matrix_photo'); ?>
+            <?php $is_multi_tpl = ($opt_tpl === 'private_matrix' || $opt_tpl === 'private_matrix_photo' || $opt_tpl === 'single_student_diploma'); ?>
             <?php if (!$is_multi_tpl): ?>
                 <select name="subject_id" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="var ed = this.form.querySelector('input[name=\'exam_date\']'); if (ed) { ed.value = ''; } this.form.submit();" title="Subject">
                     <option value="0">-- Subject: Blank --</option>
@@ -404,6 +416,17 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
             <?php else: ?>
                 <input type="hidden" name="subject_id" value="<?php echo (int) $active_subject_id; ?>">
                 <input type="hidden" name="exam_date" value="<?php echo babv($active_exam_date); ?>">
+            <?php endif; ?>
+            <?php if ($opt_tpl !== 'single_student_diploma'): ?>
+                <label class="small fw-bold mb-0">Rows/Page:</label>
+                <select name="rows_per_page" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="প্রতি পৃষ্ঠায় শিক্ষার্থীর সংখ্যা (CMS Settings)">
+                    <option value="12"<?php echo $opt_rpp === '12' ? ' selected' : ''; ?>>12 Rows (Default)</option>
+                    <option value="10"<?php echo $opt_rpp === '10' ? ' selected' : ''; ?>>10 Rows (Spacious)</option>
+                    <option value="13"<?php echo $opt_rpp === '13' ? ' selected' : ''; ?>>13 Rows (Standard)</option>
+                    <option value="15"<?php echo $opt_rpp === '15' ? ' selected' : ''; ?>>15 Rows</option>
+                    <option value="20"<?php echo $opt_rpp === '20' ? ' selected' : ''; ?>>20 Rows</option>
+                    <option value="all"<?php echo $opt_rpp === 'all' ? ' selected' : ''; ?>>All (Single Flow)</option>
+                </select>
             <?php endif; ?>
             <select name="paper_size" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Paper Size">
                 <?php foreach (['A4', 'Legal', 'Letter'] as $ps): ?>
@@ -454,6 +477,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
         'subject_code'    => $subject_code,
         'room_no'         => trim((string) ($g['room_no'] ?? '')),
         'exam_date'       => trim((string) ($g['exam_date'] ?? '')),
+        'rows_per_page'   => $opt_rpp,
         'color_mode'      => $opt_col,
         'date_format'     => $opt_df,
         'show_powered_by' => ($opt_pow === 1),
@@ -581,6 +605,17 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                         <?php foreach ($date_formats as $dfk => $dflbl): ?>
                             <option value="<?php echo babv($dfk); ?>"<?php echo $cfg_df === $dfk ? ' selected' : ''; ?>><?php echo babv($dflbl); ?></option>
                         <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Rows per Page (CMS Option)</label>
+                    <select name="rows_per_page" data-ss="off" class="form-select form-select-sm" title="প্রতি পাতায় শিক্ষার্থীর সংখ্যা নির্ধারণ করুন">
+                        <option value="12" selected>১২ জন / পাতা (ডিফল্ট - স্ট্যান্ডার্ড)</option>
+                        <option value="10">১০ জন / পাতা (প্রশস্ত / কমফোর্ট)</option>
+                        <option value="13">১৩ জন / পাতা (১২–১৩ জন রিকমেন্ডেড)</option>
+                        <option value="15">১৫ জন / পাতা</option>
+                        <option value="20">২০ জন / পাতা (মাঝারি)</option>
+                        <option value="all">সব শিক্ষার্থী এক ফ্লো-তে (অটো)</option>
                     </select>
                 </div>
             </div>
@@ -998,7 +1033,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
             var grpSel = document.getElementById('babGroupSelect');
             var subSel = document.getElementById('babSubjectSelect');
             var tplSel = document.getElementById('babTemplateSelect');
-            var isMulti = tplSel && (tplSel.value === 'private_matrix' || tplSel.value === 'private_matrix_photo');
+            var isMulti = tplSel && (tplSel.value === 'private_matrix' || tplSel.value === 'private_matrix_photo' || tplSel.value === 'single_student_diploma');
 
             var availShifts = babClassShifts(classId);
             babRebuildSelect(shSel, availShifts, classId ? 'Select Shift' : 'Select Class first', '', !classId);
@@ -1029,7 +1064,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
         function onBabGroupChange() {
             var ids = babGetIds();
             var tplSel = document.getElementById('babTemplateSelect');
-            var isMulti = tplSel && (tplSel.value === 'private_matrix' || tplSel.value === 'private_matrix_photo');
+            var isMulti = tplSel && (tplSel.value === 'private_matrix' || tplSel.value === 'private_matrix_photo' || tplSel.value === 'single_student_diploma');
             babRebuildSelect(
                 document.getElementById('babSubjectSelect'),
                 babClassSubjects(ids.classId, ids.groupId),
@@ -1077,7 +1112,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
             var dateInput = document.getElementById('babExamDateInput');
             var multiCard = document.getElementById('babMultiScheduleCard');
             if (!tplSel) { return; }
-            var isMulti = (tplSel.value === 'private_matrix' || tplSel.value === 'private_matrix_photo');
+            var isMulti = (tplSel.value === 'private_matrix' || tplSel.value === 'private_matrix_photo' || tplSel.value === 'single_student_diploma');
             var classId = Number(document.getElementById('babClassSelect')?.value || 0);
             if (wrap) { wrap.style.display = isMulti ? 'none' : ''; }
             if (subSel) { subSel.disabled = isMulti || !classId; }
