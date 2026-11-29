@@ -564,9 +564,8 @@ if ($intl_pillars):
                 </div>
                 <div>
                     <div style="display:flex;align-items:center;gap:14px;margin-bottom:18px;">
-                        <?php if (!empty($pm['photo_path'])): ?>
-                            <img src="<?php echo ws_e($pm['photo_path']); ?>" alt="<?php echo ws_e($pm['name']); ?>" style="width:60px;height:60px;border-radius:50%;object-fit:cover;border:2px solid var(--pub-accent);flex-shrink:0;">
-                        <?php endif; ?>
+                        <?php $intlPmAv = av_resolve_photo($pm, $ws, true); ?>
+                        <img src="<?php echo ws_e($intlPmAv['src']); ?>" alt="<?php echo ws_e($pm['name']); ?>" style="width:60px;height:60px;border-radius:50%;object-fit:cover;border:2px solid var(--pub-accent);flex-shrink:0;" onerror="this.onerror=null;this.src='<?php echo ws_e($intlPmAv['fallback']); ?>';">
                         <div>
                             <div style="font-size:16px;font-weight:800;color:#ffffff;"><?php echo ws_e($pm['name']); ?></div>
                             <div style="font-size:13px;color:rgba(255,255,255,0.82);margin-top:2px;"><?php echo ws_e($pm['designation']); ?></div>

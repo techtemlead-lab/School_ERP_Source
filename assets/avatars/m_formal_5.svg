@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 220" width="200" height="220" role="img" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f1f5f9"/><stop offset="100%" stop-color="#e2e8f0"/></linearGradient><clipPath id="frame"><rect width="200" height="220" rx="18"/></clipPath></defs><g clip-path="url(#frame)"><rect width="200" height="220" fill="url(#g)"/><circle cx="165" cy="36" r="42" fill="#ffffff" fill-opacity="0.18"/><circle cx="32" cy="184" r="46" fill="#ffffff" fill-opacity="0.14"/>
+    <path d="M26 220 C30 168 62 150 100 150 C138 150 170 168 174 220 Z" fill="#1e293b"/>
+    <path d="M77 150 L100 184 L123 150 Z" fill="#ffffff"/>
+    
+    <polygon points="100,152 94,162 97,208 100,214 103,208 106,162" fill="#0284c7"/>
+    <path d="M77 150 L89 164 L96 152 Z" fill="#ffffff" opacity="0.9"/>
+    <path d="M123 150 L111 164 L104 152 Z" fill="#ffffff" opacity="0.9"/>
+    <rect x="89" y="128" width="22" height="26" rx="10" fill="#e4b28a"/>
+    <circle cx="68" cy="101" r="7" fill="#e4b28a"/>
+    <circle cx="132" cy="101" r="7" fill="#e4b28a"/>
+    <ellipse cx="100" cy="96" rx="31" ry="37" fill="#e4b28a"/>
+    <path d="M68 92 C68 58 132 58 132 92 C125 74 75 74 68 92 Z" fill="#334155"/>
+    <path d="M72 78 C78 58 122 54 129 76 C116 67 84 67 72 78 Z" fill="#334155"/>
+    <circle cx="84" cy="97" r="2.7" fill="#1e293b"/>
+    <circle cx="116" cy="97" r="2.7" fill="#1e293b"/>
+    <path d="M78 88 Q84 85 90 88" fill="none" stroke="#334155" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M110 88 Q116 85 122 88" fill="none" stroke="#334155" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M92 114 Q100 120 108 114" fill="none" stroke="#9a5b46" stroke-width="2.4" stroke-linecap="round"/>
+    
+    <rect x="73" y="91" width="21" height="14" rx="4" fill="none" stroke="#1e293b" stroke-width="2.4"/><rect x="106" y="91" width="21" height="14" rx="4" fill="none" stroke="#1e293b" stroke-width="2.4"/><line x1="94" y1="97" x2="106" y2="97" stroke="#1e293b" stroke-width="2.2"/>
+    </g></svg>

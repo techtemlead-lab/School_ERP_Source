@@ -45,11 +45,8 @@ if (!$msg) { http_response_code(404); }
         <?php else: ?>
             <article class="pub-card">
                 <div class="mv-head">
-                    <?php if (!empty($msg['photo_path'])): ?>
-                        <img src="<?php echo htmlspecialchars($msg['photo_path']); ?>" alt="<?php echo htmlspecialchars($msg['name']); ?>">
-                    <?php else: ?>
-                        <div class="mv-photo-empty"><i class="fa-solid fa-user"></i></div>
-                    <?php endif; ?>
+                    <?php $mvAv = av_resolve_photo($msg, $ws, true); ?>
+                    <img src="<?php echo htmlspecialchars($mvAv['src'], ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($msg['name']); ?>" onerror="this.onerror=null;this.src='<?php echo htmlspecialchars($mvAv['fallback'], ENT_QUOTES, 'UTF-8'); ?>';">
                     <div>
                         <h2 style="font-size:22px;font-weight:800;color:var(--pub-primary);margin:0 0 4px;"><?php echo htmlspecialchars($msg['name']); ?></h2>
                         <div style="font-size:14px;font-weight:700;color:var(--pub-accent-dark);"><?php echo htmlspecialchars($msg['designation']); ?></div>

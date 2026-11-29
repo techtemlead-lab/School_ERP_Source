@@ -536,9 +536,8 @@ endif; ?>
             </div>
             <?php if ($site_messages): foreach (array_slice($site_messages, 0, 2) as $hm): ?>
                 <div style="display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-bottom:1px solid #f1f5f9;">
-                    <?php if (!empty($hm['photo_path'])): ?>
-                        <img src="<?php echo ws_e($hm['photo_path']); ?>" alt="<?php echo ws_e($hm['name']); ?>" style="width:58px;height:66px;border-radius:10px;object-fit:cover;border:2px solid var(--pub-accent);flex-shrink:0;">
-                    <?php endif; ?>
+                    <?php $mtrMsgAv = av_resolve_photo($hm, $ws, true); ?>
+                    <img src="<?php echo ws_e($mtrMsgAv['src']); ?>" alt="<?php echo ws_e($hm['name']); ?>" style="width:58px;height:66px;border-radius:10px;object-fit:cover;border:2px solid var(--pub-accent);flex-shrink:0;" onerror="this.onerror=null;this.src='<?php echo ws_e($mtrMsgAv['fallback']); ?>';">
                     <div style="min-width:0;">
                         <div style="font-size:15px;font-weight:800;color:var(--pub-primary);"><?php echo ws_e($hm['name']); ?></div>
                         <div style="font-size:12.5px;font-weight:700;color:var(--pub-accent-ink);margin-bottom:5px;"><?php echo ws_e($hm['designation']); ?></div>

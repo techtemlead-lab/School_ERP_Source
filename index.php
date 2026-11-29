@@ -361,11 +361,8 @@ function site_bn_day_month(string $ymd): array
                         <?php foreach (array_slice($site_messages, 0, 2) as $hm): ?>
                             <div class="hm-msg-card">
                                 <div class="hm-msg-head">
-                                    <?php if (!empty($hm['photo_path'])): ?>
-                                        <img src="<?php echo htmlspecialchars($hm['photo_path'], ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($hm['name'], ENT_QUOTES, 'UTF-8'); ?>">
-                                    <?php else: ?>
-                                        <div style="width:64px;height:72px;border-radius:10px;background:#e2e8f0;display:flex;align-items:center;justify-content:center;color:var(--pub-primary);font-size:24px;flex-shrink:0;"><i class="fa-solid fa-user-tie"></i></div>
-                                    <?php endif; ?>
+                                    <?php $hmAv = av_resolve_photo($hm, $ws, true); ?>
+                                    <img src="<?php echo htmlspecialchars($hmAv['src'], ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($hm['name'], ENT_QUOTES, 'UTF-8'); ?>" onerror="this.onerror=null;this.src='<?php echo htmlspecialchars($hmAv['fallback'], ENT_QUOTES, 'UTF-8'); ?>';">
                                     <div>
                                         <div style="font-size:16px;font-weight:800;color:var(--pub-primary);"><?php echo htmlspecialchars($hm['name'], ENT_QUOTES, 'UTF-8'); ?></div>
                                         <div style="font-size:13px;font-weight:700;color:var(--pub-accent-dark);margin-top:2px;"><?php echo htmlspecialchars($hm['designation'], ENT_QUOTES, 'UTF-8'); ?></div>
