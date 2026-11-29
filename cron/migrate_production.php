@@ -9,10 +9,11 @@ try{
  $version='20261004_master_security_provisioning';
  $q=$pdo->prepare('SELECT version FROM schema_migrations WHERE version=?');$q->execute([$version]);
  if(!$q->fetch()){
-  ensureMasterUsersTable($pdo);ensureUserMenuPermissionsTable($pdo);ensureActivityLogTable($pdo);ensureSaasSettingsTable($pdo);ensureBillingTables($pdo);ensureTenantTrashColumns($pdo);ensureTenantBrandingPolicyColumn($pdo);ensureTenantBlockedStatus($pdo);demo_requests_install($pdo);erp_provision_schema($pdo);
+  ensureMasterUsersTable($pdo);ensureUserMenuPermissionsTable($pdo);ensureActivityLogTable($pdo);ensureSaasSettingsTable($pdo);ensureBillingTables($pdo);ensureTenantTrashColumns($pdo);ensureTenantBrandingPolicyColumn($pdo);ensureTenantSchoolPolicyColumn($pdo);ensureTenantBlockedStatus($pdo);demo_requests_install($pdo);erp_provision_schema($pdo);
   $pdo->prepare('INSERT INTO schema_migrations(version) VALUES(?)')->execute([$version]);
  }
  ensureTenantBrandingPolicyColumn($pdo);
+ ensureTenantSchoolPolicyColumn($pdo);
  $failedTenants=0;
  foreach($pdo->query('SELECT db_host,db_name FROM tenants WHERE deleted_at IS NULL')->fetchAll(PDO::FETCH_ASSOC) as $tenant){
   try{

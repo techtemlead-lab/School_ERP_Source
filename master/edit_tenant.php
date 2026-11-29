@@ -5,6 +5,7 @@ require_once __DIR__ . '/../config/branding_policy.php';
 masterRequireAccess($pdo_master, 'client_list', 'edit');
 ensureTenantBlockedStatus($pdo_master);
 ensureTenantBrandingPolicyColumn($pdo_master);
+ensureTenantSchoolPolicyColumn($pdo_master);
 
 ensureTenantTrashColumns($pdo_master);
 $id = (int) ($_GET['id'] ?? 0);
@@ -16,9 +17,11 @@ if (!$tenant) { header('Location: client_list.php'); exit; }
 $branding_surfaces = erp_branding_surfaces();
 $branding_policies = erp_branding_policies();
 $branding_policy   = erp_branding_decode_policy($tenant['branding_policy_json'] ?? null);
+$school_policy     = sp_parse_policy($tenant['school_policy_json'] ?? null);
 
 $errors = [];
 $success = false;
+$unlocked_template = false;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
@@ -71,15 +74,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $bp_in[$sk] = (string) ($bp_post[$sk] ?? $bp_in['default']);
             }
             $branding_json = erp_branding_encode_policy($bp_in);
+            $new_school_policy = master_policy_from_post($_POST, $school_policy);
+            $school_policy_json = sp_encode_policy($new_school_policy);
 
-            $pdo_master->prepare("UPDATE tenants SET school_name=?, subdomain=?, custom_domain=?, plan=?, status=?, contact_name=?, contact_phone=?, contact_email=?, branding_policy_json=?, trial_ends_at=?, subscription_ends_at=? WHERE id=?")
-                ->execute([$school_name, $subdomain, $custom_domain, $plan, $status, $contact_name, $contact_phone, $contact_email, $branding_json, $trial_ends_at, $subscription_ends_at, $id]);
+            $pdo_master->prepare("UPDATE tenants SET school_name=?, subdomain=?, custom_domain=?, plan=?, status=?, contact_name=?, contact_phone=?, contact_email=?, branding_policy_json=?, school_policy_json=?, trial_ends_at=?, subscription_ends_at=? WHERE id=?")
+                ->execute([$school_name, $subdomain, $custom_domain, $plan, $status, $contact_name, $contact_phone, $contact_email, $branding_json, $school_policy_json, $trial_ends_at, $subscription_ends_at, $id]);
 
-            logActivity($pdo_master, $id, 'tenant_updated', $school_name);
+            logActivity($pdo_master, $id, 'tenant_updated', $school_name . (!empty($_POST['unlock_website_template']) ? ' (template unlocked #' . $new_school_policy['template_unlock_epoch'] . ')' : ''));
 
             $stmt->execute([$id]);
             $tenant = $stmt->fetch();
             $branding_policy = erp_branding_decode_policy($tenant['branding_policy_json'] ?? null);
+            $school_policy   = sp_parse_policy($tenant['school_policy_json'] ?? null);
+            $unlocked_template = !empty($_POST['unlock_website_template']);
             $success = true;
         }
     }
@@ -93,7 +100,14 @@ require_once __DIR__ . '/_layout_top.php';
     <div style="max-width: 720px;">
         <a href="client_list.php" class="btn btn-sm btn-outline-secondary mb-3">&larr; তালিকায় ফিরে যাও</a>
 
-        <?php if ($success): ?><div class="alert alert-success">✅ আপডেট সফল হয়েছে!</div><?php endif; ?>
+        <?php if ($success): ?>
+            <div class="alert alert-success">
+                ✅ আপডেট সফল হয়েছে!
+                <?php if ($unlocked_template): ?>
+                    ওয়েবসাইট টেম্পলেট আনলক করা হয়েছে (Epoch #<?php echo (int) $school_policy['template_unlock_epoch']; ?>)।
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
         <?php foreach ($errors as $err): ?><div class="alert alert-danger"><?php echo htmlspecialchars($err); ?></div><?php endforeach; ?>
 
         <div class="card-custom p-4">
@@ -213,6 +227,8 @@ require_once __DIR__ . '/_layout_top.php';
                         </table>
                     </div>
                 </div>
+
+                <?php master_render_policy_card($school_policy, ['is_edit' => true]); ?>
 
                 <div class="alert alert-secondary" style="font-size:12px;">
                     DB Host: <code><?php echo htmlspecialchars($tenant['db_host']); ?></code> ·
