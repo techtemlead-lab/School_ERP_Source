@@ -141,9 +141,15 @@ $shifts  = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status=
 
 $sections = [];
 if ($sel_class > 0 && $sel_shift > 0) {
-    $sec_stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE class_id=? AND shift_id=? AND status='Active' ORDER BY section_name ASC");
-    $sec_stmt->execute([$sel_class, $sel_shift]);
+    $sec_w = ['class_id=?', 'shift_id=?', "status='Active'"];
+    $sec_p = [$sel_class, $sel_shift];
+    branch_apply_filter($sec_w, $sec_p);
+    $sec_stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE " . implode(' AND ', $sec_w) . " ORDER BY section_name ASC");
+    $sec_stmt->execute($sec_p);
     $sections = $sec_stmt->fetchAll();
+}
+if ($sel_section > 0 && !in_array($sel_section, array_map(fn($r) => (int) $r['id'], $sections), true)) {
+    $sel_section = 0;
 }
 
 $terms_stmt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id=? AND status='Active' ORDER BY rank ASC");

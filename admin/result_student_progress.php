@@ -49,6 +49,10 @@ if ($f_class_id && $current_session_id) {
     $sq->execute($params);
     $students_in_class = $sq->fetchAll();
 }
+if ($f_student_id > 0 && !in_array($f_student_id, array_map(fn($r) => (int) $r['id'], $students_in_class), true)) {
+    $f_student_id = 0;
+    $searched = false;
+}
 
 $student = null;
 $term_results = [];

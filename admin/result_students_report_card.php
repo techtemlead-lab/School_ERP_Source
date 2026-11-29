@@ -10,6 +10,7 @@
 function rcv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
 require_once __DIR__ . '/../config/report_card_helpers.php';
+require_once __DIR__ . '/../config/class_scope_filter.php';
 
 // exam_result_settings টেবিল এখনো তৈরি না হয়ে থাকতে পারে (Result Module > Exam Settings >
 // Master Setting পেজ কখনো ভিজিট না করা হলে) — অন্য কোনো Result পেজ থেকে সরাসরি এলেও যেন
@@ -137,17 +138,13 @@ $groups   = $pdo->query("SELECT id, group_name, class_id FROM academic_groups WH
 $asr_where = ["status = 'Active'"]; $asr_params = [];
 branch_apply_filter($asr_where, $asr_params);
 if (function_exists('ct_scope_active') && ct_scope_active()) { ct_scope_apply_where($asr_where); }
-$asr_stmt = $pdo->prepare("SELECT id, student_id, roll_no, name_en, class_id, shift_id, section_id FROM students WHERE " . implode(' AND ', $asr_where) . " ORDER BY name_en ASC");
+$asr_stmt = $pdo->prepare("SELECT id, student_id, roll_no, name_en, session_id, class_id, shift_id, section_id, COALESCE(group_id, 0) AS group_id FROM students WHERE " . implode(' AND ', $asr_where) . " ORDER BY name_en ASC");
 $asr_stmt->execute($asr_params);
 $all_students = $asr_stmt->fetchAll();
-$terms    = $current_session_id
-    ? $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC")
-    : null;
-if ($terms) { $terms->execute([$current_session_id]); $terms = $terms->fetchAll(); } else { $terms = []; }
-$parts = $current_session_id
-    ? $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC")
-    : null;
-if ($parts) { $parts->execute([$current_session_id]); $parts = $parts->fetchAll(); } else { $parts = []; }
+$all_terms = $pdo->query("SELECT id, session_id, term_name FROM exam_terms WHERE status = 'Active' ORDER BY rank ASC")->fetchAll();
+$all_parts = $pdo->query("SELECT id, session_id, part_name FROM exam_parts WHERE status = 'Active' ORDER BY rank ASC")->fetchAll();
+$terms = $current_session_id ? array_values(array_filter($all_terms, fn($t) => (int) $t['session_id'] === $current_session_id)) : [];
+$parts = $current_session_id ? array_values(array_filter($all_parts, fn($p) => (int) $p['session_id'] === $current_session_id)) : [];
 
 
 // Class Teacher স্কোপ (Teacher Portal > My Class): শুধু নিজের Class/Section, শুধু Publish হওয়া Term
@@ -164,10 +161,18 @@ if (function_exists('ct_scope_active') && ct_scope_active()) {
 $f_session_id = (int) ($_GET['session_id'] ?? $current_session_id);
 $f_class_id   = (int) ($_GET['class_id'] ?? 0);
 $f_group_id   = (int) ($_GET['group_id'] ?? 0);
+if ($f_class_id > 0 && !csf_class_has_group($pdo, $f_class_id)) { $f_group_id = 0; }
 $f_shift_id   = (int) ($_GET['shift_id'] ?? 0);
 $f_section_id = (int) ($_GET['section_id'] ?? 0);
 $f_term_id    = (int) ($_GET['term_id'] ?? 0);
 $f_part_id    = (int) ($_GET['part_id'] ?? 0);
+if ($f_session_id > 0 && $f_session_id !== $current_session_id) {
+    $terms = array_values(array_filter($all_terms, fn($t) => (int) $t['session_id'] === $f_session_id));
+    $parts = array_values(array_filter($all_parts, fn($p) => (int) $p['session_id'] === $f_session_id));
+    if (function_exists('ct_scope_active') && ct_scope_active()) {
+        $terms = ct_scope_published_terms($pdo, $terms);
+    }
+}
 $f_student_id = (int) ($_GET['student_id'] ?? 0);
 $arabic_mode  = array_key_exists($_GET['arabic_mode'] ?? '', rc_arabic_modes()) ? $_GET['arabic_mode'] : 'separate';
 $show_merit   = isset($_GET['search_result']) ? isset($_GET['show_merit']) : true;
@@ -552,7 +557,10 @@ if ($searched) {
                     <div class="col-sm-8">
                         <select name="term_id" class="form-select" required>
                             <option value="">Select</option>
-                            <?php foreach ($terms as $t): ?><option value="<?php echo (int) $t['id']; ?>" <?php echo $f_term_id === (int) $t['id'] ? 'selected' : ''; ?>><?php echo rcv($t['term_name']); ?></option><?php endforeach; ?>
+                            <?php $rc_term_src = (function_exists('ct_scope_active') && ct_scope_active()) ? $terms : $all_terms;
+                            foreach ($rc_term_src as $t): $t_sid = (int) ($t['session_id'] ?? $f_session_id); ?>
+                                <option value="<?php echo (int) $t['id']; ?>" data-session="<?php echo $t_sid; ?>" <?php echo $f_term_id === (int) $t['id'] ? 'selected' : ''; ?> <?php echo ($f_session_id > 0 && $t_sid !== $f_session_id) ? 'hidden' : ''; ?>><?php echo rcv($t['term_name']); ?></option>
+                            <?php endforeach; ?>
                         </select>
                     </div>
                 </div>
@@ -562,9 +570,11 @@ if ($searched) {
                 <div class="row mb-3 align-items-center">
                     <label class="col-sm-4 col-form-label fw-bold text-end">Part</label>
                     <div class="col-sm-8">
-                        <select name="part_id" class="form-select">
+                        <select name="part_id" class="form-select" data-assigned-only="1">
                             <option value="">All Parts (Combined)</option>
-                            <?php foreach ($parts as $p): ?><option value="<?php echo (int) $p['id']; ?>" <?php echo $f_part_id === (int) $p['id'] ? 'selected' : ''; ?>><?php echo rcv($p['part_name']); ?></option><?php endforeach; ?>
+                            <?php foreach ($all_parts as $p): $p_sid = (int) $p['session_id']; ?>
+                                <option value="<?php echo (int) $p['id']; ?>" data-session="<?php echo $p_sid; ?>" <?php echo $f_part_id === (int) $p['id'] ? 'selected' : ''; ?> <?php echo ($f_session_id > 0 && $p_sid !== $f_session_id) ? 'hidden' : ''; ?>><?php echo rcv($p['part_name']); ?></option>
+                            <?php endforeach; ?>
                         </select>
                     </div>
                 </div>
@@ -576,7 +586,7 @@ if ($searched) {
                         <select name="student_id" id="rcStudentSelect" class="form-select">
                             <option value="">All Students</option>
                             <?php foreach ($all_students as $stu): ?>
-                                <option value="<?php echo (int) $stu['id']; ?>" data-class="<?php echo (int) $stu['class_id']; ?>" data-shift="<?php echo (int) $stu['shift_id']; ?>" data-section="<?php echo (int) $stu['section_id']; ?>" <?php echo $f_student_id === (int) $stu['id'] ? 'selected' : ''; ?>>
+                                <option value="<?php echo (int) $stu['id']; ?>" data-session="<?php echo (int) $stu['session_id']; ?>" data-class="<?php echo (int) $stu['class_id']; ?>" data-shift="<?php echo (int) $stu['shift_id']; ?>" data-section="<?php echo (int) $stu['section_id']; ?>" data-group="<?php echo (int) $stu['group_id']; ?>" <?php echo $f_student_id === (int) $stu['id'] ? 'selected' : ''; ?>>
                                     <?php echo rcv($stu['name_en']); ?> (Roll: <?php echo rcv($stu['roll_no']); ?>)
                                 </option>
                             <?php endforeach; ?>
