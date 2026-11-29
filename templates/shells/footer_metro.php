@@ -66,7 +66,8 @@
             </div>
         </div>
     </div>
-    <div class="mtr-ftr-bottom">
-        &copy; <?php echo date('Y'); ?> <?php echo $ftr_name; ?> — <?php echo t('all_rights_reserved'); ?> | <?php echo t('eiin_label'); ?>: <?php echo htmlspecialchars($inst['eiin_no'] ?? '123456', ENT_QUOTES, 'UTF-8'); ?>
+    <div class="mtr-ftr-bottom" style="display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px 18px;">
+        <span>&copy; <?php echo date('Y'); ?> <?php echo $ftr_name; ?> — <?php echo t('all_rights_reserved'); ?> | <?php echo t('eiin_label'); ?>: <?php echo htmlspecialchars($inst['eiin_no'] ?? '123456', ENT_QUOTES, 'UTF-8'); ?></span>
+        <?php echo erp_render_agency_footer_credit('dark'); ?>
     </div>
 </footer>
