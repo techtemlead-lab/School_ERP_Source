@@ -518,26 +518,37 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                 </div>
             </div>
 
-            <div id="babMultiScheduleCard" class="card border border-primary-subtle p-3 mb-4" style="background:#f8fafc;<?php echo $opt_tpl === 'private_matrix' ? '' : 'display:none;'; ?>">
-                <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2 border-bottom pb-2">
-                    <div>
+            <div id="babMultiScheduleCard" class="card border border-primary-subtle mb-4" style="background:#f8fafc;<?php echo $opt_tpl === 'private_matrix' ? '' : 'display:none;'; ?>">
+                <div id="babScheduleHeader" class="card-header bg-transparent d-flex justify-content-between align-items-center py-2 px-3 flex-wrap gap-2 border-0" style="cursor:pointer; user-select:none;" onclick="toggleBabScheduleCollapse(event)" title="ক্লিক করে বিষয়ভিত্তিক পরীক্ষার তারিখ দেখুন বা পরিবর্তন করুন">
+                    <div class="d-flex align-items-center flex-wrap gap-2">
                         <span class="fw-bold text-primary small"><i class="fa-solid fa-calendar-days me-1"></i> Multi-Subject Exam Schedule (বিষয়ভিত্তিক পরীক্ষার তারিখ)</span>
-                        <div class="text-muted" style="font-size:11px;">রুটিন থাকলে তারিখ স্বয়ংক্রিয়ভাবে লোড হবে — রুটিন না থাকলে নিজস্ব তারিখ যোগ করে দিন।</div>
+                        <span id="babScheduleStatusBadge" class="badge bg-success-subtle text-success border border-success-subtle" style="font-size:10.5px;">
+                            <i class="fa-solid fa-circle-check me-1"></i>রুটিন থেকে তারিখ লোডকৃত
+                        </span>
+                    </div>
+                    <div class="d-flex align-items-center gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-primary fw-semibold px-2 py-1" id="babScheduleToggleBtn" onclick="toggleBabScheduleCollapse(event)" style="font-size:11.5px;">
+                            <span id="babScheduleToggleText">তারিখ দেখুন / পরিবর্তন করুন</span>
+                            <i class="fa-solid fa-chevron-down ms-1" id="babScheduleToggleIcon"></i>
+                        </button>
                     </div>
                 </div>
-                <div class="row g-2" id="babSubjectDateList">
-                    <?php foreach ($subjects as $sub): ?>
-                        <div class="col-lg-3 col-md-4 col-sm-6 bab-sub-date-item" data-class="<?php echo (int) $sub['class_id']; ?>" data-sub="<?php echo (int) $sub['id']; ?>">
-                            <div class="p-2 border rounded bg-white shadow-sm h-100">
-                                <div class="d-flex justify-content-between align-items-center mb-1">
-                                    <label class="fw-bold small mb-0 text-truncate" title="<?php echo babv($sub['subject_name']); ?>"><?php echo babv($sub['subject_name']); ?></label>
-                                    <span class="bab-sub-badge badge bg-secondary-subtle text-secondary border" style="font-size:9px;">Optional</span>
+                <div id="babMultiScheduleBody" class="card-body p-3 pt-0 border-top" style="display:none;">
+                    <div class="text-muted mb-2 pt-2" style="font-size:11px;">রুটিন থাকলে তারিখ স্বয়ংক্রিয়ভাবে লোড থাকে — রুটিন না থাকলে নিজস্ব তারিখ যোগ করে দিন।</div>
+                    <div class="row g-2" id="babSubjectDateList">
+                        <?php foreach ($subjects as $sub): ?>
+                            <div class="col-lg-3 col-md-4 col-sm-6 bab-sub-date-item" data-class="<?php echo (int) $sub['class_id']; ?>" data-sub="<?php echo (int) $sub['id']; ?>">
+                                <div class="p-2 border rounded bg-white shadow-sm h-100">
+                                    <div class="d-flex justify-content-between align-items-center mb-1">
+                                        <label class="fw-bold small mb-0 text-truncate" title="<?php echo babv($sub['subject_name']); ?>"><?php echo babv($sub['subject_name']); ?></label>
+                                        <span class="bab-sub-badge badge bg-secondary-subtle text-secondary border" style="font-size:9px;">Optional</span>
+                                    </div>
+                                    <input type="text" name="subject_dates[<?php echo (int) $sub['id']; ?>]" data-sub="<?php echo (int) $sub['id']; ?>" class="form-control form-control-sm bab-sub-date-input" data-fp-format="d M Y" autocomplete="off" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['subject_dates'][(int) $sub['id']] ?? ''); ?>" onchange="this.dataset.userEdited='1'">
+                                    <div class="bab-sub-status small mt-1" style="font-size:10px;"></div>
                                 </div>
-                                <input type="text" name="subject_dates[<?php echo (int) $sub['id']; ?>]" data-sub="<?php echo (int) $sub['id']; ?>" class="form-control form-control-sm bab-sub-date-input" data-fp-format="d M Y" autocomplete="off" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['subject_dates'][(int) $sub['id']] ?? ''); ?>" onchange="this.dataset.userEdited='1'">
-                                <div class="bab-sub-status small mt-1" style="font-size:10px;"></div>
                             </div>
-                        </div>
-                    <?php endforeach; ?>
+                        <?php endforeach; ?>
+                    </div>
                 </div>
             </div>
 
@@ -612,12 +623,33 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
             }
         }
 
+        function toggleBabScheduleCollapse(e) {
+            if (e) {
+                if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) { return; }
+            }
+            var body = document.getElementById('babMultiScheduleBody');
+            var icon = document.getElementById('babScheduleToggleIcon');
+            var txt = document.getElementById('babScheduleToggleText');
+            if (!body) { return; }
+            var isClosed = (body.style.display === 'none');
+            body.style.display = isClosed ? '' : 'none';
+            if (icon) {
+                icon.className = isClosed ? 'fa-solid fa-chevron-up ms-1' : 'fa-solid fa-chevron-down ms-1';
+            }
+            if (txt) {
+                txt.textContent = isClosed ? 'লুকিয়ে রাখুন (সংক্ষেপ করুন)' : 'তারিখ দেখুন / পরিবর্তন করুন';
+            }
+        }
+
         function updateBabMultiScheduleDates() {
             var classSelect = document.getElementById('babClassSelect');
             var classId = classSelect ? classSelect.value : '';
             var termSelect = document.querySelector('select[name="term_id"]');
             var termId = termSelect ? termSelect.value : '';
             var items = document.querySelectorAll('.bab-sub-date-item');
+            var totalVisible = 0;
+            var missingCount = 0;
+
             items.forEach(function (item) {
                 var itemClass = item.dataset.class;
                 var subId = item.dataset.sub;
@@ -626,6 +658,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                     return;
                 }
                 item.style.display = '';
+                totalVisible++;
                 var input = item.querySelector('.bab-sub-date-input');
                 var badge = item.querySelector('.bab-sub-badge');
                 var status = item.querySelector('.bab-sub-status');
@@ -644,9 +677,26 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                         badge.className = 'bab-sub-badge badge bg-warning-subtle text-warning-emphasis border border-warning-subtle';
                         badge.textContent = 'No Routine';
                         status.innerHTML = '<span class="text-danger fw-semibold"><i class="fa-solid fa-circle-exclamation me-1"></i>Routine not found. Add your custom date</span>';
+                        missingCount++;
                     }
                 }
             });
+
+            var statusBadge = document.getElementById('babScheduleStatusBadge');
+            if (statusBadge) {
+                if (totalVisible === 0) {
+                    statusBadge.style.display = 'none';
+                } else {
+                    statusBadge.style.display = '';
+                    if (missingCount > 0) {
+                        statusBadge.className = 'badge bg-warning-subtle text-danger border border-warning-subtle';
+                        statusBadge.innerHTML = '<i class="fa-solid fa-triangle-exclamation me-1"></i>' + missingCount + ' টি বিষয়ে রুটিন নেই (কাস্টম তারিখ দিন)';
+                    } else {
+                        statusBadge.className = 'badge bg-success-subtle text-success border border-success-subtle';
+                        statusBadge.innerHTML = '<i class="fa-solid fa-circle-check me-1"></i>রুটিন থেকে তারিখ লোডকৃত (' + totalVisible + ' টি বিষয়)';
+                    }
+                }
+            }
         }
 
         function toggleBabSubjectField() {
