@@ -53,17 +53,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
     $paper_in = (string) ($_POST['paper_size'] ?? 'A4');
     $col_in   = (($_POST['color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color';
 
+    $date_formats = ebs_date_formats();
+    $sub_dates_in = is_array($_POST['subject_dates'] ?? null) ? $_POST['subject_dates'] : [];
+    $cleaned_sub_dates = [];
+    foreach ($sub_dates_in as $sid => $dval) {
+        $sid = (int) $sid;
+        $dval = trim((string) $dval);
+        if ($sid > 0 && $dval !== '') {
+            $cleaned_sub_dates[$sid] = $dval;
+        }
+    }
+
     $_SESSION['bab_generate'] = [
-        'session_id' => $f_session_id,
-        'class_id'   => $f_class_id,
-        'group_id'   => (int) ($_POST['group_id'] ?? 0),
-        'shift_id'   => $f_shift_id,
-        'section_id' => $f_section_id,
-        'term_id'    => $f_term_id,
-        'part_id'    => (int) ($_POST['part_id'] ?? 0),
-        'subject_id' => (int) ($_POST['subject_id'] ?? 0),
-        'room_no'    => trim((string) ($_POST['room_no'] ?? '')),
-        'exam_date'  => (function () use ($pdo, $f_class_id, $f_term_id, $f_shift_id, $f_section_id): string {
+        'session_id'    => $f_session_id,
+        'class_id'      => $f_class_id,
+        'group_id'      => (int) ($_POST['group_id'] ?? 0),
+        'shift_id'      => $f_shift_id,
+        'section_id'    => $f_section_id,
+        'term_id'       => $f_term_id,
+        'part_id'       => (int) ($_POST['part_id'] ?? 0),
+        'subject_id'    => (int) ($_POST['subject_id'] ?? 0),
+        'room_no'       => trim((string) ($_POST['room_no'] ?? '')),
+        'subject_dates' => $cleaned_sub_dates,
+        'exam_date'     => (function () use ($pdo, $f_class_id, $f_term_id, $f_shift_id, $f_section_id): string {
             $raw_d = trim((string) ($_POST['exam_date'] ?? ''));
             if ($raw_d !== '' || empty($_POST['subject_id']) || empty($f_term_id)) { return $raw_d; }
             try {
@@ -82,6 +94,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
         'paper'           => in_array($paper_in, ['A4', 'Legal', 'Letter'], true) ? $paper_in : 'A4',
         'ori'             => 'auto',
         'color_mode'      => $col_in,
+        'date_format'     => isset($date_formats[$_POST['date_format'] ?? '']) ? (string) $_POST['date_format'] : 'd M Y',
         'show_powered_by' => 1,
     ];
     header('Location: index.php?page=result_attendance_blank_sheet&view=output');
@@ -89,6 +102,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
 }
 
 $bab_opts = is_array($_SESSION['bab_opts'] ?? null) ? $_SESSION['bab_opts'] : [];
+$date_formats = ebs_date_formats();
 $opt_tpl  = isset($_GET['template']) && isset($att_templates[$_GET['template']])
     ? (string) $_GET['template']
     : (isset($att_templates[$bab_opts['template'] ?? '']) ? (string) $bab_opts['template'] : 'govt_board');
@@ -101,6 +115,9 @@ $opt_ori = isset($_GET['ori']) && in_array($_GET['ori'], ['auto', 'portrait', 'l
 $opt_col = isset($_GET['color_mode'])
     ? (($_GET['color_mode'] === 'grayscale') ? 'grayscale' : 'color')
     : ((($bab_opts['color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color');
+$opt_df = isset($_GET['date_format']) && isset($date_formats[$_GET['date_format']])
+    ? (string) $_GET['date_format']
+    : (isset($date_formats[$bab_opts['date_format'] ?? '']) ? (string) $bab_opts['date_format'] : 'd M Y');
 $opt_pow = $can_pow_tog
     ? (isset($_GET['show_powered_by']) ? (!empty($_GET['show_powered_by']) ? 1 : 0) : (!array_key_exists('show_powered_by', $bab_opts) || !empty($bab_opts['show_powered_by']) ? 1 : 0))
     : 1;
@@ -109,8 +126,18 @@ $_SESSION['bab_opts'] = [
     'paper'           => $opt_paper,
     'ori'             => $opt_ori,
     'color_mode'      => $opt_col,
+    'date_format'     => $opt_df,
     'show_powered_by' => $opt_pow,
 ];
+
+$routines_raw = $pdo->query("SELECT class_id, term_id, subject_id, exam_date FROM exam_routines WHERE status = 'Active'")->fetchAll(PDO::FETCH_ASSOC);
+$routine_lookup = [];
+foreach ($routines_raw as $rr) {
+    $r_d = trim((string) ($rr['exam_date'] ?? ''));
+    if ($r_d !== '' && $r_d !== '0000-00-00' && strtotime($r_d) !== false) {
+        $routine_lookup[$rr['class_id'] . '_' . $rr['term_id'] . '_' . $rr['subject_id']] = date('d M Y', strtotime($r_d));
+    }
+}
 
 $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
 $classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
@@ -208,18 +235,10 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
         } catch (Throwable $e) {}
     }
 
-    if (isset($_GET['exam_date'])) {
-        $cand_d = trim((string) $_GET['exam_date']);
-        if ($subject_switched && $routine_exam_date !== '') {
-            $active_exam_date = $routine_exam_date;
-        } else {
-            $active_exam_date = $cand_d;
-        }
+    if (isset($_GET['exam_date']) && trim((string) $_GET['exam_date']) !== '' && !$subject_switched) {
+        $active_exam_date = trim((string) $_GET['exam_date']);
     } else {
-        $active_exam_date = trim((string) ($g['exam_date'] ?? ''));
-        if ($active_exam_date === '' && $routine_exam_date !== '') {
-            $active_exam_date = $routine_exam_date;
-        }
+        $active_exam_date = $routine_exam_date !== '' ? $routine_exam_date : ($subject_switched ? '' : trim((string) ($g['exam_date'] ?? '')));
     }
     $g['exam_date'] = $active_exam_date;
     $_SESSION['bab_generate']['exam_date'] = $active_exam_date;
@@ -265,16 +284,17 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
             $sid = (int) ($rrow['subject_id'] ?? 0);
             if ($sid <= 0 || isset($seen_subs[$sid])) { continue; }
             $seen_subs[$sid] = true;
-            $d_raw = trim((string) ($rrow['exam_date'] ?? ''));
-            $d_lbl = ($d_raw !== '' && $d_raw !== '0000-00-00' && strtotime($d_raw) !== false) ? date('d M', strtotime($d_raw)) : '';
-            $routine_cols[] = ['subject' => trim((string) ($rrow['subject_name'] ?? 'Sub')), 'date' => $d_lbl];
+            $d_raw = !empty($g['subject_dates'][$sid]) ? trim((string) $g['subject_dates'][$sid]) : trim((string) ($rrow['exam_date'] ?? ''));
+            $routine_cols[] = ['subject' => trim((string) ($rrow['subject_name'] ?? 'Sub')), 'date' => $d_raw];
             if (count($routine_cols) >= 12) { break; }
         }
         if (empty($routine_cols)) {
-            $csubs_st = $pdo->prepare("SELECT subject_name FROM academic_subjects WHERE class_id = ? AND status = 'Active' ORDER BY sort_order ASC, id ASC");
+            $csubs_st = $pdo->prepare("SELECT id, subject_name FROM academic_subjects WHERE class_id = ? AND status = 'Active' ORDER BY sort_order ASC, id ASC");
             $csubs_st->execute([$g['class_id']]);
             foreach ($csubs_st->fetchAll(PDO::FETCH_ASSOC) as $csrow) {
-                $routine_cols[] = ['subject' => trim((string) ($csrow['subject_name'] ?? 'Sub')), 'date' => ''];
+                $csid = (int) ($csrow['id'] ?? 0);
+                $d_raw = !empty($g['subject_dates'][$csid]) ? trim((string) $g['subject_dates'][$csid]) : '';
+                $routine_cols[] = ['subject' => trim((string) ($csrow['subject_name'] ?? 'Sub')), 'date' => $d_raw];
                 if (count($routine_cols) >= 12) { break; }
             }
         }
@@ -299,7 +319,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                 <?php endforeach; ?>
             </select>
             <?php if ($opt_tpl !== 'private_matrix'): ?>
-                <select name="subject_id" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Subject">
+                <select name="subject_id" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="var ed = this.form.querySelector('input[name=\'exam_date\']'); if (ed) { ed.value = ''; } this.form.submit();" title="Subject">
                     <option value="0">-- Subject: Blank --</option>
                     <?php foreach ($out_subjects as $osub): ?>
                         <option value="<?php echo (int) $osub['id']; ?>"<?php echo $active_subject_id === (int) $osub['id'] ? ' selected' : ''; ?>><?php echo babv($osub['subject_name']); ?></option>
@@ -313,6 +333,11 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
             <select name="paper_size" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Paper Size">
                 <?php foreach (['A4', 'Legal', 'Letter'] as $ps): ?>
                     <option value="<?php echo $ps; ?>"<?php echo $opt_paper === $ps ? ' selected' : ''; ?>><?php echo $ps; ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select name="date_format" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Date Format / স্টাইল">
+                <?php foreach ($date_formats as $dfk => $dflbl): ?>
+                    <option value="<?php echo babv($dfk); ?>"<?php echo $opt_df === $dfk ? ' selected' : ''; ?>><?php echo babv($dflbl); ?></option>
                 <?php endforeach; ?>
             </select>
             <select name="ori" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Orientation">
@@ -355,6 +380,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
         'room_no'         => trim((string) ($g['room_no'] ?? '')),
         'exam_date'       => trim((string) ($g['exam_date'] ?? '')),
         'color_mode'      => $opt_col,
+        'date_format'     => $opt_df,
         'show_powered_by' => ($opt_pow === 1),
     ]); ?>
 
@@ -426,7 +452,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Exam Term <span class="text-danger">*</span></label>
-                    <select name="term_id" class="form-select form-select-sm" required>
+                    <select name="term_id" class="form-select form-select-sm" required onchange="updateBabMultiScheduleDates()">
                         <option value="">Select Term</option>
                         <?php foreach ($terms as $t): ?>
                             <option value="<?php echo (int) $t['id']; ?>" <?php echo (int) ($prev_g['term_id'] ?? 0) === (int) $t['id'] ? 'selected' : ''; ?>><?php echo babv($t['term_name']); ?></option>
@@ -456,7 +482,7 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6" id="babSubjectWrap"<?php echo $opt_tpl === 'private_matrix' ? ' style="display:none;"' : ''; ?>>
                     <label class="form-label fw-bold small mb-1">Subject (ঐচ্ছিক)</label>
-                    <select name="subject_id" id="babSubjectSelect" class="form-select form-select-sm"<?php echo $opt_tpl === 'private_matrix' ? ' disabled' : ''; ?>>
+                    <select name="subject_id" id="babSubjectSelect" class="form-select form-select-sm"<?php echo $opt_tpl === 'private_matrix' ? ' disabled' : ''; ?> onchange="onBabSingleSubjectChange()">
                         <option value="0">-- হাতে লেখার জন্য ফাঁকা (Blank) --</option>
                         <?php foreach ($subjects as $sub): ?>
                             <option value="<?php echo (int) $sub['id']; ?>" data-class="<?php echo (int) $sub['class_id']; ?>" <?php echo (int) ($prev_g['subject_id'] ?? 0) === (int) $sub['id'] ? 'selected' : ''; ?>><?php echo babv($sub['subject_name']); ?></option>
@@ -481,6 +507,37 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                         <option value="color"<?php echo $opt_col === 'color' ? ' selected' : ''; ?>>Color (রঙিন)</option>
                         <option value="grayscale"<?php echo $opt_col === 'grayscale' ? ' selected' : ''; ?>>Grayscale (সাদা-কালো B&amp;W)</option>
                     </select>
+                </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Date Format (স্টাইল)</label>
+                    <select name="date_format" data-ss="off" class="form-select form-select-sm">
+                        <?php foreach ($date_formats as $dfk => $dflbl): ?>
+                            <option value="<?php echo babv($dfk); ?>"<?php echo $opt_df === $dfk ? ' selected' : ''; ?>><?php echo babv($dflbl); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+            </div>
+
+            <div id="babMultiScheduleCard" class="card border border-primary-subtle p-3 mb-4" style="background:#f8fafc;<?php echo $opt_tpl === 'private_matrix' ? '' : 'display:none;'; ?>">
+                <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2 border-bottom pb-2">
+                    <div>
+                        <span class="fw-bold text-primary small"><i class="fa-solid fa-calendar-days me-1"></i> Multi-Subject Exam Schedule (বিষয়ভিত্তিক পরীক্ষার তারিখ)</span>
+                        <div class="text-muted" style="font-size:11px;">রুটিন থাকলে তারিখ স্বয়ংক্রিয়ভাবে লোড হবে — রুটিন না থাকলে নিজস্ব তারিখ যোগ করে দিন।</div>
+                    </div>
+                </div>
+                <div class="row g-2" id="babSubjectDateList">
+                    <?php foreach ($subjects as $sub): ?>
+                        <div class="col-lg-3 col-md-4 col-sm-6 bab-sub-date-item" data-class="<?php echo (int) $sub['class_id']; ?>" data-sub="<?php echo (int) $sub['id']; ?>">
+                            <div class="p-2 border rounded bg-white shadow-sm h-100">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <label class="fw-bold small mb-0 text-truncate" title="<?php echo babv($sub['subject_name']); ?>"><?php echo babv($sub['subject_name']); ?></label>
+                                    <span class="bab-sub-badge badge bg-secondary-subtle text-secondary border" style="font-size:9px;">Optional</span>
+                                </div>
+                                <input type="text" name="subject_dates[<?php echo (int) $sub['id']; ?>]" data-sub="<?php echo (int) $sub['id']; ?>" class="form-control form-control-sm bab-sub-date-input" data-fp-format="d M Y" autocomplete="off" placeholder="যেমন: 29 Nov 2026" value="<?php echo babv($prev_g['subject_dates'][(int) $sub['id']] ?? ''); ?>" onchange="this.dataset.userEdited='1'">
+                                <div class="bab-sub-status small mt-1" style="font-size:10px;"></div>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
                 </div>
             </div>
 
@@ -537,20 +594,79 @@ $prev_g = is_array($_SESSION['bab_generate'] ?? null) ? $_SESSION['bab_generate'
                 }
             }
         }
+        var BAB_ROUTINES = <?php echo json_encode($routine_lookup); ?>;
+
+        function onBabSingleSubjectChange() {
+            var classSelect = document.getElementById('babClassSelect');
+            var classId = classSelect ? classSelect.value : '';
+            var termSelect = document.querySelector('select[name="term_id"]');
+            var termId = termSelect ? termSelect.value : '';
+            var subSelect = document.getElementById('babSubjectSelect');
+            var subId = subSelect ? subSelect.value : '';
+            var dateInput = document.getElementById('babExamDateInput');
+            if (!dateInput) { return; }
+            var key = classId + '_' + termId + '_' + subId;
+            if (BAB_ROUTINES[key]) {
+                dateInput.value = BAB_ROUTINES[key];
+                if (dateInput._fp) { dateInput._fp.setDate(BAB_ROUTINES[key], true); }
+            }
+        }
+
+        function updateBabMultiScheduleDates() {
+            var classSelect = document.getElementById('babClassSelect');
+            var classId = classSelect ? classSelect.value : '';
+            var termSelect = document.querySelector('select[name="term_id"]');
+            var termId = termSelect ? termSelect.value : '';
+            var items = document.querySelectorAll('.bab-sub-date-item');
+            items.forEach(function (item) {
+                var itemClass = item.dataset.class;
+                var subId = item.dataset.sub;
+                if (!classId || itemClass !== classId) {
+                    item.style.display = 'none';
+                    return;
+                }
+                item.style.display = '';
+                var input = item.querySelector('.bab-sub-date-input');
+                var badge = item.querySelector('.bab-sub-badge');
+                var status = item.querySelector('.bab-sub-status');
+                var key = classId + '_' + termId + '_' + subId;
+                if (BAB_ROUTINES[key]) {
+                    var rawD = BAB_ROUTINES[key];
+                    if (!input.dataset.userEdited && !input.value) {
+                        input.value = rawD;
+                        if (input._fp) { input._fp.setDate(rawD, false); }
+                    }
+                    badge.className = 'bab-sub-badge badge bg-success-subtle text-success border border-success-subtle';
+                    badge.innerHTML = '<i class="fa-solid fa-check me-1"></i>From Routine';
+                    status.innerHTML = '<span class="text-success"><i class="fa-solid fa-circle-check me-1"></i>From Exam Routine</span>';
+                } else {
+                    if (!input.dataset.userEdited && !input.value) {
+                        badge.className = 'bab-sub-badge badge bg-warning-subtle text-warning-emphasis border border-warning-subtle';
+                        badge.textContent = 'No Routine';
+                        status.innerHTML = '<span class="text-danger fw-semibold"><i class="fa-solid fa-circle-exclamation me-1"></i>Routine not found. Add your custom date</span>';
+                    }
+                }
+            });
+        }
+
         function toggleBabSubjectField() {
             const tplSel = document.getElementById('babTemplateSelect');
             const wrap = document.getElementById('babSubjectWrap');
             const subSel = document.getElementById('babSubjectSelect');
             const dateWrap = document.getElementById('babExamDateWrap');
             const dateInput = document.getElementById('babExamDateInput');
+            const multiCard = document.getElementById('babMultiScheduleCard');
             if (!tplSel) { return; }
             const isMulti = tplSel.value === 'private_matrix';
             if (wrap) { wrap.style.display = isMulti ? 'none' : ''; }
             if (subSel) { subSel.disabled = isMulti; }
             if (dateWrap) { dateWrap.style.display = isMulti ? 'none' : ''; }
             if (dateInput) { dateInput.disabled = isMulti; }
+            if (multiCard) { multiCard.style.display = isMulti ? '' : 'none'; }
+            if (isMulti) { updateBabMultiScheduleDates(); }
         }
         filterBabDependents();
         toggleBabSubjectField();
+        updateBabMultiScheduleDates();
     </script>
 <?php endif; ?>

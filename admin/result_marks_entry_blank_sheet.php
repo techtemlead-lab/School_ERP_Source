@@ -54,6 +54,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
     $paper_in = (string) ($_POST['paper_size'] ?? 'A4');
     $col_in   = (($_POST['color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color';
 
+    $date_formats = ebs_date_formats();
     $_SESSION['mb_generate'] = [
         'session_id'    => $f_session_id,
         'class_id'      => $f_class_id,
@@ -83,6 +84,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
         'paper'           => in_array($paper_in, ['A4', 'Legal', 'Letter'], true) ? $paper_in : 'A4',
         'ori'             => 'auto',
         'color_mode'      => $col_in,
+        'date_format'     => isset($date_formats[$_POST['date_format'] ?? '']) ? (string) $_POST['date_format'] : 'd M Y',
         'show_powered_by' => 1,
     ];
     header('Location: index.php?page=result_marks_entry_blank_sheet&view=output');
@@ -90,6 +92,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
 }
 
 $mb_opts = is_array($_SESSION['mb_opts'] ?? null) ? $_SESSION['mb_opts'] : [];
+$date_formats = ebs_date_formats();
 $opt_tpl = isset($_GET['template']) && isset($marks_templates[$_GET['template']])
     ? (string) $_GET['template']
     : (isset($marks_templates[$mb_opts['template'] ?? '']) ? (string) $mb_opts['template'] : 'nctb_board');
@@ -102,6 +105,9 @@ $opt_ori = isset($_GET['ori']) && in_array($_GET['ori'], ['auto', 'portrait', 'l
 $opt_col = isset($_GET['color_mode'])
     ? (($_GET['color_mode'] === 'grayscale') ? 'grayscale' : 'color')
     : ((($mb_opts['color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color');
+$opt_df = isset($_GET['date_format']) && isset($date_formats[$_GET['date_format']])
+    ? (string) $_GET['date_format']
+    : (isset($date_formats[$mb_opts['date_format'] ?? '']) ? (string) $mb_opts['date_format'] : 'd M Y');
 $opt_pow = $can_pow_tog
     ? (isset($_GET['show_powered_by']) ? (!empty($_GET['show_powered_by']) ? 1 : 0) : (!array_key_exists('show_powered_by', $mb_opts) || !empty($mb_opts['show_powered_by']) ? 1 : 0))
     : 1;
@@ -110,8 +116,18 @@ $_SESSION['mb_opts'] = [
     'paper'           => $opt_paper,
     'ori'             => $opt_ori,
     'color_mode'      => $opt_col,
+    'date_format'     => $opt_df,
     'show_powered_by' => $opt_pow,
 ];
+
+$mb_routines_raw = $pdo->query("SELECT class_id, term_id, subject_id, exam_date FROM exam_routines WHERE status = 'Active'")->fetchAll(PDO::FETCH_ASSOC);
+$mb_routine_lookup = [];
+foreach ($mb_routines_raw as $rr) {
+    $r_d = trim((string) ($rr['exam_date'] ?? ''));
+    if ($r_d !== '' && $r_d !== '0000-00-00' && strtotime($r_d) !== false) {
+        $mb_routine_lookup[$rr['class_id'] . '_' . $rr['term_id'] . '_' . $rr['subject_id']] = date('d M Y', strtotime($r_d));
+    }
+}
 
 $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
 $classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
@@ -204,18 +220,10 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
         } catch (Throwable $e) {}
     }
 
-    if (isset($_GET['exam_date'])) {
-        $cand_d = trim((string) $_GET['exam_date']);
-        if ($subject_switched && $routine_exam_date !== '') {
-            $active_exam_date = $routine_exam_date;
-        } else {
-            $active_exam_date = $cand_d;
-        }
+    if (isset($_GET['exam_date']) && trim((string) $_GET['exam_date']) !== '' && !$subject_switched) {
+        $active_exam_date = trim((string) $_GET['exam_date']);
     } else {
-        $active_exam_date = trim((string) ($g['exam_date'] ?? ''));
-        if ($active_exam_date === '' && $routine_exam_date !== '') {
-            $active_exam_date = $routine_exam_date;
-        }
+        $active_exam_date = $routine_exam_date !== '' ? $routine_exam_date : ($subject_switched ? '' : trim((string) ($g['exam_date'] ?? '')));
     }
     $g['exam_date'] = $active_exam_date;
     $_SESSION['mb_generate']['exam_date'] = $active_exam_date;
@@ -290,7 +298,7 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
                     <option value="<?php echo mbv($tk); ?>"<?php echo $opt_tpl === $tk ? ' selected' : ''; ?>><?php echo mbv($tmeta['name']); ?> (<?php echo mbv($tmeta['badge']); ?>)</option>
                 <?php endforeach; ?>
             </select>
-            <select name="subject_id" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Subject">
+            <select name="subject_id" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="var ed = this.form.querySelector('input[name=\'exam_date\']'); if (ed) { ed.value = ''; } this.form.submit();" title="Subject">
                 <?php foreach ($out_subjects as $osub): ?>
                     <option value="<?php echo (int) $osub['id']; ?>"<?php echo $active_subject_id === (int) $osub['id'] ? ' selected' : ''; ?>><?php echo mbv($osub['subject_name']); ?></option>
                 <?php endforeach; ?>
@@ -299,6 +307,11 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
             <select name="paper_size" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Paper Size">
                 <?php foreach (['A4', 'Legal', 'Letter'] as $ps): ?>
                     <option value="<?php echo $ps; ?>"<?php echo $opt_paper === $ps ? ' selected' : ''; ?>><?php echo $ps; ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select name="date_format" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Date Format / স্টাইল">
+                <?php foreach ($date_formats as $dfk => $dflbl): ?>
+                    <option value="<?php echo mbv($dfk); ?>"<?php echo $opt_df === $dfk ? ' selected' : ''; ?>><?php echo mbv($dflbl); ?></option>
                 <?php endforeach; ?>
             </select>
             <select name="ori" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Orientation">
@@ -341,6 +354,7 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
         'pass_marks'      => $pass_marks,
         'examiner_name'   => trim((string) ($g['examiner_name'] ?? '')),
         'exam_date'       => trim((string) ($g['exam_date'] ?? '')),
+        'date_format'     => $opt_df,
         'color_mode'      => $opt_col,
         'show_powered_by' => ($opt_pow === 1),
     ]); ?>
@@ -431,7 +445,7 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Subject <span class="text-danger">*</span></label>
-                    <select name="subject_id" id="mbbSubjectSelect" class="form-select form-select-sm" required>
+                    <select name="subject_id" id="mbbSubjectSelect" class="form-select form-select-sm" required onchange="onMbSubjectChange()">
                         <option value="">Select Subject</option>
                         <?php foreach ($subjects as $sub): ?>
                             <option value="<?php echo (int) $sub['id']; ?>" data-class="<?php echo (int) $sub['class_id']; ?>" <?php echo (int) ($prev_g['subject_id'] ?? 0) === (int) $sub['id'] ? 'selected' : ''; ?>><?php echo mbv($sub['subject_name']); ?></option>
@@ -444,7 +458,7 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Exam Date (ঐচ্ছিক)</label>
-                    <input type="text" name="exam_date" data-fp-format="d M Y" autocomplete="off" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="<?php echo mbv($prev_g['exam_date'] ?? ''); ?>">
+                    <input type="text" name="exam_date" id="mbbExamDateInput" data-fp-format="d M Y" autocomplete="off" class="form-control form-control-sm" placeholder="যেমন: 29 Nov 2026" value="<?php echo mbv($prev_g['exam_date'] ?? ''); ?>">
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Paper Size</label>
@@ -459,6 +473,14 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
                     <select name="color_mode" data-ss="off" class="form-select form-select-sm">
                         <option value="color"<?php echo $opt_col === 'color' ? ' selected' : ''; ?>>Color (রঙিন)</option>
                         <option value="grayscale"<?php echo $opt_col === 'grayscale' ? ' selected' : ''; ?>>Grayscale (সাদা-কালো B&amp;W)</option>
+                    </select>
+                </div>
+                <div class="col-lg-3 col-md-4 col-sm-6">
+                    <label class="form-label fw-bold small mb-1">Date Format (স্টাইল)</label>
+                    <select name="date_format" data-ss="off" class="form-select form-select-sm">
+                        <?php foreach ($date_formats as $dfk => $dflbl): ?>
+                            <option value="<?php echo mbv($dfk); ?>"<?php echo $opt_df === $dfk ? ' selected' : ''; ?>><?php echo mbv($dflbl); ?></option>
+                        <?php endforeach; ?>
                     </select>
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
@@ -520,6 +542,22 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
             });
             if (subSelect.value && Array.from(subSelect.options).find(o => o.value === subSelect.value)?.hidden) {
                 subSelect.value = '';
+            }
+        }
+        var MB_ROUTINES = <?php echo json_encode($mb_routine_lookup); ?>;
+        function onMbSubjectChange() {
+            var classSelect = document.getElementById('mbbClassSelect');
+            var classId = classSelect ? classSelect.value : '';
+            var termSelect = document.querySelector('select[name="term_id"]');
+            var termId = termSelect ? termSelect.value : '';
+            var subSelect = document.getElementById('mbbSubjectSelect');
+            var subId = subSelect ? subSelect.value : '';
+            var dateInput = document.getElementById('mbbExamDateInput');
+            if (!dateInput) { return; }
+            var key = classId + '_' + termId + '_' + subId;
+            if (MB_ROUTINES[key]) {
+                dateInput.value = MB_ROUTINES[key];
+                if (dateInput._fp) { dateInput._fp.setDate(MB_ROUTINES[key], true); }
             }
         }
         filterMbbDependents();

@@ -74,6 +74,50 @@ if (!function_exists('ebs_marks_templates')) {
     }
 }
 
+if (!function_exists('ebs_date_formats')) {
+    function ebs_date_formats(): array
+    {
+        return [
+            'd M Y' => '29 Nov 2026 (টেক্সট / টেক্সট ফরম্যাট)',
+            'd/m/Y' => '29/11/2026 (স্লাশ / দিন-মাস-বছর)',
+            'd-m-Y' => '29-11-2026 (হাইফেন / দিন-মাস-বছর)',
+            'Y-m-d' => '2026-11-29 (আইএসও / বছর-মাস-দিন)',
+        ];
+    }
+}
+
+if (!function_exists('ebs_format_date')) {
+    function ebs_format_date(?string $raw, string $format = 'd M Y'): string
+    {
+        $raw = trim((string) ($raw ?? ''));
+        if ($raw === '' || $raw === '0000-00-00') { return ''; }
+        $ts = strtotime($raw);
+        if ($ts === false) {
+            $d = DateTime::createFromFormat('d/m/Y', $raw)
+                ?: DateTime::createFromFormat('d-m-Y', $raw)
+                ?: DateTime::createFromFormat('Y-m-d', $raw)
+                ?: DateTime::createFromFormat('d M Y', $raw);
+            if ($d) { $ts = $d->getTimestamp(); }
+            else { return $raw; }
+        }
+        $valid = ['d M Y', 'd/m/Y', 'd-m-Y', 'Y-m-d'];
+        if (!in_array($format, $valid, true)) { $format = 'd M Y'; }
+        return date($format, $ts);
+    }
+}
+
+if (!function_exists('ebs_blank_date_slot')) {
+    function ebs_blank_date_slot(string $format = 'd M Y'): string
+    {
+        switch ($format) {
+            case 'd/m/Y': return '___/___/20___';
+            case 'd-m-Y': return '___-___-20___';
+            case 'Y-m-d': return '20___-___-___';
+            default:      return '___ / ___ / 20___';
+        }
+    }
+}
+
 if (!function_exists('ebs_resolve_institute')) {
     function ebs_resolve_institute(PDO $pdo, array $institute, ?array $branch, ?int $branch_id): array
     {
@@ -386,12 +430,13 @@ if (!function_exists('ebs_render_attendance_sheet')) {
         ];
         if (!empty($ctx['group_name'])) { $meta[] = ['Group', $ctx['group_name']]; }
         if (!empty($ctx['room_no']))    { $meta[] = ['Room / Hall', $ctx['room_no']]; }
+        $date_fmt = (string) ($ctx['date_format'] ?? 'd M Y');
         if ($tpl !== 'private_matrix') {
             $sub_lbl = !empty($ctx['subject_name'])
                 ? ($ctx['subject_name'] . (!empty($ctx['subject_code']) ? ' (' . $ctx['subject_code'] . ')' : ''))
                 : '______________________';
             $meta[] = ['Subject', $sub_lbl];
-            $meta[] = ['Exam Date', !empty($ctx['exam_date']) ? $ctx['exam_date'] : '___ / ___ / 20___'];
+            $meta[] = ['Exam Date', !empty($ctx['exam_date']) ? ebs_format_date($ctx['exam_date'], $date_fmt) : ebs_blank_date_slot($date_fmt)];
         }
 
         $title = 'Exam Attendance Blank Sheet : ' . ($ctx['term_name'] ?? '')
@@ -427,10 +472,10 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                                 <th style="width:95px;">Remarks (P/A)</th>
                             <?php elseif ($tpl === 'private_matrix'): ?>
                                 <?php foreach ($routine_cols as $rc): ?>
-                                    <th style="min-width:68px; text-align:center;">
+                                    <th style="min-width:74px; text-align:center;">
                                         <div style="font-weight:700;"><?php echo ebs_e($rc['subject']); ?></div>
                                         <div style="font-weight:600;font-size:8.5px;color:#1e3a8a;margin-top:2px;">
-                                            <?php echo !empty($rc['date']) ? ebs_e($rc['date']) : '___/___'; ?>
+                                            <?php echo !empty($rc['date']) ? ebs_e(ebs_format_date($rc['date'], $date_fmt)) : ebs_blank_date_slot($date_fmt); ?>
                                         </div>
                                     </th>
                                 <?php endforeach; ?>
@@ -527,7 +572,8 @@ if (!function_exists('ebs_render_marks_sheet')) {
         ];
         if (!empty($ctx['group_name']))    { $meta[] = ['Group', $ctx['group_name']]; }
         if (!empty($ctx['examiner_name'])) { $meta[] = ['Examiner', $ctx['examiner_name']]; }
-        if (!empty($ctx['exam_date']))     { $meta[] = ['Exam Date', $ctx['exam_date']]; }
+        $date_fmt = (string) ($ctx['date_format'] ?? 'd M Y');
+        if (!empty($ctx['exam_date']))     { $meta[] = ['Exam Date', ebs_format_date($ctx['exam_date'], $date_fmt)]; }
 
         $title = 'Marks Entry Blank Sheet : ' . ($ctx['term_name'] ?? '')
             . (!empty($ctx['part_name']) ? ' (' . $ctx['part_name'] . ')' : '')
