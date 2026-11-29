@@ -4,6 +4,8 @@ require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/config/admission_fee_helpers.php';
+require_once __DIR__ . '/config/document_templates.php';
+require_once __DIR__ . '/config/branding_policy.php';
 af_ensure_tables($pdo);
 
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
@@ -11,6 +13,9 @@ header('Pragma: no-cache');
 header('Referrer-Policy: no-referrer');
 
 function asv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+
+$as_layout = ($_GET['layout'] ?? 'classic') === 'modern_executive' ? 'modern_executive' : 'classic';
+$show_powered = erp_branding_resolve_show('certificate_suite', true);
 
 // institute_settings এ website কলাম না থাকলে নিরাপদে যোগ করে দেওয়া হচ্ছে
 $col_chk = $pdo->query(
@@ -76,7 +81,8 @@ if (!$branch) {
     body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f4f6f8; margin: 0; padding: 20px; }
     .as-wrap { max-width: 760px; margin: 0 auto; }
     .as-banner { background: #d7f3e3; color: #1b5e20; padding: 12px 18px; border-radius: 6px; font-size: 14px; margin-bottom: 16px; }
-    .as-print-btn-row { text-align: right; margin-bottom: 14px; }
+    .as-print-btn-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 10px; flex-wrap: wrap; }
+    .as-layout-select { padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 13.5px; background: #fff; color: #0f172a; }
     .as-print-btn { background: #1565c0; color: #fff; border: none; padding: 10px 20px; border-radius: 5px; font-weight: 700; font-size: 14px; cursor: pointer; }
     .as-card { background: #fff; border: 1px solid #e0e4e8; border-radius: 6px; padding: 26px 30px; position: relative; }
     .as-header { text-align: center; }
@@ -90,10 +96,28 @@ if (!$branch) {
     table.as-table td { border: 1px solid #d7dde3; padding: 10px 14px; }
     table.as-table td.as-label { background: #f1f6fb; font-weight: 700; width: 25%; }
     .as-sign { text-align: right; margin-top: 40px; padding-top: 6px; border-top: 1px solid #333; width: 220px; margin-left: auto; font-size: 12.5px; color: #333; }
+
+    /* --- Modern Executive Layout --- */
+    .as-card.tpl-modern_executive {
+        border: 1px solid #cbd5e1; border-top: 6px solid #1e3a8a; border-radius: 10px;
+        box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    }
+    .as-card.tpl-modern_executive .as-photo,
+    .as-card.tpl-modern_executive .as-photo-placeholder {
+        border-radius: 10px; border: 2px solid #1e3a8a; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+    }
+    .as-card.tpl-modern_executive table.as-table td.as-label {
+        background: #eff6ff; color: #1e3a8a;
+    }
+    .as-card.tpl-classic .as-exec-only { display: none !important; }
+    .as-card.tpl-modern_executive .as-classic-only { display: none !important; }
+    .as-footer-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 28px; }
+    .as-powered { margin-top: 12px; text-align: right; font-size: 10px; color: #64748b; }
     @media print {
         body { background: #fff; padding: 0; }
         .as-print-btn-row, .as-banner { display: none !important; }
-        .as-card { border: none; }
+        .as-card { border: none; box-shadow: none !important; }
+        .as-card.tpl-modern_executive { border-top: 6px solid #1e3a8a !important; }
     }
 </style>
 </head>
@@ -113,11 +137,16 @@ if (!$branch) {
         <div class="as-banner" style="background:#fdecea;color:#b71c1c;">পেমেন্ট সম্পন্ন হয়নি — Admission আবেদন জমা হয়ে গেছে, তবে ফি এখনো বাকি আছে। স্কুলে যোগাযোগ করে ম্যানুয়ালি পরিশোধ করতে পারবেন।</div>
     <?php endif; ?>
 
+    <?php $as_qr_payload = 'ADMS|' . ($student['student_id'] ?? '') . '|S:' . ($student['session_name'] ?? ''); ?>
     <div class="as-print-btn-row">
+        <select id="asLayoutSelect" class="as-layout-select" onchange="switchAsLayout(this.value)">
+            <option value="classic" <?php echo $as_layout === 'classic' ? 'selected' : ''; ?>>Classic Layout</option>
+            <option value="modern_executive" <?php echo $as_layout === 'modern_executive' ? 'selected' : ''; ?>>Modern Executive (Pill + QR)</option>
+        </select>
         <button type="button" class="as-print-btn" onclick="window.print()"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px;margin-right:4px;"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>Print</button>
     </div>
 
-    <div class="as-card">
+    <div id="asCard" class="as-card tpl-<?php echo asv($as_layout); ?>">
         <?php if (!empty($inst['logo_path'])): ?><img src="<?php echo asv($inst['logo_path']); ?>" class="as-logo"><?php endif; ?>
         <?php if (!empty($student['photo_path'])): ?>
             <img src="<?php echo asv($student['photo_path']); ?>" class="as-photo">
@@ -133,7 +162,10 @@ if (!$branch) {
             <?php $phone = $inst['phone_number'] ?: ($branch['phone'] ?? ''); ?>
             <?php if ($phone): ?><div class="as-school-meta">Phone: <?php echo asv($phone); ?></div><?php endif; ?>
             <?php if (!empty($inst['website'])): ?><div class="as-school-meta" style="color:#1565c0;"><?php echo asv($inst['website']); ?></div><?php endif; ?>
-            <div class="as-slip-title">Admission Slip for Session : <?php echo asv($student['session_name']); ?></div>
+            <div class="as-slip-title as-classic-only">Admission Slip for Session : <?php echo asv($student['session_name']); ?></div>
+            <div class="as-exec-only" style="margin-top:12px;">
+                <?php echo dt_ribbon_badge('Admission Slip — Session ' . ($student['session_name'] ?? ''), 'linear-gradient(135deg, #1d4ed8, #1e3a8a)'); ?>
+            </div>
         </div>
 
         <table class="as-table">
@@ -155,8 +187,31 @@ if (!$branch) {
             </tr>
         </table>
 
-        <div class="as-sign">Signature of Authority</div>
+        <div class="as-footer-row">
+            <div class="as-exec-only" style="text-align:center;">
+                <?php echo dt_qr_img($as_qr_payload, 64); ?>
+                <div style="font-size:9.5px;color:#64748b;margin-top:2px;">Verify Slip</div>
+            </div>
+            <div class="as-sign" style="margin-top:0;">Signature of Authority</div>
+        </div>
+        <?php if ($show_powered): ?>
+            <div class="as-powered">Powered by TechTeam</div>
+        <?php endif; ?>
     </div>
+    <?php echo dt_qr_script(); ?>
+    <script>
+        function switchAsLayout(layout) {
+            const card = document.getElementById('asCard');
+            if (!card) return;
+            card.classList.remove('tpl-classic', 'tpl-modern_executive');
+            card.classList.add('tpl-' + (layout === 'modern_executive' ? 'modern_executive' : 'classic'));
+            try {
+                const u = new URL(window.location.href);
+                u.searchParams.set('layout', layout);
+                window.history.replaceState({}, '', u.toString());
+            } catch (e) {}
+        }
+    </script>
 <?php endif; ?>
 </div>
 </body>

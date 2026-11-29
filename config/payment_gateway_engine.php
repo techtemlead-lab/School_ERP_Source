@@ -27,6 +27,7 @@ if (!function_exists('erp_gateway_host_allowlist')) {
             'shurjopay'  => ['shurjopayment.com'],
             'paystation' => ['paystation.com.bd'],
             'eps'        => ['eps.com.bd'],
+            'ibbl_ipay'  => ['islamibankbd.com', 'ibblportal.com'],
             default      => [],
         };
     }
@@ -230,6 +231,48 @@ if (!function_exists('erp_gateway_initiate')) {
                 }
                 break;
 
+            case 'ibbl_ipay':
+                $ibbl_base = !empty($gateway['ibbl_sandbox']) ? 'https://sandbox.islamibankbd.com' : 'https://ipay.islamibankbd.com';
+                $ibbl_mid  = trim((string) ($gateway['ibbl_merchant_id'] ?? ''));
+                $ibbl_key  = (string) ($gateway['ibbl_api_key'] ?? '');
+                $ibbl_sec  = (string) ($gateway['ibbl_api_secret'] ?? '');
+                $ibbl_sig  = hash_hmac('sha256', $ibbl_mid . '|' . $tran_id . '|' . $amount, $ibbl_sec);
+                [$response, $curl_error] = erp_gateway_curl(
+                    $ibbl_base . '/api/v1/checkout/init',
+                    [
+                        'merchant_id'      => $ibbl_mid,
+                        'tran_id'          => $tran_id,
+                        'amount'           => $amount,
+                        'currency'         => 'BDT',
+                        'product_name'     => $product_name,
+                        'product_category' => 'Education',
+                        'success_url'      => $callback_url . '?provider=ibbl_ipay&status=success&tran_id=' . urlencode($tran_id),
+                        'fail_url'         => $callback_url . '?provider=ibbl_ipay&status=fail&tran_id=' . urlencode($tran_id),
+                        'cancel_url'       => $callback_url . '?provider=ibbl_ipay&status=cancel&tran_id=' . urlencode($tran_id),
+                        'customer_name'    => $customer_name,
+                        'customer_phone'   => $customer_phone,
+                        'customer_email'   => $customer_email,
+                        'customer_address' => $customer_addr,
+                    ],
+                    [
+                        'X-Merchant-Id: ' . $ibbl_mid,
+                        'X-Api-Key: ' . $ibbl_key,
+                        'X-Signature: ' . $ibbl_sig,
+                    ],
+                    true,
+                    $allow
+                );
+                if ($response) {
+                    $decoded = json_decode($response, true);
+                    $gateway_page_url = is_array($decoded)
+                        ? ($decoded['payment_url'] ?? $decoded['redirect_url'] ?? $decoded['GatewayPageURL'] ?? $decoded['url'] ?? null)
+                        : null;
+                    if (!$gateway_page_url) {
+                        $curl_error = 'Islami Bank iPay API থেকে redirect URL পাওয়া যায়নি।';
+                    }
+                }
+                break;
+
             default:
                 $curl_error = 'অজানা Payment Provider।';
         }
@@ -394,6 +437,50 @@ if (!function_exists('erp_gateway_verify')) {
                         $verified = true;
                     } else {
                         $val_error = 'EPS Verification failed';
+                    }
+                }
+                break;
+
+            case 'ibbl_ipay':
+                $ibbl_base = !empty($gateway['ibbl_sandbox']) ? 'https://sandbox.islamibankbd.com' : 'https://ipay.islamibankbd.com';
+                $ibbl_mid  = trim((string) ($gateway['ibbl_merchant_id'] ?? ''));
+                $ibbl_key  = (string) ($gateway['ibbl_api_key'] ?? '');
+                $ibbl_sec  = (string) ($gateway['ibbl_api_secret'] ?? '');
+                if ($ibbl_mid === '' || $ibbl_key === '' || $ibbl_sec === '') {
+                    return ['verified' => false, 'val_id' => $resolved_val_id, 'error' => 'Islami Bank iPay credentials পাওয়া যায়নি।'];
+                }
+                $ibbl_sig = hash_hmac('sha256', $ibbl_mid . '|' . $tran_id . '|' . $val_id, $ibbl_sec);
+                [$response, $val_error] = erp_gateway_curl(
+                    $ibbl_base . '/api/v1/checkout/verify',
+                    [
+                        'merchant_id' => $ibbl_mid,
+                        'tran_id'     => $tran_id,
+                        'val_id'      => $val_id,
+                    ],
+                    [
+                        'X-Merchant-Id: ' . $ibbl_mid,
+                        'X-Api-Key: ' . $ibbl_key,
+                        'X-Signature: ' . $ibbl_sig,
+                    ],
+                    true,
+                    $allow
+                );
+                if ($response) {
+                    $decoded = json_decode($response, true);
+                    $ibbl_status = strtolower((string) ($decoded['status'] ?? $decoded['transaction_status'] ?? ''));
+                    $ord_match   = (string) ($decoded['tran_id'] ?? $decoded['order_id'] ?? '');
+                    $curr        = strtoupper((string) ($decoded['currency'] ?? 'BDT'));
+                    if (
+                        is_array($decoded)
+                        && in_array($ibbl_status, ['valid', 'validated', 'success', 'completed', 'paid'], true)
+                        && $ord_match === $tran_id
+                        && ($curr === '' || $curr === 'BDT')
+                        && abs((float) ($decoded['amount'] ?? 0) - $expected_amount) < 0.01
+                    ) {
+                        $verified = true;
+                        $resolved_val_id = (string) ($decoded['val_id'] ?? $decoded['trx_id'] ?? $resolved_val_id);
+                    } else {
+                        $val_error = 'Islami Bank iPay Verification failed';
                     }
                 }
                 break;

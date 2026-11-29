@@ -5,8 +5,47 @@ if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_p
 }
 // admin/print_transfer_certificate.php - Student Transfer Certificate
 require_once __DIR__ . '/../config/report_card_helpers.php';
+require_once __DIR__ . '/../config/document_templates.php';
+require_once __DIR__ . '/../config/branding_policy.php';
 
 function tcv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+
+function tc_pronouns(?string $gender): array
+{
+    $g = strtolower(trim((string) ($gender ?? '')));
+    if (in_array($g, ['female', 'f', 'girl', 'woman'], true)) {
+        return [
+            'title' => 'Ms.', 'relation' => 'daughter',
+            'subj' => 'she', 'Subj' => 'She',
+            'poss' => 'her', 'Poss' => 'Her', 'obj' => 'her',
+            'bn_stu' => 'ছাত্রী',
+        ];
+    }
+    if (in_array($g, ['male', 'm', 'boy', 'man'], true)) {
+        return [
+            'title' => 'Mr.', 'relation' => 'son',
+            'subj' => 'he', 'Subj' => 'He',
+            'poss' => 'his', 'Poss' => 'His', 'obj' => 'him',
+            'bn_stu' => 'ছাত্র',
+        ];
+    }
+    return [
+        'title' => 'Mr./Ms.', 'relation' => 'son/daughter',
+        'subj' => 'he/she', 'Subj' => 'He/She',
+        'poss' => 'his/her', 'Poss' => 'His/Her', 'obj' => 'him/her',
+        'bn_stu' => 'ছাত্র/ছাত্রী',
+    ];
+}
+
+function tc_student_address(array $st): string
+{
+    $addr = trim((string) ($st['present_address'] ?? ''));
+    if ($addr === '') {
+        $addr = trim((string) ($st['permanent_address'] ?? ''));
+    }
+    $addr = preg_replace('/^[,\s]+|[,\s]+$/', '', $addr);
+    return $addr;
+}
 
 // -----------------------------------------------------------
 // একজন ছাত্রের সর্বশেষ পরীক্ষার ফলাফল (Result Module-এর একই Final Aggregated Result হিসাব
@@ -54,12 +93,23 @@ header('Pragma: no-cache');
 $pdo->exec(
     "CREATE TABLE IF NOT EXISTS transfer_certificate_config (
         id INT PRIMARY KEY DEFAULT 1,
-        template_style VARCHAR(20) NOT NULL DEFAULT 'style1',
+        template_style VARCHAR(40) NOT NULL DEFAULT 'style1',
         custom_template_path VARCHAR(255) NULL,
         positions_json TEXT NULL,
+        show_powered_by TINYINT(1) NOT NULL DEFAULT 1,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
+try {
+    $tc_col = $pdo->query("SHOW COLUMNS FROM transfer_certificate_config LIKE 'template_style'")->fetch();
+    if ($tc_col && stripos((string) ($tc_col['Type'] ?? ''), 'varchar(40)') === false) {
+        $pdo->exec("ALTER TABLE transfer_certificate_config MODIFY COLUMN template_style VARCHAR(40) NOT NULL DEFAULT 'style1'");
+    }
+    $tc_pow_col = $pdo->query("SHOW COLUMNS FROM transfer_certificate_config LIKE 'show_powered_by'")->fetch();
+    if (!$tc_pow_col) {
+        $pdo->exec("ALTER TABLE transfer_certificate_config ADD COLUMN show_powered_by TINYINT(1) NOT NULL DEFAULT 1");
+    }
+} catch (Throwable $e) {}
 if ((int) $pdo->query("SELECT COUNT(*) FROM transfer_certificate_config")->fetchColumn() === 0) {
     $pdo->exec("INSERT INTO transfer_certificate_config (id) VALUES (1)");
 }
@@ -119,6 +169,11 @@ function tc_handle_upload(string $field): array
 // টেমপ্লেট + পজিশন সেভ করা
 // -----------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_template_settings'])) {
+    if (!perm_can_edit($pdo, 'print_transfer_certificate')) {
+        $_SESSION['tc_err'] = 'আপনার টেমপ্লেট সেটিংস পরিবর্তনের অনুমতি নেই।';
+        header('Location: index.php?page=print_transfer_certificate');
+        exit();
+    }
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['tc_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
         header('Location: index.php?page=print_transfer_certificate');
@@ -126,7 +181,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_template_setting
     }
 
     $style = $_POST['template_style'] ?? 'style1';
-    $allowed_styles = ['style1', 'style2', 'style3', 'style4', 'style5', 'style6', 'style7', 'custom', 'blank'];
+    $allowed_styles = [
+        'style1', 'style2', 'style3', 'style4', 'style5', 'style6', 'style7',
+        'style8_ribbon_seal', 'style9_guilloche_statutory', 'style10_oxford_minimal',
+        'custom', 'blank',
+    ];
     if (!in_array($style, $allowed_styles, true)) $style = 'style1';
 
     $positions = $default_positions;
@@ -149,10 +208,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_template_setting
         $custom_path = $up['path'];
     }
 
+    $prev_pow = (int) ($pdo->query("SELECT show_powered_by FROM transfer_certificate_config WHERE id = 1")->fetchColumn() ?? 1);
+    $show_pow = erp_branding_can_school_toggle('certificate_suite')
+        ? (isset($_POST['show_powered_by']) ? 1 : 0)
+        : $prev_pow;
+
     $stmt = $pdo->prepare(
-        "UPDATE transfer_certificate_config SET template_style = ?, custom_template_path = COALESCE(?, custom_template_path), positions_json = ? WHERE id = 1"
+        "UPDATE transfer_certificate_config SET template_style = ?, custom_template_path = COALESCE(?, custom_template_path), positions_json = ?, show_powered_by = ? WHERE id = 1"
     );
-    $stmt->execute([$style, $custom_path, json_encode($positions)]);
+    $stmt->execute([$style, $custom_path, json_encode($positions), $show_pow]);
     $_SESSION['tc_msg'] = 'টেমপ্লেট সেটিংস সেভ করা হয়েছে।';
     sec_log_activity($pdo, 'Print', 'Update', "Transfer Certificate টেমপ্লেট সেটিংস আপডেট করা হয়েছে ({$style})।");
     header('Location: index.php?page=print_transfer_certificate');
@@ -207,11 +271,15 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
     if ($g_shift)   { $where[] = 'students.shift_id = ?'; $params[] = $g_shift; }
     if ($g_section) { $where[] = 'students.section_id = ?'; $params[] = $g_section; }
     if ($g_student) { $where[] = 'students.id = ?'; $params[] = $g_student; }
+    branch_apply_filter($where, $params, 'students.branch_id');
 
-    $sql = "SELECT students.*, academic_sessions.session_name, academic_classes.class_name
+    $sql = "SELECT students.*, academic_sessions.session_name, academic_classes.class_name,
+                   academic_sections.section_name, prev_c.class_name AS prev_class_name
             FROM students
             LEFT JOIN academic_sessions ON academic_sessions.id = students.session_id
             LEFT JOIN academic_classes ON academic_classes.id = students.class_id
+            LEFT JOIN academic_sections ON academic_sections.id = students.section_id
+            LEFT JOIN academic_classes prev_c ON prev_c.id = students.prev_class_id
             WHERE " . implode(' AND ', $where);
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
@@ -225,24 +293,30 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
     if (!in_array('website', $tc_inst_cols, true)) {
         $pdo->exec("ALTER TABLE institute_settings ADD COLUMN website VARCHAR(150) NULL");
     }
-    $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
+    $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch() ?: [];
+    $inst_name = (string) ($inst['institute_name'] ?? '');
+    $logo_src = dt_logo_src($inst['logo_path'] ?? '', '../');
     $fr_bid2 = branch_current_id();
-if ($fr_bid2 !== null) {
-    $branch_stmt2 = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
-    $branch_stmt2->execute([$fr_bid2]);
-    $branch = $branch_stmt2->fetch();
-} else {
-    $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
-}
-    $addr_line = $branch ? ($branch['address'] . ', ' . $branch['city'] . ', ' . $branch['zip_code']) : '';
+    if ($fr_bid2 !== null) {
+        $branch_stmt2 = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
+        $branch_stmt2->execute([$fr_bid2]);
+        $branch = $branch_stmt2->fetch();
+    } else {
+        $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
+    }
+    $addr_line = $branch ? implode(', ', array_filter([trim((string) ($branch['address'] ?? '')), trim((string) ($branch['city'] ?? '')), trim((string) ($branch['zip_code'] ?? ''))])) : '';
 
     $style = $config['template_style'];
     $pos = $saved_positions;
+    $school_pow = !isset($config['show_powered_by']) || !empty($config['show_powered_by']);
+    $show_powered = erp_branding_resolve_show('certificate_suite', $school_pow);
+    $is_flagship_tc = in_array($style, ['style8_ribbon_seal', 'style9_guilloche_statutory', 'style10_oxford_minimal'], true);
     ?>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Great+Vibes&display=swap');
         @media print { .no-print { display: none !important; } .cert-page { page-break-after: always; box-shadow:none !important; } }
-        .cert-page { width: 8.27in; height: 11.69in; margin: 0 auto 30px; background: #fff; position: relative; box-shadow: 0 0 6px rgba(0,0,0,0.25); font-family: Georgia, serif; overflow: hidden; }
+        .cert-page { width: 8.27in; min-height: 11.69in; margin: 0 auto 30px; background: #fff; position: relative; box-shadow: 0 0 6px rgba(0,0,0,0.25); font-family: Georgia, serif; overflow: hidden; }
+        .cert-page.cert-legacy-fixed { height: 11.69in; }
         .cert-inner-border { position:absolute; inset:0.3in; border: 3px solid #1d70b8; }
         .cert-inner-border2 { position:absolute; inset:0.42in; border: 1px solid #1d70b8; }
         .cert-stripe-top { position:absolute; top:0.3in; left:0.3in; right:0.3in; height:14px; background: repeating-linear-gradient(90deg, #e0559f 0 10px, transparent 10px 20px); }
@@ -289,6 +363,29 @@ if ($fr_bid2 !== null) {
         }
         .cert-seal::after { content:''; position:absolute; inset:8px; border-radius:50%; background:#c9a227; box-shadow: inset 0 0 0 1.5px #8a6d1f; }
         .cert-seal-wrap { position:absolute; text-align:center; font-size:9px; color:#8a6d1f; font-family:'Playfair Display',Georgia,serif; letter-spacing:1px; }
+
+        /* --- Flagship TC Templates (Style 8, 9, 10) --- */
+        .tc-flow-wrap { position: relative; z-index: 2; padding: 0.65in 0.72in; display: flex; flex-direction: column; min-height: 11.69in; box-sizing: border-box; }
+        .tc-flow-head { text-align: center; margin-bottom: 12px; }
+        .tc-flow-head img { max-height: 66px; margin-bottom: 6px; }
+        .tc-flow-head h3 { font-family: 'Playfair Display', Georgia, serif; font-weight: 700; color: #1e3a8a; margin: 2px 0; font-size: 22px; }
+        .tc-flow-head p { font-size: 12px; color: #475569; margin: 0; }
+        .tc-meta-strip { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; background: #f8fafc; border-left: 3px solid #1e3a8a; border-right: 3px solid #eab308; font-size: 12.5px; font-weight: 600; color: #334155; margin: 14px 0 16px; }
+        .tc-flow-body { font-size: 14px; line-height: 1.95; color: #1e293b; text-align: justify; }
+        .tc-stat-table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12.8px; }
+        .tc-stat-table th, .tc-stat-table td { border: 1px solid #cbd5e1; padding: 6.5px 10px; vertical-align: middle; }
+        .tc-stat-table th { width: 38%; background: #f1f5f9; color: #0f172a; font-weight: 700; text-align: left; }
+        .tc-stat-table td { background: rgba(255,255,255,0.88); color: #1e293b; }
+        .tc-oxford-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-top: 3px solid #0f172a; padding: 10px 12px; margin: 14px 0 18px; font-size: 12px; }
+        .tc-oxford-grid div span { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: #64748b; }
+        .tc-oxford-grid div strong { color: #0f172a; font-size: 12.5px; }
+        .tc-flow-footer { margin-top: auto; padding-top: 42px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
+        .tc-sign-box { text-align: center; font-size: 12px; color: #1e293b; }
+        .tc-sign-box .line { border-top: 1px solid #334155; width: 185px; margin-bottom: 5px; }
+        .tc-style8-frame { border: 3px solid #a16207; box-shadow: inset 0 0 0 6px #fff, inset 0 0 0 8px #cbd5e1, inset 0 0 0 11px #eab308; }
+        .tc-style10-wrap { border-top: 7px solid #0f172a; border-bottom: 4px solid #b45309; }
+        .tc-powered-footer { margin-top: 12px; text-align: right; font-size: 10px; color: #64748b; display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
+        .tc-powered-footer img { height: 13px; width: auto; }
     </style>
 
     <div class="no-print d-flex justify-content-between align-items-center mb-3">
@@ -302,6 +399,11 @@ if ($fr_bid2 !== null) {
         // Result Module-এর ডেটা থেকে অটো — কোনো রেজাল্ট না থাকলে (মার্ক এন্ট্রি/গ্রেড পয়েন্ট
         // সেট করা না থাকলে) null আসবে, তখন নিচের বাক্যটা বাদ পড়ে যাবে (আগের আচরণ ঠিক থাকবে)
         $tc_result = tc_get_result_summary($pdo, $st);
+        $pr = tc_pronouns($st['gender'] ?? '');
+        $stu_addr = tc_student_address($st);
+        $serial_no = 'TC/' . date('Y') . '/' . str_pad((string) $st['id'], 4, '0', STR_PAD_LEFT);
+        $qr_payload = 'TC|' . $serial_no . '|ID:' . ($st['student_id'] ?? '') . '|S:' . ($st['session_name'] ?? '') . '|' . date('Y-m-d');
+
         if ($g_lang === 'bn') {
             $result_sentence = '';
             if ($tc_result) {
@@ -309,110 +411,259 @@ if ($fr_bid2 !== null) {
                     ? ' সর্বশেষ পরীক্ষায় সে অকৃতকার্য হয়েছিল।'
                     : ' সর্বশেষ পরীক্ষায় সে জিপিএ <b>' . tcv(number_format($tc_result['gpa'], 2)) . '</b> (গ্রেড <b>' . tcv($tc_result['gl']) . '</b>) নিয়ে কৃতকার্য হয়েছে।';
             }
-            $body = "এই মর্মে প্রত্যয়ন করা যাচ্ছে যে, <b>" . tcv($st['name_en']) . " " . tcv($st['name_bn']) . "</b>, পিতা: <b>" . tcv($st['father_name']) . "</b>, মাতা: <b>" . tcv($st['mother_name']) . "</b> — " . tcv($inst['institute_name'] ?? '') . "-এর একজন নিয়মিত ছাত্র/ছাত্রী ছিল, শিক্ষাবর্ষ <b>" . tcv($st['session_name'] ?? '') . "</b>, শ্রেণি <b>" . tcv($st['class_name'] ?? '') . "</b>। তার আইডি নং <b>" . tcv($st['student_id']) . "</b>। জন্ম নিবন্ধন অনুযায়ী তার জন্ম তারিখ <b>" . tcv($st['dob']) . "</b>। প্রতিষ্ঠানের সকল পাওনা পরিশোধ করা হয়েছে।" . $result_sentence . "<br><br>আমার জানামতে, প্রতিষ্ঠানে অবস্থানকালীন সময়ে সে রাষ্ট্র বা আইনবিরোধী কোনো কর্মকাণ্ডে জড়িত ছিল না। তার নৈতিক চরিত্র ভালো। আমি তার সর্বাঙ্গীণ সাফল্য কামনা করছি।";
+            $addr_clause_bn = $stu_addr !== '' ? ', ঠিকানা: <b>' . tcv($stu_addr) . '</b>' : '';
+            $body = "এই মর্মে প্রত্যয়ন করা যাচ্ছে যে, <b>" . tcv($st['name_en']) . ($st['name_bn'] ? ' (' . tcv($st['name_bn']) . ')' : '') . "</b>, পিতা: <b>" . tcv($st['father_name']) . "</b>, মাতা: <b>" . tcv($st['mother_name']) . "</b>" . $addr_clause_bn . " — " . tcv($inst_name) . "-এর একজন নিয়মিত " . tcv($pr['bn_stu']) . " ছিল, শিক্ষাবর্ষ <b>" . tcv($st['session_name'] ?? '') . "</b>, শ্রেণি <b>" . tcv($st['class_name'] ?? '') . "</b>। তার আইডি নং <b>" . tcv($st['student_id']) . "</b>। জন্ম নিবন্ধন অনুযায়ী তার জন্ম তারিখ <b>" . tcv($st['dob']) . "</b>। প্রতিষ্ঠানের সকল পাওনা পরিশোধ করা হয়েছে।" . $result_sentence . "<br><br>আমার জানামতে, প্রতিষ্ঠানে অবস্থানকালীন সময়ে সে রাষ্ট্র বা আইনবিরোধী কোনো কর্মকাণ্ডে জড়িত ছিল না। তার নৈতিক চরিত্র ভালো। আমি তার সর্বাঙ্গীণ সাফল্য কামনা করছি।";
             $title = 'স্থানান্তর সনদ';
             $sign_label = 'প্রধান শিক্ষকের স্বাক্ষর';
         } else {
             $result_sentence = '';
             if ($tc_result) {
                 $result_sentence = $tc_result['fail']
-                    ? ' He/She was unsuccessful in the last examination held at this institution.'
-                    : ' He/She has passed the last examination held at this institution securing GPA <b>' . tcv(number_format($tc_result['gpa'], 2)) . '</b> (Grade <b>' . tcv($tc_result['gl']) . '</b>).';
+                    ? ' ' . tcv($pr['Subj']) . ' was unsuccessful in the last examination held at this institution.'
+                    : ' ' . tcv($pr['Subj']) . ' has passed the last examination held at this institution securing GPA <b>' . tcv(number_format($tc_result['gpa'], 2)) . '</b> (Grade <b>' . tcv($tc_result['gl']) . '</b>).';
             }
-            $body = "This is to certify that <b>" . tcv($st['name_en']) . " " . tcv($st['name_bn']) . "</b>, Father <b>" . tcv($st['father_name']) . "</b> and Mother <b>" . tcv($st['mother_name']) . "</b>, was a regular student of " . tcv($inst['institute_name'] ?? '') . " in the academic year <b>" . tcv($st['session_name'] ?? '') . "</b>, studying in class <b>" . tcv($st['class_name'] ?? '') . "</b>. His/Her ID No. is <b>" . tcv($st['student_id']) . "</b>. According to birth certificate, His/her date of birth is <b>" . tcv($st['dob']) . "</b>. He/She has cleared all dues of the institution." . $result_sentence . "<br><br>To my knowledge, during his/her study period at this institution, he/she was not involved in any activity against the state or law and order. His/Her moral character is good. I wish him/her all-round success.";
+            $addr_clause_en = $stu_addr !== '' ? ', resident of <b>' . tcv($stu_addr) . '</b>' : '';
+            $body = "This is to certify that " . tcv($pr['title']) . " <b>" . tcv($st['name_en']) . ($st['name_bn'] ? ' (' . tcv($st['name_bn']) . ')' : '') . "</b>, " . tcv($pr['relation']) . " of Mr. <b>" . tcv($st['father_name']) . "</b> and Mrs. <b>" . tcv($st['mother_name']) . "</b>" . $addr_clause_en . ", was a regular student of " . tcv($inst_name) . " in the academic year <b>" . tcv($st['session_name'] ?? '') . "</b>, studying in class <b>" . tcv($st['class_name'] ?? '') . "</b>. " . tcv($pr['Poss']) . " ID No. is <b>" . tcv($st['student_id']) . "</b>. According to birth certificate, " . tcv($pr['poss']) . " date of birth is <b>" . tcv($st['dob']) . "</b>. " . tcv($pr['Subj']) . " has cleared all dues of the institution." . $result_sentence . "<br><br>To my knowledge, during " . tcv($pr['poss']) . " study period at this institution, " . tcv($pr['subj']) . " was not involved in any activity against the state or law and order. " . tcv($pr['Poss']) . " moral character is good. I wish " . tcv($pr['obj']) . " all-round success.";
             $title = 'TRANSFER CERTIFICATE';
-            $sign_label = 'Signature of Headmaster';
+            $sign_label = 'Signature of Headmaster / Principal';
         }
         ?>
-        <div class="cert-page <?php echo $style === 'style7' ? 'cert-style7' : ''; ?>">
-            <?php if ($style === 'custom' && !empty($config['custom_template_path'])): ?>
-                <img src="../<?php echo tcv($config['custom_template_path']); ?>" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;">
-            <?php elseif ($style === 'style1'): ?>
-                <!-- Royal Navy & Gold -->
-                <div class="cert-ribbon" style="background: repeating-linear-gradient(90deg, #b8860b 0 8px, transparent 8px 16px);"></div>
-                <div class="cert-inner-border" style="border-color:#1e3a5f; border-width:2px;"></div>
-                <div class="cert-inner-border2" style="border-color:#b8860b;"></div>
-                <div class="cert-corner-bracket cert-cb-tl" style="border-color:#b8860b;"></div>
-                <div class="cert-corner-bracket cert-cb-tr" style="border-color:#b8860b;"></div>
-                <div class="cert-corner-bracket cert-cb-bl" style="border-color:#b8860b;"></div>
-                <div class="cert-corner-bracket cert-cb-br" style="border-color:#b8860b;"></div>
-            <?php elseif ($style === 'style2'): ?>
-                <!-- Emerald Classic -->
-                <div class="cert-inner-border" style="border-color:#1f4d36; border-width:2.5px;"></div>
-                <div class="cert-inner-border2" style="border-color:#1f4d36;"></div>
-                <div class="cert-corner" style="top:0.45in; left:0.45in; border-color:#1f4d36;"></div>
-                <div class="cert-corner" style="top:0.45in; right:0.45in; border-color:#1f4d36;"></div>
-                <div class="cert-corner" style="bottom:0.45in; left:0.45in; border-color:#1f4d36;"></div>
-                <div class="cert-corner" style="bottom:0.45in; right:0.45in; border-color:#1f4d36;"></div>
-            <?php elseif ($style === 'style3'): ?>
-                <!-- Minimalist Elegant -->
-                <div class="cert-inner-border" style="border-width:0.75px; border-color:#94a3b8;"></div>
-            <?php elseif ($style === 'style4'): ?>
-                <!-- Sapphire Frame -->
-                <div class="cert-inner-border" style="border-width:1px; border-color:#1d4ed8;"></div>
-                <div class="cert-inner-border2" style="border-color:#1d4ed8;"></div>
-                <div class="cert-diamond" style="top:0.42in; left:calc(50% - 6px); border-color:#1d4ed8;"></div>
-                <div class="cert-diamond" style="bottom:0.42in; left:calc(50% - 6px); border-color:#1d4ed8;"></div>
-            <?php elseif ($style === 'style5'): ?>
-                <!-- Teal Heritage -->
-                <div class="cert-ribbon" style="background: repeating-linear-gradient(90deg,#0f6466 0 10px, transparent 10px 18px);"></div>
-                <div class="cert-inner-border" style="border-color:#0f6466; border-width:2px;"></div>
-                <div class="cert-inner-border2" style="border-color:#0f6466; border-style:dashed;"></div>
-                <div class="cert-corner-bracket cert-cb-tl" style="border-color:#0f6466;"></div>
-                <div class="cert-corner-bracket cert-cb-br" style="border-color:#0f6466;"></div>
-            <?php elseif ($style === 'style6'): ?>
-                <!-- Charcoal & Gold -->
-                <div class="cert-inner-border" style="border-color:#1f2937; border-width:5px;"></div>
-                <div class="cert-inner-border2" style="border-color:#b8860b; border-width:1px;"></div>
-                <div class="cert-corner-bracket cert-cb-tl" style="border-color:#b8860b;"></div>
-                <div class="cert-corner-bracket cert-cb-tr" style="border-color:#b8860b;"></div>
-                <div class="cert-corner-bracket cert-cb-bl" style="border-color:#b8860b;"></div>
-                <div class="cert-corner-bracket cert-cb-br" style="border-color:#b8860b;"></div>
-            <?php elseif ($style === 'style7'): ?>
-                <!-- Ornate Gold Certificate -->
-                <div class="cert-style7-pattern"></div>
-                <div class="cert-style7-outer"></div>
-                <div class="cert-style7-band"></div>
-                <div class="cert-style7-band2"></div>
-                <div class="cert-style7-inner"></div>
-                <div class="cert-style7-flourish"></div>
-            <?php endif; ?>
+        <div class="cert-page <?php echo $style === 'style7' ? 'cert-style7' : ''; ?> <?php echo $style === 'style8_ribbon_seal' ? 'tc-style8-frame' : ''; ?> <?php echo $style === 'style10_oxford_minimal' ? 'tc-style10-wrap' : ''; ?> <?php echo !$is_flagship_tc ? 'cert-legacy-fixed' : ''; ?>">
+            <?php if ($is_flagship_tc): ?>
+                <?php if ($style === 'style9_guilloche_statutory'): ?>
+                    <?php echo dt_guilloche_frame_svg('#1e3a8a', '#b45309'); ?>
+                    <?php echo dt_watermark_html($logo_src, $inst_name, 0.055); ?>
+                <?php elseif ($style === 'style8_ribbon_seal'): ?>
+                    <?php echo dt_watermark_html($logo_src, $inst_name, 0.06); ?>
+                <?php elseif ($style === 'style10_oxford_minimal' && $logo_src !== ''): ?>
+                    <?php echo dt_watermark_html($logo_src, $inst_name, 0.04); ?>
+                <?php endif; ?>
 
-            <?php if (!empty($inst['logo_path']) && !in_array($style, ['custom', 'blank', 'style3', 'style7'], true)): ?>
-                <img src="../<?php echo tcv($inst['logo_path']); ?>" class="cert-watermark">
-            <?php endif; ?>
+                <div class="tc-flow-wrap">
+                    <div class="tc-flow-head">
+                        <?php if ($logo_src !== ''): ?><img src="<?php echo tcv($logo_src); ?>" alt=""><br><?php endif; ?>
+                        <h3><?php echo tcv($inst_name); ?></h3>
+                        <?php if ($addr_line !== ''): ?><p><?php echo tcv($addr_line); ?></p><?php endif; ?>
+                        <?php
+                        $contact_bits = [];
+                        if (!empty($inst['phone_number'])) { $contact_bits[] = 'Phone: ' . tcv($inst['phone_number']); }
+                        if (!empty($inst['website'])) { $contact_bits[] = tcv($inst['website']); }
+                        if (!empty($inst['eiin_no'])) { $contact_bits[] = 'EIIN: ' . tcv($inst['eiin_no']); }
+                        if ($contact_bits) { echo '<p>' . implode(' | ', $contact_bits) . '</p>'; }
+                        ?>
+                    </div>
 
-            <?php if ($pos['header_visible'] || $style !== 'blank'): ?>
-                <div class="cert-header" style="top:<?php echo $pos['header_top']; ?>in; left:<?php echo $pos['header_left']; ?>in;">
-                    <?php if (!empty($inst['logo_path'])): ?><img src="../<?php echo tcv($inst['logo_path']); ?>"><br><?php endif; ?>
-                    <h3><?php echo tcv($inst['institute_name'] ?? ''); ?></h3>
-                    <p><?php echo tcv($addr_line); ?></p>
-                    <?php
-                    // ফোন/ওয়েবসাইট — যেটা সেট করা আছে শুধু সেটাই দেখাবে, খালি থাকলে সেই অংশ
-                    // (আর মাঝের "|" আলাদা করার চিহ্নটাও) বাদ যাবে, যাতে "Mobile: |" এর মতো
-                    // অসম্পূর্ণ লাইন না দেখায়
-                    $contact_bits = [];
-                    if (!empty($inst['phone_number'])) { $contact_bits[] = 'Mobile: ' . tcv($inst['phone_number']); }
-                    if (!empty($inst['website'])) { $contact_bits[] = tcv($inst['website']); }
-                    if ($contact_bits) { echo '<p>' . implode(' | ', $contact_bits) . '</p>'; }
-                    ?>
+                    <?php if ($style === 'style8_ribbon_seal'): ?>
+                        <div class="text-center mt-1">
+                            <?php echo dt_ribbon_badge($g_lang === 'bn' ? 'স্থানান্তর সনদপত্র' : 'Transfer Certificate', 'linear-gradient(135deg, #1d4ed8, #1e3a8a)'); ?>
+                        </div>
+                        <div class="tc-meta-strip">
+                            <span><?php echo $g_lang === 'bn' ? 'ক্রমিক নং' : 'Serial No.'; ?>: <?php echo tcv($serial_no); ?></span>
+                            <span><?php echo $g_lang === 'bn' ? 'ইস্যু তারিখ' : 'Date'; ?>: <?php echo date('d F, Y'); ?></span>
+                        </div>
+                        <div class="tc-flow-body"><?php echo $body; ?></div>
+                        <div class="tc-flow-footer">
+                            <div class="tc-sign-box"><div class="line"></div><?php echo $g_lang === 'bn' ? 'প্রস্তুতকারী / অফিস সহকারী' : 'Prepared By / Office'; ?></div>
+                            <div class="tc-sign-box"><div class="line"></div><?php echo tcv($sign_label); ?></div>
+                        </div>
+
+                    <?php elseif ($style === 'style9_guilloche_statutory'): ?>
+                        <?php
+                        $admit_date = !empty($st['created_at']) ? date('d M, Y', strtotime((string) $st['created_at'])) : '-';
+                        $first_class = trim((string) ($st['prev_class_name'] ?? '')) ?: ($st['class_name'] ?? '-');
+                        $exam_res_str = $tc_result
+                            ? ($tc_result['fail']
+                                ? ($g_lang === 'bn' ? 'অকৃতকার্য' : 'Unsuccessful') . ' (GPA ' . number_format($tc_result['gpa'], 2) . ')'
+                                : ($g_lang === 'bn' ? 'কৃতকার্য' : 'Passed') . ' — GPA ' . number_format($tc_result['gpa'], 2) . ' (Grade ' . $tc_result['gl'] . ')')
+                            : ($g_lang === 'bn' ? 'প্রাতিষ্ঠানিক রেকর্ড অনুযায়ী' : 'As per institutional record');
+                        $promo_str = $tc_result
+                            ? ($tc_result['fail']
+                                ? ($g_lang === 'bn' ? 'পরবর্তী শ্রেণিতে উত্তীর্ণের যোগ্য নয়' : 'Not qualified for promotion')
+                                : ($g_lang === 'bn' ? 'পরবর্তী শ্রেণিতে উত্তীর্ণের যোগ্য' : 'Qualified for promotion to next class'))
+                            : ($g_lang === 'bn' ? 'প্রযোজ্য ক্ষেত্রে উত্তীর্ণ' : 'As per academic record');
+                        $stat_rows = $g_lang === 'bn' ? [
+                            ['১. শিক্ষার্থীর নাম', trim(($st['name_en'] ?? '') . ($st['name_bn'] ? ' (' . $st['name_bn'] . ')' : ''))],
+                            ['২. পিতা ও মাতার নাম', 'পিতা: ' . ($st['father_name'] ?? '-') . ' | মাতা: ' . ($st['mother_name'] ?? '-')],
+                            ['৩. জাতীয়তা ও ধর্ম', ($st['nationality'] ?? 'Bangladeshi') . ' / ' . ($st['religion'] ?? '-')],
+                            ['৪. প্রথম ভর্তির তারিখ ও শ্রেণি', $admit_date . ' (' . $first_class . ')'],
+                            ['৫. জন্ম তারিখ', $st['dob'] ?? '-'],
+                            ['৬. সর্বশেষ অধ্যয়নরত শ্রেণি ও শিক্ষাবর্ষ', ($st['class_name'] ?? '-') . ' (' . ($st['session_name'] ?? '-') . ')'],
+                            ['৭. বার্ষিক/সর্বশেষ পরীক্ষার ফলাফল', $exam_res_str],
+                            ['৮. পরবর্তী শ্রেণিতে উত্তীর্ণের যোগ্যতা', $promo_str],
+                            ['৯. প্রতিষ্ঠানের সকল পাওনা পরিশোধ', 'হ্যাঁ (সকল বকেয়া পরিশোধিত)'],
+                            ['১০. বিদ্যালয় ত্যাগের কারণ', 'অভিভাবকের আবেদন / স্থানান্তর'],
+                            ['১১. আচার-আচরণ ও চরিত্র', 'ভালো (সন্তোষজনক)'],
+                            ['১২. সনদ ইস্যুর তারিখ ও ক্রমিক নং', date('d F, Y') . ' (' . $serial_no . ')'],
+                        ] : [
+                            ['1. Name of the Pupil', trim(($st['name_en'] ?? '') . ($st['name_bn'] ? ' (' . $st['name_bn'] . ')' : ''))],
+                            ['2. Parents\' Names', 'Father: ' . ($st['father_name'] ?? '-') . ' | Mother: ' . ($st['mother_name'] ?? '-')],
+                            ['3. Nationality & Religion', ($st['nationality'] ?? 'Bangladeshi') . ' / ' . ($st['religion'] ?? '-')],
+                            ['4. First Admission Date & Class', $admit_date . ' (Class: ' . $first_class . ')'],
+                            ['5. Date of Birth', $st['dob'] ?? '-'],
+                            ['6. Last Class Studied & Session', ($st['class_name'] ?? '-') . ' (Session: ' . ($st['session_name'] ?? '-') . ')'],
+                            ['7. Annual Examination Result', $exam_res_str],
+                            ['8. Qualified for Promotion', $promo_str],
+                            ['9. Institutional Dues Cleared', 'Yes — All school dues cleared in full'],
+                            ['10. Reason for Leaving', 'Guardian\'s application / Transfer'],
+                            ['11. Conduct & Moral Character', 'Good'],
+                            ['12. Date of Issue & Serial No.', date('d F, Y') . ' (' . $serial_no . ')'],
+                        ];
+                        ?>
+                        <div class="text-center mt-1 mb-2">
+                            <span style="display:inline-block;padding:4px 22px;border-bottom:2px solid #b45309;font-size:16px;font-weight:800;letter-spacing:1.2px;color:#1e3a8a;">
+                                <?php echo tcv($title); ?>
+                            </span>
+                        </div>
+                        <table class="tc-stat-table">
+                            <?php foreach ($stat_rows as $sr): ?>
+                                <tr>
+                                    <th><?php echo tcv($sr[0]); ?></th>
+                                    <td><?php echo tcv($sr[1]); ?></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </table>
+                        <div class="tc-flow-footer" style="padding-top:24px;">
+                            <div class="d-flex align-items-end gap-3">
+                                <div>
+                                    <?php echo dt_qr_img($qr_payload, 66); ?>
+                                    <div style="font-size:9px;color:#64748b;text-align:center;margin-top:2px;">Verify TC</div>
+                                </div>
+                                <div class="text-center">
+                                    <div class="cert-seal" style="width:48px;height:48px;"></div>
+                                    <div style="font-size:8.5px;color:#8a6d1f;letter-spacing:0.8px;">OFFICIAL SEAL</div>
+                                </div>
+                            </div>
+                            <div class="tc-sign-box"><div class="line"></div><?php echo tcv($sign_label); ?></div>
+                        </div>
+
+                    <?php elseif ($style === 'style10_oxford_minimal'): ?>
+                        <div class="d-flex justify-content-between align-items-center border-top border-bottom py-2 my-2" style="border-color:#0f172a !important;">
+                            <span style="font-size:16px;font-weight:800;letter-spacing:1.5px;color:#0f172a;"><?php echo tcv($title); ?></span>
+                            <span style="font-size:12px;color:#475569;font-weight:600;"><?php echo tcv($serial_no); ?> &bull; <?php echo date('d M, Y'); ?></span>
+                        </div>
+                        <div class="tc-oxford-grid">
+                            <div><span>Student ID</span><strong><?php echo tcv($st['student_id']); ?></strong></div>
+                            <div><span>Academic Session</span><strong><?php echo tcv($st['session_name'] ?? '-'); ?></strong></div>
+                            <div><span>Class / Section</span><strong><?php echo tcv(($st['class_name'] ?? '-') . (!empty($st['section_name']) ? ' (' . $st['section_name'] . ')' : '')); ?></strong></div>
+                            <div><span>Date of Birth</span><strong><?php echo tcv($st['dob'] ?? '-'); ?></strong></div>
+                            <div><span>Nationality</span><strong><?php echo tcv($st['nationality'] ?? 'Bangladeshi'); ?></strong></div>
+                            <div><span>Exam Result</span><strong><?php echo $tc_result ? ($tc_result['fail'] ? 'Unsuccessful' : 'GPA ' . tcv(number_format($tc_result['gpa'], 2)) . ' (' . tcv($tc_result['gl']) . ')') : 'On Record'; ?></strong></div>
+                        </div>
+                        <div class="tc-flow-body"><?php echo $body; ?></div>
+                        <div class="tc-flow-footer">
+                            <div>
+                                <?php echo dt_qr_img($qr_payload, 66); ?>
+                                <div style="font-size:9px;color:#64748b;margin-top:2px;">Scan to verify</div>
+                            </div>
+                            <div class="tc-sign-box"><div class="line"></div><?php echo tcv($sign_label); ?></div>
+                        </div>
+                    <?php endif; ?>
+
+                    <?php if ($show_powered): ?>
+                        <div class="tc-powered-footer">
+                            <span>Powered by</span>
+                            <img src="../assets/techteam-logo.svg" alt="TechTeam">
+                            <span>TechTeam</span>
+                        </div>
+                    <?php endif; ?>
                 </div>
-            <?php endif; ?>
+            <?php else: ?>
+                <?php if ($style === 'custom' && !empty($config['custom_template_path'])): ?>
+                    <img src="../<?php echo tcv($config['custom_template_path']); ?>" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;">
+                <?php elseif ($style === 'style1'): ?>
+                    <!-- Royal Navy & Gold -->
+                    <div class="cert-ribbon" style="background: repeating-linear-gradient(90deg, #b8860b 0 8px, transparent 8px 16px);"></div>
+                    <div class="cert-inner-border" style="border-color:#1e3a5f; border-width:2px;"></div>
+                    <div class="cert-inner-border2" style="border-color:#b8860b;"></div>
+                    <div class="cert-corner-bracket cert-cb-tl" style="border-color:#b8860b;"></div>
+                    <div class="cert-corner-bracket cert-cb-tr" style="border-color:#b8860b;"></div>
+                    <div class="cert-corner-bracket cert-cb-bl" style="border-color:#b8860b;"></div>
+                    <div class="cert-corner-bracket cert-cb-br" style="border-color:#b8860b;"></div>
+                <?php elseif ($style === 'style2'): ?>
+                    <!-- Emerald Classic -->
+                    <div class="cert-inner-border" style="border-color:#1f4d36; border-width:2.5px;"></div>
+                    <div class="cert-inner-border2" style="border-color:#1f4d36;"></div>
+                    <div class="cert-corner" style="top:0.45in; left:0.45in; border-color:#1f4d36;"></div>
+                    <div class="cert-corner" style="top:0.45in; right:0.45in; border-color:#1f4d36;"></div>
+                    <div class="cert-corner" style="bottom:0.45in; left:0.45in; border-color:#1f4d36;"></div>
+                    <div class="cert-corner" style="bottom:0.45in; right:0.45in; border-color:#1f4d36;"></div>
+                <?php elseif ($style === 'style3'): ?>
+                    <!-- Minimalist Elegant -->
+                    <div class="cert-inner-border" style="border-width:0.75px; border-color:#94a3b8;"></div>
+                <?php elseif ($style === 'style4'): ?>
+                    <!-- Sapphire Frame -->
+                    <div class="cert-inner-border" style="border-width:1px; border-color:#1d4ed8;"></div>
+                    <div class="cert-inner-border2" style="border-color:#1d4ed8;"></div>
+                    <div class="cert-diamond" style="top:0.42in; left:calc(50% - 6px); border-color:#1d4ed8;"></div>
+                    <div class="cert-diamond" style="bottom:0.42in; left:calc(50% - 6px); border-color:#1d4ed8;"></div>
+                <?php elseif ($style === 'style5'): ?>
+                    <!-- Teal Heritage -->
+                    <div class="cert-ribbon" style="background: repeating-linear-gradient(90deg,#0f6466 0 10px, transparent 10px 18px);"></div>
+                    <div class="cert-inner-border" style="border-color:#0f6466; border-width:2px;"></div>
+                    <div class="cert-inner-border2" style="border-color:#0f6466; border-style:dashed;"></div>
+                    <div class="cert-corner-bracket cert-cb-tl" style="border-color:#0f6466;"></div>
+                    <div class="cert-corner-bracket cert-cb-br" style="border-color:#0f6466;"></div>
+                <?php elseif ($style === 'style6'): ?>
+                    <!-- Charcoal & Gold -->
+                    <div class="cert-inner-border" style="border-color:#1f2937; border-width:5px;"></div>
+                    <div class="cert-inner-border2" style="border-color:#b8860b; border-width:1px;"></div>
+                    <div class="cert-corner-bracket cert-cb-tl" style="border-color:#b8860b;"></div>
+                    <div class="cert-corner-bracket cert-cb-tr" style="border-color:#b8860b;"></div>
+                    <div class="cert-corner-bracket cert-cb-bl" style="border-color:#b8860b;"></div>
+                    <div class="cert-corner-bracket cert-cb-br" style="border-color:#b8860b;"></div>
+                <?php elseif ($style === 'style7'): ?>
+                    <!-- Ornate Gold Certificate -->
+                    <div class="cert-style7-pattern"></div>
+                    <div class="cert-style7-outer"></div>
+                    <div class="cert-style7-band"></div>
+                    <div class="cert-style7-band2"></div>
+                    <div class="cert-style7-inner"></div>
+                    <div class="cert-style7-flourish"></div>
+                <?php endif; ?>
 
-            <div class="cert-title" style="top:<?php echo $pos['title_top']; ?>in;"><?php echo tcv($title); ?></div>
-            <div class="cert-date" style="top:<?php echo $pos['date_top']; ?>in; right:<?php echo $pos['date_right']; ?>in;">Date: <?php echo date('d F, Y'); ?></div>
-            <div class="cert-body" style="top:<?php echo $pos['body_top']; ?>in; left:<?php echo $pos['body_left']; ?>in; width:<?php echo $pos['body_width']; ?>in;"><?php echo $body; ?></div>
-            <div class="cert-sign" style="top:<?php echo $pos['sign_top']; ?>in; left:<?php echo $pos['sign_left']; ?>in;">
-                <div class="line"></div><?php echo tcv($sign_label); ?>
-            </div>
-            <?php if ($style === 'style7'): ?>
-                <div class="cert-seal-wrap" style="top:<?php echo $pos['sign_top'] - 0.55; ?>in; left:0.9in;">
-                    <div class="cert-seal"></div>
-                    OFFICIAL SEAL
+                <?php if (!empty($inst['logo_path']) && !in_array($style, ['custom', 'blank', 'style3', 'style7'], true)): ?>
+                    <img src="../<?php echo tcv($inst['logo_path']); ?>" class="cert-watermark">
+                <?php endif; ?>
+
+                <?php if ($pos['header_visible'] || $style !== 'blank'): ?>
+                    <div class="cert-header" style="top:<?php echo $pos['header_top']; ?>in; left:<?php echo $pos['header_left']; ?>in;">
+                        <?php if (!empty($inst['logo_path'])): ?><img src="../<?php echo tcv($inst['logo_path']); ?>"><br><?php endif; ?>
+                        <h3><?php echo tcv($inst_name); ?></h3>
+                        <p><?php echo tcv($addr_line); ?></p>
+                        <?php
+                        $contact_bits = [];
+                        if (!empty($inst['phone_number'])) { $contact_bits[] = 'Mobile: ' . tcv($inst['phone_number']); }
+                        if (!empty($inst['website'])) { $contact_bits[] = tcv($inst['website']); }
+                        if ($contact_bits) { echo '<p>' . implode(' | ', $contact_bits) . '</p>'; }
+                        ?>
+                    </div>
+                <?php endif; ?>
+
+                <div class="cert-title" style="top:<?php echo $pos['title_top']; ?>in;"><?php echo tcv($title); ?></div>
+                <div class="cert-date" style="top:<?php echo $pos['date_top']; ?>in; right:<?php echo $pos['date_right']; ?>in;">Date: <?php echo date('d F, Y'); ?></div>
+                <div class="cert-body" style="top:<?php echo $pos['body_top']; ?>in; left:<?php echo $pos['body_left']; ?>in; width:<?php echo $pos['body_width']; ?>in;"><?php echo $body; ?></div>
+                <div class="cert-sign" style="top:<?php echo $pos['sign_top']; ?>in; left:<?php echo $pos['sign_left']; ?>in;">
+                    <div class="line"></div><?php echo tcv($sign_label); ?>
                 </div>
+                <?php if ($style === 'style7'): ?>
+                    <div class="cert-seal-wrap" style="top:<?php echo $pos['sign_top'] - 0.55; ?>in; left:0.9in;">
+                        <div class="cert-seal"></div>
+                        OFFICIAL SEAL
+                    </div>
+                <?php endif; ?>
+                <?php if ($show_powered && $style !== 'blank'): ?>
+                    <div class="tc-powered-footer" style="position:absolute;bottom:0.48in;right:0.55in;margin:0;">
+                        <span>Powered by</span>
+                        <img src="../assets/techteam-logo.svg" alt="TechTeam">
+                        <span>TechTeam</span>
+                    </div>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
     <?php endforeach; endif; ?>
+    <?php if ($students && in_array($style, ['style9_guilloche_statutory', 'style10_oxford_minimal'], true)): ?>
+        <?php echo dt_qr_script(); ?>
+    <?php endif; ?>
 
 <?php else: ?>
     <?php
@@ -464,15 +715,21 @@ if ($fr_bid2 !== null) {
                         <div id="tcStudentDropdown" class="list-group position-absolute w-100" style="z-index:1000; max-height:240px; overflow-y:auto; display:none; top:100%;"></div>
                     </div>
                     <?php
-                    $all_students = $pdo->query(
+                    $tc_stu_where = ['students.is_current = 1'];
+                    $tc_stu_params = [];
+                    branch_apply_filter($tc_stu_where, $tc_stu_params, 'students.branch_id');
+                    $tc_stu_stmt = $pdo->prepare(
                         "SELECT students.id, students.name_en, students.name_bn, students.student_id, students.roll_no,
                                 students.class_id, students.section_id, students.shift_id, students.father_name,
-                                students.mother_name, students.dob, academic_classes.class_name, academic_sessions.session_name
+                                students.mother_name, students.dob, students.gender, students.present_address, students.permanent_address,
+                                academic_classes.class_name, academic_sessions.session_name
                          FROM students
                          LEFT JOIN academic_classes ON academic_classes.id = students.class_id
                          LEFT JOIN academic_sessions ON academic_sessions.id = students.session_id
-                         WHERE students.is_current = 1 ORDER BY students.name_en ASC LIMIT 2000"
-                    )->fetchAll();
+                         WHERE " . implode(' AND ', $tc_stu_where) . " ORDER BY students.name_en ASC LIMIT 2000"
+                    );
+                    $tc_stu_stmt->execute($tc_stu_params);
+                    $all_students = $tc_stu_stmt->fetchAll();
                     ?>
                 </div>
                 <div class="col-md-2">
@@ -586,6 +843,9 @@ if ($fr_bid2 !== null) {
                             'style3' => 'Minimalist Elegant', 'style4' => 'Sapphire Frame',
                             'style5' => 'Teal Heritage', 'style6' => 'Charcoal & Gold',
                             'style7' => 'Ornate Gold Certificate',
+                            'style8_ribbon_seal' => 'Ribbon & Seal (Flagship)',
+                            'style9_guilloche_statutory' => 'Guilloche Statutory 12-Row',
+                            'style10_oxford_minimal' => 'Oxford Transcript & QR',
                             'custom' => 'Custom Upload', 'blank'  => 'Blank (Pre-printed Card)',
                         ];
                         foreach ($tpl_options as $key => $label):
@@ -626,6 +886,22 @@ if ($fr_bid2 !== null) {
                                         <div class="tpl-line tpl-p7-inner"></div>
                                         <div class="tpl-line tpl-mock-header" style="top:13px;background:#8a6d1f;"></div><div class="tpl-line tpl-mock-title" style="top:24px;background:#8a6d1f;"></div>
                                         <div class="tpl-line tpl-mock-text" style="top:38px;background:#d9c48a;"></div><div class="tpl-line tpl-mock-text" style="top:44px;right:30px;background:#d9c48a;"></div>
+                                    <?php elseif ($key === 'style8_ribbon_seal'): ?>
+                                        <div class="tpl-line" style="inset:2px;border:2px solid #a16207;"></div>
+                                        <div class="tpl-line" style="inset:5px;border:1px solid #eab308;"></div>
+                                        <div class="tpl-line" style="top:17px;left:22px;right:22px;height:8px;background:#1d4ed8;border-radius:3px;"></div>
+                                        <div class="tpl-line tpl-mock-text" style="top:33px;"></div><div class="tpl-line tpl-mock-text" style="top:41px;right:24px;"></div>
+                                    <?php elseif ($key === 'style9_guilloche_statutory'): ?>
+                                        <div style="position:absolute;inset:0;background:#fffdf7;"></div>
+                                        <div class="tpl-line" style="inset:2px;border:2px solid #1e3a8a;"></div>
+                                        <div class="tpl-line" style="inset:5px;border:1px dashed #b45309;"></div>
+                                        <div class="tpl-line" style="top:22px;left:10px;right:10px;height:28px;border:1px solid #cbd5e1;background:repeating-linear-gradient(0deg,#f1f5f9 0 4px,#fff 4px 8px);"></div>
+                                    <?php elseif ($key === 'style10_oxford_minimal'): ?>
+                                        <div class="tpl-line" style="top:0;left:0;right:0;height:4px;background:#0f172a;"></div>
+                                        <div class="tpl-line" style="bottom:0;left:0;right:0;height:3px;background:#b45309;"></div>
+                                        <div class="tpl-line tpl-mock-header" style="top:9px;background:#0f172a;"></div>
+                                        <div class="tpl-line" style="top:19px;left:8px;right:8px;height:10px;background:#f1f5f9;border-top:1.5px solid #0f172a;"></div>
+                                        <div class="tpl-line tpl-mock-text" style="top:35px;"></div><div class="tpl-line tpl-mock-text" style="top:42px;right:26px;"></div>
                                     <?php elseif ($key === 'custom'): ?>
                                         <?php if (!empty($config['custom_template_path'])): ?>
                                             <img src="../<?php echo tcv($config['custom_template_path']); ?>" style="width:100%;height:100%;object-fit:cover;">
@@ -641,6 +917,15 @@ if ($fr_bid2 !== null) {
                                 <div class="small fw-bold"><?php echo $label; ?></div>
                             </label>
                         <?php endforeach; ?>
+                        </div>
+
+                        <?php
+                        $tc_pow_can = erp_branding_can_school_toggle('certificate_suite');
+                        $tc_pow_eff = erp_branding_resolve_show('certificate_suite', !isset($config['show_powered_by']) || !empty($config['show_powered_by']));
+                        ?>
+                        <div class="form-check form-switch mt-2 mb-2">
+                            <input class="form-check-input" type="checkbox" id="tcShowPowered" name="show_powered_by" <?php echo $tc_pow_eff ? 'checked' : ''; ?> <?php echo !$tc_pow_can ? 'disabled' : ''; ?>>
+                            <label class="form-check-label small" for="tcShowPowered">Powered by TechTeam দেখাও<?php echo !$tc_pow_can ? ' (Locked)' : ''; ?></label>
                         </div>
 
                         <div class="mb-2 mt-2">
@@ -734,6 +1019,7 @@ if ($fr_bid2 !== null) {
                 'sid' => $s['student_id'], 'roll' => $s['roll_no'],
                 'class_id' => (int) $s['class_id'], 'section_id' => (int) $s['section_id'], 'shift_id' => (int) $s['shift_id'],
                 'father' => $s['father_name'], 'mother' => $s['mother_name'], 'dob' => $s['dob'],
+                'gender' => $s['gender'] ?? '', 'addr' => tc_student_address($s),
                 'class' => $s['class_name'], 'session' => $s['session_name'],
             ];
         }, $all_students), JSON_UNESCAPED_UNICODE); ?>;
@@ -828,9 +1114,23 @@ if ($fr_bid2 !== null) {
             }
         });
 
+        function tcPronounsJs(g) {
+            const v = (g || '').trim().toLowerCase();
+            if (v === 'female' || v === 'f') return { title: 'Ms.', rel: 'daughter', s: 'she', S: 'She', p: 'her', P: 'Her', o: 'her', bn: 'ছাত্রী' };
+            if (v === 'male' || v === 'm') return { title: 'Mr.', rel: 'son', s: 'he', S: 'He', p: 'his', P: 'His', o: 'him', bn: 'ছাত্র' };
+            return { title: 'Mr./Ms.', rel: 'son/daughter', s: 'he/she', S: 'He/She', p: 'his/her', P: 'His/Her', o: 'him/her', bn: 'ছাত্র/ছাত্রী' };
+        }
         const certTexts = {
-            en: (d) => `This is to certify that <b>${d.name_en} ${d.name_bn}</b>, Father <b>${d.father}</b> and Mother <b>${d.mother}</b>, was a regular student of this institution in the academic year <b>${d.session}</b>, studying in class <b>${d.class}</b>. His/Her ID No. is <b>${d.sid}</b>. His/her date of birth is <b>${d.dob}</b>. He/She has cleared all dues of the institution.<br><br>To my knowledge, he/she was not involved in any anti-state or unlawful activity. His/Her moral character is good. I wish him/her all-round success.`,
-            bn: (d) => `এই মর্মে প্রত্যয়ন করা যাচ্ছে যে, <b>${d.name_en} ${d.name_bn}</b>, পিতা: <b>${d.father}</b>, মাতা: <b>${d.mother}</b> — এই প্রতিষ্ঠানের একজন নিয়মিত ছাত্র/ছাত্রী ছিল, শিক্ষাবর্ষ <b>${d.session}</b>, শ্রেণি <b>${d.class}</b>। আইডি নং <b>${d.sid}</b>। জন্ম তারিখ <b>${d.dob}</b>। সকল পাওনা পরিশোধ করা হয়েছে।<br><br>আমার জানামতে, সে রাষ্ট্র বা আইনবিরোধী কোনো কর্মকাণ্ডে জড়িত ছিল না। তার নৈতিক চরিত্র ভালো। আমি তার সর্বাঙ্গীণ সাফল্য কামনা করছি।`
+            en: (d) => {
+                const pr = tcPronounsJs(d.gender);
+                const addrPart = d.addr ? `, resident of <b>${tcEsc(d.addr)}</b>` : '';
+                return `This is to certify that ${pr.title} <b>${tcEsc(d.name_en)} ${tcEsc(d.name_bn)}</b>, ${pr.rel} of Mr. <b>${tcEsc(d.father)}</b> and Mrs. <b>${tcEsc(d.mother)}</b>${addrPart}, was a regular student of this institution in the academic year <b>${tcEsc(d.session)}</b>, studying in class <b>${tcEsc(d.class)}</b>. ${pr.P} ID No. is <b>${tcEsc(d.sid)}</b>. ${pr.P} date of birth is <b>${tcEsc(d.dob)}</b>. ${pr.S} has cleared all dues of the institution.<br><br>To my knowledge, ${pr.s} was not involved in any anti-state or unlawful activity. ${pr.P} moral character is good. I wish ${pr.o} all-round success.`;
+            },
+            bn: (d) => {
+                const pr = tcPronounsJs(d.gender);
+                const addrPart = d.addr ? `, ঠিকানা: <b>${tcEsc(d.addr)}</b>` : '';
+                return `এই মর্মে প্রত্যয়ন করা যাচ্ছে যে, <b>${tcEsc(d.name_en)} ${tcEsc(d.name_bn)}</b>, পিতা: <b>${tcEsc(d.father)}</b>, মাতা: <b>${tcEsc(d.mother)}</b>${addrPart} — এই প্রতিষ্ঠানের একজন নিয়মিত ${pr.bn} ছিল, শিক্ষাবর্ষ <b>${tcEsc(d.session)}</b>, শ্রেণি <b>${tcEsc(d.class)}</b>। আইডি নং <b>${tcEsc(d.sid)}</b>। জন্ম তারিখ <b>${tcEsc(d.dob)}</b>। সকল পাওনা পরিশোধ করা হয়েছে।<br><br>আমার জানামতে, সে রাষ্ট্র বা আইনবিরোধী কোনো কর্মকাণ্ডে জড়িত ছিল না। তার নৈতিক চরিত্র ভালো। আমি তার সর্বাঙ্গীণ সাফল্য কামনা করছি।`;
+            }
         };
         const certTitles = { en: 'TRANSFER CERTIFICATE', bn: 'স্থানান্তর সনদ' };
         const certSign = { en: 'Signature of Headmaster', bn: 'প্রধান শিক্ষকের স্বাক্ষর' };
@@ -851,6 +1151,7 @@ if ($fr_bid2 !== null) {
                 name_en: s.name_en || '', name_bn: s.name_bn || '',
                 father: s.father || '', mother: s.mother || '',
                 dob: s.dob || '', sid: s.sid || '',
+                gender: s.gender || '', addr: s.addr || '',
                 class: s.class || '', session: s.session || '',
             };
             document.getElementById('lpBody').innerHTML = certTexts[lang](d);
@@ -886,6 +1187,12 @@ if ($fr_bid2 !== null) {
                      + '<div class="lp-cb lp-cb-bl" style="border-color:#b8860b;"></div><div class="lp-cb lp-cb-br" style="border-color:#b8860b;"></div>';
             } else if (style === 'style7') {
                 html = '<div class="lp-ornate-outer"></div><div class="lp-ornate-band"></div><div class="lp-ornate-band2"></div><div class="lp-inner-hairline"></div>';
+            } else if (style === 'style8_ribbon_seal') {
+                html = '<div class="lp-border" style="border-color:#a16207;border-width:2.5px;"></div><div class="lp-border2" style="border-color:#eab308;"></div>';
+            } else if (style === 'style9_guilloche_statutory') {
+                html = '<div class="lp-border" style="border-color:#1e3a8a;border-width:3px;"></div><div class="lp-border2" style="border-color:#b45309;border-style:dashed;"></div>';
+            } else if (style === 'style10_oxford_minimal') {
+                html = '<div style="position:absolute;top:0;left:0;right:0;height:6px;background:#0f172a;"></div><div style="position:absolute;bottom:0;left:0;right:0;height:4px;background:#b45309;"></div>';
             } else if (style === 'blank') {
                 document.getElementById('lpHeader').style.display = 'none';
                 html = '';

@@ -1,6 +1,6 @@
 """Local Docker HTTP regression: approvals, printing, role/branch and visitor isolation."""
 from pathlib import Path
-import hashlib, hmac, http.cookiejar, json, re, secrets, subprocess
+import hashlib, hmac, http.cookiejar, json, re, secrets, subprocess, time
 import urllib.error, urllib.parse, urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,11 +20,15 @@ class Browser:
 
     def get(self, path, data=None):
         request = urllib.request.Request('http://127.0.0.1:8088' + path, headers={'Host': 'demo.schoolmng.localhost:8088'}, data=urllib.parse.urlencode(data).encode() if data is not None else None)
-        try:
-            response = self.opener.open(request, timeout=60)
-        except urllib.error.HTTPError as error:
-            response = error
-        return response.code, response.read()
+        for attempt in range(31):
+            try:
+                response = self.opener.open(request, timeout=60)
+            except urllib.error.HTTPError as error:
+                response = error
+            raw = response.read()
+            if response.code != 503 or b'All demo sessions are busy' not in raw or attempt == 30:
+                return response.code, raw
+            time.sleep(2)
 
 
 def check(ok, description):

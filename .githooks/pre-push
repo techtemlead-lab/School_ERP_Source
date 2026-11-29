@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Block direct local pushes targeting refs/heads/stable; merges must go through Pull Requests.
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "${remote_ref:-}" = "refs/heads/stable" ]; then
+    echo "ERROR: Direct push to 'stable' is disabled. Push to 'main' or a feature branch and open a Pull Request into 'stable' after CI passes." >&2
+    exit 1
+  fi
+done
+exit 0

@@ -31,6 +31,26 @@ if (!function_exists('erp_branding_surfaces')) {
                 'group' => 'Result Reports',
                 'desc'  => 'নম্বর ফর্দ / মার্কস এন্ট্রি ব্ল্যাংক শিট',
             ],
+            'report_card' => [
+                'label' => 'Student Report Card / Marksheet',
+                'group' => 'Result Reports',
+                'desc'  => 'রিপোর্ট কার্ড / মার্কশিট প্রিন্ট',
+            ],
+            'certificate_suite' => [
+                'label' => 'Testimonials, TC & Certificates',
+                'group' => 'Certificates',
+                'desc'  => 'টেস্টোমোনিয়াল, টিসি ও প্রত্যয়নপত্র',
+            ],
+            'id_card' => [
+                'label' => 'Student & Employee ID Cards',
+                'group' => 'ID Cards',
+                'desc'  => 'আইডি কার্ড জেনারেটর',
+            ],
+            'money_receipt' => [
+                'label' => 'Fee Money Receipt & Payslip',
+                'group' => 'Finance & Payroll',
+                'desc'  => 'মানি রিসিট ও পে-স্লিপ প্রিন্ট',
+            ],
         ];
     }
 }

@@ -23,6 +23,25 @@ try {
 } catch (\Throwable $e) { /* table হয়তো এখনো নাই */ }
 $single_branch_id = (count($branches) === 1) ? (int) $branches[0]['id'] : 0;
 
+function sp_normalize_bd_phone(string $raw): string
+{
+    $digits = preg_replace('/\D+/', '', $raw);
+    if (strlen($digits) === 13 && str_starts_with($digits, '880')) {
+        $digits = substr($digits, 2);
+    } elseif (strlen($digits) === 10 && str_starts_with($digits, '1')) {
+        $digits = '0' . $digits;
+    }
+    return $digits;
+}
+
+function sp_is_real_bd_phone(string $raw): bool
+{
+    if (strcasecmp(trim($raw), '01XXXXXXXXX') === 0) {
+        return false;
+    }
+    return (bool) preg_match('/^01[3-9]\d{8}$/', sp_normalize_bd_phone($raw));
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
     if (time() < $_SESSION['s_login_locked_until']) {
         $login_error = 'অনেকবার ভুল চেষ্টা করা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।';
@@ -46,32 +65,97 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
         if (!in_array('is_current', $slog_cols, true)) {
             $pdo->exec("ALTER TABLE students ADD COLUMN is_current TINYINT(1) NOT NULL DEFAULT 1");
         }
+
+        $branch_input_ok = empty($branches) || $branch_id > 0;
+        $row = null;
+        $ok = false;
+        $login_via_phone = false;
+
+        // ১) আগে exact student_id দিয়ে খোঁজা
         $stmt = $pdo->prepare("SELECT * FROM students WHERE student_id = ? AND status = 'Active' ORDER BY is_current DESC, id DESC LIMIT 1");
         $stmt->execute([$student_id]);
-        $row = $stmt->fetch();
-
-        $branch_ok = true;
-        if ($row && !empty($branches)) {
-            if ($branch_id <= 0 || (!empty($row['branch_id']) && (int) $row['branch_id'] !== $branch_id)) {
-                $branch_ok = false;
+        $cand = $stmt->fetch();
+        if ($cand && $branch_input_ok) {
+            $cand_branch_ok = empty($cand['branch_id']) || $branch_id <= 0 || (int) $cand['branch_id'] === $branch_id;
+            if ($cand_branch_ok && !empty($cand['password']) && password_verify($password, $cand['password'])) {
+                $row = $cand;
+                $ok = true;
             }
-        } elseif ($row && $branch_id > 0 && !empty($row['branch_id']) && (int) $row['branch_id'] !== $branch_id) {
-            $branch_ok = false;
         }
 
-        $ok = false;
-        if ($row && $branch_ok && !empty($row['password']) && password_verify($password, $row['password'])) {
-            $ok = true;
+        // ২) student_id দিয়ে না মিললে ও বৈধ BD মোবাইল দিলে guardian_phone দিয়ে খোঁজা
+        $norm_input_phone = sp_normalize_bd_phone($student_id);
+        if (!$ok && $branch_input_ok && sp_is_real_bd_phone($student_id)) {
+            $g_sql = "SELECT * FROM students
+                      WHERE status = 'Active' AND is_current = 1
+                        AND (guardian_phone = ? OR RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(guardian_phone,''),'-',''),' ',''),'+',''),'.',''), 11) = ?)";
+            $g_params = [$student_id, $norm_input_phone];
+            if ($branch_id > 0) {
+                $g_sql .= " AND (branch_id = ? OR branch_id IS NULL)";
+                $g_params[] = $branch_id;
+            }
+            $g_sql .= " ORDER BY id ASC";
+            $g_stmt = $pdo->prepare($g_sql);
+            $g_stmt->execute($g_params);
+            foreach ($g_stmt->fetchAll() as $g_cand) {
+                if (sp_normalize_bd_phone((string) ($g_cand['guardian_phone'] ?? '')) !== $norm_input_phone) {
+                    continue;
+                }
+                if (!empty($g_cand['password']) && password_verify($password, $g_cand['password'])) {
+                    $row = $g_cand;
+                    $ok = true;
+                    $login_via_phone = true;
+                    break;
+                }
+            }
         }
 
-        if ($ok) {
+        if ($ok && $row) {
+            // Guardian Multi-Child Switcher: আসল BD মোবাইল হলে ও <= ১০ জন sibling একই ব্রাঞ্চে ম্যাচ করলে
+            $guardian_student_ids = [];
+            $g_phone_raw = (string) ($row['guardian_phone'] ?? '');
+            if (sp_is_real_bd_phone($g_phone_raw)) {
+                $g_norm = sp_normalize_bd_phone($g_phone_raw);
+                $eff_branch = $branch_id > 0 ? $branch_id : (int) ($row['branch_id'] ?? 0);
+                $sib_sql = "SELECT id, guardian_phone, password FROM students
+                            WHERE status = 'Active' AND is_current = 1
+                              AND (guardian_phone = ? OR RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(guardian_phone,''),'-',''),' ',''),'+',''),'.',''), 11) = ?)";
+                $sib_params = [$g_phone_raw, $g_norm];
+                if ($eff_branch > 0) {
+                    $sib_sql .= " AND (branch_id = ? OR branch_id IS NULL)";
+                    $sib_params[] = $eff_branch;
+                }
+                $sib_sql .= " ORDER BY id ASC LIMIT 11";
+                $sib_st = $pdo->prepare($sib_sql);
+                $sib_st->execute($sib_params);
+                $sib_rows = $sib_st->fetchAll();
+                if (count($sib_rows) <= 10) {
+                    foreach ($sib_rows as $sr) {
+                        if (sp_normalize_bd_phone((string) ($sr['guardian_phone'] ?? '')) !== $g_norm) {
+                            continue;
+                        }
+                        if (!empty($sr['password']) && password_verify($password, $sr['password'])) {
+                            $guardian_student_ids[] = (int) $sr['id'];
+                        }
+                    }
+                    if (count($guardian_student_ids) < 2 && !$login_via_phone) {
+                        $guardian_student_ids = [];
+                    }
+                }
+            }
+
             session_regenerate_id(true); // session fixation প্রতিরোধ
-            $_SESSION['csrf_token']        = bin2hex(random_bytes(32));
-            $_SESSION['student_logged']    = true;
-            $_SESSION['student_pk']        = (int) $row['id'];
-            $_SESSION['student_code']      = $row['student_id'];
-            $_SESSION['student_name']      = $row['name_en'];
-            $_SESSION['s_login_attempts']  = 0;
+            $_SESSION['csrf_token']           = bin2hex(random_bytes(32));
+            $_SESSION['student_logged']       = true;
+            $_SESSION['student_pk']           = (int) $row['id'];
+            $_SESSION['student_id']           = (int) $row['id'];
+            $_SESSION['student_code']         = $row['student_id'];
+            $_SESSION['student_name']         = $row['name_en'];
+            $_SESSION['student_class_id']     = (int) ($row['class_id'] ?? 0);
+            $_SESSION['student_branch_id']    = (int) ($row['branch_id'] ?? 0);
+            $_SESSION['guardian_student_ids'] = $guardian_student_ids;
+            $_SESSION['guardian_branch_id']   = $branch_id > 0 ? $branch_id : (int) ($row['branch_id'] ?? 0);
+            $_SESSION['s_login_attempts']     = 0;
             setcookie('sp_seen_first_login_note', '1', ['expires' => time() + 60 * 60 * 24 * 365 * 5, 'path' => '/', 'secure' => erp_https(), 'httponly' => true, 'samesite' => 'Lax']);
             header('Location: index.php');
             exit();
@@ -82,7 +166,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
             $_SESSION['s_login_locked_until'] = time() + 60;
             $_SESSION['s_login_attempts'] = 0;
         }
-        $login_error = 'Invalid Student ID, Branch or Password!';
+        $login_error = 'Invalid Student ID / Guardian Mobile, Branch or Password!';
     }
 }
 
@@ -117,7 +201,7 @@ $lg_logo = login_ui_logo_url($pdo, '../');
         <div class="lg-card">
             <div class="lg-bar"></div>
             <h2>সাইন-ইন</h2>
-            <p class="lg-sub">নিজের Student ID ও পাসওয়ার্ড দিয়ে প্রবেশ করুন</p>
+            <p class="lg-sub">নিজের Student ID অথবা অভিভাবকের মোবাইল ও পাসওয়ার্ড দিয়ে প্রবেশ করুন</p>
 
             <?php if ($login_error): ?><div class="lg-alert err"><i class="fa-solid fa-circle-exclamation mt-1"></i><span><?php echo sp_e($login_error); ?></span></div><?php endif; ?>
 
@@ -142,9 +226,9 @@ $lg_logo = login_ui_logo_url($pdo, '../');
                 <?php endif; ?>
 
                 <div class="lg-field">
-                    <label class="lg-label">User Name (Student ID)</label>
+                    <label class="lg-label">Student ID / Guardian Mobile</label>
                     <div class="lg-input"><i class="fa-solid fa-user"></i>
-                        <input type="text" name="student_id" placeholder="যেমন: 260101003" value="<?php echo sp_e($_POST['student_id'] ?? ''); ?>" required autofocus></div>
+                        <input type="text" name="student_id" placeholder="যেমন: 260101003 বা 017XXXXXXXX" value="<?php echo sp_e($_POST['student_id'] ?? ''); ?>" required autofocus></div>
                 </div>
                 <div class="lg-field">
                     <label class="lg-label">Password</label>

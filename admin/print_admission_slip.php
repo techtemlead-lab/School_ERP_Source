@@ -6,7 +6,13 @@ if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_p
 // admin/print_admission_slip.php - Admission Module > Applied Student List > Print Admission Slip
 // Applicant List থেকে "Print Admission Slip" বাটনে ক্লিক করলে এই পেজ ওপেন হয় — public admission_slip.php-এর
 // মতোই লেআউট, কিন্তু এটা admin session দিয়ে সরাসরি id ধরে প্রিন্ট করার জন্য (token লাগে না)।
+require_once __DIR__ . '/../config/document_templates.php';
+require_once __DIR__ . '/../config/branding_policy.php';
+
 function apsv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+
+$aps_layout = ($_GET['layout'] ?? 'classic') === 'modern_executive' ? 'modern_executive' : 'classic';
+$show_powered = erp_branding_resolve_show('certificate_suite', true);
 
 // institute_settings এ website কলাম না থাকলে নিরাপদে যোগ করে দেওয়া হচ্ছে
 // (পাবলিক admission_slip.php-তে এই চেক আছে, admin কপিতে ছিল না — সেই কারণে crash করতো)
@@ -21,6 +27,9 @@ if (!$aps_col_chk->fetch()) {
 $id = (int) ($_GET['id'] ?? 0);
 $student = null;
 if ($id > 0) {
+    $aps_where = ['s.id = ?'];
+    $aps_params = [$id];
+    branch_apply_filter($aps_where, $aps_params, 's.branch_id');
     $stmt = $pdo->prepare(
         "SELECT s.*, c.class_name, sh.shift_name, sec.section_name, ses.session_name, g.group_name, m.medium_name
          FROM students s
@@ -30,9 +39,9 @@ if ($id > 0) {
          LEFT JOIN academic_sessions ses ON ses.id = s.session_id
          LEFT JOIN academic_groups g ON g.id = s.group_id
          LEFT JOIN academic_mediums m ON m.id = c.medium_id
-         WHERE s.id = ?"
+         WHERE " . implode(' AND ', $aps_where)
     );
-    $stmt->execute([$id]);
+    $stmt->execute($aps_params);
     $student = $stmt->fetch();
 }
 
@@ -62,19 +71,44 @@ if ($fr_bid2 !== null) {
     table.aps-table td { border: 1px solid #d7dde3; padding: 10px 14px; }
     table.aps-table td.aps-label { background: #f1f6fb; font-weight: 700; width: 25%; }
     .aps-sign { text-align: right; margin-top: 40px; padding-top: 6px; border-top: 1px solid #333; width: 220px; margin-left: auto; font-size: 12.5px; color: #333; }
+
+    /* --- Modern Executive Layout --- */
+    .aps-card.tpl-modern_executive {
+        border: 1px solid #cbd5e1; border-top: 6px solid #1e3a8a; border-radius: 10px;
+        box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    }
+    .aps-card.tpl-modern_executive .aps-photo,
+    .aps-card.tpl-modern_executive .aps-photo-placeholder {
+        border-radius: 10px; border: 2px solid #1e3a8a; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+    }
+    .aps-card.tpl-modern_executive table.aps-table td.aps-label {
+        background: #eff6ff; color: #1e3a8a;
+    }
+    .aps-card.tpl-classic .aps-exec-only { display: none !important; }
+    .aps-card.tpl-modern_executive .aps-classic-only { display: none !important; }
+    .aps-footer-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 28px; }
+    .aps-powered { margin-top: 12px; text-align: right; font-size: 10px; color: #64748b; }
 </style>
 
 <div class="aps-wrap">
 <?php if (!$student): ?>
     <div class="alert alert-danger">Applicant খুঁজে পাওয়া যায়নি।</div>
     <a href="index.php?page=admission_applicants" class="btn btn-outline-secondary btn-sm no-print"><i class="fa-solid fa-arrow-left"></i> Applicant List</a>
-<?php else: ?>
-    <div class="d-flex justify-content-between align-items-center mb-3 no-print">
+<?php else:
+    $aps_qr_payload = 'ADMS|' . ($student['student_id'] ?? $id) . '|S:' . ($student['session_name'] ?? '');
+?>
+    <div class="d-flex justify-content-between align-items-center mb-3 no-print flex-wrap gap-2">
         <a href="index.php?page=admission_applicants" class="btn btn-outline-secondary btn-sm"><i class="fa-solid fa-arrow-left"></i> Applicant List</a>
-        <button type="button" class="btn btn-primary btn-sm" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
+        <div class="d-flex align-items-center gap-2">
+            <select id="apsLayoutSelect" class="form-select form-select-sm" style="width:auto;" onchange="switchApsLayout(this.value)">
+                <option value="classic" <?php echo $aps_layout === 'classic' ? 'selected' : ''; ?>>Classic Layout</option>
+                <option value="modern_executive" <?php echo $aps_layout === 'modern_executive' ? 'selected' : ''; ?>>Modern Executive (Pill + QR)</option>
+            </select>
+            <button type="button" class="btn btn-primary btn-sm" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
+        </div>
     </div>
 
-    <div class="aps-card">
+    <div id="apsCard" class="aps-card tpl-<?php echo apsv($aps_layout); ?>">
         <?php if (!empty($inst['logo_path'])): ?><img src="../<?php echo apsv($inst['logo_path']); ?>" class="aps-logo"><?php endif; ?>
         <?php if (!empty($student['photo_path'])): ?>
             <img src="../<?php echo apsv($student['photo_path']); ?>" class="aps-photo">
@@ -90,7 +124,10 @@ if ($fr_bid2 !== null) {
             <?php $phone = $inst['phone_number'] ?: ($branch['phone'] ?? ''); ?>
             <?php if ($phone): ?><div class="aps-school-meta">Phone: <?php echo apsv($phone); ?></div><?php endif; ?>
             <?php if (!empty($inst['website'])): ?><div class="aps-school-meta" style="color:#1565c0;"><?php echo apsv($inst['website']); ?></div><?php endif; ?>
-            <div class="aps-slip-title">Admission Slip for Session : <?php echo apsv($student['session_name']); ?></div>
+            <div class="aps-slip-title aps-classic-only">Admission Slip for Session : <?php echo apsv($student['session_name']); ?></div>
+            <div class="aps-exec-only mt-2">
+                <?php echo dt_ribbon_badge('Admission Slip — Session ' . ($student['session_name'] ?? ''), 'linear-gradient(135deg, #1d4ed8, #1e3a8a)'); ?>
+            </div>
         </div>
 
         <table class="aps-table">
@@ -116,7 +153,30 @@ if ($fr_bid2 !== null) {
             </tr>
         </table>
 
-        <div class="aps-sign">Signature of Authority</div>
+        <div class="aps-footer-row">
+            <div class="aps-exec-only text-center">
+                <?php echo dt_qr_img($aps_qr_payload, 64); ?>
+                <div style="font-size:9.5px;color:#64748b;margin-top:2px;">Verify Slip</div>
+            </div>
+            <div class="aps-sign" style="margin-top:0;">Signature of Authority</div>
+        </div>
+        <?php if ($show_powered): ?>
+            <div class="aps-powered">Powered by TechTeam</div>
+        <?php endif; ?>
     </div>
+    <?php echo dt_qr_script(); ?>
+    <script>
+        function switchApsLayout(layout) {
+            const card = document.getElementById('apsCard');
+            if (!card) return;
+            card.classList.remove('tpl-classic', 'tpl-modern_executive');
+            card.classList.add('tpl-' + (layout === 'modern_executive' ? 'modern_executive' : 'classic'));
+            try {
+                const u = new URL(window.location.href);
+                u.searchParams.set('layout', layout);
+                window.history.replaceState({}, '', u.toString());
+            } catch (e) {}
+        }
+    </script>
 <?php endif; ?>
 </div>

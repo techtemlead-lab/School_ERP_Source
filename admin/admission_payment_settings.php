@@ -23,25 +23,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_gateway'])) {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['aps_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
     } else {
+        $allowed_providers = ['sslcommerz', 'shurjopay', 'paystation', 'eps', 'ibbl_ipay'];
+        $auto_provider = in_array($_POST['auto_provider'] ?? '', $allowed_providers, true) ? $_POST['auto_provider'] : 'sslcommerz';
+        $mcash_type = in_array($_POST['mcash_type'] ?? '', ['Personal', 'Merchant', 'Agent'], true) ? $_POST['mcash_type'] : 'Merchant';
+
         $stmt = $pdo->prepare(
             "INSERT INTO admission_fee_gateway_settings
-                (id, ac_head_id, online_payment_enabled, manual_enabled, bkash_number, bkash_type, nagad_number, nagad_type, manual_instructions,
+                (id, ac_head_id, online_payment_enabled, manual_enabled, bkash_number, bkash_type, nagad_number, nagad_type,
+                 mcash_number, mcash_type, cellfin_number, ibbl_account_no, ibbl_branch_name, manual_instructions,
                  auto_enabled, auto_provider,
                  sslcz_store_id, sslcz_store_password, sslcz_sandbox,
                  shurjopay_username, shurjopay_password, shurjopay_prefix, shurjopay_sandbox,
                  paystation_merchant_id, paystation_password, paystation_sandbox,
-                 eps_merchant_id, eps_username, eps_password, eps_hash_key, eps_sandbox, online_head_ids)
-             VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?,
+                 eps_merchant_id, eps_username, eps_password, eps_hash_key, eps_sandbox,
+                 ibbl_merchant_id, ibbl_api_key, ibbl_api_secret, ibbl_sandbox, online_head_ids)
+             VALUES (1, ?, ?, ?, ?, ?, ?, ?,
+                     ?, ?, ?, ?, ?, ?,
                      ?, ?,
                      ?, ?, ?,
                      ?, ?, ?, ?,
                      ?, ?, ?,
-                     ?, ?, ?, ?, ?, ?)
+                     ?, ?, ?, ?, ?,
+                     ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE
                 ac_head_id = VALUES(ac_head_id), online_payment_enabled = VALUES(online_payment_enabled),
                 manual_enabled = VALUES(manual_enabled),
                 bkash_number = VALUES(bkash_number), bkash_type = VALUES(bkash_type),
                 nagad_number = VALUES(nagad_number), nagad_type = VALUES(nagad_type),
+                mcash_number = VALUES(mcash_number), mcash_type = VALUES(mcash_type),
+                cellfin_number = VALUES(cellfin_number),
+                ibbl_account_no = VALUES(ibbl_account_no), ibbl_branch_name = VALUES(ibbl_branch_name),
                 manual_instructions = VALUES(manual_instructions),
                 auto_enabled = VALUES(auto_enabled), auto_provider = VALUES(auto_provider),
                 sslcz_store_id = VALUES(sslcz_store_id),
@@ -57,6 +68,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_gateway'])) {
                 eps_password = CASE WHEN VALUES(eps_password) = '' THEN eps_password ELSE VALUES(eps_password) END,
                 eps_hash_key = CASE WHEN VALUES(eps_hash_key) = '' THEN eps_hash_key ELSE VALUES(eps_hash_key) END,
                 eps_sandbox = VALUES(eps_sandbox),
+                ibbl_merchant_id = VALUES(ibbl_merchant_id),
+                ibbl_api_key = CASE WHEN VALUES(ibbl_api_key) = '' THEN ibbl_api_key ELSE VALUES(ibbl_api_key) END,
+                ibbl_api_secret = CASE WHEN VALUES(ibbl_api_secret) = '' THEN ibbl_api_secret ELSE VALUES(ibbl_api_secret) END,
+                ibbl_sandbox = VALUES(ibbl_sandbox),
                 online_head_ids = VALUES(online_head_ids)"
         );
 
@@ -76,9 +91,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_gateway'])) {
             $_POST['bkash_type'] ?? 'Personal',
             trim($_POST['nagad_number'] ?? ''),
             $_POST['nagad_type'] ?? 'Personal',
+            trim($_POST['mcash_number'] ?? ''),
+            $mcash_type,
+            trim($_POST['cellfin_number'] ?? ''),
+            trim($_POST['ibbl_account_no'] ?? ''),
+            trim($_POST['ibbl_branch_name'] ?? ''),
             trim($_POST['manual_instructions'] ?? ''),
             isset($_POST['auto_enabled']) ? 1 : 0,
-            $_POST['auto_provider'] ?? 'sslcommerz',
+            $auto_provider,
             trim($_POST['sslcz_store_id'] ?? ''),
             $enc('sslcz_store_password'), // খালি রাখলে পুরনো Password-ই থেকে যাবে
             isset($_POST['sslcz_sandbox']) ? 1 : 0,
@@ -94,6 +114,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_gateway'])) {
             $enc('eps_password'),
             $enc('eps_hash_key'),
             isset($_POST['eps_sandbox']) ? 1 : 0,
+            trim($_POST['ibbl_merchant_id'] ?? ''),
+            $enc('ibbl_api_key'),
+            $enc('ibbl_api_secret'),
+            isset($_POST['ibbl_sandbox']) ? 1 : 0,
             implode(',', $posted_heads),
         ]);
         sec_log_activity($pdo, 'Admission', 'Update', 'Admission Payment Gateway সেটিংস আপডেট করা হয়েছে');
@@ -224,10 +248,10 @@ $active_provider = $gateway['auto_provider'] ?? 'sslcommerz';
         <?php endif; ?>
 
         <hr>
-        <h6 class="fw-bold mb-2"><i class="fa-solid fa-mobile-screen-button me-2 text-primary"></i>Manual Payment (bKash / Nagad)</h6>
+        <h6 class="fw-bold mb-2"><i class="fa-solid fa-mobile-screen-button me-2 text-primary"></i>Manual Payment (bKash / Nagad / Islami Bank mCash / CellFin / Bank Deposit)</h6>
         <p class="text-muted small">
-            অভিভাবক/শিক্ষার্থী নিজে এই নাম্বারে Send Money করে Sender Number + Transaction ID জমা দেবেন — Admin যাচাই করে Approve করলে Finance-এ Paid এন্ট্রি বসবে।
-            এই একই নাম্বার তিন জায়গায় ব্যবহার হয় — Admission Fee (<a href="index.php?page=admission_fee_claims">Fee Claims / Payments</a>),
+            অভিভাবক/শিক্ষার্থী নিজে এই নাম্বারে বা ব্যাংক অ্যাকাউন্টে টাকা পাঠিয়ে Sender Number / A/C + Transaction ID / Deposit Slip জমা দেবেন — Admin যাচাই করে Approve করলে Finance-এ Paid এন্ট্রি বসবে।
+            এই একই নাম্বার/অ্যাকাউন্ট তিন জায়গায় ব্যবহার হয় — Admission Fee (<a href="index.php?page=admission_fee_claims">Fee Claims / Payments</a>),
             Exam Fee (<a href="index.php?page=result_exam_fee_collection">Exam Fee Online Payments</a>) এবং
             Monthly/Tuition Fee (<a href="index.php?page=finance_online_payments">Online Fee Payments</a>)।
         </p>
@@ -262,9 +286,35 @@ $active_provider = $gateway['auto_provider'] ?? 'sslcommerz';
                     <option value="Merchant" <?php echo ($gateway['nagad_type'] ?? '') === 'Merchant' ? 'selected' : ''; ?>>Merchant</option>
                 </select>
             </div>
+
+            <div class="col-md-4">
+                <label class="form-label fw-bold" style="font-size:13px; color:#065f46;">Islami Bank mCash Number</label>
+                <input type="text" name="mcash_number" class="form-control" value="<?php echo apsv($gateway['mcash_number'] ?? ''); ?>" placeholder="01XXXXXXXXX">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label fw-bold" style="font-size:13px; color:#065f46;">mCash Type</label>
+                <select name="mcash_type" class="form-select">
+                    <option value="Merchant" <?php echo ($gateway['mcash_type'] ?? 'Merchant') === 'Merchant' ? 'selected' : ''; ?>>Merchant</option>
+                    <option value="Personal" <?php echo ($gateway['mcash_type'] ?? '') === 'Personal' ? 'selected' : ''; ?>>Personal</option>
+                    <option value="Agent" <?php echo ($gateway['mcash_type'] ?? '') === 'Agent' ? 'selected' : ''; ?>>Agent</option>
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-bold" style="font-size:13px; color:#065f46;">Islami Bank CellFin Number</label>
+                <input type="text" name="cellfin_number" class="form-control" value="<?php echo apsv($gateway['cellfin_number'] ?? ''); ?>" placeholder="01XXXXXXXXX">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-bold" style="font-size:13px; color:#065f46;">IBBL Direct Bank Account No (Deposit Slip)</label>
+                <input type="text" name="ibbl_account_no" class="form-control" value="<?php echo apsv($gateway['ibbl_account_no'] ?? ''); ?>" placeholder="e.g. 2050XXXXXXXXXXXXX">
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-bold" style="font-size:13px; color:#065f46;">IBBL Branch Name</label>
+                <input type="text" name="ibbl_branch_name" class="form-control" value="<?php echo apsv($gateway['ibbl_branch_name'] ?? ''); ?>" placeholder="e.g. Motijheel Corporate Branch">
+            </div>
+
             <div class="col-12">
                 <label class="form-label fw-bold" style="font-size:13px;">অভিভাবকদের জন্য নির্দেশনা (ঐচ্ছিক)</label>
-                <textarea name="manual_instructions" class="form-control" rows="2" placeholder="যেমন: উপরের নাম্বারে Send Money করে Transaction ID এখানে জমা দিন।"><?php echo apsv($gateway['manual_instructions']); ?></textarea>
+                <textarea name="manual_instructions" class="form-control" rows="2" placeholder="যেমন: উপরের নাম্বারে Send Money বা IBBL অ্যাকাউন্টে জমা দিয়ে Transaction ID / Deposit Slip No এখানে জমা দিন।"><?php echo apsv($gateway['manual_instructions']); ?></textarea>
             </div>
         </div>
 
@@ -288,6 +338,7 @@ $active_provider = $gateway['auto_provider'] ?? 'sslcommerz';
                     <option value="shurjopay" <?php echo $active_provider === 'shurjopay' ? 'selected' : ''; ?>>ShurjoPay</option>
                     <option value="paystation" <?php echo $active_provider === 'paystation' ? 'selected' : ''; ?>>PayStation</option>
                     <option value="eps" <?php echo $active_provider === 'eps' ? 'selected' : ''; ?>>EPS (Easy Payment System)</option>
+                    <option value="ibbl_ipay" <?php echo $active_provider === 'ibbl_ipay' ? 'selected' : ''; ?>>ibbl_ipay (Islami Bank — iPay / mCash / CellFin Gateway)</option>
                 </select>
             </div>
         </div>
@@ -395,6 +446,32 @@ $active_provider = $gateway['auto_provider'] ?? 'sslcommerz';
             </p>
         </div>
 
+        <!-- ===== Islami Bank iPay ===== -->
+        <div id="providerBox_ibbl_ipay" class="border rounded p-3 mb-3" style="background:rgba(6,95,70,0.05); display:none;">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <strong style="color:#065f46;">Islami Bank Bangladesh PLC — iPay / mCash / CellFin Gateway</strong>
+                <div class="form-check form-switch mb-0">
+                    <input class="form-check-input" type="checkbox" name="ibbl_sandbox" id="ibblSandbox" <?php echo !empty($gateway['ibbl_sandbox']) ? 'checked' : ''; ?>>
+                    <label class="form-check-label" for="ibblSandbox">Sandbox (টেস্ট মোড)</label>
+                </div>
+            </div>
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label class="form-label" style="font-size:13px;">IBBL Merchant ID</label>
+                    <input type="text" name="ibbl_merchant_id" class="form-control" value="<?php echo apsv($gateway['ibbl_merchant_id'] ?? ''); ?>" placeholder="IBBL Merchant ID">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label" style="font-size:13px;">API Key (Encrypted)</label>
+                    <input type="password" name="ibbl_api_key" class="form-control" placeholder="<?php echo !empty($gateway['ibbl_api_key']) ? '•••••••• (বদলাতে না চাইলে খালি রাখুন)' : 'API Key'; ?>" autocomplete="new-password">
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label" style="font-size:13px;">API Secret (Encrypted)</label>
+                    <input type="password" name="ibbl_api_secret" class="form-control" placeholder="<?php echo !empty($gateway['ibbl_api_secret']) ? '•••••••• (বদলাতে না চাইলে খালি রাখুন)' : 'API Secret'; ?>" autocomplete="new-password">
+                </div>
+            </div>
+            <p class="text-muted small mt-2 mb-0">Islami Bank Bangladesh PLC (iPay / CellFin / mCash Merchant Portal) থেকে Merchant ID, API Key এবং API Secret নিয়ে এখানে বসান। ফাঁকা রাখলে পূর্বের সেভ করা Key/Secret অপরিবর্তিত থাকবে।</p>
+        </div>
+
         <button type="submit" name="save_gateway" class="btn btn-primary fw-bold mt-2">Save Gateway Settings</button>
     </form>
 </div>
@@ -402,7 +479,7 @@ $active_provider = $gateway['auto_provider'] ?? 'sslcommerz';
 <script>
 function apsToggleProvider() {
     const sel = document.getElementById('autoProviderSelect').value;
-    ['sslcommerz', 'shurjopay', 'paystation', 'eps'].forEach(p => {
+    ['sslcommerz', 'shurjopay', 'paystation', 'eps', 'ibbl_ipay'].forEach(p => {
         const box = document.getElementById('providerBox_' + p);
         if (box) box.style.display = (p === sel) ? 'block' : 'none';
     });

@@ -1,5 +1,5 @@
 """Local HTTP regression checks. Never target a production server."""
-import io,json,re,urllib.request,urllib.error,urllib.parse,http.cookiejar,zipfile,uuid,datetime
+import io,json,re,time,urllib.request,urllib.error,urllib.parse,http.cookiejar,zipfile,uuid,datetime
 class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*args,**kwargs): return None
 class Browser:
@@ -12,9 +12,13 @@ class Browser:
   hdr.update(headers or {})
   if isinstance(data,dict):data=urllib.parse.urlencode(data).encode();hdr['Content-Type']='application/x-www-form-urlencoded'
   req=urllib.request.Request('http://127.0.0.1:'+str(self.port)+path,data=data,headers=hdr)
-  try: r=self.opener.open(req,timeout=45)
-  except urllib.error.HTTPError as e:r=e
-  return r.code,r.read(),r.headers
+  for attempt in range(31):
+   try: r=self.opener.open(req,timeout=45)
+   except urllib.error.HTTPError as e:r=e
+   raw=r.read()
+   if r.code!=503 or b'All demo sessions are busy' not in raw or attempt==30:
+    return r.code,raw,r.headers
+   time.sleep(2)
 def check(ok,name):
  if not ok:raise AssertionError(name)
  print('PASS',name)

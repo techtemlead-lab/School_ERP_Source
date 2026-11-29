@@ -5,6 +5,8 @@
 // এখন admin/student_admission.php (Student Profile > Result ট্যাব) থেকেও একই ফাংশন
 // ব্যবহার হয়, যাতে দুই জায়গায় হিসাব কখনো আলাদা না হয়ে যায়।
 // -----------------------------------------------------------------
+require_once __DIR__ . '/branding_policy.php';
+require_once __DIR__ . '/document_templates.php';
 
 // -----------------------------------------------------------------
 // শাখা (Group) ও আরবি ব্লক সাপোর্ট
@@ -69,7 +71,7 @@ function rc_get_subject_defs(PDO $pdo, int $class_id, int $term_id, int $part_id
     require_once __DIR__ . '/subject_rank.php'; subject_rank_ensure($pdo);
     rc_ensure_result_block_column($pdo);
     $sql = "SELECT eas.part_id, eas.subject_id, eas.full_mark_exam, eas.pass_mark_exam, eas.pass_individual, eas.fail_on_absent,
-                   asub.subject_name, asub.subject_type, asub.optional_count, asub.group_id AS subject_group_id, asub.result_block
+                   asub.subject_name, asub.subject_code, asub.subject_type, asub.optional_count, asub.group_id AS subject_group_id, asub.result_block
             FROM exam_assign_subjects eas
             INNER JOIN academic_subjects asub ON asub.id = eas.subject_id
             WHERE eas.class_id = ? AND eas.term_id = ? AND eas.status = 'Active'";
@@ -88,7 +90,7 @@ function rc_get_subject_defs(PDO $pdo, int $class_id, int $term_id, int $part_id
         $sid = (int) $r['subject_id'];
         if (!isset($defs[$sid])) {
             $defs[$sid] = [
-                'subject_id' => $sid, 'name' => $r['subject_name'], 'parts' => [],
+                'subject_id' => $sid, 'name' => $r['subject_name'], 'code' => trim((string) ($r['subject_code'] ?? '')), 'parts' => [],
                 'subject_type' => $r['subject_type'] ?? 'Compulsory',
                 'group_id' => (int) ($r['subject_group_id'] ?? 0),
                 'result_block' => ($r['result_block'] ?? 'main') === 'arabic' ? 'arabic' : 'main',
@@ -1491,5 +1493,196 @@ function rc_set_result_lock(PDO $pdo, int $session_id, int $class_id, int $term_
         "INSERT INTO result_lock_audit (session_id, branch_id, class_id, term_id, action, acted_by) VALUES (?, ?, ?, ?, ?, ?)"
     );
     $log->execute([$session_id, $bid, $class_id, $term_id, $lock ? 'Locked' : 'Unlocked', $actor]);
+}
+}
+
+if (!function_exists('rc_report_card_templates')) {
+function rc_report_card_templates(): array
+{
+    return [
+        'Govt. / MPO'                  => 'Portrait standard academic transcript with grade table & signature bar',
+        'School (Classic)'             => 'Landscape maroon & gold heritage transcript with crest watermark',
+        'Framed Crest & Highest Marks' => 'Portrait olive/gold framed marksheet with Subject Highest Marks',
+        'Multi-Term Grand Final'       => 'Landscape multi-term marksheet with term comparison & grand final',
+        'International (IB / Cambridge)' => 'Portrait corporate navy/slate transcript with progress bars & QR verification',
+    ];
+}
+}
+
+if (!function_exists('rc_ensure_result_settings_schema')) {
+function rc_ensure_result_settings_schema(PDO $pdo): void
+{
+    static $done = false;
+    if ($done) { return; }
+    $done = true;
+    try {
+        $cols = $pdo->query("SHOW COLUMNS FROM exam_result_settings")->fetchAll(PDO::FETCH_ASSOC);
+        $by_name = [];
+        foreach ($cols as $c) { $by_name[$c['Field']] = $c; }
+        if (isset($by_name['report_card_template'])) {
+            $type_str = strtolower((string) ($by_name['report_card_template']['Type'] ?? ''));
+            if (preg_match('/varchar\((\d+)\)/', $type_str, $m) && (int) $m[1] < 50) {
+                $pdo->exec("ALTER TABLE exam_result_settings MODIFY COLUMN report_card_template VARCHAR(50) NOT NULL DEFAULT 'Govt. / MPO'");
+            }
+        }
+        if (!isset($by_name['show_absent_count'])) {
+            $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN show_absent_count TINYINT(1) NOT NULL DEFAULT 1 AFTER show_working_days_attend_absent");
+        }
+        if (!isset($by_name['enable_merit_tiebreaker'])) {
+            $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN enable_merit_tiebreaker TINYINT(1) NOT NULL DEFAULT 1 AFTER calculate_merit_position_by_marks");
+        }
+    } catch (Throwable $e) {
+        $done = false;
+    }
+}
+}
+
+if (!function_exists('rc_build_multiterm_sheet_data')) {
+/**
+ * Multi-Term Grand Final ল্যান্ডস্কেপ মার্কশিটের জন্য একক শিক্ষার্থীর সব টার্মের Part-ভিত্তিক ও চূড়ান্ত ফলাফল তৈরি করে।
+ */
+function rc_build_multiterm_sheet_data(PDO $pdo, int $session_id, int $class_id, array $student_row, array $term_ids, array $grade_bands, string $aggregate_type, string $arabic_mode = 'separate'): array
+{
+    $student_id = (int) ($student_row['id'] ?? 0);
+    $group_id   = (int) ($student_row['group_id'] ?? 0);
+    $term_ids   = array_values(array_unique(array_filter(array_map('intval', $term_ids))));
+    if (!$term_ids && $session_id > 0) {
+        $tq = $pdo->prepare("SELECT id FROM exam_terms WHERE session_id = ? AND status = 'Active' AND (parent_term_id IS NULL OR parent_term_id = 0) ORDER BY rank ASC, id ASC");
+        $tq->execute([$session_id]);
+        $term_ids = array_map('intval', $tq->fetchAll(PDO::FETCH_COLUMN));
+    }
+
+    $parts_stmt = $pdo->prepare("SELECT id, part_name, COALESCE(NULLIF(part_short_name, ''), part_name) AS short_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
+    $parts_stmt->execute([$session_id]);
+    $all_parts = $parts_stmt->fetchAll(PDO::FETCH_ASSOC);
+    $part_labels = [];
+    $part_order = [];
+    foreach ($all_parts as $ap) {
+        $pid = (int) $ap['id'];
+        $part_labels[$pid] = trim((string) $ap['short_name']);
+        $part_order[$pid] = count($part_order);
+    }
+
+    $term_names = [];
+    if ($term_ids) {
+        $in_t = implode(',', array_fill(0, count($term_ids), '?'));
+        $tn = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE id IN ($in_t)");
+        $tn->execute($term_ids);
+        foreach ($tn->fetchAll(PDO::FETCH_ASSOC) as $r) { $term_names[(int) $r['id']] = (string) $r['term_name']; }
+    }
+
+    $terms_meta = [];   // term_id => ['id'=>,'name'=>,'parts'=>[pid=>label],'summary'=>[...]]
+    $subjects_union = []; // subject_id => ['id'=>,'name'=>,'optional'=>,'terms'=>[tid=>[...]],'grand'=>[...]]
+
+    foreach ($term_ids as $tid) {
+        $defs_all = rc_get_subject_defs($pdo, $class_id, $tid, 0, $group_id);
+        $excl = rc_excluded_subjects($pdo, $defs_all, $tid, $student_id);
+        $defs_use = $excl ? array_diff_key($defs_all, $excl) : $defs_all;
+        if ($arabic_mode !== 'merged') {
+            [$defs_use] = rc_split_defs($defs_use);
+        }
+        $sids = array_keys($defs_use);
+        $marks_map = []; $att_map = [];
+        if ($sids) {
+            $in_s = implode(',', array_fill(0, count($sids), '?'));
+            $mk = $pdo->prepare("SELECT subject_id, part_id, marks_obtained FROM exam_marks WHERE term_id = ? AND student_id = ? AND subject_id IN ($in_s)");
+            $mk->execute(array_merge([$tid, $student_id], $sids));
+            foreach ($mk->fetchAll(PDO::FETCH_ASSOC) as $r) { $marks_map[(int) $r['subject_id']][(int) $r['part_id']] = $r['marks_obtained']; }
+
+            $at = $pdo->prepare("SELECT subject_id, part_id, status FROM exam_attendance_subject WHERE term_id = ? AND student_id = ? AND subject_id IN ($in_s)");
+            $at->execute(array_merge([$tid, $student_id], $sids));
+            foreach ($at->fetchAll(PDO::FETCH_ASSOC) as $r) { $att_map[(int) $r['subject_id']][(int) $r['part_id']] = $r['status']; }
+        }
+
+        $res = rc_student_result($defs_use, $marks_map, $att_map, $grade_bands);
+        $sr_by_sid = array_column($res['subject_rows'], null, 'subject_id');
+
+        // Active part IDs present in this term for this student's class subjects
+        $t_part_ids = [];
+        foreach ($defs_use as $sid => $d) {
+            foreach ($d['parts'] as $pid => $pinfo) {
+                if ((float) ($pinfo['full_mark_exam'] ?? 0) > 0) {
+                    $t_part_ids[(int) $pid] = $part_labels[(int) $pid] ?? ('P' . $pid);
+                }
+            }
+        }
+        uksort($t_part_ids, static fn(int $a, int $b): int => ($part_order[$a] ?? 999) <=> ($part_order[$b] ?? 999));
+
+        $terms_meta[$tid] = [
+            'id'      => $tid,
+            'name'    => $term_names[$tid] ?? ('Term #' . $tid),
+            'parts'   => $t_part_ids,
+            'summary' => [
+                'obtained_total' => $res['obtained_total'],
+                'full_total'     => $res['full_total'],
+                'percentage'     => $res['percentage'],
+                'gl'             => $res['overall_fail'] ? 'F' : $res['overall_gl'],
+                'gpa'            => $res['overall_fail'] ? 0.00 : $res['overall_gpa'],
+                'fail'           => $res['overall_fail'],
+                'fail_count'     => $res['fail_subject_count'],
+                'position'       => null,
+            ],
+        ];
+
+        foreach ($defs_use as $sid => $d) {
+            $sr = $sr_by_sid[$sid] ?? null;
+            if (!$sr) { continue; }
+            if (!isset($subjects_union[$sid])) {
+                $subjects_union[$sid] = [
+                    'subject_id' => (int) $sid,
+                    'name'       => $d['name'],
+                    'optional'   => !empty($sr['optional']),
+                    'terms'      => [],
+                    'grand'      => ['obtained' => 0.0, 'full' => 0.0, 'gl' => '-', 'gp' => 0.00, 'fail' => false],
+                ];
+            }
+            $pm = [];
+            foreach ($t_part_ids as $pid => $_pl) {
+                $abs = ($att_map[$sid][$pid] ?? 'Present') === 'Absent';
+                $val = $marks_map[$sid][$pid] ?? null;
+                $pm[$pid] = $abs ? 'Ab' : ($val !== null ? (float) $val : '-');
+            }
+            $subjects_union[$sid]['terms'][$tid] = [
+                'parts'    => $pm,
+                'obtained' => (float) ($sr['obtained'] ?? 0),
+                'full'     => (float) ($sr['full'] ?? 0),
+                'gl'       => !empty($sr['fail']) ? 'F' : (string) ($sr['gl'] ?? '-'),
+                'gp'       => !empty($sr['fail']) ? 0.00 : (float) ($sr['gp'] ?? 0),
+                'fail'     => !empty($sr['fail']),
+                'not_taken'=> !empty($sr['not_taken']),
+            ];
+        }
+    }
+
+    $agg = rc_aggregate_terms_result($pdo, $student_id, $term_ids, $class_id, $aggregate_type, $grade_bands);
+    foreach ($agg['subject_breakdown'] as $sid => $sb) {
+        if (!isset($subjects_union[$sid])) { continue; }
+        $obt = (float) ($sb['avg_obtained'] ?? 0);
+        $full = (float) ($sb['avg_full'] ?? 0);
+        $pct = $full > 0 ? ($obt / $full) * 100 : 0.0;
+        $mb = rc_match_grade_band($pct, $grade_bands);
+        $gl = $mb ? (string) $mb['grade_letter'] : 'F';
+        $gp = $mb ? (float) $mb['gpa'] : 0.00;
+        $subjects_union[$sid]['grand'] = [
+            'obtained' => $obt,
+            'full'     => $full,
+            'gl'       => $gl,
+            'gp'       => $gp,
+            'fail'     => ($gl === 'F'),
+        ];
+    }
+
+    return [
+        'terms'    => $terms_meta,
+        'subjects' => array_values($subjects_union),
+        'grand'    => [
+            'obtained_total' => (float) ($agg['final_obtained'] ?? 0),
+            'full_total'     => (float) ($agg['final_full'] ?? 0),
+            'percentage'     => (float) ($agg['final_percentage'] ?? 0),
+            'gl'             => !empty($agg['final_fail']) ? 'F' : (string) ($agg['final_gl'] ?? 'F'),
+            'gpa'            => !empty($agg['final_fail']) ? 0.00 : (float) ($agg['final_gpa'] ?? 0),
+            'fail'           => !empty($agg['final_fail']),
+        ],
+    ];
 }
 }

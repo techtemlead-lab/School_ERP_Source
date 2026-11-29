@@ -75,6 +75,7 @@ $page_map = [
     'routine_view'                => __DIR__ . '/routine_view.php', // টিচারের নিজের রুটিন (admin এর ক্লাস-ভিত্তিক ভিউ না)
     'hr_view_info'                => __DIR__ . '/hr_view_info.php',
     'hr_update_info'              => __DIR__ . '/hr_update_info.php',
+    'leave_applications'          => __DIR__ . '/leave_applications.php',
     'result_exam_routine'         => __DIR__ . '/exam_routine.php',
     'result_marks_entry_subject'  => __DIR__ . '/../admin/result_marks_entry_subject.php',
     'result_formative_entry'      => __DIR__ . '/../admin/result_formative_entry.php',
@@ -92,6 +93,7 @@ $breadcrumb_labels = [
     'routine_view'                => 'Routine Module &gt; My Class Routine',
     'hr_view_info'                => 'Human Resource &gt; HR Module &gt; View Information',
     'hr_update_info'              => 'Human Resource &gt; HR Module &gt; Update Information',
+    'leave_applications'          => 'Human Resource &gt; Leave Applications',
     'result_exam_routine'         => 'Result Module &gt; Exam Procedure &gt; Exam Routine',
     'result_marks_entry_subject'  => 'Result Module &gt; Exam Procedure &gt; Marks Entry (Subject)',
     'result_formative_entry'      => 'Result Module &gt; Exam Procedure &gt; Formative / Class Test Entry',
@@ -116,6 +118,9 @@ if ($tp_policy_blocked) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0f766e">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <link rel="manifest" href="../manifest.php">
     <title>Teacher Portal - <?php echo tp_e($GLOBALS['tenant']['school_name'] ?? 'School ERP'); ?></title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -222,6 +227,40 @@ if ($tp_policy_blocked) {
             background: white; border-radius: 10px; border: 1px solid #e2e8f0;
             box-shadow: 0 2px 10px rgba(0,0,0,0.02); padding: 25px; margin-bottom: 25px;
         }
+        .sidebar-overlay {
+            display: none; position: fixed; inset: 0;
+            background: rgba(15, 23, 42, 0.55); z-index: 1050;
+        }
+        .sidebar-overlay.active { display: block; }
+        .mobile-menu-btn {
+            background: transparent; border: 1px solid rgba(255, 255, 255, 0.25);
+            color: #fff; border-radius: 6px; width: 36px; height: 36px;
+            display: inline-flex; align-items: center; justify-content: center;
+            cursor: pointer; padding: 0;
+        }
+        @media (max-width: 991.98px) {
+            .sidebar {
+                transform: translateX(-100%);
+                z-index: 1055;
+                width: 268px !important;
+                transition: transform .25s ease;
+            }
+            .sidebar.mobile-open { transform: translateX(0); }
+            .sidebar.collapsed .brand-text,
+            .sidebar.collapsed .sidebar-search,
+            .sidebar.collapsed .menu-text { display: initial !important; }
+            .sidebar.collapsed .sidebar-menu li a { justify-content: space-between; padding: 11px 20px; }
+            .main-wrapper,
+            .main-wrapper.expanded,
+            .main-wrapper.collapsed {
+                margin-left: 0 !important;
+                width: 100% !important;
+            }
+            .content-body { padding: 14px 12px; }
+            .content-body .table-responsive,
+            .content-body .card-custom { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+            .breadcrumb-bar { padding: 8px 14px; flex-wrap: wrap; gap: 4px; }
+        }
     </style>
 </head>
 <body>
@@ -229,6 +268,7 @@ if ($tp_policy_blocked) {
 
     <!-- SIDEBAR -->
     <?php include 'sidebar.php'; ?>
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
 
     <!-- MAIN WRAPPER -->
     <div class="main-wrapper" id="mainWrapper">
@@ -237,6 +277,7 @@ if ($tp_policy_blocked) {
         <div class="sticky-top-area">
             <div class="top-navbar">
                 <div class="d-flex align-items-center gap-2">
+                    <button type="button" class="mobile-menu-btn d-lg-none" id="mobileSidebarToggle" aria-label="Toggle Menu"><i class="fa-solid fa-bars"></i></button>
                     <span class="badge" style="background:#38bdf8;color:#0a2540;font-weight:700;">Teacher Portal</span>
                 </div>
 
@@ -336,10 +377,38 @@ if ($tp_policy_blocked) {
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script>
-        document.getElementById('toggleSidebar').addEventListener('click', function () {
-            document.getElementById('sidebar').classList.toggle('collapsed');
-            document.getElementById('mainWrapper').classList.toggle('expanded');
-        });
+        (function () {
+            var sidebar = document.getElementById('sidebar');
+            var mainWrapper = document.getElementById('mainWrapper');
+            var overlay = document.getElementById('sidebarOverlay');
+            var toggleBtn = document.getElementById('toggleSidebar');
+            var mobileBtn = document.getElementById('mobileSidebarToggle');
+            function isMobile() { return window.innerWidth < 992; }
+            function closeMobileDrawer() {
+                if (sidebar) sidebar.classList.remove('mobile-open');
+                if (overlay) overlay.classList.remove('active');
+            }
+            function handleSidebarToggle() {
+                if (!sidebar) return;
+                if (isMobile()) {
+                    var open = !sidebar.classList.contains('mobile-open');
+                    sidebar.classList.toggle('mobile-open', open);
+                    if (overlay) overlay.classList.toggle('active', open);
+                } else {
+                    sidebar.classList.toggle('collapsed');
+                    if (mainWrapper) mainWrapper.classList.toggle('expanded');
+                }
+            }
+            if (toggleBtn) toggleBtn.addEventListener('click', handleSidebarToggle);
+            if (mobileBtn) mobileBtn.addEventListener('click', handleSidebarToggle);
+            if (overlay) overlay.addEventListener('click', closeMobileDrawer);
+            window.addEventListener('resize', function () {
+                if (!isMobile()) closeMobileDrawer();
+            });
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('../sw.js').catch(function () {});
+            }
+        })();
         var tpSearch = document.querySelector('.sidebar-search .search-input');
         if (tpSearch) {
             tpSearch.addEventListener('input', function () {

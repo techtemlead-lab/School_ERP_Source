@@ -31,16 +31,20 @@ try {
         } else {
             $gw_post = af_gateway_settings($pdo);
             $p_month = (int) ($_POST['month'] ?? 0);
-            $method = in_array($_POST['method'] ?? '', ['bKash', 'Nagad'], true) ? $_POST['method'] : 'bKash';
+            $allowed_methods = ['bKash', 'Nagad', 'IBBL-mCash', 'IBBL-CellFin', 'IBBL-Bank'];
+            $method = in_array($_POST['method'] ?? '', $allowed_methods, true) ? $_POST['method'] : 'bKash';
             $trx_id = trim($_POST['trx_id'] ?? '');
             $sender = trim($_POST['sender_number'] ?? '');
+            $sender_ok = ($method === 'IBBL-Bank') ? (strlen($sender) >= 4) : (bool) preg_match('/^01[0-9]{9}$/', $sender);
 
-            if (empty($gw_post['manual_enabled'])) {
-                $mf_err = 'ম্যানুয়াল bKash/Nagad পেমেন্ট বর্তমানে বন্ধ আছে।';
+            if (empty($gw_post['manual_enabled']) || !af_manual_channels_ready($gw_post)) {
+                $mf_err = 'ম্যানুয়াল পেমেন্ট বর্তমানে বন্ধ আছে।';
             } elseif ($p_month < 1 || $p_month > 12) {
                 $mf_err = 'কোন মাসের ফি জমা দিচ্ছেন তা বেছে নিন।';
-            } elseif (!preg_match('/^01[0-9]{9}$/', $sender)) {
-                $mf_err = 'সঠিক ১১ ডিজিটের প্রেরক মোবাইল নম্বর লিখুন।';
+            } elseif (!$sender_ok) {
+                $mf_err = ($method === 'IBBL-Bank')
+                    ? 'সঠিক ব্যাংক অ্যাকাউন্ট নম্বর বা জমা প্রদানকারীর তথ্য (কমপক্ষে ৪ অক্ষর) লিখুন।'
+                    : 'সঠিক ১১ ডিজিটের প্রেরক মোবাইল নম্বর লিখুন।';
             } elseif (strlen($trx_id) < 4) {
                 $mf_err = 'সঠিক Transaction ID লিখুন।';
             } else {
@@ -102,9 +106,13 @@ try {
     }
     $head_filter_on = !empty($allowed_heads);
 
-    $bkash_no = trim((string) ($gw['bkash_number'] ?? ''));
-    $nagad_no = trim((string) ($gw['nagad_number'] ?? ''));
-    $manual_ready = !empty($gw['manual_enabled']) && ($bkash_no !== '' || $nagad_no !== '');
+    $bkash_no    = trim((string) ($gw['bkash_number'] ?? ''));
+    $nagad_no    = trim((string) ($gw['nagad_number'] ?? ''));
+    $mcash_no    = trim((string) ($gw['mcash_number'] ?? ''));
+    $cellfin_no  = trim((string) ($gw['cellfin_number'] ?? ''));
+    $ibbl_ac     = trim((string) ($gw['ibbl_account_no'] ?? ''));
+    $ibbl_branch = trim((string) ($gw['ibbl_branch_name'] ?? ''));
+    $manual_ready = !empty($gw['manual_enabled']) && af_manual_channels_ready($gw);
 
     // এই সেশনের জমা দেওয়া Manual claim গুলো (মাস => claim) — স্ট্যাটাস দেখানোর জন্য
     $claims = [];
@@ -223,7 +231,7 @@ $pay_result = $_GET['payment'] ?? '';
             <hr class="my-3">
             <h6 class="fw-bold mb-2" style="font-size:13px;color:#334155;">
                 <i class="fa-solid fa-mobile-screen-button me-1 text-primary"></i>
-                <?php echo $auto_ready ? 'অথবা ম্যানুয়ালি bKash/Nagad এ পাঠিয়ে Transaction ID জমা দিন' : 'bKash/Nagad এ পাঠিয়ে Transaction ID জমা দিন'; ?>
+                <?php echo $auto_ready ? 'অথবা ম্যানুয়ালি পাঠিয়ে Transaction ID / Slip No জমা দিন' : 'নিচের চ্যানেলে পাঠিয়ে Transaction ID / Slip No জমা দিন'; ?>
             </h6>
             <div class="p-3 rounded mb-3" style="background:#ecfdf5;">
                 <?php if ($bkash_no !== ''): ?>
@@ -231,6 +239,18 @@ $pay_result = $_GET['payment'] ?? '';
                 <?php endif; ?>
                 <?php if ($nagad_no !== ''): ?>
                     <div class="mb-1"><strong>Nagad (<?php echo sp_e($gw['nagad_type'] ?? 'Personal'); ?>):</strong> <?php echo sp_e($nagad_no); ?></div>
+                <?php endif; ?>
+                <?php if ($mcash_no !== ''): ?>
+                    <div class="mb-1"><strong>Islami Bank mCash (<?php echo sp_e($gw['mcash_type'] ?? 'Merchant'); ?>):</strong> <?php echo sp_e($mcash_no); ?></div>
+                <?php endif; ?>
+                <?php if ($cellfin_no !== ''): ?>
+                    <div class="mb-1"><strong>Islami Bank CellFin:</strong> <?php echo sp_e($cellfin_no); ?></div>
+                <?php endif; ?>
+                <?php if ($ibbl_ac !== ''): ?>
+                    <div class="mb-1">
+                        <strong>IBBL Bank Deposit A/C:</strong> <?php echo sp_e($ibbl_ac); ?>
+                        <?php if ($ibbl_branch !== ''): ?> (<?php echo sp_e($ibbl_branch); ?>)<?php endif; ?>
+                    </div>
                 <?php endif; ?>
                 <?php if (trim((string) ($gw['manual_instructions'] ?? '')) !== ''): ?>
                     <div class="text-muted mt-2" style="font-size:12.5px;"><?php echo nl2br(sp_e($gw['manual_instructions'])); ?></div>
@@ -255,11 +275,14 @@ $pay_result = $_GET['payment'] ?? '';
                     <select name="method" class="form-select form-select-sm">
                         <?php if ($bkash_no !== ''): ?><option value="bKash">bKash</option><?php endif; ?>
                         <?php if ($nagad_no !== ''): ?><option value="Nagad">Nagad</option><?php endif; ?>
+                        <?php if ($mcash_no !== ''): ?><option value="IBBL-mCash">IBBL mCash</option><?php endif; ?>
+                        <?php if ($cellfin_no !== ''): ?><option value="IBBL-CellFin">IBBL CellFin</option><?php endif; ?>
+                        <?php if ($ibbl_ac !== ''): ?><option value="IBBL-Bank">IBBL Bank Deposit</option><?php endif; ?>
                     </select>
                 </div>
                 <div class="col-6 col-md-3">
-                    <label class="form-label fw-bold" style="font-size:12.5px;">যে নাম্বার থেকে পাঠিয়েছেন</label>
-                    <input type="text" name="sender_number" class="form-control form-control-sm" placeholder="01XXXXXXXXX">
+                    <label class="form-label fw-bold" style="font-size:12.5px;">প্রেরক নম্বর / ব্যাংক A/C</label>
+                    <input type="text" name="sender_number" class="form-control form-control-sm" placeholder="01XXXXXXXXX / Bank A/C" required>
                 </div>
                 <div class="col-6 col-md-3">
                     <label class="form-label fw-bold" style="font-size:12.5px;">Transaction ID</label>

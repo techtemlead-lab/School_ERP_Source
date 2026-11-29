@@ -1,14 +1,37 @@
 <?php
 // config/seat_card_helper.php - Exam Seat Plan কার্ডের ডিজাইন (Admin + Student পোর্টাল দুই জায়গায় একই)
 require_once __DIR__ . '/branding_policy.php';
+require_once __DIR__ . '/document_templates.php';
 if (!function_exists('sc_e')) {
     function sc_e($v): string { return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8'); }
 }
 
-if (!function_exists('sc_css')) {
-    function sc_css(): string
+if (!function_exists('sc_seat_templates')) {
+    function sc_seat_templates(): array
     {
-        return <<<'CSS'
+        return [
+            'modern_card'    => 'Modern Card (Default 2×4)',
+            'ribbon_10up'    => 'Ribbon Compact (2×5 — 10 Cards/Page)',
+            'bench_bold_8up' => 'Bench Bold Desk Label (2×4 — 8 Cards/Page)',
+            'room_matrix'    => 'Notice-Board Room Matrix',
+        ];
+    }
+}
+
+if (!function_exists('sc_normalize_seat_template')) {
+    function sc_normalize_seat_template(?string $tpl): string
+    {
+        $t = trim((string) ($tpl ?? ''));
+        $valid = array_keys(sc_seat_templates());
+        return in_array($t, $valid, true) ? $t : 'modern_card';
+    }
+}
+
+if (!function_exists('sc_css')) {
+    function sc_css(string $template = 'modern_card'): string
+    {
+        $tpl = sc_normalize_seat_template($template);
+        $css = <<<'CSS'
 <style>
 @page { size: A4 portrait; margin: 0; }
 @media print {
@@ -20,6 +43,10 @@ if (!function_exists('sc_css')) {
     * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     .sc-grid { display: grid !important; grid-template-columns: repeat(2, 93mm); justify-content: center; gap: 5mm !important; padding: 8mm !important; }
     .sc-grid .seatcard { width: 93mm !important; box-shadow: none !important; }
+    .sc-page-10up, .sc-page-8up { margin: 0 !important; border: none !important; box-shadow: none !important; page-break-after: always; break-after: page; }
+    .sc-page-10up:last-child, .sc-page-8up:last-child { page-break-after: auto; break-after: auto; }
+    .sc-room-block { box-shadow: none !important; border: 1px solid #94a3b8 !important; page-break-inside: avoid; break-inside: avoid; }
+    .sc-room-block + .sc-room-block { page-break-before: always; break-before: page; }
 }
 .sc-grid { display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: 16px; }
 .seatcard {
@@ -78,18 +105,140 @@ if (!function_exists('sc_css')) {
 .seatcard .sc-brand { text-align: right; line-height: 1.1; flex: 0 0 auto; }
 .seatcard .sc-pow-lbl { display: block; font-size: 7.5px; font-style: italic; color: #64748b; }
 .seatcard .sc-pow-logo { height: 15px; width: auto; display: block; margin: 2px 0 0 auto; }
-/* ====== Grayscale Print Mode (.sc-grid.sc-gray) ====== */
-.sc-grid.sc-gray img { filter: grayscale(100%); -webkit-filter: grayscale(100%); }
-.sc-grid.sc-gray .seatcard { border-color: #1f2937 !important; }
+
+/* ====== Ribbon 10-Up Compact Seat Plan (2x5 = 10 per A4 Portrait) ====== */
+.sc-pages-wrap { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.sc-page-10up {
+    width: 210mm; min-height: 297mm; padding: 6mm 6mm; box-sizing: border-box; background: #fff;
+    display: grid; grid-template-columns: repeat(2, 97mm); grid-auto-rows: 54.5mm; justify-content: space-between; align-content: start; gap: 3mm 4mm;
+    border: 1px dashed #cbd5e1;
+}
+.sc-rib-card {
+    position: relative; width: 97mm; height: 54.5mm; box-sizing: border-box; background: #fff;
+    border: 1.2px dashed #94a3b8; border-radius: 6px; padding: 6px 8px 5px;
+    display: flex; flex-direction: column; font-family: 'Segoe UI', 'Noto Sans Bengali', Arial, sans-serif; color: #0f172a;
+    overflow: hidden; page-break-inside: avoid; break-inside: avoid; text-align: left;
+}
+.sc-rib-card::before {
+    content: ""; position: absolute; inset: 2.5px; border: 1px solid #cbd5e1; border-radius: 4px; pointer-events: none;
+}
+.sc-rib-top { display: flex; align-items: flex-start; gap: 7px; position: relative; z-index: 1; }
+.sc-rib-logo { width: 32px; height: 32px; flex: 0 0 32px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.sc-rib-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.sc-rib-logo span { width: 28px; height: 28px; border-radius: 50%; border: 1.5px solid #0f766e; color: #0f766e; font-weight: 800; font-size: 13px; display: flex; align-items: center; justify-content: center; }
+.sc-rib-head { flex: 1; min-width: 0; text-align: center; }
+.sc-rib-inst { font-size: 10.5px; font-weight: 800; color: #0f172a; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc-rib-exam { font-size: 8.5px; color: #475569; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc-rib-pill-wrap { margin-top: 2px; display: flex; align-items: center; justify-content: center; gap: 5px; }
+.sc-rib-banner {
+    display: inline-block; padding: 1.5px 12px; border-radius: 999px;
+    background: linear-gradient(135deg, #0d9488, #0f766e); color: #fff;
+    font-size: 8.5px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase;
+}
+.sc-rib-room {
+    display: inline-block; padding: 1px 7px; border-radius: 999px;
+    background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; font-size: 8.5px; font-weight: 800;
+}
+.sc-rib-photo {
+    width: 38px; height: 44px; flex: 0 0 38px; border: 1px solid #94a3b8; border-radius: 4px; background: #f8fafc;
+    overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 7.5px; color: #94a3b8;
+}
+.sc-rib-photo img { width: 100%; height: 100%; object-fit: cover; }
+.sc-rib-grid {
+    position: relative; z-index: 1; margin-top: 5px; display: grid; grid-template-columns: 1.15fr 1fr; gap: 2px 8px;
+    font-size: 9px; line-height: 1.28; flex: 1 1 auto; align-content: center;
+}
+.sc-rib-kv { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc-rib-kv span { color: #64748b; font-weight: 600; }
+.sc-rib-kv b { color: #0f172a; font-weight: 700; }
+.sc-rib-foot {
+    position: relative; z-index: 1; margin-top: auto; padding-top: 3px; border-top: 1px dashed #e2e8f0;
+    display: flex; justify-content: space-between; align-items: center; font-size: 7.5px; color: #64748b;
+}
+.sc-rib-pow { display: inline-flex; align-items: center; gap: 3px; }
+.sc-rib-pow img { height: 10px; width: auto; }
+
+/* ====== Bench Bold Desk Label (2x4 = 8 per A4 Portrait) ====== */
+.sc-page-8up {
+    width: 210mm; min-height: 297mm; padding: 7mm 7mm; box-sizing: border-box; background: #fff;
+    display: grid; grid-template-columns: repeat(2, 95mm); grid-auto-rows: 67.5mm; justify-content: space-between; align-content: start; gap: 4mm;
+    border: 1px dashed #cbd5e1;
+}
+.sc-bench-card {
+    position: relative; width: 95mm; height: 67.5mm; box-sizing: border-box; background: #fff;
+    border: 2.5px solid #0f172a; border-radius: 6px; padding: 7px 10px;
+    display: flex; flex-direction: column; font-family: 'Segoe UI', 'Noto Sans Bengali', Arial, sans-serif; color: #0f172a;
+    overflow: hidden; page-break-inside: avoid; break-inside: avoid; text-align: left;
+}
+.sc-bench-top {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    border-bottom: 2px solid #0f172a; padding-bottom: 4px; margin-bottom: 6px;
+}
+.sc-bench-inst { font-size: 10.5px; font-weight: 800; color: #0f172a; text-transform: uppercase; line-height: 1.15; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc-bench-term { font-size: 8.5px; color: #475569; font-weight: 600; }
+.sc-bench-room { background: #0f172a; color: #fff; padding: 2px 9px; border-radius: 4px; font-size: 11px; font-weight: 900; letter-spacing: .3px; white-space: nowrap; }
+.sc-bench-mid { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; }
+.sc-bench-rollbox {
+    flex: 0 0 auto; min-width: 78px; border: 2px solid #1e3a8a; border-radius: 6px; text-align: center; padding: 4px 8px; background: #eff6ff;
+}
+.sc-bench-rollbox span { display: block; font-size: 8px; font-weight: 800; text-transform: uppercase; color: #1e3a8a; letter-spacing: .5px; }
+.sc-bench-rollbox b { display: block; font-size: 24px; font-weight: 900; color: #0f172a; line-height: 1.05; }
+.sc-bench-meta { flex: 1; min-width: 0; }
+.sc-bench-name { font-size: 13px; font-weight: 800; color: #0f172a; line-height: 1.2; margin-bottom: 4px; }
+.sc-bench-sub { font-size: 10px; color: #334155; font-weight: 600; line-height: 1.35; }
+.sc-bench-photo { width: 46px; height: 56px; flex: 0 0 46px; border: 1.5px solid #0f172a; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 8px; color: #94a3b8; }
+.sc-bench-photo img { width: 100%; height: 100%; object-fit: cover; }
+.sc-bench-foot {
+    margin-top: auto; padding-top: 4px; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: center;
+    font-size: 9px; font-weight: 700; color: #1e293b;
+}
+
+/* ====== Notice-Board Room Matrix ====== */
+.sc-matrix-wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+.sc-room-block {
+    background: #fff; border: 1.5px solid #1e3a8a; border-radius: 8px; padding: 14px 16px;
+    font-family: 'Segoe UI', 'Noto Sans Bengali', Arial, sans-serif; color: #0f172a;
+    box-shadow: 0 2px 10px rgba(15,23,42,.06);
+}
+.sc-rm-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 2px solid #1e3a8a; padding-bottom: 8px; margin-bottom: 10px; }
+.sc-rm-brand { display: flex; align-items: center; gap: 10px; }
+.sc-rm-brand img { max-height: 44px; max-width: 44px; object-fit: contain; }
+.sc-rm-title h5 { margin: 0; font-size: 16px; font-weight: 800; color: #1e3a8a; }
+.sc-rm-title small { color: #475569; font-weight: 600; font-size: 11.5px; }
+.sc-rm-pill { background: #1e3a8a; color: #fff; padding: 5px 14px; border-radius: 6px; font-weight: 800; font-size: 13px; text-align: right; }
+.sc-rm-pill small { display: block; font-size: 10px; font-weight: 500; opacity: .88; }
+.sc-rm-tbl { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.sc-rm-tbl th { background: #f1f5f9; color: #0f172a; font-weight: 700; border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; }
+.sc-rm-tbl td { border: 1px solid #cbd5e1; padding: 4px 7px; vertical-align: middle; }
+.sc-rm-tbl tbody tr:nth-child(even) { background: #f8fafc; }
+.sc-rm-foot { margin-top: 10px; display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #64748b; }
+
+/* ====== Grayscale Print Mode (.sc-grid.sc-gray / .sc-pages-wrap.sc-gray / .sc-matrix-wrap.sc-gray) ====== */
+.sc-grid.sc-gray img, .sc-pages-wrap.sc-gray img, .sc-matrix-wrap.sc-gray img { filter: grayscale(100%); -webkit-filter: grayscale(100%); }
+.sc-grid.sc-gray .seatcard,
+.sc-pages-wrap.sc-gray .sc-rib-card,
+.sc-pages-wrap.sc-gray .sc-bench-card,
+.sc-matrix-wrap.sc-gray .sc-room-block { border-color: #1f2937 !important; }
 .sc-grid.sc-gray .seatcard .sc-logo span,
 .sc-grid.sc-gray .seatcard .sc-inst b,
 .sc-grid.sc-gray .seatcard .sc-ribbon,
 .sc-grid.sc-gray .seatcard .sc-ribbon em,
-.sc-grid.sc-gray .seatcard .sc-sid b { color: #111827 !important; border-color: #111827 !important; }
-.sc-grid.sc-gray .seatcard .sc-room-pill { background: #f3f4f6 !important; border-color: #4b5563 !important; color: #111827 !important; }
-.sc-grid.sc-gray .seatcard .sc-photo { border-color: #374151 !important; }
+.sc-grid.sc-gray .seatcard .sc-sid b,
+.sc-pages-wrap.sc-gray .sc-rib-logo span,
+.sc-pages-wrap.sc-gray .sc-bench-rollbox span,
+.sc-matrix-wrap.sc-gray .sc-rm-title h5 { color: #111827 !important; border-color: #111827 !important; }
+.sc-grid.sc-gray .seatcard .sc-room-pill,
+.sc-pages-wrap.sc-gray .sc-rib-room,
+.sc-pages-wrap.sc-gray .sc-bench-rollbox { background: #f3f4f6 !important; border-color: #4b5563 !important; color: #111827 !important; }
+.sc-pages-wrap.sc-gray .sc-rib-banner,
+.sc-pages-wrap.sc-gray .sc-bench-room,
+.sc-matrix-wrap.sc-gray .sc-rm-pill { background: #1f2937 !important; color: #fff !important; }
+.sc-grid.sc-gray .seatcard .sc-photo,
+.sc-pages-wrap.sc-gray .sc-rib-photo,
+.sc-pages-wrap.sc-gray .sc-bench-photo { border-color: #374151 !important; }
 </style>
 CSS;
+        return $css;
     }
 }
 
@@ -105,6 +254,7 @@ if (!function_exists('sc_card')) {
         $inst = trim((string) ($d['institute'] ?? ''));
         $room = trim((string) ($d['room'] ?? ''));
         $part = trim((string) ($d['part'] ?? ''));
+        $is_adm = !empty($d['is_admission']);
         $show_photo = !empty($d['show_photo']);
         $school_pow = !array_key_exists('show_powered_by', $d) || !empty($d['show_powered_by']);
         $show_powered = erp_branding_resolve_show('seat_plan', $school_pow);
@@ -123,7 +273,7 @@ if (!function_exists('sc_card')) {
                     <?php endif; ?>
                 </div>
             </div>
-            <div class="sc-ribbon">Seat Layout - <?php echo sc_e($d['year'] ?? ''); ?><?php echo $part !== '' ? ' <em>(' . sc_e($part) . ')</em>' : ''; ?></div>
+            <div class="sc-ribbon"><?php echo $is_adm ? 'Admission Seat Layout' : 'Seat Layout'; ?> - <?php echo sc_e($d['year'] ?? ''); ?><?php echo $part !== '' ? ' <em>(' . sc_e($part) . ')</em>' : ''; ?></div>
             <div class="sc-body <?php echo $show_photo ? 'sc-with-photo' : 'sc-no-photo'; ?>">
                 <?php if ($show_photo): ?>
                     <?php if ($photo !== ''): ?>
@@ -136,14 +286,14 @@ if (!function_exists('sc_card')) {
                     <div class="sc-name"><?php echo sc_e($d['name'] ?? ''); ?></div>
                     <div class="sc-grid2">
                         <div><span>Class</span><b><?php echo sc_e(($d['class'] ?? '') !== '' ? $d['class'] : '-'); ?></b></div>
-                        <div><span>Roll No</span><b><?php echo sc_e(($d['roll'] ?? '') !== '' ? $d['roll'] : '-'); ?></b></div>
+                        <div><span><?php echo $is_adm ? 'App. No' : 'Roll No'; ?></span><b><?php echo sc_e(($d['roll'] ?? '') !== '' ? $d['roll'] : '-'); ?></b></div>
                         <div><span>Shift</span><b><?php echo sc_e(($d['shift'] ?? '') !== '' ? $d['shift'] : '-'); ?></b></div>
                         <div><span>Section</span><b><?php echo sc_e(($d['section'] ?? '') !== '' ? $d['section'] : '-'); ?></b></div>
                     </div>
                 </div>
             </div>
             <div class="sc-foot">
-                <div class="sc-sid"><span>Student ID</span><b><?php echo sc_e($d['student_id'] ?? ''); ?></b></div>
+                <div class="sc-sid"><span><?php echo $is_adm ? 'Applicant ID' : 'Student ID'; ?></span><b><?php echo sc_e($d['student_id'] ?? ''); ?></b></div>
                 <?php if ($show_powered): ?>
                 <div class="sc-brand">
                     <span class="sc-pow-lbl">Powered by</span>
@@ -154,6 +304,198 @@ if (!function_exists('sc_card')) {
         </div>
         <?php
         return ob_get_clean();
+    }
+}
+
+if (!function_exists('sc_card_ribbon_10up')) {
+    function sc_card_ribbon_10up(array $d): string
+    {
+        $logo = ac_asset_url($d['logo'] ?? '');
+        $photo = ac_asset_url($d['photo'] ?? '');
+        $inst = trim((string) ($d['institute'] ?? ''));
+        $room = trim((string) ($d['room'] ?? ''));
+        $part = trim((string) ($d['part'] ?? ''));
+        $is_adm = !empty($d['is_admission']);
+        $show_photo = !empty($d['show_photo']);
+        $school_pow = !array_key_exists('show_powered_by', $d) || !empty($d['show_powered_by']);
+        $show_powered = erp_branding_resolve_show('seat_plan', $school_pow);
+        $exam_lbl = trim((string) ($d['term'] ?? '')) . ($part !== '' ? ' (' . $part . ')' : '') . (trim((string) ($d['year'] ?? '')) !== '' ? ' - ' . trim((string) $d['year']) : '');
+        ob_start(); ?>
+        <div class="sc-rib-card">
+            <div class="sc-rib-top">
+                <div class="sc-rib-logo">
+                    <?php if ($logo !== ''): ?><img src="<?php echo sc_e($logo); ?>" alt="Crest">
+                    <?php else: ?><span><?php echo sc_e(mb_substr($inst !== '' ? $inst : 'A', 0, 1)); ?></span><?php endif; ?>
+                </div>
+                <div class="sc-rib-head">
+                    <div class="sc-rib-inst"><?php echo sc_e($inst); ?></div>
+                    <?php if ($exam_lbl !== ''): ?><div class="sc-rib-exam"><?php echo sc_e($exam_lbl); ?></div><?php endif; ?>
+                    <div class="sc-rib-pill-wrap">
+                        <span class="sc-rib-banner"><?php echo $is_adm ? 'Admission Seat Plan' : 'Seat Plan'; ?></span>
+                        <?php if ($room !== ''): ?><span class="sc-rib-room">Room: <?php echo sc_e($room); ?></span><?php endif; ?>
+                    </div>
+                </div>
+                <?php if ($show_photo): ?>
+                <div class="sc-rib-photo">
+                    <?php if ($photo !== ''): ?><img src="<?php echo sc_e($photo); ?>" alt="Photo">
+                    <?php else: ?>Photo<?php endif; ?>
+                </div>
+                <?php endif; ?>
+            </div>
+            <div class="sc-rib-grid">
+                <div class="sc-rib-kv"><span>Name: </span><b><?php echo sc_e(($d['name'] ?? '') ?: '-'); ?></b></div>
+                <div class="sc-rib-kv"><span><?php echo $is_adm ? 'App. ID' : 'ID No'; ?>: </span><b><?php echo sc_e(($d['student_id'] ?? '') ?: '-'); ?></b></div>
+                <div class="sc-rib-kv"><span>Class: </span><b><?php echo sc_e(($d['class'] ?? '') ?: '-'); ?></b></div>
+                <div class="sc-rib-kv"><span>Group: </span><b><?php echo sc_e(($d['group'] ?? '') ?: '-'); ?></b></div>
+                <div class="sc-rib-kv"><span><?php echo $is_adm ? 'App. No' : 'Roll'; ?>: </span><b><?php echo sc_e(($d['roll'] ?? '') ?: '-'); ?></b></div>
+                <div class="sc-rib-kv"><span>Section: </span><b><?php echo sc_e(($d['section'] ?? '') ?: '-'); ?></b></div>
+            </div>
+            <div class="sc-rib-foot">
+                <span>Shift: <strong><?php echo sc_e(($d['shift'] ?? '') ?: '—'); ?></strong></span>
+                <?php if ($show_powered): ?>
+                <span class="sc-rib-pow"><em>Powered by</em> <img src="../assets/techteam-logo.svg" alt="TechTeam"></span>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php
+        return ob_get_clean();
+    }
+}
+
+if (!function_exists('sc_card_bench_bold_8up')) {
+    function sc_card_bench_bold_8up(array $d): string
+    {
+        $photo = ac_asset_url($d['photo'] ?? '');
+        $inst = trim((string) ($d['institute'] ?? ''));
+        $room = trim((string) ($d['room'] ?? ''));
+        $part = trim((string) ($d['part'] ?? ''));
+        $is_adm = !empty($d['is_admission']);
+        $show_photo = !empty($d['show_photo']);
+        $school_pow = !array_key_exists('show_powered_by', $d) || !empty($d['show_powered_by']);
+        $show_powered = erp_branding_resolve_show('seat_plan', $school_pow);
+        $exam_lbl = trim((string) ($d['term'] ?? '')) . ($part !== '' ? ' (' . $part . ')' : '') . (trim((string) ($d['year'] ?? '')) !== '' ? ' - ' . trim((string) $d['year']) : '');
+        ob_start(); ?>
+        <div class="sc-bench-card">
+            <div class="sc-bench-top">
+                <div style="min-width:0;flex:1;">
+                    <div class="sc-bench-inst"><?php echo sc_e($inst); ?></div>
+                    <?php if ($exam_lbl !== ''): ?><div class="sc-bench-term"><?php echo sc_e($exam_lbl); ?></div><?php endif; ?>
+                </div>
+                <div class="sc-bench-room"><?php echo $room !== '' ? 'ROOM: ' . sc_e($room) : 'SEAT LABEL'; ?></div>
+            </div>
+            <div class="sc-bench-mid">
+                <div class="sc-bench-rollbox">
+                    <span><?php echo $is_adm ? 'App. No' : 'Roll No'; ?></span>
+                    <b><?php echo sc_e(($d['roll'] ?? '') !== '' ? $d['roll'] : '-'); ?></b>
+                </div>
+                <div class="sc-bench-meta">
+                    <div class="sc-bench-name"><?php echo sc_e(($d['name'] ?? '') ?: '—'); ?></div>
+                    <div class="sc-bench-sub">
+                        Class: <strong><?php echo sc_e(($d['class'] ?? '') ?: '-'); ?></strong>
+                        <?php if (trim((string) ($d['section'] ?? '')) !== ''): ?> | Sec: <strong><?php echo sc_e($d['section']); ?></strong><?php endif; ?>
+                        <br>
+                        Shift: <strong><?php echo sc_e(($d['shift'] ?? '') ?: '-'); ?></strong>
+                        <?php if (trim((string) ($d['group'] ?? '')) !== ''): ?> | Grp: <strong><?php echo sc_e($d['group']); ?></strong><?php endif; ?>
+                    </div>
+                </div>
+                <?php if ($show_photo): ?>
+                <div class="sc-bench-photo">
+                    <?php if ($photo !== ''): ?><img src="<?php echo sc_e($photo); ?>" alt="Photo">
+                    <?php else: ?>Photo<?php endif; ?>
+                </div>
+                <?php endif; ?>
+            </div>
+            <div class="sc-bench-foot">
+                <span>ID: <?php echo sc_e(($d['student_id'] ?? '') ?: '—'); ?></span>
+                <?php if ($show_powered): ?>
+                <span class="sc-rib-pow"><em>Powered by</em> <img src="../assets/techteam-logo.svg" alt="TechTeam"></span>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php
+        return ob_get_clean();
+    }
+}
+
+if (!function_exists('sc_render_seat_plan')) {
+    function sc_render_seat_plan(array $cards, array $opts = []): string
+    {
+        $tpl = sc_normalize_seat_template($opts['template'] ?? 'modern_card');
+        $gray = (($opts['color_mode'] ?? 'color') === 'grayscale');
+        $gray_cls = $gray ? ' sc-gray' : '';
+        if ($tpl === 'ribbon_10up') {
+            $html = '<div class="sc-pages-wrap' . $gray_cls . '">';
+            foreach (array_chunk($cards, 10) as $chunk) {
+                $html .= '<div class="sc-page-10up">';
+                foreach ($chunk as $c) { $html .= sc_card_ribbon_10up($c); }
+                $html .= '</div>';
+            }
+            return $html . '</div>';
+        }
+        if ($tpl === 'bench_bold_8up') {
+            $html = '<div class="sc-pages-wrap' . $gray_cls . '">';
+            foreach (array_chunk($cards, 8) as $chunk) {
+                $html .= '<div class="sc-page-8up">';
+                foreach ($chunk as $c) { $html .= sc_card_bench_bold_8up($c); }
+                $html .= '</div>';
+            }
+            return $html . '</div>';
+        }
+        if ($tpl === 'room_matrix') {
+            $groups = [];
+            foreach ($cards as $c) {
+                $rk = trim((string) ($c['room'] ?? ''));
+                $rlabel = $rk !== '' ? $rk : 'All / General Room';
+                $groups[$rlabel][] = $c;
+            }
+            $first = $cards[0] ?? [];
+            $inst = trim((string) ($opts['institute'] ?? ($first['institute'] ?? '')));
+            $logo = ac_asset_url($opts['logo'] ?? ($first['logo'] ?? ''));
+            $term = trim((string) ($opts['term'] ?? ($first['term'] ?? '')));
+            $part = trim((string) ($opts['part'] ?? ($first['part'] ?? '')));
+            $year = trim((string) ($opts['year'] ?? ($first['year'] ?? '')));
+            $show_photo = !empty($opts['show_photo']);
+            $school_pow = !array_key_exists('show_powered_by', $opts) || !empty($opts['show_powered_by']);
+            $show_powered = erp_branding_resolve_show('seat_plan', $school_pow);
+
+            $html = '<div class="sc-matrix-wrap' . $gray_cls . '">';
+            foreach ($groups as $rname => $list) {
+                $html .= '<div class="sc-room-block">';
+                $html .= '<div class="sc-rm-head"><div class="sc-rm-brand">';
+                if ($logo !== '') { $html .= '<img src="' . sc_e($logo) . '" alt="Logo">'; }
+                $html .= '<div class="sc-rm-title"><h5>' . sc_e($inst) . '</h5>';
+                $html .= '<small>Exam Seat Plan Notice — ' . sc_e($term) . ($part !== '' ? ' (' . sc_e($part) . ')' : '') . ($year !== '' ? ' | ' . sc_e($year) : '') . '</small></div></div>';
+                $html .= '<div class="sc-rm-pill">Room: ' . sc_e($rname) . '<small>Total Candidates: ' . count($list) . '</small></div></div>';
+                $html .= '<table class="sc-rm-tbl"><thead><tr><th style="width:36px;">SL</th>';
+                if ($show_photo) { $html .= '<th style="width:40px;">Photo</th>'; }
+                $html .= '<th style="width:70px;">Roll No</th><th style="width:110px;">Student ID</th><th>Student Name</th><th>Class</th><th>Section / Group</th><th>Shift</th></tr></thead><tbody>';
+                foreach ($list as $idx => $c) {
+                    $ph = ac_asset_url($c['photo'] ?? '');
+                    $sec_grp = trim(implode(' / ', array_filter([trim((string) ($c['section'] ?? '')), trim((string) ($c['group'] ?? ''))], static fn($v) => $v !== '')));
+                    $html .= '<tr><td>' . ($idx + 1) . '</td>';
+                    if ($show_photo) {
+                        $html .= '<td>' . ($ph !== '' ? '<img src="' . sc_e($ph) . '" style="width:28px;height:32px;object-fit:cover;border-radius:3px;">' : '—') . '</td>';
+                    }
+                    $html .= '<td><strong>' . sc_e(($c['roll'] ?? '') ?: '-') . '</strong></td>'
+                        . '<td>' . sc_e(($c['student_id'] ?? '') ?: '-') . '</td>'
+                        . '<td><strong>' . sc_e(($c['name'] ?? '') ?: '-') . '</strong></td>'
+                        . '<td>' . sc_e(($c['class'] ?? '') ?: '-') . '</td>'
+                        . '<td>' . sc_e($sec_grp !== '' ? $sec_grp : '-') . '</td>'
+                        . '<td>' . sc_e(($c['shift'] ?? '') ?: '-') . '</td></tr>';
+                }
+                $html .= '</tbody></table>';
+                $html .= '<div class="sc-rm-foot"><span>Printed: ' . sc_e(date('d/m/Y')) . '</span>';
+                if ($show_powered) {
+                    $html .= '<span class="sc-rib-pow"><em>Powered by</em> <img src="../assets/techteam-logo.svg" alt="TechTeam"></span>';
+                }
+                $html .= '</div></div>';
+            }
+            return $html . '</div>';
+        }
+        // default: modern_card
+        $html = '<div class="sc-grid' . $gray_cls . '">';
+        foreach ($cards as $c) { $html .= sc_card($c); }
+        return $html . '</div>';
     }
 }
 
@@ -614,13 +956,15 @@ if (!function_exists('ac_layout_labels')) {
     function ac_layout_labels(): array
     {
         return [
-            '1full_modern'  => '১ টা / পাতা — টেম্পলেট ২ (Modern Routine & QR)',
-            '1full_classic' => '১ টা / পাতা — টেম্পলেট ১ (Classic Official Grid)',
-            '2half'         => '২ টা / পাতা — Half Page',
-            '3rect'         => '৩ টা / পাতা — Rectangular',
-            '4rect'         => '৪ টা / পাতা — Rectangular',
-            '4sq'           => '৪ টা / পাতা — Square',
-            'custom'        => 'Custom Layout (নিজে সাইজ ও অপশন বসাব)',
+            '1full_modern'    => '১ টা / পাতা — টেম্পলেট ২ (Modern Routine & QR)',
+            '1full_classic'   => '১ টা / পাতা — টেম্পলেট ১ (Classic Official Grid)',
+            '2ornate_filigree'=> '২ টা / পাতা — Ornate Filigree & Subjects (Heritage)',
+            '2modern_qr'      => '২ টা / পাতা — Modern Executive (Routine & QR)',
+            '2half'           => '২ টা / পাতা — Half Page',
+            '3rect'           => '৩ টা / পাতা — Rectangular',
+            '4rect'           => '৪ টা / পাতা — Rectangular',
+            '4sq'             => '৪ টা / পাতা — Square',
+            'custom'          => 'Custom Layout (নিজে সাইজ ও অপশন বসাব)',
         ];
     }
 }
@@ -632,8 +976,15 @@ if (!function_exists('ac_normalize_layout_key')) {
         if ($l === '1full') {
             return trim((string) ($full_template ?? 'modern')) === 'classic' ? '1full_classic' : '1full_modern';
         }
-        $valid = ['1full_modern', '1full_classic', '2half', '3rect', '4rect', '4sq', 'custom'];
+        $valid = ['1full_modern', '1full_classic', '2ornate_filigree', '2modern_qr', '2half', '3rect', '4rect', '4sq', 'custom'];
         return in_array($l, $valid, true) ? $l : '1full_modern';
+    }
+}
+
+if (!function_exists('ac_normalize_layout')) {
+    function ac_normalize_layout(?string $layout, ?string $full_template = 'modern'): string
+    {
+        return ac_normalize_layout_key($layout, $full_template);
     }
 }
 
@@ -1234,12 +1585,14 @@ if (!function_exists('ac_layout')) {
     function ac_layout(array $in = []): array
     {
         $presets = [
-            '1full_modern'  => ['portrait', 193, 278],
-            '1full_classic' => ['portrait', 193, 278],
-            '2half'         => ['portrait', 193, 118],
-            '3rect'         => ['portrait', 194, 90],
-            '4rect'         => ['portrait', 94, 135],
-            '4sq'           => ['portrait', 94, 94],
+            '1full_modern'     => ['portrait', 193, 278],
+            '1full_classic'    => ['portrait', 193, 278],
+            '2ornate_filigree' => ['portrait', 194, 132],
+            '2modern_qr'       => ['portrait', 194, 132],
+            '2half'            => ['portrait', 193, 118],
+            '3rect'            => ['portrait', 194, 90],
+            '4rect'            => ['portrait', 94, 135],
+            '4sq'              => ['portrait', 94, 94],
         ];
         $preset = ac_normalize_layout_key((string) ($in['preset'] ?? '1full_modern'), (string) ($in['full_template'] ?? 'modern'));
         if ($preset === 'custom') {
@@ -1249,10 +1602,17 @@ if (!function_exists('ac_layout')) {
             $gap = max(0.0, min(30.0, (float) ($in['gap'] ?? 4)));
         } else {
             [$ori, $w, $h] = $presets[$preset];
-            $gap = ($preset === '2half') ? 28.0 : 4.0;
+            if ($preset === '2half') {
+                $gap = 28.0;
+            } elseif ($preset === '2ornate_filigree' || $preset === '2modern_qr') {
+                $gap = 10.0;
+            } else {
+                $gap = 4.0;
+            }
         }
 
-        $paper = in_array($in['paper'] ?? 'A4', ['A4', 'Letter', 'Legal'], true) ? (string) $in['paper'] : 'A4';
+        $paper_in = (string) ($in['paper'] ?? 'A4');
+        $paper = in_array($paper_in, ['A4', 'Letter', 'Legal'], true) ? $paper_in : 'A4';
         $paper_dims = [
             'A4'     => [210.0, 297.0],
             'Letter' => [215.9, 279.4],
@@ -1262,13 +1622,22 @@ if (!function_exists('ac_layout')) {
         $page_w = ($ori === 'landscape') ? $raw_h : $raw_w;
         $page_h = ($ori === 'landscape') ? $raw_w : $raw_h;
 
-        $margin = in_array($in['margin'] ?? 'normal', ['normal', 'narrow', 'wide', 'none'], true) ? (string) $in['margin'] : 'normal';
+        $margin_in = (string) ($in['margin'] ?? 'normal');
+        $margin = in_array($margin_in, ['normal', 'narrow', 'wide', 'none'], true) ? $margin_in : 'normal';
+        $is_2up = in_array($preset, ['2ornate_filigree', '2modern_qr'], true);
         if ($preset === '1full_modern') {
             $margin_map = [
                 'normal' => [16, 16],
                 'narrow' => [10, 10],
                 'wide'   => [22, 20],
                 'none'   => [4, 4],
+            ];
+        } elseif ($is_2up) {
+            $margin_map = [
+                'normal' => [8, 10],
+                'narrow' => [5, 7],
+                'wide'   => [12, 13],
+                'none'   => [3, 5],
             ];
         } else {
             $margin_map = [
@@ -1287,6 +1656,9 @@ if (!function_exists('ac_layout')) {
             $h = $ph;
         } elseif ($preset === '2half') {
             $h = min($h, max(95.0, floor(($ph - $gap) / 2)));
+        } elseif ($is_2up) {
+            $w = $pw;
+            $h = min($h, max(105.0, floor(($ph - $gap) / 2)));
         }
         $w = max(50.0, min((float) $pw, $w));
         $h = max(40.0, min((float) $ph, $h));
@@ -1680,6 +2052,136 @@ if (!function_exists('ac_css')) {
 .admit-modern .am-pow-logo { height: 16px; width: auto; display: block; margin: 2px 0 1px auto; }
 .admit-modern .am-pow-url { font-size: 8.5px; font-weight: 600; color: #16285B; }
 
+/* ====== ২ টা / পাতা — Cut Line Divider ====== */
+.ac-cell.ac-cell-2up { border-radius: 0; overflow: visible; }
+.ac-cell.ac-cell-2up:nth-child(odd):not(:last-child)::after {
+    content: "\2702  ----------------------------------------------------------------------------------------------------";
+    position: absolute; left: 0; right: 0; bottom: -6.5mm;
+    text-align: center; font-size: 10px; color: #94a3b8; letter-spacing: 1px;
+    border-top: 1px dashed #94a3b8; line-height: 0; padding-top: 0; pointer-events: none;
+    overflow: hidden; white-space: nowrap;
+}
+
+/* ====== ২ টা / পাতা — Ornate Filigree & Subjects (2ornate_filigree) ====== */
+.admit-ornate {
+    position: relative; width: 100%; height: 100%; box-sizing: border-box; background: #fffdf7;
+    padding: 13px 16px 10px; display: flex; flex-direction: column; overflow: hidden;
+    font-family: 'Segoe UI', 'Noto Sans Bengali', Georgia, serif; color: #0f172a; text-align: left;
+    page-break-inside: avoid; break-inside: avoid;
+}
+.admit-ornate .ao-inner { position: relative; z-index: 1; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.admit-ornate .ao-head { display: flex; align-items: center; gap: 10px; padding-bottom: 5px; border-bottom: 1.5px solid #a16207; }
+.admit-ornate .ao-crest {
+    width: 52px; height: 52px; flex: 0 0 52px; border-radius: 50%; border: 2px solid #a16207;
+    background: #fff; padding: 2px; display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.admit-ornate .ao-crest img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 50%; }
+.admit-ornate .ao-crest span { font-weight: 900; font-size: 20px; color: #a16207; }
+.admit-ornate .ao-inst { flex: 1; min-width: 0; text-align: center; }
+.admit-ornate .ao-inst-name { font-size: 15.5px; font-weight: 900; color: #1e293b; text-transform: uppercase; letter-spacing: .3px; line-height: 1.15; }
+.admit-ornate .ao-inst-slogan { font-size: 9.5px; font-style: italic; color: #475569; margin-top: 1px; }
+.admit-ornate .ao-inst-addr { font-size: 9.5px; color: #475569; margin-top: 1px; line-height: 1.2; }
+.admit-ornate .ao-qr-corner { flex: 0 0 48px; text-align: center; }
+.admit-ornate .ao-qr-corner .ad-qr { width: 46px; height: 46px; padding: 2px; border: 1px solid #cbd5e1; background: #fff; border-radius: 4px; }
+.admit-ornate .ao-qr-corner .ad-qr img, .admit-ornate .ao-qr-corner .ad-qr canvas { width: 100% !important; height: 100% !important; }
+.admit-ornate .ao-pill-bar { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 6px 0 5px; }
+.admit-ornate .ao-exam-lbl { font-size: 11.5px; font-weight: 700; color: #0f172a; }
+.admit-ornate .ao-main { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 6px; }
+.admit-ornate .ao-left { flex: 1.25; min-width: 0; }
+.admit-ornate .ao-kv { width: 100%; border-collapse: collapse; font-size: 10.8px; }
+.admit-ornate .ao-kv td { padding: 2px 3px; vertical-align: top; line-height: 1.28; }
+.admit-ornate .ao-kv td.ao-k { width: 96px; font-weight: 700; color: #334155; white-space: nowrap; }
+.admit-ornate .ao-kv td.ao-c { width: 8px; font-weight: 700; }
+.admit-ornate .ao-kv td.ao-v { font-weight: 600; color: #0f172a; overflow-wrap: break-word; }
+.admit-ornate .ao-right { display: flex; gap: 8px; align-items: flex-start; flex: 0 0 auto; }
+.admit-ornate .ao-box-grid {
+    display: grid; grid-template-columns: 1fr 1fr; border: 1.2px solid #94a3b8; border-radius: 4px; overflow: hidden; background: #fff;
+    min-width: 170px;
+}
+.admit-ornate .ao-bcell { padding: 3px 6px; border-right: 1px solid #cbd5e1; border-bottom: 1px solid #cbd5e1; font-size: 9.5px; }
+.admit-ornate .ao-bcell:nth-child(2n) { border-right: 0; }
+.admit-ornate .ao-bcell:nth-last-child(-n+2) { border-bottom: 0; }
+.admit-ornate .ao-bcell span { display: block; font-size: 8px; text-transform: uppercase; color: #64748b; font-weight: 700; line-height: 1.1; }
+.admit-ornate .ao-bcell b { display: block; font-size: 11px; color: #0f172a; font-weight: 800; line-height: 1.2; margin-top: 1px; }
+.admit-ornate .ao-photo {
+    width: 68px; height: 80px; flex: 0 0 68px; border: 1.5px solid #a16207; border-radius: 4px; background: #f8fafc;
+    overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 9.5px; color: #94a3b8;
+}
+.admit-ornate .ao-photo img { width: 100%; height: 100%; object-fit: cover; }
+.admit-ornate .ao-subj-box {
+    border: 1px solid #cbd5e1; border-radius: 4px; background: #ffffffcc; padding: 4px 7px; margin-bottom: 5px;
+}
+.admit-ornate .ao-subj-title { font-size: 9.5px; font-weight: 800; color: #0f766e; text-transform: uppercase; letter-spacing: .4px; margin-bottom: 3px; border-bottom: 1px dashed #cbd5e1; padding-bottom: 2px; }
+.admit-ornate .ao-subj-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 8px; font-size: 9.2px; line-height: 1.25; }
+.admit-ornate .ao-subj-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #1e293b; }
+.admit-ornate .ao-subj-code { font-weight: 800; color: #a16207; margin-right: 3px; }
+.admit-ornate .ao-foot {
+    margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; padding-top: 4px;
+}
+.admit-ornate .ao-sig { width: 155px; text-align: center; }
+.admit-ornate .ao-sig-img { height: 22px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 2px; }
+.admit-ornate .ao-sig-img img { max-height: 20px; max-width: 110px; object-fit: contain; }
+.admit-ornate .ao-sig-line { border-top: 1.1px solid #334155; padding-top: 2px; font-size: 9.5px; font-weight: 700; color: #1e293b; }
+.admit-ornate .ao-sig-name { font-size: 9px; font-weight: 700; color: #0f172a; line-height: 1.1; }
+.admit-ornate .ao-pow { text-align: center; font-size: 7.5px; color: #64748b; }
+.admit-ornate .ao-pow img { height: 12px; width: auto; display: block; margin: 1px auto 0; }
+
+/* ====== ২ টা / পাতা — Modern Executive with Routine & QR (2modern_qr) ====== */
+.admit-m2 {
+    position: relative; width: 100%; height: 100%; box-sizing: border-box; background: #fff;
+    border: 1.5px solid #1e3a8a; border-radius: 6px; padding: 9px 13px 8px;
+    display: flex; flex-direction: column; overflow: hidden;
+    font-family: 'Segoe UI', 'Noto Sans Bengali', Arial, sans-serif; color: #0f172a; text-align: left;
+    page-break-inside: avoid; break-inside: avoid;
+}
+.admit-m2 .am2-head {
+    display: flex; align-items: center; gap: 10px; background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+    color: #fff; padding: 6px 10px; border-radius: 4px; margin-bottom: 6px;
+}
+.admit-m2 .am2-logo {
+    width: 42px; height: 42px; flex: 0 0 42px; background: #fff; border-radius: 6px; padding: 2px;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.admit-m2 .am2-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.admit-m2 .am2-logo span { font-weight: 800; font-size: 17px; color: #1e3a8a; }
+.admit-m2 .am2-inst { flex: 1; min-width: 0; }
+.admit-m2 .am2-inst-name { font-size: 14px; font-weight: 800; line-height: 1.15; }
+.admit-m2 .am2-inst-sub { font-size: 9px; opacity: .9; line-height: 1.2; margin-top: 1px; }
+.admit-m2 .am2-qr { width: 46px; height: 46px; flex: 0 0 46px; background: #fff; padding: 2px; border-radius: 4px; }
+.admit-m2 .am2-qr .ad-qr { width: 42px; height: 42px; }
+.admit-m2 .am2-qr .ad-qr img, .admit-m2 .am2-qr .ad-qr canvas { width: 100% !important; height: 100% !important; }
+.admit-m2 .am2-banner {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px; padding: 3px 10px; margin-bottom: 6px;
+}
+.admit-m2 .am2-badge { background: #0f766e; color: #fff; font-weight: 800; font-size: 10.5px; padding: 1.5px 10px; border-radius: 4px; letter-spacing: .5px; text-transform: uppercase; }
+.admit-m2 .am2-exam { font-size: 11px; font-weight: 700; color: #1e3a8a; }
+.admit-m2 .am2-top { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 5px; }
+.admit-m2 .am2-info { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px 8px; font-size: 9.8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 5px 8px; }
+.admit-m2 .am2-info .am2-span2 { grid-column: span 2; }
+.admit-m2 .am2-info span { display: block; font-size: 8px; color: #64748b; text-transform: uppercase; font-weight: 700; line-height: 1.1; }
+.admit-m2 .am2-info b { display: block; color: #0f172a; font-size: 10.2px; font-weight: 700; line-height: 1.2; overflow-wrap: break-word; }
+.admit-m2 .am2-photo {
+    width: 64px; height: 74px; flex: 0 0 64px; border: 1.5px solid #1e3a8a; border-radius: 4px; background: #f8fafc;
+    overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 9px; color: #94a3b8;
+}
+.admit-m2 .am2-photo img { width: 100%; height: 100%; object-fit: cover; }
+.admit-m2 .am2-rt-wrap { flex: 1 1 auto; min-height: 0; overflow: hidden; margin-bottom: 4px; }
+.admit-m2 .am2-rt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.admit-m2 .am2-rt-tbl { width: 100%; border-collapse: collapse; font-size: 8.3px; }
+.admit-m2 .am2-rt-tbl th, .admit-m2 .am2-rt-tbl td { border: 1px solid #cbd5e1; padding: 2px 4px; text-align: left; line-height: 1.2; }
+.admit-m2 .am2-rt-tbl th { background: #e2e8f0; color: #0f172a; font-weight: 700; }
+.admit-m2 .am2-foot {
+    margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px;
+    border-top: 1px solid #e2e8f0; padding-top: 4px;
+}
+.admit-m2 .am2-sig { width: 135px; text-align: center; }
+.admit-m2 .am2-sig-img { height: 20px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 1px; }
+.admit-m2 .am2-sig-img img { max-height: 18px; max-width: 100px; object-fit: contain; }
+.admit-m2 .am2-sig-line { border-top: 1px solid #334155; padding-top: 2px; font-size: 9px; font-weight: 700; color: #0f172a; }
+.admit-m2 .am2-pow { text-align: center; font-size: 7.5px; color: #64748b; }
+.admit-m2 .am2-pow img { height: 12px; width: auto; display: block; margin: 1px auto 0; }
+
 /* ====== Grayscale / B&W Print Mode (.ac-pages.ac-gray) ====== */
 .ac-pages.ac-gray img,
 .ac-pages.ac-gray canvas { filter: grayscale(100%); -webkit-filter: grayscale(100%); }
@@ -1700,14 +2202,22 @@ if (!function_exists('ac_css')) {
 .ac-pages.ac-gray .admit-full .af-pow-url,
 .ac-pages.ac-gray .admit-modern .am-logo span,
 .ac-pages.ac-gray .admit-modern .am-rules-note,
-.ac-pages.ac-gray .admit-modern .am-pow-url { color: #111827 !important; border-color: #111827 !important; }
+.ac-pages.ac-gray .admit-modern .am-pow-url,
+.ac-pages.ac-gray .admit-ornate .ao-crest span,
+.ac-pages.ac-gray .admit-ornate .ao-subj-code,
+.ac-pages.ac-gray .admit-ornate .ao-subj-title,
+.ac-pages.ac-gray .admit-m2 .am2-exam { color: #111827 !important; border-color: #111827 !important; }
+.ac-pages.ac-gray .admit-m2, .ac-pages.ac-gray .admit-ornate { border-color: #111827 !important; background: #fff !important; }
+.ac-pages.ac-gray .admit-m2 .am2-head { background: #fff !important; color: #111827 !important; border-bottom: 1.5px solid #111827; }
+.ac-pages.ac-gray .admit-m2 .am2-badge,
+.ac-pages.ac-gray .admit-ornate .dt-ribbon-pill { background: #1f2937 !important; color: #fff !important; }
 </style>
 CSS;
         $my = (float) ($L['my'] ?? 8);
         $mx = (float) ($L['mx'] ?? 8);
         $paper = in_array($L['paper'] ?? 'A4', ['A4', 'Letter', 'Legal'], true) ? (string) $L['paper'] : 'A4';
         $page = '@page { size: ' . $paper . ' ' . $L['ori'] . '; margin: 0; }';
-        $page_pad = in_array($L['preset'], ['2half', '1full_modern'], true)
+        $page_pad = in_array($L['preset'], ['2half', '1full_modern', '2ornate_filigree', '2modern_qr'], true)
             ? 'padding: ' . $my . 'mm ' . $mx . 'mm; width: fit-content; background: #fff;'
             : '';
         $dyn  = '.ac-page { grid-template-columns: repeat(' . (int) $L['cols'] . ', ' . $L['w'] . 'mm); gap: ' . (float) $L['gap'] . 'mm;' . $page_pad . ' }'
@@ -1739,6 +2249,9 @@ if (!function_exists('ac_card_half')) {
         else                      { $inst_fs = '13px'; }
 
         $term = trim((string) ($d['term'] ?? ''));
+        $part = trim((string) ($d['part'] ?? ''));
+        $session = trim((string) ($d['session'] ?? '')) ?: trim((string) ($d['year'] ?? ''));
+        $exam_banner = trim($term . ($part !== '' ? ' (' . $part . ')' : '') . ($session !== '' ? ' - ' . $session : ''), ' -');
         $issue_date = trim((string) ($d['issue_date'] ?? '')) ?: date('d/m/Y');
 
         $show_head_logo = !empty($S['show_logo']);
@@ -2254,6 +2767,13 @@ if (!function_exists('ac_card_full')) {
         $admit_type = ac_normalize_type($d['admit_type'] ?? ($S['admit_type'] ?? 'general'));
         $is_admission = ($admit_type === 'admission');
 
+        $H = ac_resolve_header($d, $S);
+        $photo = !empty($S['show_photo']) ? ac_asset_url($d['photo'] ?? '') : '';
+        $inst = $H['inst'];
+        $term = trim((string) ($d['term'] ?? ''));
+        $session = trim((string) ($d['session'] ?? '')) ?: trim((string) ($d['year'] ?? ''));
+        $exam_banner = trim($term . ($session !== '' ? ' - ' . $session : ''), ' -');
+
         $qr_lines = ['[VERIFIED]'];
         if ($inst !== '') { $qr_lines[] = 'School: ' . $inst; }
         if ($exam_banner !== '') { $qr_lines[] = 'Exam: ' . $exam_banner; }
@@ -2266,11 +2786,6 @@ if (!function_exists('ac_card_full')) {
         if (trim((string) ($d['section'] ?? '')) !== '') { $qr_lines[] = 'Section: ' . trim((string) ($d['section'] ?? '')); }
         if ($session !== '') { $qr_lines[] = 'Session: ' . $session; }
         $qr_payload = implode("\n", $qr_lines);
-        $H = ac_resolve_header($d, $S);
-        $photo = !empty($S['show_photo']) ? ac_asset_url($d['photo'] ?? '') : '';
-        $inst = $H['inst'];
-        $term = trim((string) ($d['term'] ?? ''));
-        $session = trim((string) ($d['session'] ?? '')) ?: trim((string) ($d['year'] ?? ''));
 
         $subtitle_parts = array_filter([
             !empty($S['show_address']) ? $H['address'] : '',
@@ -2515,6 +3030,318 @@ if (!function_exists('ac_card_full')) {
     }
 }
 
+if (!function_exists('ac_card_ornate_filigree')) {
+    function ac_card_ornate_filigree(array $d): string
+    {
+        $S = ac_cfg($d);
+        $H = ac_resolve_header($d, $S);
+        $admit_type = ac_normalize_type($d['admit_type'] ?? ($S['admit_type'] ?? 'general'));
+        $is_admission = ($admit_type === 'admission');
+        $inst = $H['inst'];
+        $logo = !empty($S['show_logo']) ? $H['logo'] : '';
+        $photo = !empty($S['show_photo']) ? ac_asset_url($d['photo'] ?? '') : '';
+        $term = trim((string) ($d['term'] ?? ''));
+        $session = trim((string) ($d['session'] ?? '')) ?: trim((string) ($d['year'] ?? ''));
+        $year_lbl = trim((string) ($d['year'] ?? '')) ?: $session;
+        $exam_lbl = trim($term . ($year_lbl !== '' ? ' - ' . $year_lbl : ''), ' -');
+
+        $username = trim((string) ($d['username'] ?? '')) ?: (trim((string) ($d['student_id'] ?? '')) ?: '—');
+        $ver_custom = trim((string) ($S['custom_version'] ?? ''));
+        $medium_ver = $ver_custom !== '' ? $ver_custom : (trim((string) ($d['version'] ?? '')) ?: '—');
+        $roll_lbl = $is_admission ? 'Adm. Roll' : 'Roll No';
+
+        $show_qr = !empty($S['show_qr']);
+        $qr_id = trim((string) ($d['qr_id'] ?? '')) ?: 'acqr-o';
+        $qr_payload = implode("\n", array_filter([
+            '[VERIFIED]',
+            $inst !== '' ? 'School: ' . $inst : '',
+            $exam_lbl !== '' ? 'Exam: ' . $exam_lbl : '',
+            'Name: ' . trim((string) ($d['name'] ?? '')),
+            'ID: ' . trim((string) ($d['student_id'] ?? '')),
+            'Class: ' . trim((string) ($d['class'] ?? '')),
+            'Roll: ' . trim((string) ($d['roll'] ?? '')),
+        ], static fn($v) => $v !== ''));
+
+        // Build 3-column Subject Code & Name list
+        $subjects = is_array($d['subject_list'] ?? null) ? $d['subject_list'] : [];
+        if (!$subjects && is_array($d['routine_rows'] ?? null)) {
+            $seen = [];
+            foreach ($d['routine_rows'] as $rr) {
+                $sn = trim((string) ($rr['subject'] ?? ''));
+                if ($sn !== '' && !isset($seen[$sn])) {
+                    $seen[$sn] = true;
+                    $subjects[] = ['code' => trim((string) ($rr['subject_code'] ?? '')), 'name' => $sn];
+                }
+            }
+        }
+
+        $sig_sec_lbl = $H['sig_s_label'] ?: "Class Teacher's Signature";
+        $sig_pri_lbl = $H['sig_p_label'] ?: "Headmaster's / Principal Signature";
+        $school_pow = !isset($S['show_powered_by_classic']) || !empty($S['show_powered_by_classic']);
+        $show_powered = erp_branding_resolve_show('admit_1full_classic', $school_pow);
+
+        ob_start(); ?>
+        <div class="ac-cell ac-cell-2up"><div class="admit-ornate">
+            <?php echo dt_ornate_corners_svg('#a16207', '#1e293b'); ?>
+            <?php echo dt_watermark_html($logo !== '' ? $logo : null, $inst, 0.05); ?>
+            <div class="ao-inner">
+                <div class="ao-head">
+                    <?php if (!empty($S['show_logo'])): ?>
+                    <div class="ao-crest">
+                        <?php if ($logo !== ''): ?><img src="<?php echo sc_e($logo); ?>" alt="Crest">
+                        <?php else: ?><span><?php echo sc_e(mb_substr($inst !== '' ? $inst : 'A', 0, 1)); ?></span><?php endif; ?>
+                    </div>
+                    <?php endif; ?>
+                    <div class="ao-inst">
+                        <?php $slogan_above = (($S['slogan_position'] ?? 'below') === 'above'); ?>
+                        <?php if (!empty($S['show_slogan']) && $H['slogan'] !== '' && $slogan_above): ?><div class="ao-inst-slogan"><?php echo sc_e($H['slogan']); ?></div><?php endif; ?>
+                        <?php if (!empty($S['show_institute_name']) && $inst !== ''): ?><div class="ao-inst-name"><?php echo sc_e($inst); ?></div><?php endif; ?>
+                        <?php if (!empty($S['show_slogan']) && $H['slogan'] !== '' && !$slogan_above): ?><div class="ao-inst-slogan"><?php echo sc_e($H['slogan']); ?></div><?php endif; ?>
+                        <?php if (!empty($S['show_address']) && $H['address'] !== ''): ?><div class="ao-inst-addr"><?php echo sc_e($H['address']); ?></div><?php endif; ?>
+                    </div>
+                    <?php if ($show_qr && trim((string) ($d['student_id'] ?? '')) !== ''): ?>
+                    <div class="ao-qr-corner">
+                        <div class="ad-qr" id="<?php echo sc_e($qr_id); ?>" data-qr="<?php echo sc_e($qr_payload); ?>"></div>
+                    </div>
+                    <?php endif; ?>
+                </div>
+
+                <div class="ao-pill-bar">
+                    <?php echo dt_ribbon_badge($H['card_title'], 'linear-gradient(135deg, #0d9488, #0f766e)'); ?>
+                    <?php if ($exam_lbl !== ''): ?>
+                        <div class="ao-exam-lbl">Exam : <?php echo sc_e($exam_lbl); ?></div>
+                    <?php endif; ?>
+                </div>
+
+                <div class="ao-main">
+                    <div class="ao-left">
+                        <table class="ao-kv">
+                            <tr><td class="ao-k">Name</td><td class="ao-c">:</td><td class="ao-v"><strong><?php echo sc_e(trim((string) ($d['name'] ?? '')) ?: '—'); ?></strong></td></tr>
+                            <?php if (!empty($S['show_student_id'])): ?>
+                            <tr><td class="ao-k">Username / ID</td><td class="ao-c">:</td><td class="ao-v"><?php echo sc_e($username); ?></td></tr>
+                            <?php endif; ?>
+                            <?php if (!empty($S['show_version'])): ?>
+                            <tr><td class="ao-k">Medium / Version</td><td class="ao-c">:</td><td class="ao-v"><?php echo sc_e($medium_ver); ?></td></tr>
+                            <?php endif; ?>
+                            <?php if (!empty($S['show_shift'])): ?>
+                            <tr><td class="ao-k">Shift</td><td class="ao-c">:</td><td class="ao-v"><?php echo sc_e(trim((string) ($d['shift'] ?? '')) ?: '—'); ?></td></tr>
+                            <?php endif; ?>
+                            <?php if (!empty($S['show_father_name']) && trim((string) ($d['father_name'] ?? '')) !== ''): ?>
+                            <tr><td class="ao-k">Father's Name</td><td class="ao-c">:</td><td class="ao-v"><?php echo sc_e($d['father_name']); ?></td></tr>
+                            <?php endif; ?>
+                        </table>
+                    </div>
+                    <div class="ao-right">
+                        <div class="ao-box-grid">
+                            <div class="ao-bcell"><span><?php echo sc_e($roll_lbl); ?></span><b><?php echo sc_e(!empty($S['show_roll']) ? (trim((string) ($d['roll'] ?? '')) ?: '—') : '—'); ?></b></div>
+                            <div class="ao-bcell"><span>Class</span><b><?php echo sc_e(!empty($S['show_class']) ? (trim((string) ($d['class'] ?? '')) ?: '—') : '—'); ?></b></div>
+                            <div class="ao-bcell"><span>Group</span><b><?php echo sc_e(!empty($S['show_group']) ? (trim((string) ($d['group'] ?? '')) ?: 'None') : '—'); ?></b></div>
+                            <div class="ao-bcell"><span>Section</span><b><?php echo sc_e(!empty($S['show_section']) ? (trim((string) ($d['section'] ?? '')) ?: '—') : '—'); ?></b></div>
+                        </div>
+                        <?php if (!empty($S['show_photo'])): ?>
+                        <div class="ao-photo">
+                            <?php if ($photo !== ''): ?><img src="<?php echo sc_e($photo); ?>" alt="Photo">
+                            <?php else: ?>Photo<?php endif; ?>
+                        </div>
+                        <?php endif; ?>
+                    </div>
+                </div>
+
+                <?php if ($subjects): ?>
+                <div class="ao-subj-box">
+                    <div class="ao-subj-title">Subject Code and Name</div>
+                    <div class="ao-subj-grid">
+                        <?php foreach (array_slice($subjects, 0, 15) as $idx_s => $sub): ?>
+                            <?php
+                            $scode = trim((string) ($sub['code'] ?? ''));
+                            $sname = trim((string) ($sub['name'] ?? ''));
+                            ?>
+                            <div class="ao-subj-item">
+                                <span class="ao-subj-code"><?php echo $scode !== '' ? sc_e($scode) : sprintf('%02d', $idx_s + 1); ?></span>
+                                <span><?php echo sc_e($sname); ?></span>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+                <?php endif; ?>
+
+                <div class="ao-foot">
+                    <?php if (!empty($S['show_sig_secondary'])): ?>
+                    <div class="ao-sig">
+                        <div class="ao-sig-img"><?php if ($H['sig_s_img'] !== ''): ?><img src="<?php echo sc_e($H['sig_s_img']); ?>" alt="Signature"><?php endif; ?></div>
+                        <div class="ao-sig-line">
+                            <?php if ($H['sig_s_name'] !== ''): ?><div class="ao-sig-name"><?php echo sc_e($H['sig_s_name']); ?></div><?php endif; ?>
+                            <?php echo sc_e($sig_sec_lbl); ?>
+                        </div>
+                    </div>
+                    <?php else: ?><div></div><?php endif; ?>
+
+                    <?php if ($show_powered): ?>
+                    <div class="ao-pow">
+                        <span>Powered by</span>
+                        <img src="../assets/techteam-logo.svg" alt="TechTeam">
+                    </div>
+                    <?php endif; ?>
+
+                    <?php if (!empty($S['show_sig_principal'])): ?>
+                    <div class="ao-sig">
+                        <div class="ao-sig-img"><?php if ($H['sig_p_img'] !== ''): ?><img src="<?php echo sc_e($H['sig_p_img']); ?>" alt="Signature"><?php endif; ?></div>
+                        <div class="ao-sig-line">
+                            <?php if ($H['sig_p_name'] !== ''): ?><div class="ao-sig-name"><?php echo sc_e($H['sig_p_name']); ?></div><?php endif; ?>
+                            <?php echo sc_e($sig_pri_lbl); ?>
+                        </div>
+                    </div>
+                    <?php else: ?><div></div><?php endif; ?>
+                </div>
+            </div>
+        </div></div>
+        <?php
+        return ob_get_clean();
+    }
+}
+
+if (!function_exists('ac_card_modern_qr_2up')) {
+    function ac_card_modern_qr_2up(array $d): string
+    {
+        $S = ac_cfg($d);
+        $H = ac_resolve_header($d, $S);
+        $admit_type = ac_normalize_type($d['admit_type'] ?? ($S['admit_type'] ?? 'general'));
+        $is_admission = ($admit_type === 'admission');
+        $inst = $H['inst'];
+        $logo = !empty($S['show_logo']) ? $H['logo'] : '';
+        $photo = !empty($S['show_photo']) ? ac_asset_url($d['photo'] ?? '') : '';
+        $term = trim((string) ($d['term'] ?? ''));
+        $part = trim((string) ($d['part'] ?? ''));
+        $session = trim((string) ($d['session'] ?? '')) ?: trim((string) ($d['year'] ?? ''));
+        $exam_lbl = trim($term . ($part !== '' ? ' (' . $part . ')' : '') . ($session !== '' ? ' - ' . $session : ''), ' -');
+
+        $show_qr = !empty($S['show_qr']);
+        $qr_id = trim((string) ($d['qr_id'] ?? '')) ?: 'acqr-m2';
+        $qr_payload = implode("\n", array_filter([
+            '[VERIFIED]',
+            $inst !== '' ? 'School: ' . $inst : '',
+            $exam_lbl !== '' ? 'Exam: ' . $exam_lbl : '',
+            'Name: ' . trim((string) ($d['name'] ?? '')),
+            'ID: ' . trim((string) ($d['student_id'] ?? '')),
+            'Class: ' . trim((string) ($d['class'] ?? '')),
+            'Roll: ' . trim((string) ($d['roll'] ?? '')),
+        ], static fn($v) => $v !== ''));
+
+        $contact = implode(' | ', array_filter([
+            (!empty($S['show_address']) && $H['address'] !== '') ? $H['address'] : '',
+            (!empty($S['show_phone']) && $H['phone'] !== '') ? $H['phone'] : '',
+            (!empty($S['show_website']) && $H['website'] !== '') ? $H['website'] : '',
+        ], static fn($v) => $v !== ''));
+
+        $routine_rows = (!$is_admission && !empty($S['show_routine']) && is_array($d['routine_rows'] ?? null))
+            ? array_slice($d['routine_rows'], 0, 12)
+            : [];
+        $subjects = is_array($d['subject_list'] ?? null) ? array_slice($d['subject_list'], 0, 12) : [];
+
+        $sig_sec_lbl = $H['sig_s_label'] ?: 'Class Teacher';
+        $sig_pri_lbl = $H['sig_p_label'] ?: 'Principal';
+        $school_pow = !isset($S['show_powered_by_modern']) || !empty($S['show_powered_by_modern']);
+        $show_powered = erp_branding_resolve_show('admit_1full_modern', $school_pow);
+
+        ob_start(); ?>
+        <div class="ac-cell ac-cell-2up"><div class="admit-m2">
+            <div class="am2-head">
+                <?php if (!empty($S['show_logo'])): ?>
+                <div class="am2-logo">
+                    <?php if ($logo !== ''): ?><img src="<?php echo sc_e($logo); ?>" alt="Logo">
+                    <?php else: ?><span><?php echo sc_e(mb_substr($inst !== '' ? $inst : 'A', 0, 1)); ?></span><?php endif; ?>
+                </div>
+                <?php endif; ?>
+                <div class="am2-inst">
+                    <?php if (!empty($S['show_institute_name']) && $inst !== ''): ?><div class="am2-inst-name"><?php echo sc_e($inst); ?></div><?php endif; ?>
+                    <?php if ($contact !== ''): ?><div class="am2-inst-sub"><?php echo sc_e($contact); ?></div><?php endif; ?>
+                </div>
+                <?php if ($show_qr && trim((string) ($d['student_id'] ?? '')) !== ''): ?>
+                <div class="am2-qr"><div class="ad-qr" id="<?php echo sc_e($qr_id); ?>" data-qr="<?php echo sc_e($qr_payload); ?>"></div></div>
+                <?php endif; ?>
+            </div>
+
+            <div class="am2-banner">
+                <span class="am2-badge"><?php echo sc_e($H['card_title']); ?></span>
+                <span class="am2-exam"><?php echo sc_e($exam_lbl); ?></span>
+                <span style="font-size:9.5px;color:#475569;font-weight:600;">Issue: <?php echo sc_e(trim((string) ($d['issue_date'] ?? '')) ?: date('d/m/Y')); ?></span>
+            </div>
+
+            <div class="am2-top">
+                <div class="am2-info">
+                    <div class="am2-span2"><span>Candidate Name</span><b><?php echo sc_e(trim((string) ($d['name'] ?? '')) ?: '—'); ?></b></div>
+                    <?php if (!empty($S['show_student_id'])): ?><div><span>Student ID</span><b><?php echo sc_e(trim((string) ($d['student_id'] ?? '')) ?: '—'); ?></b></div><?php endif; ?>
+                    <?php if (!empty($S['show_roll'])): ?><div><span><?php echo $is_admission ? 'Adm. Roll' : 'Roll No'; ?></span><b><?php echo sc_e(trim((string) ($d['roll'] ?? '')) ?: '—'); ?></b></div><?php endif; ?>
+                    <?php if (!empty($S['show_class'])): ?><div><span>Class</span><b><?php echo sc_e(trim((string) ($d['class'] ?? '')) ?: '—'); ?></b></div><?php endif; ?>
+                    <?php if (!empty($S['show_section'])): ?><div><span>Section</span><b><?php echo sc_e(trim((string) ($d['section'] ?? '')) ?: '—'); ?></b></div><?php endif; ?>
+                    <?php if (!empty($S['show_shift'])): ?><div><span>Shift</span><b><?php echo sc_e(trim((string) ($d['shift'] ?? '')) ?: '—'); ?></b></div><?php endif; ?>
+                    <?php if (!empty($S['show_group'])): ?><div><span>Group</span><b><?php echo sc_e(trim((string) ($d['group'] ?? '')) ?: 'None'); ?></b></div><?php endif; ?>
+                </div>
+                <?php if (!empty($S['show_photo'])): ?>
+                <div class="am2-photo">
+                    <?php if ($photo !== ''): ?><img src="<?php echo sc_e($photo); ?>" alt="Photo">
+                    <?php else: ?>Photo<?php endif; ?>
+                </div>
+                <?php endif; ?>
+            </div>
+
+            <div class="am2-rt-wrap">
+                <?php if ($routine_rows): ?>
+                    <?php $half = (int) ceil(count($routine_rows) / 2); $chunks = count($routine_rows) > 1 ? [array_slice($routine_rows, 0, $half), array_slice($routine_rows, $half)] : [$routine_rows]; ?>
+                    <div class="am2-rt-grid"<?php echo count($chunks) === 1 ? ' style="grid-template-columns:1fr;"' : ''; ?>>
+                        <?php foreach ($chunks as $ck): ?>
+                        <table class="am2-rt-tbl">
+                            <thead><tr><th>Date</th><th>Time</th><th>Subject</th></tr></thead>
+                            <tbody>
+                                <?php foreach ($ck as $rr): ?>
+                                <tr>
+                                    <td><?php echo sc_e($rr['date'] ?? '—'); ?></td>
+                                    <td><?php echo sc_e($rr['time'] ?? '—'); ?></td>
+                                    <td><?php echo sc_e($rr['subject'] ?? '—'); ?></td>
+                                </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                        <?php endforeach; ?>
+                    </div>
+                <?php elseif ($subjects): ?>
+                    <div style="font-size:8.8px;color:#334155;border:1px solid #e2e8f0;border-radius:4px;padding:4px 7px;background:#f8fafc;">
+                        <strong style="color:#0f172a;">Subjects:</strong>
+                        <?php echo sc_e(implode(' • ', array_map(static fn($s) => ($s['code'] !== '' ? '[' . $s['code'] . '] ' : '') . $s['name'], $subjects))); ?>
+                    </div>
+                <?php elseif ($is_admission && trim((string) ($d['admission_exam_date'] ?? '')) !== ''): ?>
+                    <div style="font-size:9.5px;border:1px solid #e2e8f0;border-radius:4px;padding:5px 8px;background:#f8fafc;">
+                        Exam Date: <strong><?php echo sc_e($d['admission_exam_date']); ?></strong>
+                        <?php if (trim((string) ($d['admission_venue'] ?? '')) !== ''): ?> &nbsp;|&nbsp; Venue: <strong><?php echo sc_e($d['admission_venue']); ?></strong><?php endif; ?>
+                    </div>
+                <?php endif; ?>
+            </div>
+
+            <div class="am2-foot">
+                <?php if (!empty($S['show_sig_secondary'])): ?>
+                <div class="am2-sig">
+                    <div class="am2-sig-img"><?php if ($H['sig_s_img'] !== ''): ?><img src="<?php echo sc_e($H['sig_s_img']); ?>" alt="Signature"><?php endif; ?></div>
+                    <div class="am2-sig-line"><?php echo sc_e($sig_sec_lbl); ?></div>
+                </div>
+                <?php else: ?><div></div><?php endif; ?>
+
+                <?php if ($show_powered): ?>
+                <div class="am2-pow"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"></div>
+                <?php endif; ?>
+
+                <?php if (!empty($S['show_sig_principal'])): ?>
+                <div class="am2-sig">
+                    <div class="am2-sig-img"><?php if ($H['sig_p_img'] !== ''): ?><img src="<?php echo sc_e($H['sig_p_img']); ?>" alt="Signature"><?php endif; ?></div>
+                    <div class="am2-sig-line"><?php echo sc_e($sig_pri_lbl); ?></div>
+                </div>
+                <?php else: ?><div></div><?php endif; ?>
+            </div>
+        </div></div>
+        <?php
+        return ob_get_clean();
+    }
+}
+
 /**
  * $d: institute, logo, address, website, term, year, name, class, shift, section, roll, student_id, photo, qr_id
  */
@@ -2524,6 +3351,12 @@ if (!function_exists('ac_card')) {
         $L = $d['layout'] ?? ac_layout();
         $S = ac_cfg($d);
         $preset = ac_normalize_layout_key((string) ($L['preset'] ?? ''), (string) ($S['full_template'] ?? 'modern'));
+        if ($preset === '2ornate_filigree') {
+            return ac_card_ornate_filigree($d);
+        }
+        if ($preset === '2modern_qr') {
+            return ac_card_modern_qr_2up($d);
+        }
         if ($preset === '2half') {
             return ac_card_half($d);
         }
@@ -2537,6 +3370,12 @@ if (!function_exists('ac_card')) {
         $admit_type = ac_normalize_type($d['admit_type'] ?? ($S['admit_type'] ?? 'general'));
         $is_admission = ($admit_type === 'admission');
 
+        $H = ac_resolve_header($d, $S);
+        $inst = $H['inst'];
+        $term = trim((string) ($d['term'] ?? ''));
+        $session = trim((string) ($d['session'] ?? '')) ?: trim((string) ($d['year'] ?? ''));
+        $exam_banner = trim($term . ($session !== '' ? ' - ' . $session : ''), ' -');
+
         $qr_lines = ['[VERIFIED]'];
         if ($inst !== '') { $qr_lines[] = 'School: ' . $inst; }
         if ($exam_banner !== '') { $qr_lines[] = 'Exam: ' . $exam_banner; }
@@ -2549,7 +3388,6 @@ if (!function_exists('ac_card')) {
         if (trim((string) ($d['section'] ?? '')) !== '') { $qr_lines[] = 'Section: ' . trim((string) ($d['section'] ?? '')); }
         if ($session !== '') { $qr_lines[] = 'Session: ' . $session; }
         $qr_payload = implode("\n", $qr_lines);
-        $H = ac_resolve_header($d, $S);
         $logo = !empty($S['show_logo']) ? $H['logo'] : '';
         $wm = $logo !== '' ? "--ad-wm:url('" . sc_e($logo) . "');" : '';
         $photo = !empty($S['show_photo']) ? ac_asset_url($d['photo'] ?? '') : '';

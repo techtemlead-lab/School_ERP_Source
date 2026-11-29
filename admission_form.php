@@ -30,7 +30,7 @@ $sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academ
 $af_fee_map = af_all_class_fees($pdo);
 $af_gateway = af_gateway_settings($pdo);
 $af_online_on = !empty($af_gateway['online_payment_enabled']);
-$af_manual_on = $af_online_on && !empty($af_gateway['manual_enabled']) && (!empty($af_gateway['bkash_number']) || !empty($af_gateway['nagad_number']));
+$af_manual_on = $af_online_on && !empty($af_gateway['manual_enabled']) && af_manual_channels_ready($af_gateway);
 $af_auto_on = $af_online_on && af_auto_gateway_ready($af_gateway);
 $af_auto_provider_label = af_provider_label($af_gateway['auto_provider'] ?? 'sslcommerz');
 $af_payment_active = ($af_manual_on || $af_auto_on) && !empty($af_fee_map);
@@ -507,6 +507,18 @@ $osel = fn($key, $value) => (($old[$key] ?? '') == $value) ? 'selected' : '';
                         <?php if (!empty($af_gateway['nagad_number'])): ?>
                             <div><strong>Nagad (<?php echo afv($af_gateway['nagad_type']); ?>):</strong> <?php echo afv($af_gateway['nagad_number']); ?></div>
                         <?php endif; ?>
+                        <?php if (!empty($af_gateway['mcash_number'])): ?>
+                            <div><strong>Islami Bank mCash (<?php echo afv($af_gateway['mcash_type'] ?? 'Merchant'); ?>):</strong> <?php echo afv($af_gateway['mcash_number']); ?></div>
+                        <?php endif; ?>
+                        <?php if (!empty($af_gateway['cellfin_number'])): ?>
+                            <div><strong>Islami Bank CellFin:</strong> <?php echo afv($af_gateway['cellfin_number']); ?></div>
+                        <?php endif; ?>
+                        <?php if (!empty($af_gateway['ibbl_account_no'])): ?>
+                            <div>
+                                <strong>IBBL Bank Deposit A/C:</strong> <?php echo afv($af_gateway['ibbl_account_no']); ?>
+                                <?php if (!empty($af_gateway['ibbl_branch_name'])): ?> (<?php echo afv($af_gateway['ibbl_branch_name']); ?>)<?php endif; ?>
+                            </div>
+                        <?php endif; ?>
                         <?php if (!empty($af_gateway['manual_instructions'])): ?>
                             <div class="text-muted" style="margin-top:6px; color:#5c6b7d;"><?php echo nl2br(afv($af_gateway['manual_instructions'])); ?></div>
                         <?php endif; ?>
@@ -515,11 +527,14 @@ $osel = fn($key, $value) => (($old[$key] ?? '') == $value) ? 'selected' : '';
                 <div class="af-field">
                     <label><?php echo t('af_sent_from_method'); ?></label>
                     <select name="pay_sender_method">
-                        <option value="bKash">bKash</option>
-                        <option value="Nagad">Nagad</option>
+                        <?php if (!empty($af_gateway['bkash_number'])): ?><option value="bKash">bKash</option><?php endif; ?>
+                        <?php if (!empty($af_gateway['nagad_number'])): ?><option value="Nagad">Nagad</option><?php endif; ?>
+                        <?php if (!empty($af_gateway['mcash_number'])): ?><option value="IBBL-mCash">Islami Bank mCash</option><?php endif; ?>
+                        <?php if (!empty($af_gateway['cellfin_number'])): ?><option value="IBBL-CellFin">Islami Bank CellFin</option><?php endif; ?>
+                        <?php if (!empty($af_gateway['ibbl_account_no'])): ?><option value="IBBL-Bank">IBBL Bank Deposit / Transfer</option><?php endif; ?>
                     </select>
                 </div>
-                <div class="af-field"><label><?php echo t('af_sender_number'); ?></label><input type="tel" name="pay_sender_number" inputmode="numeric" maxlength="11" placeholder="01XXXXXXXXX"></div>
+                <div class="af-field"><label><?php echo t('af_sender_number'); ?></label><input type="text" name="pay_sender_number" maxlength="40" placeholder="01XXXXXXXXX / Bank A/C"></div>
                 <div class="af-field full"><label><?php echo t('af_trx_id'); ?></label><input type="text" name="pay_trx_id" placeholder="<?php echo t('af_trx_id_ph'); ?>"></div>
             </div>
             <?php endif; ?>

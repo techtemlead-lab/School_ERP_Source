@@ -31,8 +31,9 @@ $pdo->exec(
 function farv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 function far_num($n): string { $n = (float) $n; return floor($n) == $n ? number_format($n, 0) : number_format($n, 2); }
 
-$settings = $pdo->query("SELECT aggregate_result_type FROM exam_result_settings WHERE id = 1")->fetch();
-$aggregate_type = $settings['aggregate_result_type'] ?? 'Terms Wise Percentage';
+rc_ensure_result_settings_schema($pdo);
+$rc_settings = $pdo->query("SELECT * FROM exam_result_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC) ?: [];
+$aggregate_type = $rc_settings['aggregate_result_type'] ?? 'Terms Wise Percentage';
 // শতকরা ওয়েট মডেল (মডেল ১-৪) সিলেক্ট থাকলে Term-গুলো মডেলের কনফিগ থেকে আসে, চেকবক্স থেকে নয়
 $is_pct = rc_pct_is_model($aggregate_type);
 $is_avg_model = $is_pct && (rc_pct_models()[$aggregate_type]['type'] ?? '') === 'avg_group';
@@ -41,7 +42,7 @@ $agg_display = $is_avg_model ? 'গড় মডেল ১ (মাসিক + �
 $current_session = $pdo->query("SELECT * FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
 $current_session_id = $current_session ? (int) $current_session['id'] : 0;
 
-$institute = $pdo->query("SELECT institute_name, logo_path, phone_number FROM institute_settings WHERE id = 1")->fetch();
+$institute = $pdo->query("SELECT institute_name, logo_path, phone_number, eiin_no FROM institute_settings WHERE id = 1")->fetch();
 $far_bid = branch_current_id();
 if ($far_bid !== null) {
     $bs = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
@@ -51,6 +52,10 @@ if ($far_bid !== null) {
     $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
 }
 $inst_display_name = ($branch['branch_name'] ?? null) ?: ($institute['institute_name'] ?? '');
+$addr_line = $branch ? trim(($branch['address'] ?? '') . (!empty($branch['city']) ? ', ' . $branch['city'] : '') . (!empty($branch['zip_code']) ? '-' . $branch['zip_code'] : ''), ' ,-') : '';
+$inst_logo = $institute['logo_path'] ?? '';
+$inst_eiin = $institute['eiin_no'] ?? '';
+$inst_phone = $branch['phone'] ?? ($institute['phone_number'] ?? '');
 
 $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
 $classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
@@ -77,6 +82,8 @@ $f_shift_id   = (int) ($_GET['shift_id'] ?? 0);
 $f_section_id = (int) ($_GET['section_id'] ?? 0);
 $f_term_ids   = array_values(array_filter(array_map('intval', (array) ($_GET['term_ids'] ?? []))));
 $show_merit   = $searched ? isset($_GET['show_merit']) : true;
+$f_view_student_id = (int) ($_GET['student_id'] ?? 0);
+$view_multiterm    = !empty($_GET['view_multiterm']) || $f_view_student_id > 0;
 
 // টার্ম চেকবক্স কখনো সিলেক্ট না করা থাকলে (প্রথমবার পেজ ওপেন করলে) — Exam Terms পেজে
 // "Aggregated Result = Yes" সেট করা Term-গুলো ডিফল্টভাবে টিক দেখানো হয়
@@ -318,8 +325,76 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
             সিলেক্ট করা Term-গুলোর কোনোটাতেই এই Class-এর জন্য Subject Assign করা নেই।
         </div>
     <?php elseif ($rows): ?>
+        <?php if ($view_multiterm): ?>
+            <?php
+            $mt_target_rows = $f_view_student_id > 0
+                ? array_values(array_filter($rows, static fn($r) => (int) $r['id'] === $f_view_student_id))
+                : $rows;
+            $back_qs = $_GET;
+            unset($back_qs['student_id'], $back_qs['view_multiterm']);
+            $RC_WATERMARK   = !empty($rc_settings['add_watermark_background']);
+            $RC_PHOTO_QR    = !empty($rc_settings['show_student_picture_qr']);
+            $RC_ROLL        = !isset($rc_settings['show_student_roll_no']) || !empty($rc_settings['show_student_roll_no']);
+            $RC_MEDIUM      = !isset($rc_settings['show_medium_name']) || !empty($rc_settings['show_medium_name']);
+            $RC_ATTEND      = !isset($rc_settings['show_working_days_attend_absent']) || !empty($rc_settings['show_working_days_attend_absent']);
+            $RC_SHOW_ABSENT = !isset($rc_settings['show_absent_count']) || !empty($rc_settings['show_absent_count']);
+            $RC_REMARKS     = !isset($rc_settings['show_result_remarks']) || !empty($rc_settings['show_result_remarks']);
+            $RC_DISCIPLINE  = !empty($rc_settings['show_discipline_cleanliness']);
+            $mt_stu_q = $pdo->prepare(
+                "SELECT s.*, ac.class_name, ash.shift_name, asec.section_name, ag.group_name, am.medium_name
+                 FROM students s
+                 LEFT JOIN academic_classes ac ON ac.id = s.class_id
+                 LEFT JOIN academic_shifts ash ON ash.id = s.shift_id
+                 LEFT JOIN academic_sections asec ON asec.id = s.section_id
+                 LEFT JOIN academic_groups ag ON ag.id = s.group_id
+                 LEFT JOIN academic_mediums am ON am.id = ac.medium_id
+                 WHERE s.id = ? LIMIT 1"
+            );
+            $mt_total_count = count($mt_target_rows);
+            ?>
+            <div class="no-print d-flex justify-content-between align-items-center mb-3 mt-3 flex-wrap gap-2">
+                <a href="index.php?<?php echo farv(http_build_query($back_qs)); ?>" class="btn btn-secondary btn-sm fw-bold">
+                    <i class="fa-solid fa-arrow-left me-1"></i> Back to Summary
+                </a>
+                <button type="button" class="btn btn-primary fw-bold" onclick="window.print()">
+                    <i class="fa-solid fa-print me-1"></i> Print Multi-Term Marksheet<?php echo $mt_total_count > 1 ? 's' : ''; ?>
+                </button>
+            </div>
+            <?php if (!$mt_target_rows): ?>
+                <div class="alert alert-warning">নির্বাচিত শিক্ষার্থী পাওয়া যায়নি।</div>
+            <?php else: ?>
+                <?php foreach ($mt_target_rows as $rc_idx => $mr): ?>
+                    <?php
+                    $mt_stu_q->execute([(int) $mr['id']]);
+                    $student = $mt_stu_q->fetch(PDO::FETCH_ASSOC);
+                    if (!$student) { continue; }
+                    $present_days = 0; $absent_days = 0; $working_days = 0;
+                    try {
+                        $att_s = $pdo->prepare("SELECT status, COUNT(*) AS cnt FROM student_daily_attendance WHERE student_id = ? GROUP BY status");
+                        $att_s->execute([(int) $mr['id']]);
+                        foreach ($att_s->fetchAll(PDO::FETCH_ASSOC) as $ar) {
+                            if ($ar['status'] === 'Present') { $present_days = (int) $ar['cnt']; }
+                            if ($ar['status'] === 'Absent') { $absent_days = (int) $ar['cnt']; }
+                        }
+                        $working_days = $present_days + $absent_days;
+                    } catch (Throwable $e) {}
+                    $mt_data = rc_build_multiterm_sheet_data($pdo, $f_session_id, $f_class_id, $student, $f_term_ids, $grade_bands, $aggregate_type);
+                    $mt_grand_position = $mr['merit'] !== '-' ? $mr['merit'] : null;
+                    include __DIR__ . '/partials/report_card_multiterm_landscape.php';
+                    ?>
+                <?php endforeach; ?>
+            <?php endif; ?>
+        <?php else: ?>
+        <?php
+        $mt_all_qs = $_GET;
+        $mt_all_qs['view_multiterm'] = 1;
+        unset($mt_all_qs['student_id']);
+        ?>
         <div class="card-custom mt-3">
-            <div class="d-flex justify-content-end mb-3 no-print">
+            <div class="d-flex justify-content-end gap-2 mb-3 no-print flex-wrap">
+                <a href="index.php?<?php echo farv(http_build_query($mt_all_qs)); ?>" class="btn btn-outline-success fw-bold">
+                    <i class="fa-solid fa-file-lines me-1"></i> Print All Multi-Term Marksheets
+                </a>
                 <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
             </div>
             <div class="far-header">
@@ -349,10 +424,15 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
                             <th>Grade</th>
                             <th>Result</th>
                             <?php if ($show_merit): ?><th>Merit</th><?php endif; ?>
+                            <th class="no-print">Marksheet</th>
                         </tr>
                     </thead>
                     <tbody>
-                        <?php $srl = 1; foreach ($rows as $r): ?>
+                        <?php $srl = 1; foreach ($rows as $r):
+                            $stu_mt_qs = $_GET;
+                            $stu_mt_qs['student_id'] = (int) $r['id'];
+                            unset($stu_mt_qs['view_multiterm']);
+                        ?>
                             <tr>
                                 <td><?php echo $srl++; ?></td>
                                 <td><?php echo farv($r['roll_no']); ?></td>
@@ -366,6 +446,11 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
                                 <td class="<?php echo $r['fail'] ? 'far-res-fail' : 'far-res-pass'; ?>"><?php echo $r['fail'] ? 'F' : farv($r['gl']); ?></td>
                                 <td class="<?php echo $r['fail'] ? 'far-res-fail' : 'far-res-pass'; ?>"><?php echo $r['fail'] ? 'Fail' : 'Pass'; ?></td>
                                 <?php if ($show_merit): ?><td class="fw-bold"><?php echo farv($r['merit']); ?></td><?php endif; ?>
+                                <td class="no-print">
+                                    <a href="index.php?<?php echo farv(http_build_query($stu_mt_qs)); ?>" class="btn btn-xs btn-outline-primary py-0 px-2" style="font-size:11px;">
+                                        <i class="fa-solid fa-file-invoice me-1"></i>Marksheet
+                                    </a>
+                                </td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>
@@ -390,6 +475,7 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
                 </table>
             </div>
         </div>
+        <?php endif; ?>
     <?php else: ?>
         <div class="card-custom mt-3">
             <p class="text-muted text-center m-0">নির্বাচিত ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি।</p>

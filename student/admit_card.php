@@ -3,6 +3,7 @@
 // না থাকলে ফি পেমেন্টের গাইডেন্স (Online গেটওয়ে থাকলে সেই ফর্ম, না থাকলে অফিসে যেতে বলা)
 require_once __DIR__ . '/../config/exam_fee_helpers.php';
 require_once __DIR__ . '/../config/admission_fee_helpers.php';
+require_once __DIR__ . '/../config/seat_card_helper.php';
 ef_ensure_tables($pdo);
 af_ensure_tables($pdo);
 
@@ -103,24 +104,32 @@ foreach ($terms as $t) { if ((int) $t['id'] === $sel_term) { $term_name = $t['te
 $class_name   = sp_lookup_name($pdo, 'academic_classes', $student['class_id'] ?: null);
 $section_name = sp_lookup_name($pdo, 'academic_sections', $student['section_id'] ?: null);
 $shift_name   = sp_lookup_name($pdo, 'academic_shifts', $student['shift_id'] ?: null);
+$group_name   = !empty($student['group_id']) ? sp_lookup_name($pdo, 'academic_groups', (int) $student['group_id']) : '';
+if ($group_name === '—') { $group_name = ''; }
 
-$institute = $pdo->query("SELECT institute_name, logo_path FROM institute_settings WHERE id = 1")->fetch();
+$institute = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC) ?: [];
 $st_bid = !empty($student['branch_id']) ? (int) $student['branch_id'] : 0;
 if ($st_bid > 0) {
     $bst = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
     $bst->execute([$st_bid]);
-    $branch = $bst->fetch();
+    $branch = $bst->fetch(PDO::FETCH_ASSOC);
 } else {
     $branch = null;
 }
 if (!$branch) {
-    $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
+    $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
 }
 $ac_ses_st = $pdo->prepare("SELECT session_name FROM academic_sessions WHERE id = ? LIMIT 1");
 $ac_ses_st->execute([(int) ($student['session_id'] ?? 0)]);
 $ac_year_label = trim((string) ($ac_ses_st->fetchColumn() ?: '')) ?: date('Y');
-$addr_line = $branch ? ($branch['address'] . ', ' . $branch['city'] . '-' . $branch['zip_code']) : '';
+$addr_line = $branch ? trim(($branch['address'] ?? '') . ', ' . ($branch['city'] ?? '') . (!empty($branch['zip_code']) ? '-' . $branch['zip_code'] : ''), ' ,-') : '';
 $inst_display_name = ($branch['branch_name'] ?? null) ?: ($institute['institute_name'] ?? '');
+
+$st_ac_settings = ac_load_settings($pdo, $st_bid > 0 ? $st_bid : null, 'general');
+$st_ac_instructions = ac_load_instructions($pdo, $st_bid > 0 ? $st_bid : null, 'general');
+$st_ac_color = isset($_GET['color_mode'])
+    ? (($_GET['color_mode'] === 'grayscale') ? 'grayscale' : 'color')
+    : ((($st_ac_settings['default_color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color');
 ?>
 <?php if (!$terms): ?>
     <div class="card-custom text-center py-5">
@@ -148,83 +157,179 @@ $inst_display_name = ($branch['branch_name'] ?? null) ?: ($institute['institute_
 
 <?php if ($eligibility['eligible']): ?>
     <!-- ================= ADMIT CARD ================= -->
+    <?php
+    $st_ac_layout = ac_layout([
+        'preset'        => $st_ac_settings['default_layout'] ?? '1full_modern',
+        'full_template' => $st_ac_settings['full_template'] ?? 'modern',
+        'ori'           => $st_ac_settings['default_ori'] ?? 'portrait',
+        'w'             => $st_ac_settings['default_w'] ?? 94,
+        'h'             => $st_ac_settings['default_h'] ?? 135,
+        'gap'           => $st_ac_settings['default_gap'] ?? 4,
+        'paper'         => 'A4',
+        'margin'        => 'normal',
+    ]);
+
+    $st_sig_left = 'Class Teacher';
+    $st_sig_right = 'Head of Institute';
+    try {
+        $ers_row = $pdo->query("SELECT left_signature, right_signature FROM exam_result_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
+        if ($ers_row) {
+            if (!empty($ers_row['left_signature'])) { $st_sig_left = trim((string) $ers_row['left_signature']); }
+            if (!empty($ers_row['right_signature'])) { $st_sig_right = trim((string) $ers_row['right_signature']); }
+        }
+    } catch (Throwable $e) {}
+
+    $st_version = 'All';
+    try {
+        if (!empty($student['class_id'])) {
+            $vm = $pdo->prepare("SELECT am.medium_name FROM academic_classes ac LEFT JOIN academic_mediums am ON am.id = ac.medium_id WHERE ac.id = ? LIMIT 1");
+            $vm->execute([(int) $student['class_id']]);
+            $v_name = trim((string) ($vm->fetchColumn() ?: ''));
+            if ($v_name !== '') { $st_version = $v_name; }
+        }
+    } catch (Throwable $e) {}
+
+    $st_routine_rows = [];
+    if (!empty($student['class_id']) && $sel_term > 0) {
+        try {
+            $er_st = $pdo->prepare(
+                "SELECT er.shift_id, er.section_id, er.subject_id, er.exam_date, er.start_time, er.end_time, s.subject_name, s.subject_code, s.full_marks
+                 FROM exam_routines er
+                 LEFT JOIN academic_subjects s ON s.id = er.subject_id
+                 WHERE er.class_id = ? AND er.term_id = ? AND er.status = 'Active'
+                   AND (er.exam_date IS NOT NULL OR er.start_time IS NOT NULL)
+                   AND (er.shift_id = 0 OR er.shift_id = ?)
+                   AND (er.section_id = 0 OR er.section_id = ?)
+                 ORDER BY (er.exam_date IS NULL) ASC, er.exam_date ASC, er.start_time ASC"
+            );
+            $er_st->execute([(int) $student['class_id'], $sel_term, (int) ($student['shift_id'] ?? 0), (int) ($student['section_id'] ?? 0)]);
+            $seen_r = [];
+            foreach ($er_st->fetchAll(PDO::FETCH_ASSOC) as $rr) {
+                $st_t = !empty($rr['start_time']) ? strtotime($rr['start_time']) : false;
+                $en_t = !empty($rr['end_time']) ? strtotime($rr['end_time']) : false;
+                $t_str = ($st_t !== false && $en_t !== false) ? (date('g:i A', $st_t) . ' - ' . date('g:i A', $en_t)) : ($st_t !== false ? date('g:i A', $st_t) : '—');
+                $d_raw = trim((string) ($rr['exam_date'] ?? ''));
+                $d_disp = ($d_raw !== '' && $d_raw !== '0000-00-00' && strtotime($d_raw) !== false) ? date('d M Y (D)', strtotime($d_raw)) : '—';
+                $rkey = ((int) ($rr['subject_id'] ?? 0)) . '|' . $d_raw . '|' . $t_str;
+                if (isset($seen_r[$rkey])) { continue; }
+                $seen_r[$rkey] = true;
+                $st_routine_rows[] = [
+                    'date'         => $d_disp,
+                    'time'         => $t_str,
+                    'subject'      => trim((string) ($rr['subject_name'] ?? '')) ?: '—',
+                    'subject_code' => trim((string) ($rr['subject_code'] ?? '')),
+                    'full_marks'   => isset($rr['full_marks']) && $rr['full_marks'] !== null ? (string) $rr['full_marks'] : '',
+                ];
+            }
+        } catch (Throwable $e) {
+            $st_routine_rows = [];
+        }
+    }
+
+    $st_subject_list = [];
+    if (!empty($student['class_id']) && $sel_term > 0) {
+        try {
+            if (is_file(__DIR__ . '/../config/subject_religion.php')) {
+                require_once __DIR__ . '/../config/subject_religion.php';
+            }
+            $ss = $pdo->prepare(
+                "SELECT DISTINCT asub.id, asub.subject_code, asub.subject_name, COALESCE(asub.group_id, 0) AS group_id, COALESCE(asub.religion, '') AS religion, asub.sort_order
+                 FROM exam_assign_subjects eas
+                 INNER JOIN academic_subjects asub ON asub.id = eas.subject_id
+                 WHERE eas.class_id = ? AND eas.term_id = ? AND eas.status = 'Active' AND asub.status = 'Active'
+                 ORDER BY asub.sort_order ASC, asub.id ASC"
+            );
+            $ss->execute([(int) $student['class_id'], $sel_term]);
+            $st_grp = (int) ($student['group_id'] ?? 0);
+            $st_rel = (string) ($student['religion'] ?? '');
+            foreach ($ss->fetchAll(PDO::FETCH_ASSOC) as $sr) {
+                $sg = (int) ($sr['group_id'] ?? 0);
+                if ($sg > 0 && $st_grp > 0 && $sg !== $st_grp) { continue; }
+                if (function_exists('sr_applicable') && !sr_applicable((string) ($sr['religion'] ?? ''), $st_rel)) { continue; }
+                $st_subject_list[] = [
+                    'code' => trim((string) ($sr['subject_code'] ?? '')),
+                    'name' => trim((string) ($sr['subject_name'] ?? '')),
+                ];
+            }
+        } catch (Throwable $e) {
+            $st_subject_list = [];
+        }
+    }
+
+    $st_phone = trim((string) (($institute['phone_number'] ?? '') ?: ($branch['phone'] ?? '')));
+    $st_email = trim((string) (($institute['email'] ?? '') ?: ($branch['email'] ?? '')));
+    ?>
+    <?php echo ac_css($st_ac_layout); ?>
     <style>
-        @media print { .no-print { display: none !important; } body { background: #fff; } }
-        .admitcard {
-            width: 520px; max-width: 100%; border: 1px solid #333; border-radius: 4px; padding: 14px 18px;
-            display: inline-block; vertical-align: top; margin: 8px auto; font-family: Arial, sans-serif; background: #fff;
+        .sp-admit-stage .ac-page { width: auto !important; border: none !important; padding: 4px !important; margin: 0 auto !important; display: flex !important; justify-content: center; }
+        @media print {
+            .sp-admit-stage .ac-page { display: grid !important; width: 100% !important; }
         }
-        .admitcard .ac-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-        .admitcard .ac-qr { width: 70px; height: 70px; flex-shrink: 0; }
-        .admitcard .ac-photo { width: 65px; height: 78px; object-fit: cover; border: 1px solid #999; border-radius: 3px; background: #eee; flex-shrink: 0; }
-        .admitcard .ac-inst { flex: 1; text-align: center; }
-        .admitcard .ac-inst h5 { font-size: 16px; font-weight: bold; color: #1e3a8a; margin: 0 0 3px; }
-        .admitcard .ac-inst .addr { font-size: 11px; color: #333; margin: 0; }
-        .admitcard .ac-term { text-align: center; font-weight: bold; font-size: 14px; margin-top: 8px; }
-        .admitcard .ac-badge {
-            display: block; text-align: center; font-weight: bold; font-size: 13px; margin: 8px auto 10px;
-            border: 1.5px solid #333; border-radius: 3px; padding: 4px 0; width: 45%; letter-spacing: 0.5px;
-        }
-        .admitcard .ac-info { font-size: 13px; line-height: 2.1; }
-        .admitcard .ac-info table { width: 100%; border-collapse: collapse; }
-        .admitcard .ac-info td { padding: 1px 4px; vertical-align: top; }
-        .admitcard .ac-info td.lbl { width: 70px; color: #333; }
-        .admitcard .ac-info td.sep { width: 12px; }
     </style>
 
-    <div class="no-print d-flex justify-content-end mb-3">
+    <div class="no-print d-flex justify-content-end align-items-center gap-2 mb-3">
+        <a href="index.php?page=admit_card&term_id=<?php echo (int) $sel_term; ?>&color_mode=<?php echo $st_ac_color === 'grayscale' ? 'color' : 'grayscale'; ?>" class="btn btn-sm btn-outline-secondary">
+            <i class="fa-solid fa-circle-half-stroke me-1"></i><?php echo $st_ac_color === 'grayscale' ? 'Color Mode' : 'B&amp;W Print'; ?>
+        </a>
         <button type="button" class="btn text-white fw-bold" style="background:#0f766e;" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print / Download</button>
     </div>
 
-    <div class="text-center">
-        <div class="admitcard">
-            <div class="ac-top">
-                <div class="ac-qr" id="acqr0"></div>
-                <div class="ac-inst">
-                    <h5><?php echo acv($inst_display_name); ?></h5>
-                    <?php if ($addr_line !== ''): ?><p class="addr"><?php echo acv($addr_line); ?></p><?php endif; ?>
-                </div>
-                <?php if (!empty($student['photo_path'])): ?>
-                    <img class="ac-photo" src="../<?php echo acv($student['photo_path']); ?>">
-                <?php else: ?>
-                    <div class="ac-photo d-flex align-items-center justify-content-center text-muted" style="font-size:9px;">Photo</div>
-                <?php endif; ?>
-            </div>
-
-            <div class="ac-term"><?php echo acv($term_name); ?> - <?php echo acv($ac_year_label); ?></div>
-            <div class="ac-badge">ADMIT CARD</div>
-
-            <div class="ac-info">
-                <table>
-                    <tr>
-                        <td class="lbl">Name</td><td>: <?php echo acv($student['name_en']); ?></td>
-                        <td class="sep"></td>
-                        <td class="lbl">Class</td><td>: <?php echo acv($class_name); ?></td>
-                    </tr>
-                    <tr>
-                        <td class="lbl">ID No.</td><td>: <?php echo acv($student['student_id']); ?></td>
-                        <td class="sep"></td>
-                        <td class="lbl">Roll</td><td>: <?php echo acv($student['roll_no']); ?></td>
-                    </tr>
-                    <tr>
-                        <td class="lbl">Shift</td><td>: <?php echo acv($shift_name); ?></td>
-                        <td class="sep"></td>
-                        <td class="lbl">Section</td><td>: <?php echo acv($section_name); ?></td>
-                    </tr>
-                </table>
-            </div>
+    <div class="sp-admit-stage ac-pages<?php echo $st_ac_color === 'grayscale' ? ' ac-gray' : ''; ?>">
+        <div class="ac-page">
+            <?php echo ac_card([
+                'admit_type'       => 'general',
+                'institute'        => $inst_display_name,
+                'logo'             => $institute['logo_path'] ?? '',
+                'slogan'           => trim((string) ($institute['slogan'] ?? '')),
+                'phone'            => $st_phone,
+                'email'            => $st_email,
+                'eiin'             => trim((string) ($institute['eiin_no'] ?? '')),
+                'address'          => $addr_line,
+                'website'          => trim((string) ($institute['website'] ?? '')),
+                'branch_name'      => trim((string) ($branch['branch_name'] ?? '')),
+                'branch_short'     => trim((string) ($branch['short_name'] ?? '')),
+                'branch_address'   => $addr_line,
+                'branch_signature' => trim((string) ($branch['signature_path'] ?? '')),
+                'term'             => $term_name,
+                'part'             => '',
+                'year'             => $ac_year_label,
+                'issue_date'       => date('d/m/Y'),
+                'sig_left_label'   => $st_sig_left,
+                'sig_right_label'  => $st_sig_right,
+                'session'          => $ac_year_label,
+                'name'             => $student['name_en'] ?? '',
+                'username'         => $student['student_id'] ?? '',
+                'father_name'      => $student['father_name'] ?? '',
+                'mother_name'      => $student['mother_name'] ?? '',
+                'dob'              => $student['dob'] ?? '',
+                'birth_reg_no'     => $student['birth_reg_no'] ?? '',
+                'student_mobile'   => trim((string) (($student['guardian_phone'] ?? '') ?: ($student['mobile'] ?? ''))),
+                'gender'           => $student['gender'] ?? '',
+                'religion'         => $student['religion'] ?? '',
+                'blood_group'      => $student['blood_group'] ?? '',
+                'present_address'  => $student['present_address'] ?? '',
+                'permanent_address'=> $student['permanent_address'] ?? '',
+                'class'            => $class_name === '—' ? '' : $class_name,
+                'version'          => $st_version,
+                'group'            => $group_name,
+                'shift'            => $shift_name === '—' ? '' : $shift_name,
+                'section'          => $section_name === '—' ? '' : $section_name,
+                'roll'             => $student['roll_no'] ?? '',
+                'student_id'       => $student['student_id'] ?? '',
+                'photo'            => $student['photo_path'] ?? '',
+                'qr_id'            => 'acqr-st-0',
+                'layout'           => $st_ac_layout,
+                'routine_rows'     => $st_routine_rows,
+                'subject_list'     => $st_subject_list,
+                'instructions'     => $st_ac_instructions,
+                'settings'         => $st_ac_settings,
+            ]); ?>
         </div>
     </div>
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-    <script>
-        (function () {
-            var el = document.getElementById('acqr0');
-            if (el && window.QRCode) {
-                new QRCode(el, { text: <?php echo json_encode((string) $student['student_id']); ?>, width: 70, height: 70 });
-            }
-        })();
-    </script>
+    <?php if (!empty($st_ac_settings['show_qr']) && !in_array($st_ac_layout['preset'], ['2half', '1full_classic'], true)): ?>
+        <?php echo sc_qr_script(); ?>
+    <?php endif; ?>
 
 <?php else: ?>
     <!-- ================= FEE DUE — PAYMENT GATE ================= -->

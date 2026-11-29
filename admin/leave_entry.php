@@ -34,6 +34,18 @@ $pdo->exec(
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
 branch_ensure_column($pdo, 'leave_registers');
+$le_lr_cols = $pdo->query("SHOW COLUMNS FROM leave_registers")->fetchAll(PDO::FETCH_COLUMN);
+foreach ([
+    'approval_status'    => "ENUM('Approved','Pending','Rejected') NOT NULL DEFAULT 'Approved'",
+    'reason'             => "TEXT NULL",
+    'applied_by_teacher' => "TINYINT(1) NOT NULL DEFAULT 0",
+    'reviewed_by'        => "VARCHAR(100) NULL",
+    'reviewed_at'        => "DATETIME NULL",
+] as $col => $def) {
+    if (!in_array($col, $le_lr_cols, true)) {
+        try { $pdo->exec("ALTER TABLE leave_registers ADD COLUMN `$col` $def"); } catch (Throwable $e) {}
+    }
+}
 
 function le_branch_ok(PDO $pdo, int $id): bool
 {
@@ -80,6 +92,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_leave_entry'])) 
     $leave_type_id = (int) ($_POST['leave_type_id'] ?? 0);
     $from_date = trim($_POST['from_date'] ?? '');
     $to_date = trim($_POST['to_date'] ?? '');
+    $reason = trim($_POST['reason'] ?? '');
     $status = ($_POST['status'] ?? 'Active') === 'Inactive' ? 'Inactive' : 'Active';
 
     if ($employee_type_id <= 0 || $employee_id <= 0 || $leave_type_id <= 0 || $from_date === '' || $to_date === '') {
@@ -101,17 +114,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_leave_entry'])) 
 
         if ($id > 0) {
             $stmt = $pdo->prepare(
-                "UPDATE leave_registers SET employee_type_id=?, employee_id=?, leave_type_id=?, from_date=?, to_date=?, total_days=?, status=? WHERE id=?"
+                "UPDATE leave_registers SET employee_type_id=?, employee_id=?, leave_type_id=?, from_date=?, to_date=?, total_days=?, reason=?, status=? WHERE id=?"
             );
-            $stmt->execute([$employee_type_id, $employee_id, $leave_type_id, $from_date, $to_date, $total_days, $status, $id]);
+            $stmt->execute([$employee_type_id, $employee_id, $leave_type_id, $from_date, $to_date, $total_days, $reason !== '' ? $reason : null, $status, $id]);
             sec_log_activity($pdo, 'Leave', 'Update', "Leave Entry আপডেট করা হয়েছে: {$emp_name} ({$lt_title}), {$from_date} থেকে {$to_date} ({$total_days} দিন)");
             $_SESSION['lm_msg'] = 'Leave Entry আপডেট করা হয়েছে।';
         } else {
             $branch_id = branch_id_for_insert() ?? ($emp_info['branch_id'] !== null ? (int) $emp_info['branch_id'] : null);
             $stmt = $pdo->prepare(
-                "INSERT INTO leave_registers (branch_id, employee_type_id, employee_id, leave_type_id, from_date, to_date, total_days, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                "INSERT INTO leave_registers (branch_id, employee_type_id, employee_id, leave_type_id, from_date, to_date, total_days, reason, status, approval_status, applied_by_teacher) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Approved', 0)"
             );
-            $stmt->execute([$branch_id, $employee_type_id, $employee_id, $leave_type_id, $from_date, $to_date, $total_days, $status]);
+            $stmt->execute([$branch_id, $employee_type_id, $employee_id, $leave_type_id, $from_date, $to_date, $total_days, $reason !== '' ? $reason : null, $status]);
             sec_log_activity($pdo, 'Leave', 'Create', "নতুন Leave Entry যোগ করা হয়েছে: {$emp_name} ({$lt_title}), {$from_date} থেকে {$to_date} ({$total_days} দিন)");
             $_SESSION['lm_msg'] = 'নতুন Leave Entry যোগ করা হয়েছে।';
         }
@@ -253,6 +266,11 @@ if ($d['employee_type_id']) {
         <div class="row mb-3 align-items-center">
             <label class="col-sm-3 col-form-label fw-bold text-end">Total Days <span class="text-danger">*</span></label>
             <div class="col-sm-6"><input type="text" id="totalDaysDisplay" class="form-control" value="<?php echo lev($d['total_days']); ?>" readonly style="background:#f1f5f9;"></div>
+        </div>
+
+        <div class="row mb-3 align-items-center">
+            <label class="col-sm-3 col-form-label fw-bold text-end">Reason</label>
+            <div class="col-sm-6"><textarea name="reason" class="form-control" rows="2" maxlength="1000" placeholder="Optional reason / remarks"><?php echo lev($d['reason'] ?? ''); ?></textarea></div>
         </div>
 
         <div class="row mb-4 align-items-center">

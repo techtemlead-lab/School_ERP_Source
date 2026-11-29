@@ -38,7 +38,7 @@ $pdo->exec(
         show_part_marks_calculation TINYINT(1) NOT NULL DEFAULT 1,
         calculate_merit_position_by_marks TINYINT(1) NOT NULL DEFAULT 0,
         aggregate_result_type VARCHAR(50) NOT NULL DEFAULT 'Terms Wise Percentage',
-        report_card_template VARCHAR(30) NOT NULL DEFAULT 'Govt. / MPO',
+        report_card_template VARCHAR(50) NOT NULL DEFAULT 'Govt. / MPO',
         left_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Teacher',
         middle_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Coordinator',
         right_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Headmaster',
@@ -56,6 +56,7 @@ $pdo->exec(
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
 $pdo->exec("INSERT IGNORE INTO exam_result_settings (id) VALUES (1)");
+rc_ensure_result_settings_schema($pdo);
 
 // exam_attendance_subject টেবিল (Result Module > Attendance (Subject) পেজ থেকে তৈরি হয়) এখনো
 // তৈরি না হয়ে থাকলে — ঐ পেজে কখনো না গিয়ে সরাসরি এখানে (Report Card) এলে নিচের SELECT
@@ -107,9 +108,12 @@ $RC_FAIL_COUNT    = rcs($rc_settings, 'show_total_subject_fail_count', 0);
 $RC_PART_PERCENT  = rcs($rc_settings, 'show_part_marks_calculation');
 $RC_RANK_BY_MARKS = rcs($rc_settings, 'calculate_merit_position_by_marks', 1);
 
-// Master Setting > "Report Card Template" — 'Govt. / MPO' (আগের ডিজাইন, অপরিবর্তিত)
-// অথবা 'School (Classic)' (নতুন মেরুন-গোল্ড ডিজাইন) — নিচে দুটোর জন্যই আলাদা markup আছে
+// Master Setting > "Report Card Template" — 5টি প্রিমিয়াম টেমপ্লেট সাপোর্ট (প্রয়োজনে URL ?template= দিয়ে প্রিভিউ করা যায়)
+$rc_template_catalog = rc_report_card_templates();
 $rc_template = $rc_settings['report_card_template'] ?? 'Govt. / MPO';
+if (!$RC_STUDENT_VIEW && !empty($_GET['template']) && array_key_exists((string) $_GET['template'], $rc_template_catalog)) {
+    $rc_template = (string) $_GET['template'];
+}
 
 $current_session = $pdo->query("SELECT * FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
 $current_session_id = $current_session ? (int) $current_session['id'] : 0;
@@ -283,11 +287,12 @@ if ($searched && $f_class_id && $f_term_id) {
                     } catch (PDOException $e) { /* টেবিল না থাকলে ০ দেখাবে */ }
                 }
 
-                // Class Position (Show Merit চেক করা থাকলে) — এই স্টুডেন্টের নিজের
-                // Class/Shift/Section/Group-এর সবার মধ্যে Rank
+                // Class Position (Show Merit চেক করা থাকলে) + Subject Highest Marks (Framed Crest টেমপ্লেটের জন্য)
                 $class_position = null; $class_total_count = null; $class_pass_count = null; $class_fail_count = null;
                 $arabic_position = null;
-                if ($show_merit) {
+                $subject_highest_map = [];
+                $need_cohort = $show_merit || ($rc_template === 'Framed Crest & Highest Marks');
+                if ($need_cohort) {
                     $stu_group_id = (int) ($stu_row['group_id'] ?? 0);
                     $cls_stu_stmt = $pdo->prepare(
                         "SELECT id FROM students WHERE status='Active' AND session_id=? AND class_id=? AND shift_id=? AND section_id=?" .
@@ -324,35 +329,42 @@ if ($searched && $f_class_id && $f_term_id) {
                         $totals = [];
                         foreach ($cls_stu_ids as $csid) {
                             $cres = rc_student_result_mode($defs, $marks_cls[$csid] ?? [], $att_cls[$csid] ?? [], $grade_bands, $arabic_mode, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, (int) $csid));
+                            foreach ($cres['subject_rows'] as $csr) {
+                                if (!empty($csr['not_taken'])) { continue; }
+                                $cs_sid = (int) $csr['subject_id'];
+                                $cs_obt = (float) ($csr['obtained'] ?? 0);
+                                if (!isset($subject_highest_map[$cs_sid]) || $cs_obt > $subject_highest_map[$cs_sid]) {
+                                    $subject_highest_map[$cs_sid] = $cs_obt;
+                                }
+                            }
                             $totals[$csid] = ['total' => $cres['obtained_total'], 'gpa' => $cres['overall_gpa'], 'fail' => $cres['overall_fail'],
                                               'a_total' => $cres['arabic']['obtained_total'] ?? null, 'a_fail' => $cres['arabic']['fail'] ?? false];
                         }
-                        $class_total_count = count($totals);
-                        $passed = array_filter($totals, fn($t) => !$t['fail']);
-                        $class_pass_count = count($passed);
-                        $class_fail_count = $class_total_count - $class_pass_count;
-                        // Master Setting > "Calculate Merit Position By Marks" — On হলে মোট নম্বর দিয়ে,
-                        // Off হলে GPA দিয়ে র‍্যাঙ্ক করা হয়
-                        $rank_key = $RC_RANK_BY_MARKS ? 'total' : 'gpa';
-                        uasort($passed, fn($a, $b) => $b[$rank_key] <=> $a[$rank_key]);
-                        $rank = 1; $prev_val = null; $prev_rank = 1;
-                        foreach ($passed as $csid => $t) {
-                            if ($prev_val !== null && $t[$rank_key] === $prev_val) { $assigned = $prev_rank; } else { $assigned = $rank; $prev_rank = $rank; }
-                            if ($csid === $sid_target) { $class_position = $assigned; }
-                            $prev_val = $t[$rank_key];
-                            $rank++;
-                        }
-                        // আরবি ব্লকের নিজস্ব Position (শাখা ধরে, আরবির মোট নম্বর অনুযায়ী; আরবিতে ফেল করলে Position নেই)
-                        if (!empty($result['arabic'])) {
-                            $ar_pass = array_filter($totals, fn($t) => $t['a_total'] !== null && !$t['a_fail']);
-                            uasort($ar_pass, fn($a, $b) => $b['a_total'] <=> $a['a_total']);
-                            $ar_rank = 1; $ar_prev = null; $ar_prev_rank = 1;
-                            foreach ($ar_pass as $csid => $t) {
-                                $ar_assigned = ($ar_prev !== null && $t['a_total'] === $ar_prev) ? $ar_prev_rank : $ar_rank;
-                                if ($ar_assigned === $ar_rank) { $ar_prev_rank = $ar_rank; }
-                                if ($csid === $sid_target) { $arabic_position = $ar_assigned; }
-                                $ar_prev = $t['a_total'];
-                                $ar_rank++;
+                        if ($show_merit) {
+                            $class_total_count = count($totals);
+                            $passed = array_filter($totals, fn($t) => !$t['fail']);
+                            $class_pass_count = count($passed);
+                            $class_fail_count = $class_total_count - $class_pass_count;
+                            $rank_key = $RC_RANK_BY_MARKS ? 'total' : 'gpa';
+                            uasort($passed, fn($a, $b) => $b[$rank_key] <=> $a[$rank_key]);
+                            $rank = 1; $prev_val = null; $prev_rank = 1;
+                            foreach ($passed as $csid => $t) {
+                                if ($prev_val !== null && $t[$rank_key] === $prev_val) { $assigned = $prev_rank; } else { $assigned = $rank; $prev_rank = $rank; }
+                                if ($csid === $sid_target) { $class_position = $assigned; }
+                                $prev_val = $t[$rank_key];
+                                $rank++;
+                            }
+                            if (!empty($result['arabic'])) {
+                                $ar_pass = array_filter($totals, fn($t) => $t['a_total'] !== null && !$t['a_fail']);
+                                uasort($ar_pass, fn($a, $b) => $b['a_total'] <=> $a['a_total']);
+                                $ar_rank = 1; $ar_prev = null; $ar_prev_rank = 1;
+                                foreach ($ar_pass as $csid => $t) {
+                                    $ar_assigned = ($ar_prev !== null && $t['a_total'] === $ar_prev) ? $ar_prev_rank : $ar_rank;
+                                    if ($ar_assigned === $ar_rank) { $ar_prev_rank = $ar_rank; }
+                                    if ($csid === $sid_target) { $arabic_position = $ar_assigned; }
+                                    $ar_prev = $t['a_total'];
+                                    $ar_rank++;
+                                }
                             }
                         }
                     }
@@ -360,6 +372,7 @@ if ($searched && $f_class_id && $f_term_id) {
 
                 $reports[] = array_merge($result, [
                     'student' => $stu_row,
+                    'subject_highest' => $subject_highest_map,
                     'present_days' => $present_days, 'absent_days' => $absent_days, 'working_days' => $working_days,
                     'arabic_position' => $arabic_position,
                     'comp' => $rc_comp, 'comp_marks' => $marks_all[$sid_target] ?? [],
@@ -433,7 +446,7 @@ if ($searched) {
 
     /* ---- Print: must stay LAST so it overrides the base rules above ---- */
     @media print {
-        @page { size: <?php echo $rc_template === 'School (Classic)' ? 'A4 landscape' : 'A4 portrait'; ?>; margin: 8mm; }
+        @page { size: <?php echo in_array($rc_template, ['School (Classic)', 'Multi-Term Grand Final'], true) ? 'A4 landscape' : 'A4 portrait'; ?>; margin: 8mm; }
         * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
         .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer, .alert { display: none !important; }
@@ -653,10 +666,36 @@ if ($searched) {
             <?php echo $f_student_id ? 'এই Student খুঁজে পাওয়া যায়নি।' : 'এই ফিল্টারে কোনো Student পাওয়া যায়নি।'; ?>
         </p>
     <?php else: ?>
-        <div class="no-print d-flex justify-content-between align-items-center mb-3 mt-3">
+        <div class="no-print d-flex justify-content-between align-items-center mb-3 mt-3 flex-wrap gap-2">
             <span class="text-muted"><?php echo count($reports); ?> টি Report Card<?php echo $f_part_id ? '' : ' (সব Part মিলিয়ে Combined Result)'; ?></span>
-            <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print <?php echo count($reports) > 1 ? 'All' : ''; ?></button>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <?php if (!$RC_STUDENT_VIEW): ?>
+                <form method="GET" action="index.php" class="d-inline-flex align-items-center gap-1">
+                    <?php foreach ($_GET as $gk => $gv): if ($gk === 'template' || is_array($gv)) continue; ?>
+                        <input type="hidden" name="<?php echo rcv($gk); ?>" value="<?php echo rcv($gv); ?>">
+                    <?php endforeach; ?>
+                    <select name="template" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Report Card Template">
+                        <?php foreach ($rc_template_catalog as $tk => $tdesc): ?>
+                            <option value="<?php echo rcv($tk); ?>"<?php echo $rc_template === $tk ? ' selected' : ''; ?>><?php echo rcv($tk); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </form>
+                <?php endif; ?>
+                <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print <?php echo count($reports) > 1 ? 'All' : ''; ?></button>
+            </div>
         </div>
+
+        <?php
+        $mt_session_term_ids = [];
+        if ($rc_template === 'Multi-Term Grand Final') {
+            $mt_ts = $pdo->prepare("SELECT id FROM exam_terms WHERE session_id = ? AND status = 'Active' AND (parent_term_id IS NULL OR parent_term_id = 0) ORDER BY rank ASC, id ASC");
+            $mt_ts->execute([$f_session_id]);
+            $mt_session_term_ids = array_map('intval', $mt_ts->fetchAll(PDO::FETCH_COLUMN));
+            if ($f_term_id && !in_array($f_term_id, $mt_session_term_ids, true)) {
+                $mt_session_term_ids[] = $f_term_id;
+            }
+        }
+        ?>
 
         <?php foreach ($reports as $rc_idx => $rep): ?>
         <?php
@@ -683,6 +722,27 @@ if ($searched) {
         ?>
         <?php if ($rc_template === 'School (Classic)'): ?>
         <?php include __DIR__ . '/partials/report_card_classic.php'; ?>
+        <?php elseif ($rc_template === 'Framed Crest & Highest Marks'): ?>
+        <?php include __DIR__ . '/partials/report_card_framed_crest.php'; ?>
+        <?php elseif ($rc_template === 'Multi-Term Grand Final'): ?>
+        <?php
+            $mt_data = rc_build_multiterm_sheet_data(
+                $pdo,
+                $f_session_id,
+                (int) ($student['class_id'] ?? $f_class_id),
+                $student,
+                $mt_session_term_ids,
+                $grade_bands,
+                (string) ($rc_settings['aggregate_result_type'] ?? 'Terms Wise Percentage'),
+                $arabic_mode
+            );
+            if ($f_term_id && isset($mt_data['terms'][$f_term_id]) && $class_position !== null) {
+                $mt_data['terms'][$f_term_id]['summary']['position'] = $class_position;
+            }
+            include __DIR__ . '/partials/report_card_multiterm_landscape.php';
+        ?>
+        <?php elseif ($rc_template === 'International (IB / Cambridge)'): ?>
+        <?php include __DIR__ . '/partials/report_card_international.php'; ?>
         <?php else: ?>
         <div class="rc-wrap<?php echo $RC_WATERMARK ? ' rc-watermark' : ''; ?>"<?php echo ($rc_idx < count($reports) - 1) ? ' style="page-break-after: always;"' : ''; ?>>
             <div class="rc-top">
@@ -896,6 +956,13 @@ if ($searched) {
                 qrData.forEach(function (val, idx) {
                     var el = document.getElementById('rcQrBox_' + idx);
                     if (el) { new QRCode(el, { text: val, width: 70, height: 70 }); }
+                });
+                document.querySelectorAll('.dt-qr[data-qr]').forEach(function (el) {
+                    if (el.dataset.dtRendered) return;
+                    el.dataset.dtRendered = '1';
+                    var sz = parseInt(el.dataset.size || '72', 10) - 6;
+                    el.innerHTML = '';
+                    try { new QRCode(el, { text: el.dataset.qr, width: sz, height: sz, colorDark: '#0f172a', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M }); } catch (e) {}
                 });
             });
         </script>
