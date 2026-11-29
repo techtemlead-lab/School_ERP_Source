@@ -64,7 +64,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
         'part_id'       => (int) ($_POST['part_id'] ?? 0),
         'subject_id'    => $f_subject_id,
         'examiner_name' => trim((string) ($_POST['examiner_name'] ?? '')),
-        'exam_date'     => trim((string) ($_POST['exam_date'] ?? '')),
+        'exam_date'     => (function () use ($pdo, $f_class_id, $f_term_id, $f_shift_id, $f_section_id, $f_subject_id): string {
+            $raw_d = trim((string) ($_POST['exam_date'] ?? ''));
+            if ($raw_d !== '' || empty($f_subject_id) || empty($f_term_id)) { return $raw_d; }
+            try {
+                $er_p_st = $pdo->prepare("SELECT exam_date FROM exam_routines WHERE class_id = ? AND term_id = ? AND subject_id = ? AND status = 'Active' ORDER BY (shift_id = ?) DESC, (section_id = ?) DESC, id DESC LIMIT 1");
+                $er_p_st->execute([$f_class_id, $f_term_id, $f_subject_id, $f_shift_id, $f_section_id]);
+                $er_raw = trim((string) ($er_p_st->fetchColumn() ?: ''));
+                if ($er_raw !== '' && $er_raw !== '0000-00-00' && strtotime($er_raw) !== false) {
+                    return date('d M Y', strtotime($er_raw));
+                }
+            } catch (Throwable $e) {}
+            return '';
+        })(),
     ];
     $_SESSION['mb_opts'] = [
         'template'        => isset($marks_templates[$tpl_in]) ? $tpl_in : 'nctb_board',
@@ -174,9 +186,40 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
         $ps->execute([$g['part_id']]);
         $part_name = $ps->fetchColumn() ?: '';
     }
+    $prev_sub_id = (int) ($prev_g['subject_id'] ?? 0);
     $active_subject_id = (isset($_GET['subject_id']) && (int) $_GET['subject_id'] > 0) ? (int) $_GET['subject_id'] : (int) ($g['subject_id'] ?? 0);
+    $subject_switched = isset($_GET['subject_id']) && ($active_subject_id !== $prev_sub_id);
     $g['subject_id'] = $active_subject_id;
     $_SESSION['mb_generate']['subject_id'] = $active_subject_id;
+
+    $routine_exam_date = '';
+    if ($active_subject_id > 0 && !empty($g['term_id'])) {
+        try {
+            $er_one_st = $pdo->prepare("SELECT exam_date FROM exam_routines WHERE class_id = ? AND term_id = ? AND subject_id = ? AND status = 'Active' ORDER BY (shift_id = ?) DESC, (section_id = ?) DESC, id DESC LIMIT 1");
+            $er_one_st->execute([$g['class_id'], $g['term_id'], $active_subject_id, (int) ($g['shift_id'] ?? 0), (int) ($g['section_id'] ?? 0)]);
+            $er_raw_d = trim((string) ($er_one_st->fetchColumn() ?: ''));
+            if ($er_raw_d !== '' && $er_raw_d !== '0000-00-00' && strtotime($er_raw_d) !== false) {
+                $routine_exam_date = date('d M Y', strtotime($er_raw_d));
+            }
+        } catch (Throwable $e) {}
+    }
+
+    if (isset($_GET['exam_date'])) {
+        $cand_d = trim((string) $_GET['exam_date']);
+        if ($subject_switched && $routine_exam_date !== '') {
+            $active_exam_date = $routine_exam_date;
+        } else {
+            $active_exam_date = $cand_d;
+        }
+    } else {
+        $active_exam_date = trim((string) ($g['exam_date'] ?? ''));
+        if ($active_exam_date === '' && $routine_exam_date !== '') {
+            $active_exam_date = $routine_exam_date;
+        }
+    }
+    $g['exam_date'] = $active_exam_date;
+    $_SESSION['mb_generate']['exam_date'] = $active_exam_date;
+
     $out_sub_st = $pdo->prepare("SELECT id, subject_name FROM academic_subjects WHERE class_id = ? AND status = 'Active' ORDER BY sort_order ASC, id ASC");
     $out_sub_st->execute([$g['class_id']]);
     $out_subjects = $out_sub_st->fetchAll(PDO::FETCH_ASSOC);
@@ -252,6 +295,7 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
                     <option value="<?php echo (int) $osub['id']; ?>"<?php echo $active_subject_id === (int) $osub['id'] ? ' selected' : ''; ?>><?php echo mbv($osub['subject_name']); ?></option>
                 <?php endforeach; ?>
             </select>
+            <input type="text" name="exam_date" value="<?php echo mbv($active_exam_date); ?>" placeholder="Exam Date" data-fp-format="d M Y" autocomplete="off" class="form-control form-control-sm" style="width:130px;" onchange="this.form.submit()" title="Exam Date (প্রিন্ট দেওয়ার আগে চাইলে পরিবর্তন করতে পারেন)">
             <select name="paper_size" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Paper Size">
                 <?php foreach (['A4', 'Legal', 'Letter'] as $ps): ?>
                     <option value="<?php echo $ps; ?>"<?php echo $opt_paper === $ps ? ' selected' : ''; ?>><?php echo $ps; ?></option>
