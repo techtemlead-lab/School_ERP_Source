@@ -266,7 +266,13 @@ $gt_banner_bg = !empty($inst['banner_path'])
           <li class="submenu-item"><a href="videos.php" class="submenu-link"><?php echo t('nav_video'); ?></a></li>
         </ul>
       </li>
-      <li class="nav-item"><a href="teachers.php" class="nav-link"><?php echo t('nav_teachers'); ?></a></li>
+      <li class="nav-item"><a href="teachers.php" class="nav-link"><?php echo t('nav_only_teachers'); ?></a></li>
+      <?php if (!empty($ws['show_type_staffs'])): ?>
+      <li class="nav-item"><a href="staffs.php" class="nav-link"><?php echo t('nav_only_staffs'); ?></a></li>
+      <?php endif; ?>
+      <?php if (!empty($ws['show_type_directors']) || !empty($ws['show_type_committee'])): ?>
+      <li class="nav-item"><a href="committee.php" class="nav-link"><?php echo t('nav_committee'); ?></a></li>
+      <?php endif; ?>
       <li class="nav-item"><a href="notices.php" class="nav-link"><?php echo t('nav_notice'); ?></a></li>
       <li class="nav-item has-dropdown">
         <a href="academic_result.php" class="nav-link"><?php echo t('nav_result'); ?> ▾</a>
@@ -458,11 +464,8 @@ $gt_banner_bg = !empty($inst['banner_path'])
       <div class="sbox-head"><?php echo htmlspecialchars($gt_msg['designation']); ?></div>
       <div class="sbox-body">
         <div class="ht-photo">
-          <?php if (!empty($gt_msg['photo_path'])): ?>
-            <img src="<?php echo htmlspecialchars($gt_msg['photo_path']); ?>" alt="<?php echo htmlspecialchars($gt_msg['name']); ?>" style="width:100%;height:100%;object-fit:cover;">
-          <?php else: ?>
-            👩🏻‍🏫
-          <?php endif; ?>
+          <?php $gtAv = av_resolve_photo($gt_msg, $ws, true); ?>
+          <img src="<?php echo htmlspecialchars($gtAv['src'], ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars($gt_msg['name']); ?>" style="width:100%;height:100%;object-fit:cover;" onerror="this.onerror=null;this.src='<?php echo htmlspecialchars($gtAv['fallback'], ENT_QUOTES, 'UTF-8'); ?>';">
         </div>
         <div class="ht-name"><?php echo htmlspecialchars($gt_msg['name']); ?></div>
         <?php if (!empty($gt_msg['message'])): ?>
@@ -518,7 +521,7 @@ $gt_banner_bg = !empty($inst['banner_path'])
   </div>
 </div>
 
-<footer id="contact">
+<footer id="contact" class="gt-site-footer">
   <div class="wrap footer-grid">
     <div class="col">
       <strong><?php echo t('address_heading'); ?>:</strong>

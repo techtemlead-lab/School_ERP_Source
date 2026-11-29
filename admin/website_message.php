@@ -151,6 +151,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <div class="alert alert-danger py-2"><?php echo htmlspecialchars($err_flash); ?></div>
     <?php endif; ?>
 
+    <?php
+    require_once __DIR__ . '/../config/website_templates.php';
+    $wmc_theme = wt_resolve_state($pdo)['active_theme'];
+    ?>
+    <ul class="nav nav-tabs mb-4">
+        <?php if (wt_template_has($wmc_theme, 'about')): ?>
+        <li class="nav-item"><a class="nav-link" href="index.php?page=website_content">Pages &amp; Content</a></li>
+        <?php endif; ?>
+        <li class="nav-item"><a class="nav-link active fw-bold" href="index.php?page=website_message">Message Corner</a></li>
+        <?php if (wt_template_has($wmc_theme, 'menus')): ?>
+        <li class="nav-item"><a class="nav-link" href="index.php?page=website_menu">Menu List</a></li>
+        <?php endif; ?>
+        <?php if (wt_template_has($wmc_theme, 'why_choose')): ?>
+        <li class="nav-item"><a class="nav-link" href="index.php?page=website_why_choose">Why Choose Image</a></li>
+        <?php endif; ?>
+        <?php if (wt_template_has($wmc_theme, 'ticker')): ?>
+        <li class="nav-item"><a class="nav-link" href="index.php?page=website_breaking_news">Breaking News</a></li>
+        <?php endif; ?>
+    </ul>
+
     <?php if ($view === 'add' || $view === 'edit'):
         $d = ['id' => 0, 'name' => '', 'designation' => '', 'role_key' => 'other', 'photo_path' => '', 'message' => '', 'sort_order' => 0];
         if ($view === 'edit') {

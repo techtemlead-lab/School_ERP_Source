@@ -347,16 +347,14 @@ if meta['term'] and meta['part']:
 
 # 7) Multi-Page Public Routes, 3 Themes, Bilingual bn/en & Zero Dead href="#"
 public_routes = [
-    '/index.php', '/about.php', '/academics.php', '/teachers.php', '/notices.php',
-    '/events.php', '/news.php', '/videos.php', '/gallery.php', '/careers.php',
+    '/index.php', '/about.php', '/academics.php', '/teachers.php', '/staffs.php', '/committee.php',
+    '/notices.php', '/events.php', '/news.php', '/videos.php', '/gallery.php', '/careers.php',
     '/contact.php', '/branches.php', '/why_choose.php', '/messages.php',
     '/academic_result.php', '/result_statistics.php', '/admission_form.php',
 ]
 for theme in ['E-Learning', 'Standard', 'Govt Theme-1']:
     php(db_head + "$pdo->prepare('UPDATE institute_settings SET website_theme=? WHERE id=1')->execute([" + json.dumps(theme) + "]);")
     for route in public_routes:
-        if theme == 'Govt Theme-1' and route != '/index.php':
-            continue
         for lang in ['bn', 'en']:
             sep = '&' if '?' in route else '?'
             code, body, _ = adm.get(f'{route}{sep}lang={lang}')

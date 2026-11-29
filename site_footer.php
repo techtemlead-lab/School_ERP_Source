@@ -7,6 +7,7 @@ if (!isset($pdo)) {
     return;
 }
 require_once __DIR__ . '/config/website_settings.php';
+require_once __DIR__ . '/config/website_templates.php';
 require_once __DIR__ . '/config/school_policy.php';
 require_once __DIR__ . '/config/map_embed.php';
 require_once __DIR__ . '/config/html_security.php';
@@ -18,6 +19,7 @@ if (!isset($inst) || !is_array($inst)) {
 if (!isset($ws) || !is_array($ws)) {
     $ws = ws_get($pdo);
 }
+$wtState = $wtState ?? wt_resolve_state($pdo);
 if (!isset($sms_settings_hdr) || !is_array($sms_settings_hdr)) {
     $sms_settings_hdr = $pdo->query("SELECT * FROM sms_settings WHERE id = 1")->fetch() ?: [];
 }
@@ -47,6 +49,12 @@ $ftr_social_icons = [
     'WhatsApp'    => 'fa-brands fa-whatsapp',
     'TikTok'      => 'fa-brands fa-tiktok',
 ];
+
+$ftr_shell = $wtState['meta']['footer_shell'] ?? 'default';
+if ($ftr_shell !== 'default' && is_file(__DIR__ . '/templates/shells/footer_' . $ftr_shell . '.php')) {
+    include __DIR__ . '/templates/shells/footer_' . $ftr_shell . '.php';
+    return;
+}
 ?>
 <footer class="pub-footer">
     <div class="pub-footer-grid">

@@ -41,6 +41,7 @@ jobs:
           python3 -u tests/security_audit_regressions.py
           python3 -u tests/templates_entitlements_and_filters.py
           python3 -u tests/enterprise_templates_and_features.py
+          python3 -u tests/full_websites_and_avatars.py
           python3 -u tests/demo_integration.py
           python3 -u tests/lesson_plans.py
           python3 -u tests/batch2_updates.py

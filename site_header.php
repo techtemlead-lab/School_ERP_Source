@@ -179,6 +179,63 @@ $hdr_render_actions = function () use ($hdr_login_links, $hdr_admission_on) {
         --btn-blue: var(--pub-primary);
         --teal-card: var(--pub-primary);
     }
+    html { scroll-behavior: smooth; }
+    #about, #academic, #videos, #news, #career, #contact { scroll-margin-top: 70px; }
+    .breaking-news-bar {
+        background: #dc2626; color: #fff; display: flex; align-items: center;
+        padding: 6px 5%; font-size: 13px; gap: 12px;
+    }
+    .breaking-news-label {
+        background: #7f1d1d; padding: 3px 10px; border-radius: 4px;
+        font-weight: bold; white-space: nowrap; flex-shrink: 0;
+    }
+    .breaking-news-bar a { color: #fff; text-decoration: underline; }
+    .bn-scroll-viewport { overflow: hidden; flex: 1; min-width: 0; }
+    .bn-scroll-track { display: inline-flex; white-space: nowrap; animation: bn-scroll 28s linear infinite; }
+    .bn-scroll-track:hover, .bn-scroll-track:active { animation-play-state: paused; }
+    .bn-scroll-track span.bn-sep { margin: 0 22px; opacity: .7; }
+    @keyframes bn-scroll { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+    <?php echo ws_logo_css($ws); ?>
+</style>
+<script>document.body.classList.add('pub-body', '<?php echo $hdr_theme_class; ?>');</script>
+<?php
+if (!function_exists('site_render_breaking_news_bar')) {
+    function site_render_breaking_news_bar(array $items): void
+    {
+        if (!$items) return;
+        $render_items = function (array $items) {
+            foreach ($items as $i => $bn) {
+                $bnSafe = !empty($bn['link']) ? erp_safe_url($bn['link'], true) : '';
+                if ($bnSafe !== ''):
+                    ?><a href="<?php echo htmlspecialchars($bnSafe, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer"><?php echo htmlspecialchars($bn['news_text']); ?></a><?php
+                else:
+                    echo htmlspecialchars($bn['news_text']);
+                endif;
+                if ($i < count($items) - 1): ?><span class="bn-sep">•</span><?php endif;
+            }
+        };
+        ?>
+        <div class="breaking-news-bar">
+            <span class="breaking-news-label"><?php echo t('breaking_news_label'); ?></span>
+            <div class="bn-scroll-viewport">
+                <div class="bn-scroll-track">
+                    <?php $render_items($items); ?>
+                    <span class="bn-sep">•</span>
+                    <?php $render_items($items); ?>
+                </div>
+            </div>
+        </div>
+        <?php
+    }
+}
+
+$hdr_shell = $wtState['meta']['header_shell'] ?? 'default';
+if ($hdr_shell !== 'default' && is_file(__DIR__ . '/templates/shells/header_' . $hdr_shell . '.php')) {
+    include __DIR__ . '/templates/shells/header_' . $hdr_shell . '.php';
+    return;
+}
+?>
+<style>
 
     /* ================= TOP BAR ================= */
     .top-bar {
@@ -571,43 +628,6 @@ $hdr_render_actions = function () use ($hdr_login_links, $hdr_admission_on) {
 <div class="hdr-quick-actions">
     <?php $hdr_render_actions(); ?>
 </div>
-
-<?php
-// ব্রেকিং নিউজ বারের মার্কআপ ফাংশন হিসেবে রাখা হয়েছে যাতে "হিরো সেকশনের নিচে"
-// সেটিং করা থাকলে হোমপেজ (index.php) হিরো/স্লাইডারের পরে একই মার্কআপ দিয়ে
-// আবার কল করতে পারে — কোড ডুপ্লিকেট না করে
-if (!function_exists('site_render_breaking_news_bar')) {
-    function site_render_breaking_news_bar(array $items): void
-    {
-        if (!$items) return;
-        // seamless loop-এর জন্য একই লিস্ট দুইবার বসানো হচ্ছে — অ্যানিমেশন 50% পর্যন্ত
-        // গিয়ে আবার শুরুতে ফিরলে দেখার সময় কোনো ফাঁক/লাফ বোঝা যাবে না
-        $render_items = function (array $items) {
-            foreach ($items as $i => $bn) {
-                $bnSafe = !empty($bn['link']) ? erp_safe_url($bn['link'], true) : '';
-                if ($bnSafe !== ''):
-                    ?><a href="<?php echo htmlspecialchars($bnSafe, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer"><?php echo htmlspecialchars($bn['news_text']); ?></a><?php
-                else:
-                    echo htmlspecialchars($bn['news_text']);
-                endif;
-                if ($i < count($items) - 1): ?><span class="bn-sep">•</span><?php endif;
-            }
-        };
-        ?>
-        <div class="breaking-news-bar">
-            <span class="breaking-news-label"><?php echo t('breaking_news_label'); ?></span>
-            <div class="bn-scroll-viewport">
-                <div class="bn-scroll-track">
-                    <?php $render_items($items); ?>
-                    <span class="bn-sep">•</span>
-                    <?php $render_items($items); // ডুপ্লিকেট — সিমলেস লুপের জন্য ?>
-                </div>
-            </div>
-        </div>
-        <?php
-    }
-}
-?>
 
 <!-- BREAKING NEWS TICKER — শুধু "হিরো সেকশনের উপরে" সিলেক্ট করা থাকলেই এখানে দেখাবে,
      "নিচে" সিলেক্ট করা থাকলে index.php হিরো/স্লাইডারের পরে আলাদাভাবে দেখাবে -->

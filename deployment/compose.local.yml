@@ -89,8 +89,9 @@ services:
       DEMO_PROVISION_USER: root
       DEMO_PROVISION_PASS: ${LOCAL_DB_ROOT_PASSWORD}
       DEMO_CONTROL_DB: school_demo_control
-      DEMO_POOL_SIZE: 5
-      DEMO_MAX_SANDBOXES: 60
+      DEMO_POOL_SIZE: 12
+      DEMO_POOL_INTERVAL: 15
+      DEMO_MAX_SANDBOXES: 80
     depends_on:
       db:
         condition: service_healthy

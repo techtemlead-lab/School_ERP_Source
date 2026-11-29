@@ -359,11 +359,26 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
         <div class="alert alert-danger py-2"><?php echo htmlspecialchars($wc_err); ?></div>
     <?php endif; ?>
 
+    <?php
+    require_once __DIR__ . '/../config/website_templates.php';
+    $wc_theme = wt_resolve_state($pdo)['active_theme'];
+    ?>
     <ul class="nav nav-tabs mb-4">
-        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'why_choose' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_why_choose">Why Choose Image</a></li>
+        <?php if ($active_tab === 'content' || wt_template_has($wc_theme, 'about')): ?>
+        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'content' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_content">Pages &amp; Content</a></li>
+        <?php endif; ?>
+        <?php if (wt_template_has($wc_theme, 'messages')): ?>
+        <li class="nav-item"><a class="nav-link" href="index.php?page=website_message">Message Corner</a></li>
+        <?php endif; ?>
+        <?php if ($active_tab === 'menu' || wt_template_has($wc_theme, 'menus')): ?>
         <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'menu' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_menu">Menu List</a></li>
-        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'content' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_content">Content List</a></li>
+        <?php endif; ?>
+        <?php if ($active_tab === 'why_choose' || wt_template_has($wc_theme, 'why_choose')): ?>
+        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'why_choose' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_why_choose">Why Choose Image</a></li>
+        <?php endif; ?>
+        <?php if ($active_tab === 'breaking_news' || wt_template_has($wc_theme, 'ticker')): ?>
         <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'breaking_news' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_breaking_news">Breaking News</a></li>
+        <?php endif; ?>
     </ul>
 
     <?php // ============================== WHY CHOOSE IMAGE ============================== ?>

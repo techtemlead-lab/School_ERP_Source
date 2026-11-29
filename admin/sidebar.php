@@ -502,15 +502,53 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
         <?php endif; // perm: elearning ?>
 
         <?php if (sb_mod_ok($pdo, $__perm_tree, 'website')): ?>
-        <!-- Website Module -->
+        <!-- Website Module (Template-Aware Streamlined Hubs) -->
         <?php
+        $sb_active_theme = 'E-Learning';
         $sb_is_govt_theme = false;
         try {
             require_once __DIR__ . '/../config/website_templates.php';
-            $sb_is_govt_theme = wt_resolve_state($pdo)['active_theme'] === 'Govt Theme-1';
+            $sb_active_theme = wt_resolve_state($pdo)['active_theme'];
+            $sb_is_govt_theme = ($sb_active_theme === 'Govt Theme-1');
         } catch (Throwable $e) {
+            $sb_active_theme = 'E-Learning';
             $sb_is_govt_theme = false;
         }
+        $sb_pick_first = function (array $candidates) use ($pdo, $sb_active_theme): ?string {
+            foreach ($candidates as $pg => $feat) {
+                if (($feat === null || wt_template_has($sb_active_theme, $feat)) && sb_page_ok($pdo, $pg)) {
+                    return $pg;
+                }
+            }
+            foreach ($candidates as $pg => $feat) {
+                if (sb_page_ok($pdo, $pg)) {
+                    return $pg;
+                }
+            }
+            return null;
+        };
+        $sb_has_feat = function (array $feats) use ($sb_active_theme): bool {
+            foreach ($feats as $f) {
+                if (wt_template_has($sb_active_theme, $f)) return true;
+            }
+            return false;
+        };
+        $sb_notice_hub  = $sb_pick_first(['website_notice' => 'notices', 'website_slider' => 'sliders', 'website_gallery' => 'gallery']);
+        $sb_pages_hub   = $sb_has_feat(['about', 'why_choose', 'messages', 'menus', 'breaking_news'])
+            ? $sb_pick_first(['website_content' => 'about', 'website_message' => 'messages', 'website_menu' => 'menus', 'website_why_choose' => 'why_choose', 'website_breaking_news' => 'ticker'])
+            : null;
+        $sb_media_hub   = $sb_has_feat(['news', 'events', 'albums', 'facilities'])
+            ? $sb_pick_first(['website_events' => 'events', 'website_news' => 'news', 'website_album' => 'albums', 'website_facilities' => 'facilities'])
+            : null;
+        $sb_misc_hub    = $sb_has_feat(['downloads', 'board_results', 'careers', 'useful_links', 'social'])
+            ? $sb_pick_first(['website_downloads' => 'downloads', 'website_board_result' => 'board_results', 'website_career' => 'careers', 'website_useful_links' => 'useful_links', 'website_social' => 'social'])
+            : null;
+        $sb_unread_inq = 0;
+        try {
+            if ($pdo->query("SHOW TABLES LIKE 'website_inquiries'")->fetch()) {
+                $sb_unread_inq = (int) $pdo->query("SELECT COUNT(*) FROM website_inquiries WHERE is_read = 0")->fetchColumn();
+            }
+        } catch (Throwable $e) {}
         ?>
         <li class="has-submenu">
             <a href="#" data-bs-toggle="collapse" data-bs-target="#websiteModuleSubmenu" aria-expanded="false" title="Website Module">
@@ -521,36 +559,27 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
             <ul class="collapse submenu" id="websiteModuleSubmenu">
-                <?php if (sb_page_ok($pdo, 'website_settings')): ?><li><a href="index.php?page=website_settings">Website Settings</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_slider')): ?><li><a href="index.php?page=website_slider">Slider List</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_message')): ?><li><a href="index.php?page=website_message">Message Corner</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_why_choose')): ?><li><a href="index.php?page=website_why_choose">Why Choose Image</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_menu')): ?><li><a href="index.php?page=website_menu">Menu List</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_content')): ?><li><a href="index.php?page=website_content">Content List</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_breaking_news')): ?><li><a href="index.php?page=website_breaking_news">Breaking News</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_album')): ?><li><a href="index.php?page=website_album">Album List</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_gallery')): ?><li><a href="index.php?page=website_gallery">Gallery List</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_news')): ?><li><a href="index.php?page=website_news">News List</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_events')): ?><li><a href="index.php?page=website_events">Events List</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_facilities')): ?><li><a href="index.php?page=website_facilities">Facilities List</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_notice')): ?><li><a href="index.php?page=website_notice">Notice List</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_career')): ?><li><a href="index.php?page=website_career">Career List</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_board_result')): ?><li><a href="index.php?page=website_board_result">Board Result</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_useful_links')): ?><li><a href="index.php?page=website_useful_links">Useful Links</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_social')): ?><li><a href="index.php?page=website_social">Social Media</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_downloads')): ?><li><a href="index.php?page=website_downloads">Downloads &amp; Syllabus</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'website_inquiries')): ?><li><a href="index.php?page=website_inquiries">Contact Inquiries</a></li><?php endif; ?>
+                <li class="px-3 py-1 text-white-50" style="font-size:10.5px;letter-spacing:.4px;">Template: <strong><?php echo htmlspecialchars($sb_active_theme, ENT_QUOTES, 'UTF-8'); ?></strong></li>
+                <?php if (sb_page_ok($pdo, 'website_settings')): ?>
+                    <li><a href="index.php?page=website_settings">Template, Theme Baker &amp; Avatars</a></li>
+                <?php endif; ?>
+                <?php if ($sb_notice_hub): ?>
+                    <li><a href="index.php?page=<?php echo $sb_notice_hub; ?>">Notices<?php echo wt_template_has($sb_active_theme, 'sliders') ? ', Sliders' : ''; ?><?php echo wt_template_has($sb_active_theme, 'gallery') ? ' &amp; Gallery' : ''; ?></a></li>
+                <?php endif; ?>
+                <?php if ($sb_pages_hub): ?>
+                    <li><a href="index.php?page=<?php echo $sb_pages_hub; ?>">Pages, Menus &amp; Messages</a></li>
+                <?php endif; ?>
+                <?php if ($sb_media_hub): ?>
+                    <li><a href="index.php?page=<?php echo $sb_media_hub; ?>">News, Events &amp; Facilities</a></li>
+                <?php endif; ?>
+                <?php if ($sb_misc_hub): ?>
+                    <li><a href="index.php?page=<?php echo $sb_misc_hub; ?>">Downloads, Links &amp; Results</a></li>
+                <?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'website_inquiries')): ?>
+                    <li><a href="index.php?page=website_inquiries">Contact Inquiries<?php echo $sb_unread_inq > 0 ? ' <span class="badge bg-warning text-dark ms-1">' . $sb_unread_inq . '</span>' : ''; ?></a></li>
+                <?php endif; ?>
                 <?php if ($sb_is_govt_theme && sb_any_ok($pdo, ['website_govt_apa', 'website_govt_suddhachar'])): ?>
-                <li class="has-submenu">
-                    <a href="#" data-bs-toggle="collapse" data-bs-target="#govtThemeSubmenu" aria-expanded="false" title="Govt Theme Settings">
-                        <span><i class="fa-solid fa-landmark me-1"></i> Govt Theme Settings</span>
-                        <i class="fa-solid fa-angles-down small"></i>
-                    </a>
-                    <ul class="collapse submenu submenu-nested" id="govtThemeSubmenu">
-                        <?php if (sb_page_ok($pdo, 'website_govt_apa')): ?><li><a href="index.php?page=website_govt_apa">এপিএ (APA)</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'website_govt_suddhachar')): ?><li><a href="index.php?page=website_govt_suddhachar">শুদ্ধাচার কৌশল</a></li><?php endif; ?>
-                    </ul>
-                </li>
+                    <li><a href="index.php?page=<?php echo sb_page_ok($pdo, 'website_govt_apa') ? 'website_govt_apa' : 'website_govt_suddhachar'; ?>"><i class="fa-solid fa-landmark me-1"></i> Govt Portal (APA / শুদ্ধাচার)</a></li>
                 <?php endif; ?>
             </ul>
         </li>
