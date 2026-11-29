@@ -440,12 +440,26 @@ function wmsv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_
         <div class="alert alert-danger py-2"><?php echo htmlspecialchars($wms_err); ?></div>
     <?php endif; ?>
 
+    <?php
+    require_once __DIR__ . '/../config/website_templates.php';
+    $wmsc_theme = wt_resolve_state($pdo)['active_theme'];
+    ?>
     <ul class="nav nav-tabs mb-4">
-        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'career' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_career">Career List</a></li>
-        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'board_result' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_board_result">Board Result</a></li>
-        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'useful_links' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_useful_links">Useful Links</a></li>
-        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'social' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_social">Social Media</a></li>
+        <?php if ($active_tab === 'downloads' || wt_template_has($wmsc_theme, 'downloads')): ?>
         <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'downloads' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_downloads">Downloads &amp; Syllabus</a></li>
+        <?php endif; ?>
+        <?php if ($active_tab === 'board_result' || wt_template_has($wmsc_theme, 'board_results')): ?>
+        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'board_result' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_board_result">Board Result</a></li>
+        <?php endif; ?>
+        <?php if ($active_tab === 'career' || wt_template_has($wmsc_theme, 'careers')): ?>
+        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'career' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_career">Career List</a></li>
+        <?php endif; ?>
+        <?php if ($active_tab === 'useful_links' || wt_template_has($wmsc_theme, 'useful_links')): ?>
+        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'useful_links' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_useful_links">Useful Links</a></li>
+        <?php endif; ?>
+        <?php if ($active_tab === 'social' || wt_template_has($wmsc_theme, 'social')): ?>
+        <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'social' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_social">Social Media</a></li>
+        <?php endif; ?>
         <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'inquiries' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_inquiries">Contact Inquiries</a></li>
     </ul>
 

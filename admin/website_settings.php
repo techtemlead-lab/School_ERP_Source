@@ -1,10 +1,11 @@
 <?php
-// admin/website_settings.php - Website Module > Website Settings (Logo Shape, Teacher/Staff Privacy, Homepage Controls)
+// admin/website_settings.php - Website Module > Full Website Template, Theme Baker, Smart Avatars & Privacy Controls
 require_once __DIR__ . '/../config/portal_access.php';
 erp_portal_require_role($pdo, 'admin', 'website_settings');
 
 require_once __DIR__ . '/../config/website_settings.php';
 require_once __DIR__ . '/../config/website_templates.php';
+require_once __DIR__ . '/../config/avatar_helpers.php';
 require_once __DIR__ . '/../config/html_security.php';
 ws_ensure_schema($pdo);
 $wt_state = wt_resolve_state($pdo);
@@ -26,10 +27,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_website_template
             $_SESSION['ws_err'] = $res['error'] ?? 'Website template is locked.';
         } else {
             $newSt = $res['state'];
-            sec_log_activity($pdo, 'Website', 'Update', "Website Template আপডেট করা হয়েছে ({$newSt['active_theme']} / {$newSt['active_palette']})");
+            sec_log_activity($pdo, 'Website', 'Update', "Website Template ও Theme Baker আপডেট করা হয়েছে ({$newSt['active_theme']} / {$newSt['active_palette']})");
             $_SESSION['ws_msg'] = !empty($res['locked_after'])
-                ? 'Website template & color theme saved and automatically locked!'
-                : 'Website template & color theme সফলভাবে সেভ হয়েছে!';
+                ? 'Website template & Theme Baker saved and automatically locked!'
+                : 'Website template & Theme Baker সফলভাবে সেভ হয়েছে!';
         }
     }
     header('Location: index.php?page=website_settings');
@@ -98,6 +99,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_website_settings
         $sets[] = "eiin_portal_url = ?";
         $args[] = $eiin_url !== '' ? $eiin_url : null;
 
+        // Smart Avatars & Directory Split Mode (preserve existing values on legacy POSTs omitting these fields)
+        if (isset($_POST['avatar_settings_submitted']) || isset($_POST['avatar_preset']) || isset($_POST['avatar_mode']) || isset($_POST['directory_split_mode'])) {
+            $currentWs = ws_get($pdo);
+            $avPreset = trim((string) ($_POST['avatar_preset'] ?? $currentWs['avatar_preset']));
+            if (!array_key_exists($avPreset, av_presets())) {
+                $avPreset = 'general';
+            }
+            $avMode = trim((string) ($_POST['avatar_mode'] ?? $currentWs['avatar_mode']));
+            if (!array_key_exists($avMode, av_modes())) {
+                $avMode = 'serial';
+            }
+            $dirSplit = trim((string) ($_POST['directory_split_mode'] ?? $currentWs['directory_split_mode']));
+            if (!in_array($dirSplit, ['template', 'split', 'unified'], true)) {
+                $dirSplit = 'template';
+            }
+
+            $cat = av_catalog();
+            $malePoolPost = $_POST['avatar_male_pool'] ?? null;
+            $femalePoolPost = $_POST['avatar_female_pool'] ?? null;
+            if (isset($_POST['avatar_settings_submitted']) || is_array($malePoolPost)) {
+                $mIds = array_values(array_filter(av_parse_pool_ids($malePoolPost ?? []), fn($id) => ($cat[$id]['gender'] ?? '') === 'Male'));
+                $malePoolStr = implode(',', $mIds);
+            } else {
+                // Switching preset cleanly resets stale pool unless explicitly submitted
+                $malePoolStr = ($avPreset === $currentWs['avatar_preset']) ? $currentWs['avatar_male_pool'] : '';
+            }
+            if (isset($_POST['avatar_settings_submitted']) || is_array($femalePoolPost)) {
+                $fIds = array_values(array_filter(av_parse_pool_ids($femalePoolPost ?? []), fn($id) => ($cat[$id]['gender'] ?? '') === 'Female'));
+                $femalePoolStr = implode(',', $fIds);
+            } else {
+                $femalePoolStr = ($avPreset === $currentWs['avatar_preset']) ? $currentWs['avatar_female_pool'] : '';
+            }
+
+            $sets[] = "avatar_preset = ?";
+            $args[] = $avPreset;
+            $sets[] = "avatar_mode = ?";
+            $args[] = $avMode;
+            $sets[] = "avatar_male_pool = ?";
+            $args[] = $malePoolStr;
+            $sets[] = "avatar_female_pool = ?";
+            $args[] = $femalePoolStr;
+            $sets[] = "directory_split_mode = ?";
+            $args[] = $dirSplit;
+        }
+
         $pdo->prepare("UPDATE website_settings SET " . implode(', ', $sets) . " WHERE id = 1")->execute($args);
 
         $syncPayload = $vals;
@@ -107,7 +153,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_website_settings
         sec_log_activity($pdo, 'Website', 'Update', "Website Settings আপডেট করা হয়েছে (Logo: {$logo_shape})");
         $_SESSION['ws_msg'] = 'Website Settings সফলভাবে সেভ হয়েছে!';
 
-        // Also enforce server-side refusal if POST attempts to alter template/palette while locked
         if (isset($_POST['website_theme']) || isset($_POST['website_palette']) || isset($_POST['website_primary_color']) || isset($_POST['website_accent_color'])) {
             if (!empty($wt_state['is_locked'])) {
                 $attemptedChange = (isset($_POST['website_theme']) && wt_normalize_theme($_POST['website_theme']) !== $wt_state['active_theme'])
@@ -138,6 +183,20 @@ if (!is_file(__DIR__ . '/../' . ltrim((string) ($inst['logo_path'] ?? ''), '/'))
     $logoPreviewUrl = '../logo.png';
 }
 
+$av_catalog = av_catalog();
+$av_presets = av_presets();
+$av_modes   = av_modes();
+$av_cur_preset = $ws['avatar_preset'] ?? 'general';
+$av_cur_mode   = $ws['avatar_mode'] ?? 'serial';
+$av_cur_male   = av_parse_pool_ids($ws['avatar_male_pool'] ?? '');
+if (!$av_cur_male || ($av_cur_preset !== 'custom' && !array_intersect($av_cur_male, $av_presets[$av_cur_preset]['male']))) {
+    $av_cur_male = $av_presets[$av_cur_preset]['male'];
+}
+$av_cur_female = av_parse_pool_ids($ws['avatar_female_pool'] ?? '');
+if (!$av_cur_female || ($av_cur_preset !== 'custom' && !array_intersect($av_cur_female, $av_presets[$av_cur_preset]['female']))) {
+    $av_cur_female = $av_presets[$av_cur_preset]['female'];
+}
+
 function wsv($v): string
 {
     return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8');
@@ -154,34 +213,52 @@ function ws_switch(string $name, string $label, string $hint, $checked): void
 }
 ?>
 
+<style>
+.ws-av-card {
+    border: 2px solid #e2e8f0; border-radius: 10px; padding: 6px; text-align: center; cursor: pointer;
+    transition: border-color 0.15s, background 0.15s, transform 0.15s; background: #fff; user-select: none;
+}
+.ws-av-card:hover { border-color: #0d9488; transform: translateY(-2px); }
+.ws-av-card.selected { border-color: #0f766e; background: #f0fdfa; box-shadow: 0 4px 12px rgba(15,118,110,0.14); }
+.ws-av-card img { width: 58px; height: 64px; object-fit: contain; margin: 0 auto 4px; display: block; border-radius: 8px; }
+</style>
+
 <div class="card-custom">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
-            <h4 class="fw-bold mb-1 text-dark"><i class="fa-solid fa-sliders me-2 text-primary"></i>Website Settings</h4>
-            <p class="text-muted small mb-0">প্রতিষ্ঠানের লোগোর আকার, শিক্ষক ও স্টাফের কোন তথ্য পাবলিক সাইটে দেখাবে এবং হোমপেজ সেকশন এখান থেকে নিয়ন্ত্রণ করুন।</p>
+            <h4 class="fw-bold mb-1 text-dark"><i class="fa-solid fa-sliders me-2 text-primary"></i>Website Studio — Templates, Theme Baker &amp; Smart Avatars</h4>
+            <p class="text-muted small mb-0">এখান থেকে সম্পূর্ণ ওয়েবসাইটের স্ট্রাকচার (Full Website Template), থিম বেকার (রঙ ও লোগো) এবং শিক্ষক/স্টাফদের স্মার্ট জেন্ডার ও মাদ্রাসা অ্যাভাটার নিয়ন্ত্রণ করুন।</p>
         </div>
-        <div class="d-flex gap-2">
-            <a href="index.php?page=institute" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-image me-1"></i>লোগো আপলোড (Institute Settings)</a>
-            <a href="../index.php" target="_blank" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-arrow-up-right-from-square me-1"></i>ওয়েবসাইট দেখুন</a>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="index.php?page=institute" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-image me-1"></i>লোগো আপলোড</a>
+            <a href="../index.php" target="_blank" class="btn btn-sm btn-primary"><i class="fa-solid fa-arrow-up-right-from-square me-1"></i>লাইভ ওয়েবসাইট দেখুন</a>
         </div>
+    </div>
+
+    <div class="d-flex flex-wrap gap-2 mb-4 pb-2 border-bottom">
+        <a href="#wsTemplatesCard" class="btn btn-sm btn-outline-primary rounded-pill"><i class="fa-solid fa-browser me-1"></i>১. Full Website Templates (৬টি সাইট)</a>
+        <a href="#wsThemeBakerBox" class="btn btn-sm btn-outline-dark rounded-pill"><i class="fa-solid fa-palette me-1"></i>২. Theme Baker (কালার ও স্টাইল)</a>
+        <a href="#wsLogoCard" class="btn btn-sm btn-outline-secondary rounded-pill"><i class="fa-solid fa-shapes me-1"></i>৩. লোগো প্রদর্শন</a>
+        <a href="#wsAvatarStudioCard" class="btn btn-sm btn-outline-success rounded-pill"><i class="fa-solid fa-user-astronaut me-1"></i>৪. Smart Avatars (জেন্ডার/মাদ্রাসা)</a>
+        <a href="#wsPrivacyCard" class="btn btn-sm btn-outline-info rounded-pill"><i class="fa-solid fa-user-shield me-1"></i>৫. ডিরেক্টরি ও প্রাইভেসি</a>
     </div>
 
     <?php if ($ws_msg): ?><div class="alert alert-success py-2"><?php echo wsv($ws_msg); ?></div><?php endif; ?>
     <?php if ($ws_err): ?><div class="alert alert-danger py-2"><?php echo wsv($ws_err); ?></div><?php endif; ?>
 
-    <!-- ০. পাবলিক ওয়েবসাইট টেম্পলেট ও কালার থিম -->
+    <!-- ০. ৬টি ফুল ওয়েবসাইট টেম্পলেট ও থিম বেকার -->
     <?php
         $wt_catalog = wt_catalog();
         $wt_palettes = wt_palettes();
         $wt_locked = !empty($wt_state['is_locked']);
         $wt_dis = ($wt_locked || !$ws_can_edit) ? 'disabled' : '';
     ?>
-    <form method="POST" action="index.php?page=website_settings" class="mb-4">
+    <form method="POST" action="index.php?page=website_settings" class="mb-4" id="wsTemplatesCard">
         <?php echo csrf_field(); ?>
         <input type="hidden" name="save_website_template" value="1">
         <div class="card border">
             <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center gap-2">
-                <span class="fw-bold"><i class="fa-solid fa-palette me-2 text-primary"></i>Public Website Template &amp; Color Theme</span>
+                <span class="fw-bold"><i class="fa-solid fa-layer-group me-2 text-primary"></i>1. Full Website Templates (৬টি সম্পূর্ণ আলাদা ওয়েবসাইট স্ট্রাকচার)</span>
                 <span class="badge <?php echo $wt_locked ? 'bg-danger' : ($wt_state['is_demo'] ? 'bg-info text-dark' : 'bg-success'); ?>">
                     <?php echo $wt_locked ? 'Locked' : ($wt_state['is_demo'] ? 'Demo Preview' : 'Unlocked'); ?>
                 </span>
@@ -190,7 +267,7 @@ function ws_switch(string $name, string $label, string $hint, $checked): void
                 <?php if ($wt_state['is_demo']): ?>
                     <div class="alert alert-info py-2 small mb-3">
                         <i class="fa-solid fa-wand-magic-sparkles me-1"></i>
-                        <strong>Demo Mode: previewing all 6 templates &amp; 8 palettes.</strong>
+                        <strong>Demo Mode: previewing all 6 Full Website Templates &amp; Theme Baker palettes.</strong>
                     </div>
                 <?php elseif ($wt_locked): ?>
                     <div class="alert alert-warning py-2 small mb-3">
@@ -211,15 +288,20 @@ function ws_switch(string $name, string $label, string $hint, $checked): void
                     </div>
                 <?php endif; ?>
 
-                <h6 class="fw-bold small text-uppercase text-muted mb-2">Select Website Template (6 Layouts)</h6>
+                <p class="small text-muted mb-3">প্রতিটি টেমপ্লেট সম্পূর্ণ আলাদা ওয়েবসাইট — আলাদা হেডার, আলাদা ন্যাববার, আলাদা পেজ সেট, এবং আলাদা ফুটারসহ সব পেজে রেন্ডার হয়।</p>
+
                 <div class="row g-3 mb-4">
                     <?php foreach ($wt_catalog as $tKey => $tMeta):
                         $isAct = ($wt_state['active_theme'] === $tKey);
+                        $isSplitTpl = (($tMeta['directory_mode'] ?? 'unified') === 'split');
                     ?>
                     <div class="col-md-4 col-sm-6">
                         <label class="card h-100 border-2 <?php echo $isAct ? 'border-primary shadow-sm' : 'border-light-subtle'; ?>" style="cursor:<?php echo $wt_locked ? 'not-allowed' : 'pointer'; ?>; overflow:hidden; opacity:<?php echo ($wt_locked && !$isAct) ? '0.68' : '1'; ?>;">
-                            <div style="height:64px; background:<?php echo wsv($tMeta['preview_bg']); ?>; position:relative; padding:10px 12px; color:#fff;">
+                            <div style="height:66px; background:<?php echo wsv($tMeta['preview_bg']); ?>; position:relative; padding:10px 12px; color:#fff;">
                                 <span class="badge bg-dark bg-opacity-50" style="font-size:10px;"><?php echo wsv($tMeta['badge']); ?></span>
+                                <span class="badge <?php echo $isSplitTpl ? 'bg-warning text-dark' : 'bg-light text-dark'; ?> ms-1" style="font-size:9.5px;">
+                                    <?php echo $isSplitTpl ? 'Separate Teachers/Staff' : 'Unified Directory'; ?>
+                                </span>
                                 <?php if ($isAct): ?>
                                     <span class="badge bg-light text-primary position-absolute top-0 end-0 m-2"><i class="fa-solid fa-check"></i> Active</span>
                                 <?php endif; ?>
@@ -229,54 +311,58 @@ function ws_switch(string $name, string $label, string $hint, $checked): void
                                     <input class="form-check-input" type="radio" name="website_theme" id="ws_tpl_<?php echo wsv(preg_replace('/[^a-z0-9_]/i', '_', $tKey)); ?>" value="<?php echo wsv($tKey); ?>" <?php echo $isAct ? 'checked' : ''; ?> <?php echo $wt_dis; ?>>
                                     <span class="form-check-label fw-bold small text-dark"><?php echo wsv($tMeta['name']); ?></span>
                                 </div>
-                                <div class="text-muted" style="font-size:11.5px; line-height:1.35;"><?php echo wsv($tMeta['description']); ?></div>
+                                <div class="text-muted mb-1" style="font-size:11.5px; line-height:1.35;"><?php echo wsv($tMeta['description']); ?></div>
+                                <div class="small text-primary fw-semibold" style="font-size:10.5px;"><i class="fa-solid fa-compass me-1"></i><?php echo wsv($tMeta['nav_style_lbl'] ?? ''); ?></div>
                             </div>
                         </label>
                     </div>
                     <?php endforeach; ?>
                 </div>
 
-                <h6 class="fw-bold small text-uppercase text-muted mb-2">Color Palette (8 Presets &amp; Custom)</h6>
-                <div class="row g-2 mb-3">
-                    <?php foreach ($wt_palettes as $pKey => $pMeta):
-                        $pAct = ($wt_state['active_palette'] === $pKey);
-                    ?>
-                    <div class="col-md-3 col-sm-6">
-                        <label class="d-flex align-items-center gap-2 p-2 border rounded h-100 <?php echo $pAct ? 'border-primary bg-primary bg-opacity-10' : 'bg-white'; ?>" style="cursor:<?php echo $wt_locked ? 'not-allowed' : 'pointer'; ?>;">
-                            <input class="form-check-input m-0 ws-pal-radio" type="radio" name="website_palette" value="<?php echo wsv($pKey); ?>" <?php echo $pAct ? 'checked' : ''; ?> <?php echo $wt_dis; ?>>
-                            <span class="d-inline-flex gap-1">
-                                <span style="width:14px;height:14px;border-radius:3px;background:<?php echo wsv($pMeta['primary']); ?>;display:inline-block;"></span>
-                                <span style="width:14px;height:14px;border-radius:3px;background:<?php echo wsv($pMeta['accent']); ?>;display:inline-block;"></span>
-                            </span>
-                            <span class="small fw-semibold text-dark" style="font-size:12px; line-height:1.2;"><?php echo wsv($pMeta['label']); ?></span>
-                        </label>
+                <div id="wsThemeBakerBox" class="p-3 rounded border bg-light-subtle mb-3">
+                    <h6 class="fw-bold small text-uppercase text-primary mb-2"><i class="fa-solid fa-palette me-1"></i> 2. Theme Baker (থিম বেকার — Brand Color Palette &amp; Custom Hex)</h6>
+                    <p class="small text-muted mb-3">যেকোনো ওয়েবসাইট টেমপ্লেটের উপর আপনার প্রতিষ্ঠানের ব্র্যান্ড কালার বা থিম এখান থেকে মিক্স করুন।</p>
+                    <div class="row g-2 mb-3">
+                        <?php foreach ($wt_palettes as $pKey => $pMeta):
+                            $pAct = ($wt_state['active_palette'] === $pKey);
+                        ?>
+                        <div class="col-md-3 col-sm-6">
+                            <label class="d-flex align-items-center gap-2 p-2 border rounded h-100 <?php echo $pAct ? 'border-primary bg-primary bg-opacity-10' : 'bg-white'; ?>" style="cursor:<?php echo $wt_locked ? 'not-allowed' : 'pointer'; ?>;">
+                                <input class="form-check-input m-0 ws-pal-radio" type="radio" name="website_palette" value="<?php echo wsv($pKey); ?>" <?php echo $pAct ? 'checked' : ''; ?> <?php echo $wt_dis; ?>>
+                                <span class="d-inline-flex gap-1">
+                                    <span style="width:14px;height:14px;border-radius:3px;background:<?php echo wsv($pMeta['primary']); ?>;display:inline-block;"></span>
+                                    <span style="width:14px;height:14px;border-radius:3px;background:<?php echo wsv($pMeta['accent']); ?>;display:inline-block;"></span>
+                                </span>
+                                <span class="small fw-semibold text-dark" style="font-size:12px; line-height:1.2;"><?php echo wsv($pMeta['label']); ?></span>
+                            </label>
+                        </div>
+                        <?php endforeach; ?>
                     </div>
-                    <?php endforeach; ?>
-                </div>
 
-                <div class="row g-3 align-items-end mb-3" id="wsCustomColorsBox">
-                    <div class="col-sm-4">
-                        <label class="form-label fw-bold small mb-1">Custom Primary Color</label>
-                        <div class="input-group input-group-sm">
-                            <input type="color" class="form-control form-control-color" value="<?php echo wsv($wt_state['primary_color'] ?: '#004E54'); ?>" oninput="document.getElementById('wsPrimHex').value=this.value.toUpperCase();" <?php echo $wt_dis; ?>>
-                            <input type="text" id="wsPrimHex" name="website_primary_color" class="form-control" value="<?php echo wsv($wt_state['primary_color']); ?>" placeholder="#004E54" <?php echo $wt_dis; ?>>
+                    <div class="row g-3 align-items-end" id="wsCustomColorsBox">
+                        <div class="col-sm-4">
+                            <label class="form-label fw-bold small mb-1">Custom Primary Color</label>
+                            <div class="input-group input-group-sm">
+                                <input type="color" class="form-control form-control-color" value="<?php echo wsv($wt_state['primary_color'] ?: '#004E54'); ?>" oninput="document.getElementById('wsPrimHex').value=this.value.toUpperCase();" <?php echo $wt_dis; ?>>
+                                <input type="text" id="wsPrimHex" name="website_primary_color" class="form-control" value="<?php echo wsv($wt_state['primary_color']); ?>" placeholder="#004E54" <?php echo $wt_dis; ?>>
+                            </div>
                         </div>
-                    </div>
-                    <div class="col-sm-4">
-                        <label class="form-label fw-bold small mb-1">Custom Accent Color</label>
-                        <div class="input-group input-group-sm">
-                            <input type="color" class="form-control form-control-color" value="<?php echo wsv($wt_state['accent_color'] ?: '#D97706'); ?>" oninput="document.getElementById('wsAccHex').value=this.value.toUpperCase();" <?php echo $wt_dis; ?>>
-                            <input type="text" id="wsAccHex" name="website_accent_color" class="form-control" value="<?php echo wsv($wt_state['accent_color']); ?>" placeholder="#D97706" <?php echo $wt_dis; ?>>
+                        <div class="col-sm-4">
+                            <label class="form-label fw-bold small mb-1">Custom Accent Color</label>
+                            <div class="input-group input-group-sm">
+                                <input type="color" class="form-control form-control-color" value="<?php echo wsv($wt_state['accent_color'] ?: '#D97706'); ?>" oninput="document.getElementById('wsAccHex').value=this.value.toUpperCase();" <?php echo $wt_dis; ?>>
+                                <input type="text" id="wsAccHex" name="website_accent_color" class="form-control" value="<?php echo wsv($wt_state['accent_color']); ?>" placeholder="#D97706" <?php echo $wt_dis; ?>>
+                            </div>
                         </div>
-                    </div>
-                    <div class="col-sm-4 text-muted small">
-                        <strong>Custom Brand Colors</strong> সিলেক্ট করলে আপনার নিজস্ব Primary ও Accent hex কোড কার্যকর হবে।
+                        <div class="col-sm-4 text-muted small">
+                            <strong>Custom Brand Colors</strong> সিলেক্ট করলে আপনার নিজস্ব Primary ও Accent hex কোড কার্যকর হবে।
+                        </div>
                     </div>
                 </div>
 
                 <?php if (!$wt_locked && $ws_can_edit): ?>
                 <button type="submit" class="btn btn-primary fw-bold px-4" style="background-color:#0f766e;border-color:#0f766e;">
-                    <i class="fa-solid fa-check-double me-1"></i> Save Template &amp; Color Theme
+                    <i class="fa-solid fa-check-double me-1"></i> Save Template &amp; Theme Baker
                 </button>
                 <?php endif; ?>
             </div>
@@ -286,9 +372,10 @@ function ws_switch(string $name, string $label, string $hint, $checked): void
     <form method="POST" action="index.php?page=website_settings">
         <?php echo csrf_field(); ?>
         <input type="hidden" name="save_website_settings" value="1">
+        <input type="hidden" name="avatar_settings_submitted" value="1">
 
-        <!-- ১. লোগো প্রদর্শন ও কাস্টম শেপ -->
-        <div class="card border mb-4">
+        <!-- ৩. লোগো প্রদর্শন ও কাস্টম শেপ -->
+        <div class="card border mb-4" id="wsLogoCard">
             <div class="card-header bg-light fw-bold"><i class="fa-solid fa-shapes me-2 text-primary"></i>লোগো প্রদর্শন (Logo Shape &amp; Display)</div>
             <div class="card-body">
                 <div class="row g-4 align-items-center">
@@ -324,15 +411,97 @@ function ws_switch(string $name, string $label, string $hint, $checked): void
             </div>
         </div>
 
-        <!-- ২. শিক্ষক, স্টাফ ও কমিটির তথ্য প্রাইভেসি কন্ট্রোল -->
-        <div class="card border mb-4">
-            <div class="card-header bg-light fw-bold"><i class="fa-solid fa-user-shield me-2 text-success"></i>শিক্ষক, স্টাফ ও কমিটির প্রদর্শিত তথ্য (Privacy &amp; Visibility Control)</div>
+        <!-- ৪. স্মার্ট জেন্ডার ও মাদ্রাসা অ্যাভাটার স্টুডিও -->
+        <div class="card border mb-4" id="wsAvatarStudioCard">
+            <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <span class="fw-bold"><i class="fa-solid fa-user-tie me-2 text-success"></i>স্মার্ট অ্যাভাটার কন্ট্রোল (Gender, Hijab &amp; Madrasah Burqa/Niqab CMS)</span>
+                <span class="badge bg-success bg-opacity-10 text-success border border-success-subtle">No "MM/MR" Initials</span>
+            </div>
             <div class="card-body">
+                <p class="text-muted small mb-3">যেসব শিক্ষক বা স্টাফের ছবি আপলোড করা নেই, সেখানে টেক্সট অক্ষরের (<code>MM/MR</code>) বদলে স্বয়ংক্রিয়ভাবে Male/Female ও প্রতিষ্ঠানের ধরন (জেনারেল / ইসলামিক হিজাব / মাদ্রাসা বোরকা-নিকাব) অনুযায়ী ভেক্টর অ্যাভাটার দেখাবে।</p>
+
+                <div class="row g-3 mb-4">
+                    <div class="col-md-6">
+                        <label class="form-label fw-bold small">প্রতিষ্ঠানের ধরন / অ্যাভাটার প্রিসেট (Avatar Preset)</label>
+                        <select name="avatar_preset" id="wsAvatarPreset" class="form-select">
+                            <?php foreach ($av_presets as $pk => $pm): ?>
+                                <option value="<?php echo wsv($pk); ?>" <?php echo $av_cur_preset === $pk ? 'selected' : ''; ?>><?php echo wsv($pm['label_bn'] . ' — ' . $pm['label']); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-bold small">অ্যাভাটার অ্যাসাইনমেন্ট মোড (Assignment Mode)</label>
+                        <select name="avatar_mode" id="wsAvatarMode" class="form-select">
+                            <?php foreach ($av_modes as $mk => $ml): ?>
+                                <option value="<?php echo wsv($mk); ?>" <?php echo $av_cur_mode === $mk ? 'selected' : ''; ?>><?php echo wsv($ml); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="row g-4">
+                    <div class="col-lg-6">
+                        <h6 class="fw-bold text-primary mb-2"><i class="fa-solid fa-mars me-1"></i> Male Educator Avatars (পুরুষ শিক্ষক/স্টাফ)</h6>
+                        <div class="row g-2" id="wsMaleAvGrid">
+                            <?php foreach ($av_catalog as $avId => $av):
+                                if ($av['gender'] !== 'Male') continue;
+                                $chk = in_array($avId, $av_cur_male, true);
+                            ?>
+                            <div class="col-4 col-sm-3">
+                                <label class="ws-av-card d-block <?php echo $chk ? 'selected' : ''; ?>">
+                                    <input type="checkbox" class="form-check-input d-none ws-av-chk" data-gender="male" name="avatar_male_pool[]" value="<?php echo wsv($avId); ?>" <?php echo $chk ? 'checked' : ''; ?>>
+                                    <img src="../<?php echo wsv($av['file']); ?>" alt="<?php echo wsv($av['label']); ?>">
+                                    <div class="small fw-semibold text-dark" style="font-size:10.5px;line-height:1.2;"><?php echo wsv($av['label_bn']); ?></div>
+                                </label>
+                            </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-6">
+                        <h6 class="fw-bold text-danger mb-2"><i class="fa-solid fa-venus me-1"></i> Female Educator Avatars (মহিলা / হিজাব / বোরকা-নিকাব)</h6>
+                        <div class="row g-2" id="wsFemaleAvGrid">
+                            <?php foreach ($av_catalog as $avId => $av):
+                                if ($av['gender'] !== 'Female') continue;
+                                $chk = in_array($avId, $av_cur_female, true);
+                            ?>
+                            <div class="col-4 col-sm-3">
+                                <label class="ws-av-card d-block <?php echo $chk ? 'selected' : ''; ?>">
+                                    <input type="checkbox" class="form-check-input d-none ws-av-chk" data-gender="female" name="avatar_female_pool[]" value="<?php echo wsv($avId); ?>" <?php echo $chk ? 'checked' : ''; ?>>
+                                    <img src="../<?php echo wsv($av['file']); ?>" alt="<?php echo wsv($av['label']); ?>">
+                                    <div class="small fw-semibold text-dark" style="font-size:10.5px;line-height:1.2;"><?php echo wsv($av['label_bn']); ?></div>
+                                </label>
+                            </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ৫. শিক্ষক, স্টাফ ও কমিটির ডিরেক্টরি ও প্রাইভেসি কন্ট্রোল -->
+        <div class="card border mb-4" id="wsPrivacyCard">
+            <div class="card-header bg-light fw-bold"><i class="fa-solid fa-user-shield me-2 text-success"></i>শিক্ষক, স্টাফ ও কমিটির ডিরেক্টরি ও প্রাইভেসি কন্ট্রোল</div>
+            <div class="card-body">
+                <div class="mb-3 pb-3 border-bottom row g-3 align-items-center">
+                    <div class="col-md-5">
+                        <label class="form-label fw-bold small mb-1">পাবলিক ডিরেক্টরি পেজ স্ট্রাকচার (Teachers vs Staffs)</label>
+                        <select name="directory_split_mode" class="form-select form-select-sm">
+                            <option value="template" <?php echo ($ws['directory_split_mode'] ?? 'template') === 'template' ? 'selected' : ''; ?>>টেমপ্লেট অনুযায়ী অটো (Polytechnic/Metro/Govt = আলাদা পেজ)</option>
+                            <option value="split" <?php echo ($ws['directory_split_mode'] ?? '') === 'split' ? 'selected' : ''; ?>>সবসময় আলাদা পেজ (Teachers, Staffs ও Committee আলাদা)</option>
+                            <option value="unified" <?php echo ($ws['directory_split_mode'] ?? '') === 'unified' ? 'selected' : ''; ?>>এক পেজে সমন্বিত ট্যাব (teachers.php)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-7 text-muted small pt-md-3">
+                        Polytechnic / College মডেলে Teachers (<code>teachers.php</code>), Officers &amp; Staffs (<code>staffs.php</code>) এবং Committee (<code>committee.php</code>) আলাদা পেজে বিভাগ/পদবি সার্চ ফিল্টারসহ দেখায়।
+                    </div>
+                </div>
+
                 <div class="row g-4">
                     <div class="col-lg-4 border-end">
                         <h6 class="fw-bold text-primary mb-3">সেকশন ও ক্যাটাগরি</h6>
                         <?php
-                        ws_switch('show_teachers_page', 'Teachers & Staffs ডিরেক্টরি পেজ চালু রাখুন', 'teachers.php পেজে তালিকা দেখাবে (হোমপেজে বন্ধ থাকলেও আলাদা)', $ws['show_teachers_page']);
+                        ws_switch('show_teachers_page', 'Teachers & Staffs ডিরেক্টরি পেজ চালু রাখুন', 'teachers.php ও staffs.php পেজে তালিকা দেখাবে', $ws['show_teachers_page']);
                         ws_switch('show_teachers_home', 'হোমপেজে টিচার্স স্পটলাইট দেখান', 'হোমপেজে বাছাইকৃত শিক্ষক/স্টাফ কার্ড দেখাবে', $ws['show_teachers_home']);
                         ws_switch('show_type_teachers', 'Teachers দেখান', '', $ws['show_type_teachers']);
                         ws_switch('show_type_staffs', 'Staffs দেখান', '', $ws['show_type_staffs']);
@@ -347,7 +516,7 @@ function ws_switch(string $name, string $label, string $hint, $checked): void
                         <div class="row">
                             <div class="col-sm-6">
                                 <?php
-                                ws_switch('show_emp_photo', 'ছবি (Photo)', 'বন্ধ রাখলে নামের আদ্যক্ষরসহ পরিচ্ছন্ন মনোগ্রাম দেখাবে', $ws['show_emp_photo']);
+                                ws_switch('show_emp_photo', 'ছবি (Photo)', 'ছবি না থাকলে বা বন্ধ রাখলে স্মার্ট SVG অ্যাভাটার দেখাবে', $ws['show_emp_photo']);
                                 ws_switch('show_emp_name', 'নাম (Name)', '', $ws['show_emp_name']);
                                 ws_switch('show_emp_designation', 'পদবি (Designation)', '', $ws['show_emp_designation']);
                                 ws_switch('show_emp_department', 'বিষয় / বিভাগ (Major Subject)', '', $ws['show_emp_department']);
@@ -369,7 +538,7 @@ function ws_switch(string $name, string $label, string $hint, $checked): void
             </div>
         </div>
 
-        <!-- ৩. হোমপেজ সেকশন ও প্রাতিষ্ঠানিক তথ্য -->
+        <!-- ৬. হোমপেজ সেকশন ও প্রাতিষ্ঠানিক তথ্য -->
         <div class="card border mb-4">
             <div class="card-header bg-light fw-bold"><i class="fa-solid fa-layer-group me-2 text-info"></i>হোমপেজ সেকশন ও প্রাতিষ্ঠানিক বিবরণ</div>
             <div class="card-body">
@@ -408,7 +577,7 @@ function ws_switch(string $name, string $label, string $hint, $checked): void
 
         <?php if ($ws_can_edit): ?>
         <button type="submit" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;border-color:#1e3a8a;">
-            <i class="fa-solid fa-floppy-disk me-1"></i> Save Website Settings
+            <i class="fa-solid fa-floppy-disk me-1"></i> Save Website Settings &amp; Avatars
         </button>
         <?php endif; ?>
     </form>
@@ -416,42 +585,68 @@ function ws_switch(string $name, string $label, string $hint, $checked): void
 
 <script>
 (function () {
+    // Logo Live Preview
     var sh = document.getElementById('wsLogoShape');
     var ht = document.getElementById('wsLogoHeight');
     var bg = document.getElementById('wsLogoBg');
     var pv = document.getElementById('wsLogoPreview');
-    if (!sh || !ht || !bg || !pv) return;
+    if (sh && ht && bg && pv) {
+        function updatePreview() {
+            var shape = sh.value || 'auto';
+            var h = Math.max(40, Math.min(100, parseInt(ht.value || '64', 10) || 64));
+            var frame = bg.value || 'transparent';
+            pv.style.height = h + 'px';
+            pv.style.padding = (frame === 'transparent') ? '0' : '4px';
+            pv.style.background = (frame === 'white') ? '#ffffff' : (frame === 'soft' ? '#f8fafc' : 'transparent');
+            pv.style.border = (frame === 'transparent') ? 'none' : '1px solid #cbd5e1';
 
-    function updatePreview() {
-        var shape = sh.value || 'auto';
-        var h = Math.max(40, Math.min(100, parseInt(ht.value || '64', 10) || 64));
-        var frame = bg.value || 'transparent';
-        pv.style.height = h + 'px';
-        pv.style.padding = (frame === 'transparent') ? '0' : '4px';
-        pv.style.background = (frame === 'white') ? '#ffffff' : (frame === 'soft' ? '#f8fafc' : 'transparent');
-        pv.style.border = (frame === 'transparent') ? 'none' : '1px solid #cbd5e1';
-
-        if (shape === 'circle') {
-            pv.style.width = h + 'px';
-            pv.style.borderRadius = '50%';
-            pv.style.objectFit = 'cover';
-        } else if (shape === 'square') {
-            pv.style.width = h + 'px';
-            pv.style.borderRadius = '6px';
-            pv.style.objectFit = 'contain';
-        } else if (shape === 'rounded') {
-            pv.style.width = 'auto';
-            pv.style.maxWidth = (h * 3) + 'px';
-            pv.style.borderRadius = '10px';
-            pv.style.objectFit = 'contain';
-        } else {
-            pv.style.width = 'auto';
-            pv.style.maxWidth = (h * 3) + 'px';
-            pv.style.borderRadius = '0';
-            pv.style.objectFit = 'contain';
+            if (shape === 'circle') {
+                pv.style.width = h + 'px'; pv.style.borderRadius = '50%'; pv.style.objectFit = 'cover';
+            } else if (shape === 'square') {
+                pv.style.width = h + 'px'; pv.style.borderRadius = '6px'; pv.style.objectFit = 'contain';
+            } else if (shape === 'rounded') {
+                pv.style.width = 'auto'; pv.style.maxWidth = (h * 3) + 'px'; pv.style.borderRadius = '10px'; pv.style.objectFit = 'contain';
+            } else {
+                pv.style.width = 'auto'; pv.style.maxWidth = (h * 3) + 'px'; pv.style.borderRadius = '0'; pv.style.objectFit = 'contain';
+            }
         }
+        [sh, ht, bg].forEach(function (el) { el.addEventListener('input', updatePreview); el.addEventListener('change', updatePreview); });
+        updatePreview();
     }
-    [sh, ht, bg].forEach(function (el) { el.addEventListener('input', updatePreview); el.addEventListener('change', updatePreview); });
-    updatePreview();
+
+    // Smart Avatar Studio Preset & Checkbox Sync
+    var presetSel = document.getElementById('wsAvatarPreset');
+    var presetPools = <?php echo json_encode($av_presets, JSON_UNESCAPED_UNICODE); ?>;
+    var chks = document.querySelectorAll('.ws-av-chk');
+
+    function refreshAvCardStates() {
+        chks.forEach(function (c) {
+            var card = c.closest('.ws-av-card');
+            if (card) card.classList.toggle('selected', c.checked);
+        });
+    }
+
+    chks.forEach(function (c) {
+        c.addEventListener('change', function () {
+            if (presetSel && presetSel.value !== 'custom') {
+                presetSel.value = 'custom';
+            }
+            refreshAvCardStates();
+        });
+    });
+
+    if (presetSel) {
+        presetSel.addEventListener('change', function () {
+            var k = presetSel.value;
+            var def = presetPools[k];
+            if (!def) return;
+            var allowed = (def.male || []).concat(def.female || []);
+            chks.forEach(function (c) {
+                c.checked = allowed.indexOf(c.value) !== -1;
+            });
+            refreshAvCardStates();
+        });
+    }
+    refreshAvCardStates();
 })();
 </script>

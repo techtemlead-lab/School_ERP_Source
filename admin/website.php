@@ -364,10 +364,18 @@ function wv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_QU
         <div class="alert alert-danger py-2"><?php echo htmlspecialchars($website_err); ?></div>
     <?php endif; ?>
 
+    <?php
+    require_once __DIR__ . '/../config/website_templates.php';
+    $wb_theme = wt_resolve_state($pdo)['active_theme'];
+    ?>
     <ul class="nav nav-tabs mb-4">
         <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'notice' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_notice">Notice List</a></li>
+        <?php if ($active_tab === 'slider' || wt_template_has($wb_theme, 'sliders')): ?>
         <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'slider' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_slider">Slider List</a></li>
+        <?php endif; ?>
+        <?php if ($active_tab === 'gallery' || wt_template_has($wb_theme, 'gallery')): ?>
         <li class="nav-item"><a class="nav-link <?php echo $active_tab === 'gallery' ? 'active fw-bold' : ''; ?>" href="index.php?page=website_gallery">Gallery List</a></li>
+        <?php endif; ?>
     </ul>
 
     <?php // ============================== NOTICE ============================== ?>

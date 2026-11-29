@@ -152,13 +152,13 @@ function master_render_policy_card(array $policy, array $options = []): void {
         <hr style="border-color: var(--sidebar-border);">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2 mt-3">
             <h6 class="fw-bold mb-0" style="color: var(--body-text);">
-                <i class="fa-solid fa-palette me-1 text-warning"></i> ওয়েবসাইট টেম্পলেট ও কালার পলিসি
+                <i class="fa-solid fa-palette me-1 text-warning"></i> ওয়েবসাইট টেম্পলেট ও থিম বেকার (Full Website Template &amp; Theme Baker Policy)
             </h6>
             <span class="badge bg-secondary">Unlock Epoch #<?php echo (int) $policy['template_unlock_epoch']; ?></span>
         </div>
         <div class="row g-3">
             <div class="col-12">
-                <label class="form-label small fw-bold">Website Template Control Mode</label>
+                <label class="form-label small fw-bold">Full Website Template Control Mode</label>
                 <select name="website_template_mode" class="form-select form-select-sm">
                     <?php foreach ($modes as $modeKey => $modeLabel): ?>
                     <option value="<?php echo htmlspecialchars($modeKey); ?>" <?php echo $policy['website_template_mode'] === $modeKey ? 'selected' : ''; ?>>
@@ -168,7 +168,7 @@ function master_render_policy_card(array $policy, array $options = []): void {
                 </select>
             </div>
             <div class="col-md-6">
-                <label class="form-label small fw-bold">Website Template (Master Default / Lock)</label>
+                <label class="form-label small fw-bold">Full Website Template (Header, Nav, Pages &amp; Footer)</label>
                 <select name="website_theme" class="form-select form-select-sm">
                     <option value="">-- School Chooses (Default) --</option>
                     <?php foreach ($templates as $tKey => $tMeta): ?>
@@ -179,7 +179,7 @@ function master_render_policy_card(array $policy, array $options = []): void {
                 </select>
             </div>
             <div class="col-md-6">
-                <label class="form-label small fw-bold">Color Palette</label>
+                <label class="form-label small fw-bold">Theme Baker — Color Palette</label>
                 <select name="website_palette" class="form-select form-select-sm">
                     <option value="">-- Template Default --</option>
                     <?php foreach ($palettes as $pKey => $pMeta): ?>
