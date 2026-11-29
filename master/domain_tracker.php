@@ -2,6 +2,7 @@
 require_once __DIR__ . '/_guard.php';
 require_once __DIR__ . '/_features.php';
 masterRequireAccess($pdo_master, 'domain_tracker', 'view');
+ensureTenantTrashColumns($pdo_master);
 ensureDomainsTable($pdo_master);
 
 $search = trim($_GET['q'] ?? '');

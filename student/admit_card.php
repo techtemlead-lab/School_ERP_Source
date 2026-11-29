@@ -105,7 +105,20 @@ $section_name = sp_lookup_name($pdo, 'academic_sections', $student['section_id']
 $shift_name   = sp_lookup_name($pdo, 'academic_shifts', $student['shift_id'] ?: null);
 
 $institute = $pdo->query("SELECT institute_name, logo_path FROM institute_settings WHERE id = 1")->fetch();
-$branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
+$st_bid = !empty($student['branch_id']) ? (int) $student['branch_id'] : 0;
+if ($st_bid > 0) {
+    $bst = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
+    $bst->execute([$st_bid]);
+    $branch = $bst->fetch();
+} else {
+    $branch = null;
+}
+if (!$branch) {
+    $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
+}
+$ac_ses_st = $pdo->prepare("SELECT session_name FROM academic_sessions WHERE id = ? LIMIT 1");
+$ac_ses_st->execute([(int) ($student['session_id'] ?? 0)]);
+$ac_year_label = trim((string) ($ac_ses_st->fetchColumn() ?: '')) ?: date('Y');
 $addr_line = $branch ? ($branch['address'] . ', ' . $branch['city'] . '-' . $branch['zip_code']) : '';
 $inst_display_name = ($branch['branch_name'] ?? null) ?: ($institute['institute_name'] ?? '');
 ?>
@@ -178,7 +191,7 @@ $inst_display_name = ($branch['branch_name'] ?? null) ?: ($institute['institute_
                 <?php endif; ?>
             </div>
 
-            <div class="ac-term"><?php echo acv($term_name); ?> - <?php echo date('Y'); ?></div>
+            <div class="ac-term"><?php echo acv($term_name); ?> - <?php echo acv($ac_year_label); ?></div>
             <div class="ac-badge">ADMIT CARD</div>
 
             <div class="ac-info">

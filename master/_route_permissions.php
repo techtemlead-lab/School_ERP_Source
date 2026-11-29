@@ -8,8 +8,10 @@ $rules=[
  'delete_tenant.php'=>['client_list','edit'], 'restore_tenant.php'=>['trash','edit'],
  'purge_tenant.php'=>['trash','edit'], 'deploy.php'=>['deploy','edit'],
  'migrate_existing_tenant.php'=>['migrate_tenant','add'],
- 'domain_save.php'=>['domain_tracker','edit'], 'domain_delete.php'=>['domain_tracker','edit'],
- 'settings.php'=>['settings','edit'],
+ 'domain_save.php'=>['domain_tracker', !empty($_POST['id']) ? 'edit' : 'add'], 'domain_delete.php'=>['domain_tracker','edit'],
+ 'settings.php'=>['settings',$write?'edit':'view'],
+ 'demo_requests.php'=>['demo_requests',$write?'edit':'view'],
+ '_install_billing.php'=>['settings','edit'],
  'billing.php'=>['billing',$write?'edit':'view'],
  'domain_tracker.php'=>['domain_tracker',$write?'edit':'view'],
  'client_list.php'=>['client_list',$write?'edit':'view'],
@@ -18,6 +20,6 @@ $rules=[
  'invoice_template.php'=>['billing','view'],
 ];
 if(isset($rules[$route])) masterRequireAccess($pdo_master,...$rules[$route]);
-elseif($write && !in_array($route,['change_password.php','logout.php','auto_logout.php','demo_requests.php','users.php'],true)) {
+elseif($write && !in_array($route,['change_password.php','logout.php','auto_logout.php','users.php'],true)) {
     if(($_SESSION['master_role']??'')!=='superadmin')erp_stop(403,'This master action requires a superadmin.');
 }

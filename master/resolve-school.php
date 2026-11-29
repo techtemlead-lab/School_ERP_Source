@@ -40,10 +40,20 @@ if (strlen($schoolCode) > 50 || !preg_match('/^[A-Za-z0-9_-]+$/', $schoolCode)) 
 }
 
 try {
-    // backend/resolve-school.php -> ../config/master_db.php
     require_once __DIR__ . '/../config/master_db.php';
+    require_once __DIR__ . '/../config/auth_rate_limit.php';
     require_once __DIR__ . '/_features.php';
-    ensureTenantTrashColumns($pdo_master);
+    if (erp_login_limit($pdo_master, 'resolve-school', 60, 300) !== null) {
+        http_response_code(429);
+        echo json_encode([
+            'success' => false,
+            'message' => 'অনেকগুলো অনুরোধ পাঠানো হয়েছে, কিছুক্ষণ পর চেষ্টা করুন'
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if (!function_exists('erp_once_per_pdo') || erp_once_per_pdo($pdo_master, 'resolve_trash_cols')) {
+        ensureTenantTrashColumns($pdo_master);
+    }
 
     $stmt = $pdo_master->prepare(
         'SELECT school_code, subdomain, custom_domain, status, deleted_at
@@ -54,21 +64,11 @@ try {
     $stmt->execute([$schoolCode]);
     $tenant = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    if (!$tenant || !empty($tenant['deleted_at'])) {
+    if (!$tenant || !empty($tenant['deleted_at']) || ($tenant['status'] ?? '') !== 'Active') {
         http_response_code(404);
         echo json_encode([
             'success' => false,
-            'message' => 'এই School Code দিয়ে কোনো স্কুল পাওয়া যায়নি'
-        ], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
-
-    // master_schema.sql uses: Active / Suspended / Blocked / Cancelled
-    if (($tenant['status'] ?? '') !== 'Active') {
-        http_response_code(403);
-        echo json_encode([
-            'success' => false,
-            'message' => 'এই স্কুলের অ্যাকাউন্ট বর্তমানে সক্রিয় নেই'
+            'message' => 'এই School Code দিয়ে কোনো সক্রিয় স্কুল পাওয়া যায়নি'
         ], JSON_UNESCAPED_UNICODE);
         exit;
     }
@@ -79,8 +79,8 @@ try {
     if ($customDomain !== '') {
         $baseUrl = 'https://' . preg_replace('#^https?://#i', '', rtrim($customDomain, '/'));
     } elseif ($subdomain !== '') {
-        // Current School SaaS domain from the Android app / deployment.
-        $baseUrl = 'https://' . $subdomain . '.yourdomain.com';
+        $primary = preg_replace('/^www\./i', '', erp_primary_host());
+        $baseUrl = 'https://' . $subdomain . '.' . $primary;
     } else {
         http_response_code(500);
         echo json_encode([

@@ -54,9 +54,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_info'])) {
         $present_add = trim($_POST['present_address'] ?? '');
         $permanent_add = trim($_POST['permanent_address'] ?? '');
 
-        if ($mobile === '') {
-            $ui_err = 'Mobile নাম্বার দেওয়া আবশ্যক।';
+        $allowed_bg = ['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+        $allowed_ms = ['', 'Single', 'Married', 'Divorced', 'Widowed'];
+        if (erp_is_demo()) {
+            $ui_err = 'পাবলিক ডেমোতে প্রোফাইল পরিবর্তন বন্ধ রাখা হয়েছে।';
+        } elseif (!preg_match('/^01[3-9]\d{8}$/', $mobile)) {
+            $ui_err = 'সঠিক ১১ সংখ্যার মোবাইল নাম্বার দিন (01XXXXXXXXX)।';
+        } elseif ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $ui_err = 'সঠিক ইমেইল দিন।';
+        } elseif (!in_array($blood_group, $allowed_bg, true) || !in_array($marital, $allowed_ms, true)) {
+            $ui_err = 'রক্তের গ্রুপ বা বৈবাহিক অবস্থার মান সঠিক নয়।';
+        } elseif ($facebook !== '' && !preg_match('#^https?://#i', $facebook)) {
+            $ui_err = 'Facebook লিংক http:// বা https:// দিয়ে শুরু হতে হবে।';
         } else {
+            $old_photo = (string) ($t['photo_path'] ?? '');
             $photo = ui_handle_upload('photo');
             if (!$photo['ok']) {
                 $ui_err = $photo['error'];
@@ -71,6 +82,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_info'])) {
                 $set = implode(', ', array_map(fn($c) => "`$c` = :$c", array_keys($cols)));
                 $cols['id'] = $t['id'];
                 $pdo->prepare("UPDATE employees SET $set WHERE id = :id")->execute($cols);
+                if (!empty($photo['path']) && $old_photo !== '' && str_starts_with($old_photo, 'uploads/')) {
+                    $up_root = realpath(__DIR__ . '/../uploads');
+                    $old_abs = realpath(__DIR__ . '/../' . $old_photo);
+                    if ($up_root && $old_abs && str_starts_with($old_abs, $up_root . DIRECTORY_SEPARATOR) && is_file($old_abs)) {
+                        @unlink($old_abs);
+                    }
+                }
 
                 $ui_msg = 'তথ্য সফলভাবে আপডেট হয়েছে!';
                 $stmt = $pdo->prepare('SELECT * FROM employees WHERE id = ? LIMIT 1');

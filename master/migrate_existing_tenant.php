@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/_guard.php';
 masterRequireAccess($pdo_master, 'migrate_tenant', 'add');
-if(erp_env('APP_ENV')==='production')erp_stop(403,'Existing-school imports require the private operator migration workflow and an isolated runtime.');
+if(erp_env('APP_ENV', 'production')!=='local' || ($_SESSION['master_role']??'')!=='superadmin')erp_stop(403,'Existing-school imports require a local superadmin operator runtime.');
 
 /**
  * master/migrate_existing_tenant.php
@@ -34,14 +34,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $school_name = trim($_POST['school_name'] ?? '');
         $school_code = strtolower(preg_replace('/[^a-z0-9]+/', '', trim($_POST['school_code'] ?? '')));
-        $db_host     = trim($_POST['db_host'] ?? 'localhost');
+        $pinned_host = erp_env('TENANT_DB_HOST', 'localhost');
+        $allowed_hosts = array_values(array_unique(array_filter([$pinned_host, 'localhost', '127.0.0.1', 'tenant-db'])));
+        $req_host    = trim($_POST['db_host'] ?? $pinned_host);
+        $db_host     = in_array($req_host, $allowed_hosts, true) ? $req_host : '';
         $db_name     = trim($_POST['db_name'] ?? '');
         $db_user     = trim($_POST['db_user'] ?? '');
         $db_pass     = trim($_POST['db_pass'] ?? '');
-        $project_root = rtrim(trim($_POST['project_root'] ?? (__DIR__ . '/..')), '/'); // যেখানে uploads/ ফোল্ডার আছে
+        $project_root = rtrim((string) realpath(__DIR__ . '/..'), '/\\'); // কেবল প্রজেক্ট রুট ব্যবহার হবে
         $confirm     = isset($_POST['confirm']);
 
-        if ($school_name === '' || $school_code === '' || $db_name === '' || $db_user === '' || $db_pass === '') {
+        if ($school_name === '' || $school_code === '' || $db_host === '' || $db_name === '' || $db_user === '' || $db_pass === '' || $project_root === '') {
             $errors[] = 'সব ফিল্ড পূরণ করতে হবে।';
         }
         if (!$confirm) {
@@ -67,7 +70,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]
                 );
             } catch (PDOException $e) {
-                $errors[] = 'এই DB credential দিয়ে কানেক্ট করা যায়নি: ' . $e->getMessage();
+                error_log('Tenant migration DB connect error: ' . $e->getMessage());
+                $errors[] = 'এই DB credential দিয়ে কানেক্ট করা যায়নি।';
             }
         }
 
@@ -212,16 +216,15 @@ require_once __DIR__ . '/_layout_top.php';
                         <div class="col-md-6">
                             <label class="form-label small fw-bold">DB Password *</label>
                             <div class="input-group">
-                                <input type="password" id="pw_migrate_db_pass" name="db_pass" class="form-control" required value="<?php echo htmlspecialchars($_POST['db_pass'] ?? ''); ?>">
+                                <input type="password" id="pw_migrate_db_pass" name="db_pass" class="form-control" required value="">
                                 <button type="button" class="btn btn-outline-secondary" onclick="const f=document.getElementById('pw_migrate_db_pass'); f.type = f.type==='password' ? 'text' : 'password';">👁</button>
                             </div>
                         </div>
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label small fw-bold">Project Root ফোল্ডারের সার্ভার পাথ</label>
-                        <input type="text" name="project_root" class="form-control" value="<?php echo htmlspecialchars($_POST['project_root'] ?? realpath(__DIR__ . '/..')); ?>">
-                        <small class="text-muted">যেখানে uploads/ ফোল্ডার আছে (এই master/ ফোল্ডারের এক ধাপ উপরে হলে খালি রেখে দাও)</small>
+                        <label class="form-label small fw-bold">Project Root</label>
+                        <input type="text" class="form-control" value="[Current Workspace Root]" readonly>
                     </div>
 
                     <div class="form-check mb-3">

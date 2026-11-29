@@ -83,12 +83,49 @@ function getThemeSettings($pdo) {
     return $theme;
 }
 
+function erp_master_sanitize_theme_value(string $key, string $val, string $default): string {
+    static $allowedFonts = [
+        "'Segoe UI', sans-serif", "'Poppins', sans-serif", "'Inter', sans-serif",
+        "'Roboto', sans-serif", "Arial, sans-serif", "'Noto Sans Bengali', sans-serif",
+    ];
+    static $intBounds = [
+        'font_size_base' => [10, 22],
+        'icon_size'      => [10, 28],
+        'menu_spacing'   => [2, 24],
+        'sidebar_width'  => [160, 320],
+        'border_radius'  => [0, 24],
+    ];
+    $val = trim($val);
+    if ($key === 'font_family') {
+        return in_array($val, $allowedFonts, true) ? $val : $default;
+    }
+    if (isset($intBounds[$key])) {
+        if (!is_numeric($val)) return $default;
+        $n = (int) $val;
+        [$mn, $mx] = $intBounds[$key];
+        return (string) max($mn, min($mx, $n));
+    }
+    if (in_array($key, ['font_bold', 'font_italic', 'footer_enabled'], true)) {
+        return $val === '1' ? '1' : '0';
+    }
+    if ($key === 'footer_credit_url') {
+        if ($val === '') return '';
+        require_once __DIR__ . '/../config/html_security.php';
+        $safe = erp_safe_url($val, false);
+        return preg_match('#^https?://#i', $safe) ? $safe : '';
+    }
+    if (in_array($key, ['footer_version', 'footer_credit_text'], true)) {
+        return mb_substr(preg_replace('/[\r\n<>]/u', '', $val), 0, 120);
+    }
+    return preg_match('/^#[0-9a-fA-F]{6}$/', $val) ? strtolower($val) : $default;
+}
+
 function saveThemeSettings($pdo, array $values) {
     $defaults = themeDefaults();
     ensureSaasSettingsTable($pdo);
     foreach ($defaults as $key => $def) {
         if (!array_key_exists($key, $values)) continue;
-        $val = trim($values[$key]);
+        $val = erp_master_sanitize_theme_value($key, (string) $values[$key], (string) $def);
         $pdo->prepare("INSERT INTO saas_settings (setting_key, setting_value)
             VALUES (?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)")
             ->execute(['theme_' . $key, $val]);
@@ -102,7 +139,12 @@ function resetThemeSettings($pdo) {
 
 // ── CSS Custom Properties রেন্ডার করে ────────────────────────────
 function renderThemeCSS($pdo) {
-    $t = getThemeSettings($pdo);
+    $defaults = themeDefaults();
+    $raw = getThemeSettings($pdo);
+    $t = [];
+    foreach ($defaults as $k => $def) {
+        $t[$k] = erp_master_sanitize_theme_value($k, (string) ($raw[$k] ?? $def), (string) $def);
+    }
 
     $fontWeight = ($t['font_bold'] === '1') ? '700' : '400';
     $fontWeightMedium = ($t['font_bold'] === '1') ? '700' : '600';
@@ -166,9 +208,11 @@ function renderFooterCredit($pdo, $context = 'sidebar') {
     $t = getThemeSettings($pdo);
     if (($t['footer_enabled'] ?? '1') !== '1') return '';
 
-    $version = htmlspecialchars($t['footer_version'] ?? '');
-    $credit  = htmlspecialchars($t['footer_credit_text'] ?? '');
-    $url     = htmlspecialchars($t['footer_credit_url'] ?? '');
+    require_once __DIR__ . '/../config/html_security.php';
+    $version = htmlspecialchars($t['footer_version'] ?? '', ENT_QUOTES, 'UTF-8');
+    $credit  = htmlspecialchars($t['footer_credit_text'] ?? '', ENT_QUOTES, 'UTF-8');
+    $safeUrl = erp_safe_url((string) ($t['footer_credit_url'] ?? ''), false);
+    $url     = preg_match('#^https?://#i', $safeUrl) ? htmlspecialchars($safeUrl, ENT_QUOTES, 'UTF-8') : '';
 
     if ($version === '' && $credit === '') return '';
 

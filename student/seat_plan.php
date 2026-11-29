@@ -182,7 +182,7 @@ $st_show_powered = erp_branding_resolve_show('seat_plan', !isset($sp_ac_settings
     <div class="sc-grid<?php echo $sel_color === 'grayscale' ? ' sc-gray' : ''; ?>">
         <?php echo sc_card([
             'institute' => $sp_inst_name, 'logo' => $sp_logo_path,
-            'room' => $room, 'term' => $term_name, 'part' => $part_name, 'year' => date('Y'),
+            'room' => $room, 'term' => $term_name, 'part' => $part_name, 'year' => (sp_lookup_name($pdo, 'academic_sessions', $student['session_id'] ?: null) ?: date('Y')),
             'name' => $student['name_en'], 'class' => $class_name, 'shift' => $shift_name,
             'section' => $section_name, 'roll' => $student['roll_no'], 'student_id' => $student['student_id'],
             'photo' => $student['photo_path'] ?? '', 'show_photo' => ($sel_photo === 1), 'show_powered_by' => $st_show_powered,

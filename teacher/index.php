@@ -74,7 +74,7 @@ $page_map = [
     'routine_view'                => __DIR__ . '/routine_view.php', // টিচারের নিজের রুটিন (admin এর ক্লাস-ভিত্তিক ভিউ না)
     'hr_view_info'                => __DIR__ . '/hr_view_info.php',
     'hr_update_info'              => __DIR__ . '/hr_update_info.php',
-    'result_exam_routine'         => __DIR__ . '/../admin/result_exam_routine.php',
+    'result_exam_routine'         => __DIR__ . '/exam_routine.php',
     'result_marks_entry_subject'  => __DIR__ . '/../admin/result_marks_entry_subject.php',
     'result_formative_entry'      => __DIR__ . '/../admin/result_formative_entry.php',
     'result_formative_report'     => __DIR__ . '/../admin/result_formative_report.php',
@@ -315,6 +315,29 @@ if (!isset($page_map[$page])) { $page = 'dashboard'; }
             document.getElementById('sidebar').classList.toggle('collapsed');
             document.getElementById('mainWrapper').classList.toggle('expanded');
         });
+        var tpSearch = document.querySelector('.sidebar-search .search-input');
+        if (tpSearch) {
+            tpSearch.addEventListener('input', function () {
+                var q = this.value.trim().toLowerCase();
+                document.querySelectorAll('#sidebar .sidebar-menu > li').forEach(function (li) {
+                    var subs = li.querySelectorAll('.submenu li');
+                    if (subs.length === 0) {
+                        li.style.display = !q || li.textContent.toLowerCase().includes(q) ? '' : 'none';
+                        return;
+                    }
+                    var anyMatch = false;
+                    subs.forEach(function (sub) {
+                        var ok = !q || sub.textContent.toLowerCase().includes(q);
+                        sub.style.display = ok ? '' : 'none';
+                        if (ok) anyMatch = true;
+                    });
+                    var topMatch = li.querySelector('> a') && li.querySelector('> a').textContent.toLowerCase().includes(q);
+                    li.style.display = (!q || anyMatch || topMatch) ? '' : 'none';
+                    var col = li.querySelector('.submenu');
+                    if (col && q && anyMatch) col.classList.add('show');
+                });
+            });
+        }
     </script>
     <script>
         // Mouse Scroll করলে ফোকাসড <input type="number"> এর ভ্যালু যেন ভুলবশত বদলে না যায় —

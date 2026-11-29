@@ -1,5 +1,18 @@
 <?php
 require_once __DIR__ . '/_guard.php';
+if (($_SESSION['master_role'] ?? '') !== 'superadmin') {
+    erp_stop(403, 'Billing schema installation requires Superadmin.');
+}
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    ?><!DOCTYPE html><html><head><meta charset="UTF-8"><title>Install Billing Schema</title></head><body style="font-family:sans-serif;padding:30px;">
+    <h3>Install Billing Schema</h3>
+    <form method="POST"><?php echo csrf_field(); ?><button type="submit">Run Billing Migration</button></form>
+    </body></html><?php
+    exit;
+}
+if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+    erp_stop(403, 'Invalid CSRF token.');
+}
 
 /**
  * master/_install_billing.php
