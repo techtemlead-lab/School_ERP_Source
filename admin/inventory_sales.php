@@ -16,6 +16,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $student_pk   = $buyer_type === 'student' ? ((int) ($_POST['student_pk'] ?? 0) ?: null) : null;
         $student_code = $buyer_type === 'student' ? trim($_POST['student_code'] ?? '') : null;
         $customer_name = trim($_POST['customer_name'] ?? '');
+        $customer_phone = trim($_POST['customer_phone'] ?? '');
         $discount_amount = max(0, (float) ($_POST['discount_amount'] ?? 0));
         $paid_amount  = (float) ($_POST['paid_amount'] ?? 0);
 
@@ -65,9 +66,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         throw new RuntimeException('Due Sale বন্ধ আছে (Settings থেকে) — সম্পূর্ণ টাকা পরিশোধ করেই Sale সম্পন্ন করতে হবে।');
                     }
                     $due = max(0, $total - $paid_amount);
+                    if ($buyer_type === 'walkin' && $due > 0.001 && !preg_match('/^01[0-9]{9}$/', $customer_phone)) {
+                        throw new RuntimeException('Walk-in Customer-এর জন্য বাকি (Due) রাখতে হলে সঠিক ১১ ডিজিটের মোবাইল নম্বর আবশ্যক।');
+                    }
                     $invoice_no = inv_unique_no($pdo, 'INV', 'sales_invoices', 'invoice_no');
                     // Student এর নাম/কোড সবসময় DB থেকে (ফর্মের hidden ফিল্ড বিশ্বাস করা হয় না)
-                    $final_customer_name = $student_row ? $student_row['name_en'] : $customer_name;
+                    $final_customer_name = $student_row ? $student_row['name_en'] : ($customer_name . ($customer_phone !== '' ? ' (' . $customer_phone . ')' : ''));
                     if ($student_row) { $student_code = $student_row['student_id']; }
 
                     $ins = $pdo->prepare(
@@ -195,8 +199,13 @@ $page_settings = inv_get_settings($pdo);
                     <div id="studentSearchResults" class="list-group shadow-sm" style="position:absolute; z-index:1050; width:100%; max-height:240px; overflow-y:auto;"></div>
                 </div>
 
-                <div id="walkinBox" class="mt-2">
-                    <input type="text" name="customer_name" id="walkinNameInput" form="saleForm" class="form-control" placeholder="Walk-in Customer Name" required>
+                <div id="walkinBox" class="mt-2 row g-2">
+                    <div class="col-md-7">
+                        <input type="text" name="customer_name" id="walkinNameInput" form="saleForm" class="form-control" placeholder="Walk-in Customer Name" required>
+                    </div>
+                    <div class="col-md-5">
+                        <input type="text" name="customer_phone" id="walkinPhoneInput" form="saleForm" class="form-control" placeholder="Mobile (01XXXXXXXXX — Due হলে আবশ্যক)" maxlength="11">
+                    </div>
                 </div>
             </div>
 
