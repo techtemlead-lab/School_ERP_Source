@@ -1,13 +1,29 @@
 <?php
-// admin/payroll_head.php - Human Resource > Payroll Module > Payroll Head (স্ক্রিনশট অনুযায়ী)
+// admin/payroll_head.php - Human Resource > Payroll Module > Payroll Head
+require_once __DIR__ . '/../config/school_policy.php';
+if (!sp_module_enabled('hr')) {
+    echo '<div class="alert alert-warning">HR / Payroll মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
+    return;
+}
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, 'payroll_head');
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'payroll_head')) {
+    include __DIR__ . '/access_denied.php';
+    return;
+}
+
+$ph_can_add    = function_exists('perm_can_add') ? perm_can_add($pdo, 'payroll_head') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'payroll_head', 'add'));
+$ph_can_edit   = function_exists('perm_can_edit') ? perm_can_edit($pdo, 'payroll_head') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'payroll_head', 'edit'));
+$ph_can_delete = function_exists('perm_can_delete') ? perm_can_delete($pdo, 'payroll_head') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'payroll_head', 'delete'));
+
 $ph_err = $_SESSION['ph_err'] ?? '';
 $ph_msg = $_SESSION['ph_msg'] ?? '';
 unset($_SESSION['ph_err'], $_SESSION['ph_msg']);
 
-// payroll_heads টেবিল না থাকলে অটো তৈরি (self-referencing parent_id দিয়ে A/C Parents হায়ারার্কি)
 $pdo->exec(
     "CREATE TABLE IF NOT EXISTS payroll_heads (
         id INT AUTO_INCREMENT PRIMARY KEY,
+        branch_id INT NULL DEFAULT NULL,
         category ENUM('Addition','Deduction') NOT NULL DEFAULT 'Addition',
         absent_deduction ENUM('Yes','No') NOT NULL DEFAULT 'No',
         parent_id INT NULL DEFAULT NULL,
@@ -21,6 +37,31 @@ $pdo->exec(
         KEY idx_parent_id (parent_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
+branch_ensure_column($pdo, 'payroll_heads');
+
+function ph_branch_ok(PDO $pdo, int $id): bool
+{
+    [$bf_sql, $bf_p] = branch_sql_and('branch_id');
+    $st = $pdo->prepare("SELECT 1 FROM payroll_heads WHERE id = ?{$bf_sql} LIMIT 1");
+    $st->execute(array_merge([$id], $bf_p));
+    return (bool) $st->fetchColumn();
+}
+
+function ph_would_cycle(PDO $pdo, int $id, int $parent_id): bool
+{
+    if ($id <= 0 || $parent_id <= 0) return false;
+    if ($id === $parent_id) return true;
+    $cur = $parent_id;
+    $seen = [$id => true];
+    for ($i = 0; $i < 25 && $cur > 0; $i++) {
+        if (isset($seen[$cur])) return true;
+        $seen[$cur] = true;
+        $st = $pdo->prepare("SELECT parent_id FROM payroll_heads WHERE id = ? LIMIT 1");
+        $st->execute([$cur]);
+        $cur = (int) ($st->fetchColumn() ?: 0);
+    }
+    return false;
+}
 
 // -----------------------------------------------------------
 // POST Handlers (Create / Update / Delete)
@@ -34,6 +75,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isset($_POST['save_payroll_head'])) {
         $id               = (int) ($_POST['id'] ?? 0);
+        if ($id > 0 && !$ph_can_edit) {
+            $_SESSION['ph_err'] = 'আপনার Payroll Head এডিট করার অনুমতি নেই।';
+            header('Location: index.php?page=payroll_head');
+            exit();
+        }
+        if ($id <= 0 && !$ph_can_add) {
+            $_SESSION['ph_err'] = 'আপনার Payroll Head যোগ করার অনুমতি নেই।';
+            header('Location: index.php?page=payroll_head');
+            exit();
+        }
+        if ($id > 0 && !ph_branch_ok($pdo, $id)) {
+            $_SESSION['ph_err'] = 'Payroll Head আপনার Branch-এ পাওয়া যায়নি।';
+            header('Location: index.php?page=payroll_head');
+            exit();
+        }
+
         $category         = ($_POST['category'] ?? 'Addition') === 'Deduction' ? 'Deduction' : 'Addition';
         $absent_deduction = ($_POST['absent_deduction'] ?? 'No') === 'Yes' ? 'Yes' : 'No';
         $parent_id        = (int) ($_POST['parent_id'] ?? 0);
@@ -43,13 +100,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $has_child        = ($_POST['has_child'] ?? 'No') === 'Yes' ? 'Yes' : 'No';
         $status           = ($_POST['status'] ?? 'Active') === 'Inactive' ? 'Inactive' : 'Active';
 
-        // নিজেকে নিজের Parent হিসেবে সিলেক্ট করা ঠেকানো
-        if ($parent_id === $id && $id > 0) {
-            $parent_id = 0;
+        if ($parent_id > 0) {
+            if (!ph_branch_ok($pdo, $parent_id) || ph_would_cycle($pdo, $id, $parent_id)) {
+                $parent_id = 0;
+            }
         }
 
         if ($ac_code === '' || $ac_head === '') {
             $_SESSION['ph_err'] = 'A/C Code এবং A/C Head খালি রাখা যাবে না।';
+            header('Location: index.php?page=payroll_head' . ($id > 0 ? '&view=edit&id=' . $id : '&view=add'));
+            exit();
         } else {
             $parent_val = $parent_id > 0 ? $parent_id : null;
             if ($id > 0) {
@@ -58,26 +118,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['ph_msg'] = 'Payroll Head আপডেট করা হয়েছে।';
                 sec_log_activity($pdo, 'Payroll', 'Update', "Payroll Head আপডেট করা হয়েছে: {$ac_code} - {$ac_head} ({$category})");
             } else {
-                $stmt = $pdo->prepare("INSERT INTO payroll_heads (category, absent_deduction, parent_id, ac_code, ac_head, period_type, has_child, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-                $stmt->execute([$category, $absent_deduction, $parent_val, $ac_code, $ac_head, $period_type, $has_child, $status]);
+                $branch_id = branch_id_for_insert();
+                $stmt = $pdo->prepare("INSERT INTO payroll_heads (branch_id, category, absent_deduction, parent_id, ac_code, ac_head, period_type, has_child, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                $stmt->execute([$branch_id, $category, $absent_deduction, $parent_val, $ac_code, $ac_head, $period_type, $has_child, $status]);
                 $_SESSION['ph_msg'] = 'নতুন Payroll Head যোগ করা হয়েছে।';
                 sec_log_activity($pdo, 'Payroll', 'Create', "নতুন Payroll Head যোগ করা হয়েছে: {$ac_code} - {$ac_head} ({$category})");
             }
         }
     } elseif (isset($_POST['delete_payroll_head'])) {
+        if (!$ph_can_delete) {
+            $_SESSION['ph_err'] = 'আপনার Payroll Head ডিলিট করার অনুমতি নেই।';
+            header('Location: index.php?page=payroll_head');
+            exit();
+        }
         $id = (int) ($_POST['id'] ?? 0);
-        // চাইল্ড থাকলে ডিলিট আটকানো
-        $chk = $pdo->prepare("SELECT COUNT(*) FROM payroll_heads WHERE parent_id = ?");
-        $chk->execute([$id]);
-        if ($chk->fetchColumn() > 0) {
-            $_SESSION['ph_err'] = 'এই Head-এর অধীনে Child Head আছে, আগে সেগুলো মুছুন বা Parent পরিবর্তন করুন।';
+        if (!$id || !ph_branch_ok($pdo, $id)) {
+            $_SESSION['ph_err'] = 'Payroll Head আপনার Branch-এ পাওয়া যায়নি।';
         } else {
-            $del_row = $pdo->prepare("SELECT ac_code, ac_head FROM payroll_heads WHERE id = ?");
-            $del_row->execute([$id]);
-            $del_head = $del_row->fetch();
-            $pdo->prepare("DELETE FROM payroll_heads WHERE id = ?")->execute([$id]);
-            $_SESSION['ph_msg'] = 'Payroll Head মুছে ফেলা হয়েছে।';
-            sec_log_activity($pdo, 'Payroll', 'Delete', "Payroll Head মুছে ফেলা হয়েছে: " . ($del_head ? "{$del_head['ac_code']} - {$del_head['ac_head']}" : "#$id"));
+            $chk = $pdo->prepare("SELECT COUNT(*) FROM payroll_heads WHERE parent_id = ?");
+            $chk->execute([$id]);
+            if ($chk->fetchColumn() > 0) {
+                $_SESSION['ph_err'] = 'এই Head-এর অধীনে Child Head আছে, আগে সেগুলো মুছুন বা Parent পরিবর্তন করুন।';
+            } else {
+                $del_row = $pdo->prepare("SELECT ac_code, ac_head FROM payroll_heads WHERE id = ?");
+                $del_row->execute([$id]);
+                $del_head = $del_row->fetch();
+                $pdo->prepare("DELETE FROM payroll_heads WHERE id = ?")->execute([$id]);
+                $_SESSION['ph_msg'] = 'Payroll Head মুছে ফেলা হয়েছে।';
+                sec_log_activity($pdo, 'Payroll', 'Delete', "Payroll Head মুছে ফেলা হয়েছে: " . ($del_head ? "{$del_head['ac_code']} - {$del_head['ac_head']}" : "#$id"));
+            }
         }
     }
 
@@ -91,26 +160,33 @@ function phv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
 
 <?php if ($view === 'add' || $view === 'edit'): ?>
     <?php
-    // ------------------- ADD / EDIT FORM VIEW -------------------
     $edit_row = null;
     if ($view === 'edit') {
         $edit_id = (int) ($_GET['id'] ?? 0);
-        $stmt = $pdo->prepare("SELECT * FROM payroll_heads WHERE id = ?");
-        $stmt->execute([$edit_id]);
-        $edit_row = $stmt->fetch();
+        if ($edit_id > 0 && ph_branch_ok($pdo, $edit_id)) {
+            $stmt = $pdo->prepare("SELECT * FROM payroll_heads WHERE id = ?");
+            $stmt->execute([$edit_id]);
+            $edit_row = $stmt->fetch();
+        }
+        if (!$edit_row) {
+            echo '<div class="card-custom"><div class="alert alert-danger mb-0">Payroll Head পাওয়া যায়নি।</div></div>';
+            return;
+        }
     }
     $p = $edit_row ?: [
         'id' => 0, 'category' => 'Addition', 'absent_deduction' => 'No', 'parent_id' => null,
         'ac_code' => '', 'ac_head' => '', 'period_type' => 'Monthly', 'has_child' => 'No', 'status' => 'Active',
     ];
 
-    // A/C Parents ড্রপডাউনের জন্য লিস্ট (এডিটের সময় নিজেকে বাদ দিয়ে)
+    $pw = []; $pp = [];
+    branch_apply_filter($pw, $pp, 'branch_id');
     if ((int) $p['id'] > 0) {
-        $pstmt = $pdo->prepare("SELECT id, ac_code, ac_head FROM payroll_heads WHERE id != ? ORDER BY ac_head ASC");
-        $pstmt->execute([$p['id']]);
-    } else {
-        $pstmt = $pdo->query("SELECT id, ac_code, ac_head FROM payroll_heads ORDER BY ac_head ASC");
+        $pw[] = 'id != ?';
+        $pp[] = (int) $p['id'];
     }
+    $psql = "SELECT id, ac_code, ac_head, category FROM payroll_heads" . ($pw ? ' WHERE ' . implode(' AND ', $pw) : '') . " ORDER BY ac_head ASC";
+    $pstmt = $pdo->prepare($psql);
+    $pstmt->execute($pp);
     $parent_options = $pstmt->fetchAll();
     ?>
     <div class="card-custom">
@@ -128,11 +204,11 @@ function phv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                 <label class="col-sm-3 col-form-label text-end">A/C Category</label>
                 <div class="col-sm-8 d-flex gap-4 align-items-center">
                     <div class="form-check">
-                        <input class="form-check-input" type="radio" name="category" id="cat_addition" value="Addition" <?php echo $p['category'] === 'Addition' ? 'checked' : ''; ?>>
+                        <input class="form-check-input" type="radio" name="category" id="cat_addition" value="Addition" <?php echo $p['category'] === 'Addition' ? 'checked' : ''; ?> onchange="phFilterParents()">
                         <label class="form-check-label" for="cat_addition">Addition</label>
                     </div>
                     <div class="form-check">
-                        <input class="form-check-input" type="radio" name="category" id="cat_deduction" value="Deduction" <?php echo $p['category'] === 'Deduction' ? 'checked' : ''; ?>>
+                        <input class="form-check-input" type="radio" name="category" id="cat_deduction" value="Deduction" <?php echo $p['category'] === 'Deduction' ? 'checked' : ''; ?> onchange="phFilterParents()">
                         <label class="form-check-label" for="cat_deduction">Deduction</label>
                     </div>
                 </div>
@@ -149,6 +225,20 @@ function phv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                         <input class="form-check-input" type="radio" name="absent_deduction" id="ad_no" value="No" <?php echo $p['absent_deduction'] === 'No' ? 'checked' : ''; ?>>
                         <label class="form-check-label" for="ad_no">No</label>
                     </div>
+                </div>
+            </div>
+
+            <div class="row mb-3 align-items-center">
+                <label class="col-sm-3 col-form-label text-end">A/C Parents</label>
+                <div class="col-sm-6">
+                    <select name="parent_id" id="phParentSelect" class="form-select">
+                        <option value="">-- Top Level (No Parent) --</option>
+                        <?php foreach ($parent_options as $po): ?>
+                            <option value="<?php echo (int) $po['id']; ?>" data-category="<?php echo phv($po['category']); ?>" <?php echo ((int) ($p['parent_id'] ?? 0) === (int) $po['id']) ? 'selected' : ''; ?>>
+                                <?php echo phv($po['ac_code'] . ' - ' . $po['ac_head'] . ' (' . $po['category'] . ')'); ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
             </div>
 
@@ -207,22 +297,39 @@ function phv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
-                    <button type="submit" name="save_payroll_head" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;border-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                    <?php if (($view === 'edit' && $ph_can_edit) || ($view === 'add' && $ph_can_add)): ?>
+                        <button type="submit" name="save_payroll_head" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;border-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                    <?php endif; ?>
                     <a href="index.php?page=payroll_head" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
         </form>
     </div>
+    <script>
+    function phFilterParents() {
+        var cat = document.querySelector('input[name="category"]:checked')?.value || 'Addition';
+        var sel = document.getElementById('phParentSelect');
+        if (!sel) return;
+        Array.from(sel.options).forEach(function (opt) {
+            if (!opt.value) { opt.hidden = false; return; }
+            opt.hidden = opt.dataset.category && opt.dataset.category !== cat;
+        });
+        if (sel.value && sel.options[sel.selectedIndex]?.hidden) {
+            sel.value = '';
+        }
+    }
+    phFilterParents();
+    </script>
 
 <?php else: ?>
     <?php
-    // ------------------- LIST VIEW -------------------
     $f_category = $_GET['f_category'] ?? 'All';
     $f_head     = trim($_GET['f_head'] ?? '');
     $f_status   = $_GET['f_status'] ?? 'All';
 
     $where = [];
     $params = [];
+    branch_apply_filter($where, $params, 'ph.branch_id');
     if ($f_category !== 'All') { $where[] = 'ph.category = ?'; $params[] = $f_category; }
     if ($f_head !== '')        { $where[] = '(ph.ac_head LIKE ? OR ph.ac_code LIKE ?)'; $params[] = "%$f_head%"; $params[] = "%$f_head%"; }
     if ($f_status !== 'All')   { $where[] = 'ph.status = ?'; $params[] = $f_status; }
@@ -240,37 +347,34 @@ function phv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
         <?php if ($ph_err): ?><div class="alert alert-danger py-2"><?php echo phv($ph_err); ?></div><?php endif; ?>
 
         <div class="d-flex justify-content-between align-items-center mb-3">
-            <a href="index.php?page=payroll_head&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+            <?php if ($ph_can_add): ?>
+                <a href="index.php?page=payroll_head&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+            <?php else: ?>
+                <span></span>
+            <?php endif; ?>
             <span class="text-muted small">Showing 1-<?php echo count($rows); ?> of <?php echo count($rows); ?> items.</span>
         </div>
 
-            <!-- সারিওয়ারি Delete বাটন আগে প্রতিটা নিজের ছোট্ট &lt;form&gt;-এ মোড়ানো ছিল, আর সেই ফর্মগুলো
-         থাকত নিচের টেবিলটা মোড়ানো GET ফিল্টার ফর্মের ভেতরে — অর্থাৎ ফর্মের ভেতরে ফর্ম। HTML-এ
-         নেস্টেড &lt;form&gt; বৈধ না, তাই ব্রাউজার ভেতরের ফর্মটাকে বাতিল করে তার ইনপুট/বাটনগুলো
-         বাইরের GET ফিল্টার ফর্মেই বসিয়ে দিত। ফলে Delete-এ ক্লিক করলে আসল POST ডিলিট রিকোয়েস্টের
-         বদলে ফিল্টার ফর্মটাই (GET, action=index.php) সাবমিট হয়ে যেত — কিছুই ডিলিট হতো না।
-         সমাধানঃ একটামাত্র শেয়ার্ড হিডেন ফর্ম, GET ফিল্টার ফর্মের বাইরে রাখা — প্রতিটা Delete
-         বাটন এখন আলাদা ফর্ম না বানিয়ে শুধু এটাকেই JS দিয়ে সাবমিট করে। -->
-    <form method="POST" id="wcRowActionForm" style="display:none">
-        <input type="hidden" name="csrf_token" id="wcRowActionCsrf" value="<?php echo htmlspecialchars(csrf_token()); ?>">
-        <input type="hidden" name="id" id="wcRowActionId" value="">
-    </form>
-    <script>
-    function wcRowAction(url, field, id, confirmMsg) {
-        if (confirmMsg && !window.confirm(confirmMsg)) return false;
-        var f = document.getElementById('wcRowActionForm');
-        f.setAttribute('action', url);
-        document.getElementById('wcRowActionId').value = id;
-        var old = f.querySelector('input[data-dyn-field]');
-        if (old) old.parentNode.removeChild(old);
-        var fld = document.createElement('input');
-        fld.type = 'hidden'; fld.name = field; fld.value = '1'; fld.setAttribute('data-dyn-field', '1');
-        f.appendChild(fld);
-        f.submit();
-        return false;
-    }
-    </script>
-<form method="GET" action="index.php">
+        <form method="POST" id="wcRowActionForm" style="display:none">
+            <input type="hidden" name="csrf_token" id="wcRowActionCsrf" value="<?php echo htmlspecialchars(csrf_token()); ?>">
+            <input type="hidden" name="id" id="wcRowActionId" value="">
+        </form>
+        <script>
+        function wcRowAction(url, field, id, confirmMsg) {
+            if (confirmMsg && !window.confirm(confirmMsg)) return false;
+            var f = document.getElementById('wcRowActionForm');
+            f.setAttribute('action', url);
+            document.getElementById('wcRowActionId').value = id;
+            var old = f.querySelector('input[data-dyn-field]');
+            if (old) old.parentNode.removeChild(old);
+            var fld = document.createElement('input');
+            fld.type = 'hidden'; fld.name = field; fld.value = '1'; fld.setAttribute('data-dyn-field', '1');
+            f.appendChild(fld);
+            f.submit();
+            return false;
+        }
+        </script>
+        <form method="GET" action="index.php">
             <input type="hidden" name="page" value="payroll_head">
             <div class="table-responsive">
                 <table class="table table-bordered align-middle">
@@ -298,6 +402,7 @@ function phv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                             </th>
                             <th></th>
                             <th></th>
+                            <th></th>
                             <th><input type="text" name="f_head" class="form-control form-control-sm" placeholder="Code / Head" value="<?php echo phv($f_head); ?>"></th>
                             <th></th>
                             <th></th>
@@ -312,7 +417,7 @@ function phv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                         </tr>
                     </thead>
                     <tbody>
-                        <?php if ($rows): $srl = 1; foreach ($rows as $row): $csrf = htmlspecialchars(csrf_token()); ?>
+                        <?php if ($rows): $srl = 1; foreach ($rows as $row): ?>
                             <tr>
                                 <td><?php echo $srl++; ?></td>
                                 <td><?php echo $row['category'] === 'Addition' ? '<span class="badge bg-success">Addition</span>' : '<span class="badge bg-danger">Deduction</span>'; ?></td>
@@ -324,9 +429,12 @@ function phv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                                 <td><?php echo phv($row['has_child']); ?></td>
                                 <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                                 <td class="text-nowrap">
-                                    <a href="index.php?page=payroll_head&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View / Edit"><i class="fa-solid fa-eye"></i></a>
-                                    <a href="index.php?page=payroll_head&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
-                                    <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=payroll_head', 'delete_payroll_head', <?php echo (int) $row['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                    <?php if ($ph_can_edit): ?>
+                                        <a href="index.php?page=payroll_head&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                    <?php endif; ?>
+                                    <?php if ($ph_can_delete): ?>
+                                        <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=payroll_head', 'delete_payroll_head', <?php echo (int) $row['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; else: ?>

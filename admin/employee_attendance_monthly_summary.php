@@ -5,6 +5,19 @@
 // প্যাটার্ন: attendance_monthly_summary.php (Student) থেকে হুবহু।
 
 require_once __DIR__ . '/employee_attendance_common.php';
+require_once __DIR__ . '/../config/school_policy.php';
+require_once __DIR__ . '/../config/academic_calendar_helpers.php';
+
+if (function_exists('sp_module_enabled') && !sp_module_enabled('attendance')) {
+    echo '<div class="alert alert-warning m-3">Attendance module is disabled for this institute.</div>';
+    return;
+}
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, 'employee_attendance_monthly_summary');
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'employee_attendance_monthly_summary')) {
+    echo '<div class="alert alert-danger m-3">You do not have permission to view this page.</div>';
+    return;
+}
 
 function edms_esc($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -38,38 +51,54 @@ $months = [
     7 => 'July', 8 => 'August', 9 => 'September', 10 => 'October', 11 => 'November', 12 => 'December',
 ];
 
-$f_type  = trim($_GET['f_type'] ?? '');
-$f_desig = (int) ($_GET['f_desig'] ?? 0);
-$f_shift = (int) ($_GET['f_shift'] ?? 0);
-$f_month = (int) ($_GET['f_month'] ?? date('n'));
-$f_year  = (int) ($_GET['f_year'] ?? date('Y'));
+$f_type     = trim($_GET['f_type'] ?? '');
+$f_emp_type = (int) ($_GET['f_emp_type'] ?? 0);
+$f_desig    = (int) ($_GET['f_desig'] ?? 0);
+$f_shift    = (int) ($_GET['f_shift'] ?? 0);
+$f_month    = (int) ($_GET['f_month'] ?? date('n'));
+$f_year     = (int) ($_GET['f_year'] ?? date('Y'));
 if ($f_month < 1 || $f_month > 12) { $f_month = (int) date('n'); }
 if ($f_year < 2000 || $f_year > 2100) { $f_year = (int) date('Y'); }
 $submitted = isset($_GET['submit']);
 
-$types_list        = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'];
-$designations_list = $pdo->query("SELECT id, title FROM designations WHERE status = 'Active' ORDER BY title ASC")->fetchAll();
-$shifts_list        = $pdo->query("SELECT id, name FROM employee_shifts WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
+$types_list          = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'];
+$employee_types_list = $pdo->query("SELECT id, name FROM employee_types WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
+$designations_list   = $pdo->query("SELECT id, type, title FROM designations WHERE status = 'Active' ORDER BY title ASC")->fetchAll();
+$shifts_list         = $pdo->query("SELECT id, name FROM employee_shifts WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
 $years_range = range((int) date('Y') + 1, 2023);
 
 // -----------------------------------------------------------
 // Report — সিলেক্ট করা মাসে ফিল্টার অনুযায়ী সব কর্মীর অ্যাগ্রিগেট কাউন্ট
 // -----------------------------------------------------------
 $report_rows = [];
+$branch = null;
 if ($submitted) {
-    $branch = $pdo->query("SELECT * FROM branches ORDER BY id ASC LIMIT 1")->fetch();
-    $weekly_holidays = array_map('trim', explode(',', $branch['weekly_holidays'] ?? 'Friday'));
+    $cur_bid = function_exists('branch_current_id') ? (int) branch_current_id() : 0;
+    $branch_weekly_map = [];
+    foreach ($pdo->query("SELECT * FROM branches ORDER BY id ASC")->fetchAll() as $b_row) {
+        $bid_k = (int) $b_row['id'];
+        $wraw = trim((string) ($b_row['weekly_holidays'] ?? 'Friday'));
+        $branch_weekly_map[$bid_k] = $wraw !== '' ? array_values(array_filter(array_map('trim', explode(',', $wraw)))) : ['Friday'];
+        if ($cur_bid > 0 && $bid_k === $cur_bid) {
+            $branch = $b_row;
+        } elseif (!$branch) {
+            $branch = $b_row;
+        }
+    }
+    $weekly_raw = trim((string) ($branch['weekly_holidays'] ?? 'Friday'));
+    $weekly_holidays = $weekly_raw !== '' ? array_values(array_filter(array_map('trim', explode(',', $weekly_raw)))) : ['Friday'];
 
-    $sql = "SELECT e.id, e.employee_id, e.name, e.photo_path, e.rfid_card_no, e.tracking_id, e.device_serial,
+    $sql = "SELECT e.id, e.branch_id, e.employee_id, e.name, e.photo_path, e.rfid_card_no, e.tracking_id, e.device_serial,
                    dg.title AS designation_title, esh.name AS shift_name, esh.start_time, esh.green_limit, esh.orange_limit, esh.red_limit
             FROM employees e
             LEFT JOIN designations dg ON dg.id = e.designation_id
             LEFT JOIN employee_shifts esh ON esh.id = e.shift_id
             WHERE e.is_current = 1";
     $params = [];
-    if ($f_type !== '')  { $sql .= " AND e.type = ?";           $params[] = $f_type; }
-    if ($f_desig > 0)    { $sql .= " AND e.designation_id = ?"; $params[] = $f_desig; }
-    if ($f_shift > 0)    { $sql .= " AND e.shift_id = ?";       $params[] = $f_shift; }
+    if ($f_type !== '')    { $sql .= " AND e.type = ?";             $params[] = $f_type; }
+    if ($f_emp_type > 0)   { $sql .= " AND e.employee_type_id = ?"; $params[] = $f_emp_type; }
+    if ($f_desig > 0)      { $sql .= " AND e.designation_id = ?";   $params[] = $f_desig; }
+    if ($f_shift > 0)      { $sql .= " AND e.shift_id = ?";         $params[] = $f_shift; }
     $ebf_where = []; $ebf_params = [];
     branch_apply_filter($ebf_where, $ebf_params, 'e.branch_id');
     if ($ebf_where) { $sql .= ' AND ' . implode(' AND ', $ebf_where); $params = array_merge($params, $ebf_params); }
@@ -85,10 +114,18 @@ if ($submitted) {
     $end_day = $is_current_month ? max(0, (int) $today->format('j') - 1) : $days_in_month;
     if (mktime(0, 0, 0, $f_month, 1, $f_year) > $today->getTimestamp()) { $end_day = 0; }
 
+    $month_start = sprintf('%04d-%02d-01', $f_year, $f_month);
+    $month_end   = date('Y-m-t', strtotime($month_start));
+    $ac_cats     = ac_categories($pdo);
+    $day_map     = ac_day_map($pdo, $month_start, $month_end, $ac_cats, $weekly_holidays);
+
     foreach ($employees as $emp) {
         $summary = ['weekend' => 0, 'holidays' => 0, 'attend' => 0, 'absent' => 0, 'green' => 0, 'orange' => 0, 'red' => 0];
+        $emp_bid = (int) ($emp['branch_id'] ?? 0);
+        $emp_weekly = ($cur_bid <= 0 && $emp_bid > 0 && isset($branch_weekly_map[$emp_bid]))
+            ? $branch_weekly_map[$emp_bid]
+            : $weekly_holidays;
 
-        $month_start = sprintf('%04d-%02d-01', $f_year, $f_month);
         $punch_by_day = ea_fetch_punches($pdo, $emp, $month_start, date('Y-m-d', strtotime($month_start . ' +1 month')));
         $in_secs = []; $out_secs = [];
 
@@ -98,15 +135,16 @@ if ($submitted) {
                 "SELECT attendance_date, status FROM employee_daily_attendance
                  WHERE employee_id = ? AND attendance_date >= ? AND attendance_date < DATE_ADD(?, INTERVAL 1 MONTH)"
             );
-            $month_start = sprintf('%04d-%02d-01', $f_year, $f_month);
             $mstmt->execute([$emp['id'], $month_start, $month_start]);
             foreach ($mstmt->fetchAll() as $m) { $manual_by_day[$m['attendance_date']] = $m['status']; }
         }
 
         for ($d = 1; $d <= $end_day; $d++) {
-            $date_str = sprintf('%04d-%02d-%02d', $f_year, $f_month, $d);
-            $day_name = date('l', strtotime($date_str));
-            $is_weekend = in_array($day_name, $weekly_holidays, true);
+            $date_str   = sprintf('%04d-%02d-%02d', $f_year, $f_month, $d);
+            $day_name   = date('l', strtotime($date_str));
+            $day_info   = $day_map[$date_str] ?? ['weekly' => false, 'holiday' => false];
+            $is_weekend = ($cur_bid > 0 ? !empty($day_info['weekly']) : false) || in_array($day_name, $emp_weekly, true);
+            $is_holiday = !$is_weekend && !empty($day_info['holiday']);
 
             $dt = ea_day_times($punch_by_day[$date_str] ?? []);
             $in_time = $dt['in'];
@@ -127,7 +165,9 @@ if ($submitted) {
             }
 
             if ($is_weekend) { $summary['weekend']++; }
-            if ($attended) { $summary['attend']++; } else { $summary['absent']++; }
+            elseif ($is_holiday) { $summary['holidays']++; }
+            if ($attended) { $summary['attend']++; }
+            elseif (!$is_weekend && !$is_holiday) { $summary['absent']++; }
             if ($mark === 'G') { $summary['green']++; }
             if ($mark === 'Y') { $summary['orange']++; }
             if ($mark === 'R') { $summary['red']++; }
@@ -175,25 +215,34 @@ $display_month_year = ($months[$f_month] ?? '') . ' ' . $f_year;
         <input type="hidden" name="page" value="employee_attendance_monthly_summary">
         <input type="hidden" name="submit" value="1">
         <div class="row g-3" id="filterFields">
-            <div class="col-md-4">
-                <label class="form-label fw-bold small">Type</label>
-                <select name="f_type" class="form-select">
+            <div class="col-md-3">
+                <label class="form-label fw-bold small">Role Type</label>
+                <select name="f_type" id="edms_type" class="form-select" onchange="edmsCascade(true)">
                     <option value="">-- All --</option>
                     <?php foreach ($types_list as $t): ?>
-                        <option value="<?php echo $t; ?>" <?php echo $f_type === $t ? 'selected' : ''; ?>><?php echo $t; ?></option>
+                        <option value="<?php echo edms_esc($t); ?>" <?php echo $f_type === $t ? 'selected' : ''; ?>><?php echo edms_esc($t); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
-            <div class="col-md-4">
+            <div class="col-md-3">
+                <label class="form-label fw-bold small">Employee Type</label>
+                <select name="f_emp_type" id="edms_emp_type" class="form-select">
+                    <option value="0">-- All --</option>
+                    <?php foreach ($employee_types_list as $et): ?>
+                        <option value="<?php echo (int) $et['id']; ?>" <?php echo $f_emp_type === (int) $et['id'] ? 'selected' : ''; ?>><?php echo edms_esc($et['name']); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div class="col-md-3">
                 <label class="form-label fw-bold small">Designation</label>
-                <select name="f_desig" class="form-select">
+                <select name="f_desig" id="edms_desig" class="form-select">
                     <option value="0">-- Select Designation --</option>
                     <?php foreach ($designations_list as $d): ?>
-                        <option value="<?php echo (int) $d['id']; ?>" <?php echo $f_desig === (int) $d['id'] ? 'selected' : ''; ?>><?php echo edms_esc($d['title']); ?></option>
+                        <option value="<?php echo (int) $d['id']; ?>" data-type="<?php echo edms_esc($d['type'] ?? ''); ?>" <?php echo $f_desig === (int) $d['id'] ? 'selected' : ''; ?>><?php echo edms_esc($d['title']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
-            <div class="col-md-4">
+            <div class="col-md-3">
                 <label class="form-label fw-bold small">Shift</label>
                 <select name="f_shift" class="form-select">
                     <option value="0">-- Select Shift --</option>
@@ -300,4 +349,22 @@ function toggleFilterBox() {
     fields.style.display = collapsed ? '' : 'none';
     icon.className = collapsed ? 'fa-solid fa-chevron-up' : 'fa-solid fa-chevron-down';
 }
+function edmsCascade(resetDesig) {
+    var typeSel  = document.getElementById('edms_type');
+    var desigSel = document.getElementById('edms_desig');
+    if (!typeSel || !desigSel) return;
+    var rType = typeSel.value;
+    Array.from(desigSel.options).forEach(function (opt) {
+        if (opt.value === '0') { opt.hidden = false; return; }
+        var dt = opt.getAttribute('data-type') || '';
+        var ok = (!rType || !dt || dt === rType);
+        opt.hidden = !ok;
+        if (!ok && opt.selected) { desigSel.value = '0'; }
+    });
+    if (resetDesig) {
+        var curOpt = desigSel.options[desigSel.selectedIndex];
+        if (curOpt && curOpt.hidden) { desigSel.value = '0'; }
+    }
+}
+document.addEventListener('DOMContentLoaded', function () { edmsCascade(false); });
 </script>

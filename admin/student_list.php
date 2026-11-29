@@ -3,18 +3,37 @@
 // current_student_list  => is_current = 1 (এই মুহূর্তে যে ক্লাসে পড়ছে)
 // archive_student_list  => is_current = 0 (প্রমোশনের পর আগের ক্লাসের ইতিহাস)
 require_once __DIR__ . '/../config/table_print.php';
-
-// পুরনো ইনস্টলেশনে students.is_current কলাম না থাকলে নিরাপদে যোগ করে দেওয়া হচ্ছে
-// (সব বিদ্যমান রেকর্ড ডিফল্টভাবে Current ধরা হয়)
-$stl_ic_col = $pdo->query(
-    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = 'is_current'"
-)->fetchColumn();
-if (!$stl_ic_col) {
-    $pdo->exec("ALTER TABLE students ADD COLUMN is_current TINYINT(1) NOT NULL DEFAULT 1");
+require_once __DIR__ . '/../config/school_policy.php';
+if (!sp_module_enabled('student')) {
+    echo '<div class="alert alert-warning">Student মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
+    return;
 }
 
 $is_archive = ($page === 'archive_student_list');
 $list_page_slug = $is_archive ? 'archive_student_list' : 'current_student_list';
+
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, $list_page_slug);
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, $list_page_slug)) {
+    include __DIR__ . '/access_denied.php';
+    return;
+}
+
+$stl_can_add    = function_exists('perm_can_add') ? perm_can_add($pdo, $list_page_slug) : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, $list_page_slug, 'add'));
+$stl_can_edit   = function_exists('perm_can_edit') ? perm_can_edit($pdo, $list_page_slug) : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, $list_page_slug, 'edit'));
+$stl_can_delete = function_exists('perm_can_delete') ? perm_can_delete($pdo, $list_page_slug) : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, $list_page_slug, 'delete'));
+
+// Self-heal required columns on students
+$stl_cols = $pdo->query("SHOW COLUMNS FROM students")->fetchAll(PDO::FETCH_COLUMN);
+if (!in_array('is_current', $stl_cols, true)) {
+    $pdo->exec("ALTER TABLE students ADD COLUMN is_current TINYINT(1) NOT NULL DEFAULT 1");
+}
+if (!in_array('group_id', $stl_cols, true)) {
+    $pdo->exec("ALTER TABLE students ADD COLUMN group_id INT NULL AFTER section_id");
+}
+if (!in_array('optional_subject_id', $stl_cols, true)) {
+    $pdo->exec("ALTER TABLE students ADD COLUMN optional_subject_id INT NULL AFTER group_id");
+}
 
 $stl_err = $_SESSION['stl_err'] ?? '';
 $stl_msg = $_SESSION['stl_msg'] ?? '';
@@ -26,15 +45,21 @@ unset($_SESSION['stl_err'], $_SESSION['stl_msg']);
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_student'])) {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['stl_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+    } elseif (!$stl_can_delete) {
+        $_SESSION['stl_err'] = 'আপনার শিক্ষার্থী মুছে ফেলার অনুমতি নেই।';
     } else {
         $id = (int) ($_POST['id'] ?? 0);
-        $del_stu_row = $pdo->prepare("SELECT name_en, student_id, roll_no FROM students WHERE id = ?");
-        $del_stu_row->execute([$id]);
-        $del_stu = $del_stu_row->fetch();
-        $pdo->prepare("DELETE FROM students WHERE id = ?")->execute([$id]);
-        $_SESSION['stl_msg'] = 'শিক্ষার্থীর তথ্য মুছে ফেলা হয়েছে।';
-        if ($del_stu) {
-            sec_log_activity($pdo, 'Student', 'Delete', "শিক্ষার্থী মুছে ফেলা হয়েছে: {$del_stu['name_en']} ({$del_stu['student_id']}, Roll: {$del_stu['roll_no']})");
+        if (!$id || !branch_student_ok($pdo, $id)) {
+            $_SESSION['stl_err'] = 'শিক্ষার্থী আপনার Branch-এ পাওয়া যায়নি।';
+        } else {
+            $del_stu_row = $pdo->prepare("SELECT name_en, student_id, roll_no FROM students WHERE id = ?");
+            $del_stu_row->execute([$id]);
+            $del_stu = $del_stu_row->fetch();
+            $pdo->prepare("DELETE FROM students WHERE id = ?")->execute([$id]);
+            $_SESSION['stl_msg'] = 'শিক্ষার্থীর তথ্য মুছে ফেলা হয়েছে।';
+            if ($del_stu) {
+                sec_log_activity($pdo, 'Student', 'Delete', "শিক্ষার্থী মুছে ফেলা হয়েছে: {$del_stu['name_en']} ({$del_stu['student_id']}, Roll: {$del_stu['roll_no']})");
+            }
         }
     }
     header('Location: index.php?page=' . $list_page_slug);
@@ -42,16 +67,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_student'])) {
 }
 
 $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
-$classes  = $pdo->query("SELECT id, class_name FROM academic_classes ORDER BY rank ASC, class_name ASC")->fetchAll();
-// Group প্রতিটা Class-এর জন্য আলাদা রেকর্ড (Nine-এর Arts, Ten-এর Arts...) — তাই ফিল্টার ড্রপডাউনে নাম ধরে একবারই দেখানো হয়
-$groups   = $pdo->query("SELECT MIN(id) AS id, TRIM(group_name) AS group_name FROM academic_groups GROUP BY TRIM(group_name) ORDER BY group_name ASC")->fetchAll();
-$shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts ORDER BY shift_name ASC")->fetchAll();
-$sections_all = $pdo->query(
+$classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes ORDER BY rank ASC, class_name ASC")->fetchAll();
+$class_has_group_map = [];
+foreach ($classes as $c) { $class_has_group_map[(int) $c['id']] = (int) ($c['has_group'] ?? 0); }
+
+$groups_all = $pdo->query("SELECT id, class_id, TRIM(group_name) AS group_name FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
+$groups     = $pdo->query("SELECT MIN(id) AS id, TRIM(group_name) AS group_name FROM academic_groups WHERE status = 'Active' GROUP BY TRIM(group_name) ORDER BY group_name ASC")->fetchAll();
+
+$sh_w = []; $sh_p = []; branch_apply_filter($sh_w, $sh_p);
+$sh_st = $pdo->prepare("SELECT id, shift_name FROM academic_shifts" . ($sh_w ? ' WHERE ' . implode(' AND ', $sh_w) : '') . " ORDER BY shift_name ASC");
+$sh_st->execute($sh_p);
+$shifts = $sh_st->fetchAll();
+
+$sec_w = []; $sec_p = []; branch_apply_filter($sec_w, $sec_p, 'academic_sections.branch_id');
+$sec_st = $pdo->prepare(
     "SELECT academic_sections.id, academic_sections.section_name, academic_sections.class_id, academic_classes.class_name
      FROM academic_sections
-     LEFT JOIN academic_classes ON academic_classes.id = academic_sections.class_id
-     ORDER BY academic_sections.section_name ASC"
-)->fetchAll();
+     LEFT JOIN academic_classes ON academic_classes.id = academic_sections.class_id"
+    . ($sec_w ? ' WHERE ' . implode(' AND ', $sec_w) : '')
+    . " ORDER BY academic_sections.section_name ASC"
+);
+$sec_st->execute($sec_p);
+$sections_all = $sec_st->fetchAll();
 
 function slv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -80,8 +117,17 @@ $f_status  = $_GET['f_status'] ?? 'All';
 // নাম বসিয়ে দেওয়া হয়, যাতে একই নাম হলেও আলাদা করে চেনা যায়।
 if ($f_class !== 'All') {
     $sections = array_values(array_filter($sections_all, fn($s) => (string) $s['class_id'] === (string) $f_class));
+    $f_class_has_group = !empty($class_has_group_map[(int) $f_class]);
+    if (!$f_class_has_group) {
+        $f_group = 'All';
+        $groups_for_filter = [];
+    } else {
+        $groups_for_filter = array_values(array_filter($groups_all, fn($g) => (string) $g['class_id'] === (string) $f_class));
+    }
 } else {
     $sections = $sections_all;
+    $f_class_has_group = true;
+    $groups_for_filter = $groups;
 }
 
 $where = [];
@@ -98,15 +144,20 @@ if ($f_group !== 'All') {
         $fg_q->execute([(int) $f_group]);
         $fg_name = (string) ($fg_q->fetchColumn() ?: '');
     }
-    $fg_ids = $pdo->prepare("SELECT id FROM academic_groups WHERE TRIM(group_name) = ?");
-    $fg_ids->execute([$fg_name]);
+    if ($f_class !== 'All') {
+        $fg_ids = $pdo->prepare("SELECT id FROM academic_groups WHERE TRIM(group_name) = ? AND class_id = ?");
+        $fg_ids->execute([$fg_name, (int) $f_class]);
+    } else {
+        $fg_ids = $pdo->prepare("SELECT id FROM academic_groups WHERE TRIM(group_name) = ?");
+        $fg_ids->execute([$fg_name]);
+    }
     $fg_ids = array_map('intval', $fg_ids->fetchAll(PDO::FETCH_COLUMN));
     if ($fg_ids) {
         $where[] = 'students.group_id IN (' . implode(',', $fg_ids) . ')';
     } else {
         $where[] = '1 = 0';
     }
-    $f_group = $fg_name; // ড্রপডাউনে সিলেক্টেড দেখানোর জন্য
+    $f_group = $fg_name;
 }
 if ($f_shift !== 'All')   { $where[] = 'students.shift_id = ?'; $params[] = (int) $f_shift; }
 if ($f_section !== 'All') { $where[] = 'students.section_id = ?'; $params[] = (int) $f_section; }
@@ -121,13 +172,14 @@ if ($f_status !== 'All') { $where[] = 'students.status = ?'; $params[] = $f_stat
 branch_apply_filter($where, $params, 'students.branch_id'); // লগইন করা branch অনুযায়ী স্টুডেন্ট ফিল্টার
 
 $sql = "SELECT students.*, academic_sessions.session_name, academic_classes.class_name, academic_groups.group_name,
-               academic_shifts.shift_name, academic_sections.section_name
+               academic_shifts.shift_name, academic_sections.section_name, opt_sub.subject_name AS optional_subject_name
         FROM students
         LEFT JOIN academic_sessions ON academic_sessions.id = students.session_id
         LEFT JOIN academic_classes ON academic_classes.id = students.class_id
         LEFT JOIN academic_groups ON academic_groups.id = students.group_id
         LEFT JOIN academic_shifts ON academic_shifts.id = students.shift_id
-        LEFT JOIN academic_sections ON academic_sections.id = students.section_id";
+        LEFT JOIN academic_sections ON academic_sections.id = students.section_id
+        LEFT JOIN academic_subjects opt_sub ON opt_sub.id = students.optional_subject_id";
 if ($where) $sql .= " WHERE " . implode(' AND ', $where);
 // আগে "সর্বশেষ যোগ করা স্টুডেন্ট আগে" (students.id DESC) সাজানো হতো, তাই Roll No
 // কলামে ১, ২, ৩... ক্রমানুসারে না এসে এলোমেলো দেখাত। এখন Class > Section > Roll No
@@ -164,6 +216,30 @@ if ($is_print_all) {
 }
 $stmt->execute($params);
 $rows = $stmt->fetchAll();
+
+// Fallback: fetch Optional subjects from exam_eligibility when students.optional_subject_id is not set
+$opt_elig_map = [];
+$missing_opt_ids = [];
+foreach ($rows as $r) {
+    if (empty($r['optional_subject_name'])) {
+        $missing_opt_ids[] = (int) $r['id'];
+    }
+}
+if ($missing_opt_ids) {
+    try {
+        $in_m = implode(',', array_unique($missing_opt_ids));
+        $oe_st = $pdo->query(
+            "SELECT DISTINCT ee.student_id, sub.subject_name
+             FROM exam_eligibility ee
+             INNER JOIN academic_subjects sub ON sub.id = ee.subject_id
+             WHERE ee.student_id IN ($in_m) AND ee.is_eligible = 1 AND sub.subject_type = 'Optional'
+             ORDER BY sub.subject_name ASC"
+        );
+        foreach ($oe_st->fetchAll() as $oe) {
+            $opt_elig_map[(int) $oe['student_id']][] = $oe['subject_name'];
+        }
+    } catch (Throwable $e) { /* exam_eligibility table may not exist yet */ }
+}
 
 // প্রিন্ট হেডারের জন্য সক্রিয় ফিল্টারের সারাংশ
 $stl_find = function (array $list, $id, string $col): string {
@@ -203,7 +279,7 @@ function stl_page_url(int $pg): string {
     <?php if ($stl_err): ?><div class="alert alert-danger py-2"><?php echo htmlspecialchars($stl_err); ?></div><?php endif; ?>
 
     <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-        <?php if (!$is_archive): ?>
+        <?php if (!$is_archive && $stl_can_add): ?>
             <a href="index.php?page=student_admission" class="btn btn-success no-print"><i class="fa-solid fa-plus"></i></a>
         <?php else: ?>
             <span class="no-print"></span>
@@ -284,15 +360,15 @@ function stl_page_url(int $pg): string {
                             </select>
                         </th>
                         <th>
-                            <select name="f_class" class="form-select form-select-sm" onchange="this.form.submit()">
+                            <select name="f_class" class="form-select form-select-sm" onchange="if(this.form.f_group){this.form.f_group.value='All';} this.form.submit()">
                                 <option value="All">All</option>
                                 <?php foreach ($classes as $c): ?><option value="<?php echo (int) $c['id']; ?>" <?php echo (string) $f_class === (string) $c['id'] ? 'selected' : ''; ?>><?php echo slv($c['class_name']); ?></option><?php endforeach; ?>
                             </select>
                         </th>
                         <th>
-                            <select name="f_group" class="form-select form-select-sm" onchange="this.form.submit()">
-                                <option value="All">All</option>
-                                <?php foreach ($groups as $g): ?><option value="<?php echo slv($g['group_name']); ?>" <?php echo (string) $f_group === (string) $g['group_name'] ? 'selected' : ''; ?>><?php echo slv($g['group_name']); ?></option><?php endforeach; ?>
+                            <select name="f_group" class="form-select form-select-sm" <?php echo !$f_class_has_group ? 'disabled' : ''; ?> onchange="this.form.submit()">
+                                <option value="All"><?php echo $f_class_has_group ? 'All' : 'N/A'; ?></option>
+                                <?php foreach ($groups_for_filter as $g): ?><option value="<?php echo slv($g['group_name']); ?>" <?php echo (string) $f_group === (string) $g['group_name'] ? 'selected' : ''; ?>><?php echo slv($g['group_name']); ?></option><?php endforeach; ?>
                             </select>
                         </th>
                         <th>
@@ -336,7 +412,13 @@ function stl_page_url(int $pg): string {
                             <td><?php echo $row['group_name'] ? slv($row['group_name']) : 'N/A'; ?></td>
                             <td><?php echo slv($row['shift_name'] ?? '-'); ?></td>
                             <td><?php echo slv($row['section_name'] ?? '-'); ?></td>
-                            <td></td>
+                            <td><?php
+                                $opt_display = $row['optional_subject_name'] ?? '';
+                                if ($opt_display === '' && !empty($opt_elig_map[(int) $row['id']])) {
+                                    $opt_display = implode(', ', $opt_elig_map[(int) $row['id']]);
+                                }
+                                echo $opt_display !== '' ? slv($opt_display) : '<span class="text-muted">-</span>';
+                            ?></td>
                             <td>
                                 <div class="d-flex align-items-center gap-2">
                                     <?php if (!empty($row['photo_path'])): ?>
@@ -361,8 +443,12 @@ function stl_page_url(int $pg): string {
                             <td class="text-nowrap no-print">
                                 <a href="index.php?page=print_admission_form&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="Print"><i class="fa-solid fa-print"></i></a>
                                 <a href="index.php?page=student_admission&view=view&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-info" title="View"><i class="fa-solid fa-eye"></i></a>
-                                <a href="index.php?page=student_admission&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
-                                <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=<?php echo $list_page_slug; ?>', 'delete_student', <?php echo (int) $row['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                <?php if ($stl_can_edit): ?>
+                                    <a href="index.php?page=student_admission&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                <?php endif; ?>
+                                <?php if ($stl_can_delete): ?>
+                                    <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=<?php echo $list_page_slug; ?>', 'delete_student', <?php echo (int) $row['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; else: ?>

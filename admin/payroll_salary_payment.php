@@ -3,6 +3,21 @@
 // Finalized Salary Sheet থেকে employee-দের Net Salary পরিশোধ (Cash/Bank/bKash/Nagad) করা হয়,
 // পেমেন্ট রেকর্ড হয় payroll_salary_sheet_items টেবিলে, এবং একটা প্রিন্টযোগ্য Payment Statement দেখা যায়।
 
+require_once __DIR__ . '/../config/school_policy.php';
+if (!sp_module_enabled('hr')) {
+    echo '<div class="alert alert-warning">HR / Payroll মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
+    return;
+}
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, 'payroll_salary_payment');
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'payroll_salary_payment')) {
+    include __DIR__ . '/access_denied.php';
+    return;
+}
+$sp_can_add    = function_exists('perm_can_add') ? perm_can_add($pdo, 'payroll_salary_payment') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'payroll_salary_payment', 'add'));
+$sp_can_edit   = function_exists('perm_can_edit') ? perm_can_edit($pdo, 'payroll_salary_payment') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'payroll_salary_payment', 'edit'));
+$sp_can_delete = function_exists('perm_can_delete') ? perm_can_delete($pdo, 'payroll_salary_payment') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'payroll_salary_payment', 'delete'));
+
 $sp_err = $_SESSION['sp_err'] ?? '';
 $sp_msg = $_SESSION['sp_msg'] ?? '';
 unset($_SESSION['sp_err'], $_SESSION['sp_msg']);
@@ -47,6 +62,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (isset($_POST['pay_employees'])) {
+        if (!$sp_can_edit && !$sp_can_add) {
+            $_SESSION['sp_err'] = 'আপনার Salary পরিশোধ করার অনুমতি নেই।';
+            header('Location: index.php?page=payroll_salary_payment');
+            exit();
+        }
         $sheet_id   = (int) ($_POST['sheet_id'] ?? 0);
         $item_ids   = array_values(array_unique(array_filter(array_map('intval', $_POST['item_ids'] ?? []), fn($v) => $v > 0)));
         $method     = trim($_POST['payment_method'] ?? '');
@@ -117,6 +137,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (isset($_POST['unpay_employee'])) {
+        if (!$sp_can_edit && !$sp_can_delete) {
+            $_SESSION['sp_err'] = 'আপনার Payment বাতিল করার অনুমতি নেই।';
+            header('Location: index.php?page=payroll_salary_payment');
+            exit();
+        }
         $item_id  = (int) ($_POST['item_id'] ?? 0);
         $sheet_id = (int) ($_POST['sheet_id'] ?? 0);
         $uw = ['si.id = ?', 'si.sheet_id = ?']; $up = [$item_id, $sheet_id];
@@ -364,7 +389,7 @@ if ($fr_bid2 !== null) {
                                 <td><?php echo $it['payment_date'] ? spv(date('d M Y', strtotime($it['payment_date']))) : '—'; ?></td>
                                 <td><?php echo spv($it['payment_reference'] ?: '—'); ?></td>
                                 <td class="no-print text-nowrap">
-                                    <?php if ($it['payment_status'] === 'Paid'): ?>
+                                    <?php if ($it['payment_status'] === 'Paid' && ($sp_can_edit || $sp_can_delete)): ?>
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Undo Payment" onclick="return spRowAction('index.php?page=payroll_salary_payment', {item_id: <?php echo (int) $it['id']; ?>, sheet_id: <?php echo (int) $sheet_id; ?>, unpay_employee: '1'}, 'Payment বাতিল করবেন?');"><i class="fa-solid fa-rotate-left"></i></button>
                                     <?php endif; ?>
                                 </td>
@@ -383,7 +408,7 @@ if ($fr_bid2 !== null) {
                 </table>
             </div>
 
-            <?php if ($unpaid_count > 0 && $sheet['status'] === 'Finalized'): ?>
+            <?php if ($unpaid_count > 0 && $sheet['status'] === 'Finalized' && ($sp_can_edit || $sp_can_add)): ?>
             <div class="border rounded p-3 mt-3 no-print bg-light">
                 <h6 class="fw-bold mb-3"><i class="fa-solid fa-money-bill-wave"></i> নির্বাচিত Employee-দের Salary পরিশোধ করুন</h6>
                 <div class="row g-3">
