@@ -21,7 +21,28 @@ $sel_term    = (int) ($_GET['term_id'] ?? 0);
 $sel_part    = (int) ($_GET['part_id'] ?? 0);
 
 $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status='Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
-$shifts  = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status='Active' ORDER BY shift_name ASC")->fetchAll();
+
+// Branch-scoped shifts (+ ক্লাস সিলেক্ট থাকলে ঐ ক্লাসের section-এ থাকা Shift গুলোই শুধু)
+$sh_w = ["sh.status = 'Active'"];
+$sh_p = [];
+try {
+    if ($pdo->query("SHOW COLUMNS FROM academic_shifts LIKE 'branch_id'")->fetch()) {
+        branch_apply_filter($sh_w, $sh_p, 'sh.branch_id');
+    }
+} catch (Throwable $e) {}
+if ($sel_class > 0) {
+    $sec_sh_w = ["sec.class_id = ?", "sec.status = 'Active'"];
+    $sec_sh_p = [$sel_class];
+    branch_apply_filter($sec_sh_w, $sec_sh_p, 'sec.branch_id');
+    $sh_w[] = "EXISTS (SELECT 1 FROM academic_sections sec WHERE sec.shift_id = sh.id AND " . implode(' AND ', $sec_sh_w) . ")";
+    $sh_p = array_merge($sh_p, $sec_sh_p);
+}
+$sh_st = $pdo->prepare("SELECT sh.id, sh.shift_name FROM academic_shifts sh WHERE " . implode(' AND ', $sh_w) . " ORDER BY sh.shift_name ASC");
+$sh_st->execute($sh_p);
+$shifts = $sh_st->fetchAll();
+if ($sel_shift > 0 && !in_array($sel_shift, array_map(fn($r) => (int) $r['id'], $shifts), true)) {
+    $sel_shift = 0;
+}
 
 $sections = [];
 if ($sel_class > 0 && $sel_shift > 0) {
@@ -31,6 +52,9 @@ if ($sel_class > 0 && $sel_shift > 0) {
     $sec_st = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE " . implode(' AND ', $sw) . " ORDER BY section_name ASC");
     $sec_st->execute($sp);
     $sections = $sec_st->fetchAll();
+}
+if ($sel_section > 0 && !in_array($sel_section, array_map(fn($r) => (int) $r['id'], $sections), true)) {
+    $sel_section = 0;
 }
 
 $terms = [];

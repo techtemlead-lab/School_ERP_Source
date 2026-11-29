@@ -34,18 +34,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$student_id || !$scholarship_type_id || !$session_id || !$class_id || $amount <= 0) {
             $_SESSION['sa_err'] = 'Student, Scholarship Type, Session, Class ও সঠিক Amount আবশ্যক।';
         } else {
-            $pdo->prepare(
-                "INSERT INTO scholarship_awards (student_id, scholarship_type_id, session_id, class_id, amount, status, remarks, created_by)
-                 VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?)"
-            )->execute([$student_id, $scholarship_type_id, $session_id, $class_id, $amount, $remarks ?: null, $_SESSION['admin_user'] ?? '']);
-            $_SESSION['sa_msg'] = 'স্কলারশিপ Award এন্ট্রি করা হয়েছে — এখন "Process Disbursement" থেকে টাকা বণ্টন করুন।';
-            $sa_student_row = $pdo->prepare("SELECT name_en, roll_no FROM students WHERE id = ?");
-            $sa_student_row->execute([$student_id]);
-            $sa_student = $sa_student_row->fetch();
-            $sa_type_row = $pdo->prepare("SELECT name FROM scholarship_types WHERE id = ?");
-            $sa_type_row->execute([$scholarship_type_id]);
-            $sa_type_name = $sa_type_row->fetchColumn();
-            sec_log_activity($pdo, 'Scholarship', 'Create', "স্কলারশিপ Award এন্ট্রি করা হয়েছে: {$sa_student['name_en']} (Roll: {$sa_student['roll_no']}) - {$sa_type_name} - ৳" . sa_money($amount));
+            $sa_chk_w = ['id = ?', 'session_id = ?', 'class_id = ?', "status = 'Active'"];
+            $sa_chk_p = [$student_id, $session_id, $class_id];
+            branch_apply_filter($sa_chk_w, $sa_chk_p);
+            $sa_chk_st = $pdo->prepare("SELECT id, name_en, roll_no FROM students WHERE " . implode(' AND ', $sa_chk_w) . " LIMIT 1");
+            $sa_chk_st->execute($sa_chk_p);
+            $sa_student = $sa_chk_st->fetch();
+            if (!$sa_student) {
+                $_SESSION['sa_err'] = 'নির্বাচিত Student প্রদত্ত Session/Class বা Branch-এর সাথে মিলছে না।';
+            } else {
+                $pdo->prepare(
+                    "INSERT INTO scholarship_awards (student_id, scholarship_type_id, session_id, class_id, amount, status, remarks, created_by)
+                     VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?)"
+                )->execute([$student_id, $scholarship_type_id, $session_id, $class_id, $amount, $remarks ?: null, $_SESSION['admin_user'] ?? '']);
+                $_SESSION['sa_msg'] = 'স্কলারশিপ Award এন্ট্রি করা হয়েছে — এখন "Process Disbursement" থেকে টাকা বণ্টন করুন।';
+                $sa_type_row = $pdo->prepare("SELECT name FROM scholarship_types WHERE id = ?");
+                $sa_type_row->execute([$scholarship_type_id]);
+                $sa_type_name = $sa_type_row->fetchColumn();
+                sec_log_activity($pdo, 'Scholarship', 'Create', "স্কলারশিপ Award এন্ট্রি করা হয়েছে: {$sa_student['name_en']} (Roll: {$sa_student['roll_no']}) - {$sa_type_name} - ৳" . sa_money($amount));
+            }
         }
     } elseif (isset($_POST['cancel_award'])) {
         $id = (int) ($_POST['id'] ?? 0);
@@ -158,26 +165,37 @@ $view = $_GET['view'] ?? 'list';
             const sessionId = document.getElementById('saSession').value;
             const classId = document.getElementById('saClass').value;
             const studentSelect = document.getElementById('saStudent');
+            let firstValidReset = false;
             Array.from(studentSelect.options).forEach(opt => {
-                if (!opt.value) { opt.hidden = false; return; }
+                if (!opt.value) { opt.hidden = false; opt.disabled = false; return; }
                 const sessionOk = !sessionId || opt.dataset.session === sessionId;
                 const classOk = !classId || opt.dataset.class === classId;
-                opt.hidden = !(sessionOk && classOk);
+                const ok = sessionOk && classOk;
+                opt.hidden = !ok;
+                opt.disabled = !ok;
+                if (!ok && opt.selected) { firstValidReset = true; }
             });
+            if (firstValidReset) { studentSelect.value = ''; }
+            studentSelect.dispatchEvent(new CustomEvent('ss:refresh', { bubbles: true }));
         }
         saFilterStudents();
     </script>
 <?php else: ?>
     <?php
+    $sa_lw = []; $sa_lp = [];
+    branch_apply_filter($sa_lw, $sa_lp, 'st.branch_id');
     $sql = "SELECT a.*, t.name AS type_name, t.category, s.session_name, c.class_name,
                    st.name_en, st.student_id AS student_code, st.roll_no, st.gender
             FROM scholarship_awards a
             LEFT JOIN scholarship_types t ON t.id = a.scholarship_type_id
             LEFT JOIN academic_sessions s ON s.id = a.session_id
             LEFT JOIN academic_classes c ON c.id = a.class_id
-            LEFT JOIN students st ON st.id = a.student_id
-            ORDER BY a.id DESC";
-    $rows = $pdo->query($sql)->fetchAll();
+            LEFT JOIN students st ON st.id = a.student_id"
+            . ($sa_lw ? " WHERE " . implode(' AND ', $sa_lw) : '')
+            . " ORDER BY a.id DESC";
+    $sa_lst = $pdo->prepare($sql);
+    $sa_lst->execute($sa_lp);
+    $rows = $sa_lst->fetchAll();
     ?>
     <div class="card-custom">
         <?php if ($sa_msg): ?><div class="alert alert-success py-2"><?php echo sav($sa_msg); ?></div><?php endif; ?>

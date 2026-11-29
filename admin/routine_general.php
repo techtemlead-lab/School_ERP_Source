@@ -558,6 +558,22 @@ $week_days = ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'
     $f_section = $_GET['f_section'] ?? 'All';
     $f_status = $_GET['f_status'] ?? 'All';
 
+    // Validate section belongs to selected class; auto-clear stale child selection
+    if ($f_class === 'All' || !$f_class) {
+        $f_section = 'All';
+    } elseif ($f_section !== 'All') {
+        $valid_sec = false;
+        foreach ($sections as $sec) {
+            if ((string) $sec['id'] === (string) $f_section && (string) $sec['class_id'] === (string) $f_class) {
+                $valid_sec = true;
+                break;
+            }
+        }
+        if (!$valid_sec) {
+            $f_section = 'All';
+        }
+    }
+
     $where = [];
     $params = [];
     if ($f_class !== 'All')   { $where[] = 'routines.class_id = ?'; $params[] = (int) $f_class; }
@@ -599,7 +615,9 @@ $week_days = ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'
             <div class="col-md-3">
                 <select name="f_section" class="form-select" <?php echo ($f_class && $f_class !== 'All') ? '' : 'disabled'; ?> onchange="this.form.submit()">
                     <option value="All"><?php echo ($f_class && $f_class !== 'All') ? 'All Sections' : 'আগে Class সিলেক্ট করুন'; ?></option>
-                    <?php foreach ($sections as $sec): ?><option value="<?php echo (int) $sec['id']; ?>" <?php echo (string) $f_section === (string) $sec['id'] ? 'selected' : ''; ?> <?php echo (!$f_class || $f_class === 'All' || (string) $sec['class_id'] !== (string) $f_class) ? 'hidden' : ''; ?>><?php echo rtv($sec['section_name']); ?></option><?php endforeach; ?>
+                    <?php foreach ($sections as $sec): ?>
+                        <option value="<?php echo (int) $sec['id']; ?>" data-class="<?php echo (int) $sec['class_id']; ?>" <?php echo (string) $f_section === (string) $sec['id'] ? 'selected' : ''; ?> <?php echo (!$f_class || $f_class === 'All' || (string) $sec['class_id'] !== (string) $f_class) ? 'hidden disabled' : ''; ?>><?php echo rtv($sec['section_name']); ?></option>
+                    <?php endforeach; ?>
                 </select>
             </div>
             <div class="col-md-3">

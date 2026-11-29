@@ -7,6 +7,7 @@
 
 require_once __DIR__ . '/../config/sms.php';
 require_once __DIR__ . '/../config/report_card_helpers.php';
+require_once __DIR__ . '/../config/class_scope_filter.php';
 sms_ensure_schema($pdo);
 
 // SMS পাঠানোর লগ রাখার টেবিল (অন্য পেজে আগে ভিজিট না করা থাকলেও যেন এখানে কাজ করে)
@@ -123,15 +124,11 @@ $classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes 
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
 $sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
 $groups   = $pdo->query("SELECT id, group_name, class_id FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
-$subjects_all = $pdo->query("SELECT id, subject_name, class_id FROM academic_subjects WHERE status = 'Active' ORDER BY sort_order ASC, id ASC")->fetchAll();
-$terms    = $current_session_id
-    ? $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC")
-    : null;
-if ($terms) { $terms->execute([$current_session_id]); $terms = $terms->fetchAll(); } else { $terms = []; }
-$parts = $current_session_id
-    ? $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC")
-    : null;
-if ($parts) { $parts->execute([$current_session_id]); $parts = $parts->fetchAll(); } else { $parts = []; }
+$subjects_all = $pdo->query("SELECT id, subject_name, class_id, COALESCE(group_id, 0) AS group_id FROM academic_subjects WHERE status = 'Active' ORDER BY sort_order ASC, id ASC")->fetchAll();
+$all_terms = $pdo->query("SELECT id, session_id, term_name FROM exam_terms WHERE status = 'Active' ORDER BY rank ASC")->fetchAll();
+$all_parts = $pdo->query("SELECT id, session_id, part_name FROM exam_parts WHERE status = 'Active' ORDER BY rank ASC")->fetchAll();
+$terms = $current_session_id ? array_values(array_filter($all_terms, fn($t) => (int) $t['session_id'] === $current_session_id)) : [];
+$parts = $current_session_id ? array_values(array_filter($all_parts, fn($p) => (int) $p['session_id'] === $current_session_id)) : [];
 
 // -----------------------------------------------------------
 // GET ফিল্টার — Search Result চাপলে result রিপোর্ট দেখানো হবে
@@ -139,11 +136,16 @@ if ($parts) { $parts->execute([$current_session_id]); $parts = $parts->fetchAll(
 $f_session_id = (int) ($_GET['session_id'] ?? $current_session_id);
 $f_class_id   = (int) ($_GET['class_id'] ?? 0);
 $f_group_id   = (int) ($_GET['group_id'] ?? 0);
+if ($f_class_id > 0 && !csf_class_has_group($pdo, $f_class_id)) { $f_group_id = 0; }
 $f_shift_id   = (int) ($_GET['shift_id'] ?? 0);
 $f_section_id = (int) ($_GET['section_id'] ?? 0);
 $f_term_id    = (int) ($_GET['term_id'] ?? 0);
 $f_part_id    = (int) ($_GET['part_id'] ?? 0);
 $f_subject_id = (int) ($_GET['subject_id'] ?? 0);
+if ($f_session_id > 0 && $f_session_id !== $current_session_id) {
+    $terms = array_values(array_filter($all_terms, fn($t) => (int) $t['session_id'] === $f_session_id));
+    $parts = array_values(array_filter($all_parts, fn($p) => (int) $p['session_id'] === $f_session_id));
+}
 $show_merit   = isset($_GET['search_result']) ? isset($_GET['show_merit']) : true;
 $searched     = isset($_GET['search_result']);
 
@@ -349,7 +351,9 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                     <div class="col-sm-7">
                         <select name="term_id" class="form-select" required>
                             <option value="">Select</option>
-                            <?php foreach ($terms as $t): ?><option value="<?php echo (int) $t['id']; ?>" <?php echo $f_term_id === (int) $t['id'] ? 'selected' : ''; ?>><?php echo mlv($t['term_name']); ?></option><?php endforeach; ?>
+                            <?php foreach ($all_terms as $t): $t_sid = (int) $t['session_id']; ?>
+                                <option value="<?php echo (int) $t['id']; ?>" data-session="<?php echo $t_sid; ?>" <?php echo $f_term_id === (int) $t['id'] ? 'selected' : ''; ?> <?php echo ($f_session_id > 0 && $t_sid !== $f_session_id) ? 'hidden' : ''; ?>><?php echo mlv($t['term_name']); ?></option>
+                            <?php endforeach; ?>
                         </select>
                     </div>
                 </div>
@@ -368,9 +372,11 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                 <div class="row mb-3 align-items-center">
                     <label class="col-sm-5 col-form-label fw-bold text-end">Part</label>
                     <div class="col-sm-7">
-                        <select name="part_id" class="form-select">
+                        <select name="part_id" class="form-select" data-assigned-only="1">
                             <option value="">Select Exam Part</option>
-                            <?php foreach ($parts as $p): ?><option value="<?php echo (int) $p['id']; ?>" <?php echo $f_part_id === (int) $p['id'] ? 'selected' : ''; ?>><?php echo mlv($p['part_name']); ?></option><?php endforeach; ?>
+                            <?php foreach ($all_parts as $p): $p_sid = (int) $p['session_id']; ?>
+                                <option value="<?php echo (int) $p['id']; ?>" data-session="<?php echo $p_sid; ?>" <?php echo $f_part_id === (int) $p['id'] ? 'selected' : ''; ?> <?php echo ($f_session_id > 0 && $p_sid !== $f_session_id) ? 'hidden' : ''; ?>><?php echo mlv($p['part_name']); ?></option>
+                            <?php endforeach; ?>
                         </select>
                     </div>
                 </div>
@@ -389,9 +395,9 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                 <div class="row mb-3 align-items-center">
                     <label class="col-sm-5 col-form-label fw-bold text-end">Subject</label>
                     <div class="col-sm-7">
-                        <select name="subject_id" id="mrlSubjectSelect" class="form-select">
+                        <select name="subject_id" id="mrlSubjectSelect" class="form-select" data-assigned-only="1">
                             <option value="">Select Subject</option>
-                            <?php foreach ($subjects_all as $sub): ?><option value="<?php echo (int) $sub['id']; ?>" data-class="<?php echo (int) $sub['class_id']; ?>" <?php echo $f_subject_id === (int) $sub['id'] ? 'selected' : ''; ?>><?php echo mlv($sub['subject_name']); ?></option><?php endforeach; ?>
+                            <?php foreach ($subjects_all as $sub): ?><option value="<?php echo (int) $sub['id']; ?>" data-class="<?php echo (int) $sub['class_id']; ?>" data-group="<?php echo (int) $sub['group_id']; ?>" <?php echo $f_subject_id === (int) $sub['id'] ? 'selected' : ''; ?>><?php echo mlv($sub['subject_name']); ?></option><?php endforeach; ?>
                         </select>
                     </div>
                 </div>

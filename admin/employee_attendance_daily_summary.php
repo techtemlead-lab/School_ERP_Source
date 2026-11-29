@@ -33,7 +33,10 @@ try {
 // -----------------------------------------------------------
 // ফিল্টার
 // -----------------------------------------------------------
-$f_type  = trim($_GET['f_type'] ?? '');
+require_once __DIR__ . '/../config/class_scope_filter.php';
+$types_list = csf_hr_role_types();
+$f_type  = trim($_GET['f_type'] ?? ($_GET['f_role_type'] ?? ''));
+if ($f_type !== '' && !in_array($f_type, $types_list, true)) { $f_type = ''; }
 $f_desig = (int) ($_GET['f_desig'] ?? 0);
 $f_shift = (int) ($_GET['f_shift'] ?? 0);
 $f_day   = trim($_GET['f_day'] ?? date('d-m-Y'));
@@ -44,9 +47,13 @@ if (!$date_obj) { $date_obj = new DateTime(); }
 $date_str = $date_obj->format('Y-m-d');
 $f_day = $date_obj->format('d-m-Y');
 
-$types_list        = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'];
-$designations_list = $pdo->query("SELECT id, title FROM designations WHERE status = 'Active' ORDER BY title ASC")->fetchAll();
-$shifts_list       = $pdo->query("SELECT id, name, start_time, green_limit, orange_limit, red_limit FROM employee_shifts WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
+$hr_opts = csf_hr_options_for_role($pdo, $f_type);
+$designations_list = $hr_opts['designations'];
+$shifts_list       = $hr_opts['shifts'];
+if ($f_type !== '') {
+    if ($f_desig > 0 && !in_array($f_desig, array_map('intval', array_column($designations_list, 'id')), true)) { $f_desig = 0; }
+    if ($f_shift > 0 && !in_array($f_shift, array_map('intval', array_column($shifts_list, 'id')), true))       { $f_shift = 0; }
+}
 
 // -----------------------------------------------------------
 // Report — সিলেক্ট করা দিনে ফিল্টার অনুযায়ী সব কর্মীর অ্যাটেন্ডেন্স
@@ -144,10 +151,10 @@ $display_date = date('F j Y', strtotime($date_str));
         <div class="row g-3" id="filterFields">
             <div class="col-md-4">
                 <label class="form-label fw-bold small">Type</label>
-                <select name="f_type" class="form-select">
+                <select name="f_type" class="form-select" data-server-scoped="<?php echo eds_esc($f_type); ?>" onchange="if(this.dataset.serverScoped && this.dataset.serverScoped!==this.value){ this.form.submit(); }">
                     <option value="">-- All --</option>
                     <?php foreach ($types_list as $t): ?>
-                        <option value="<?php echo $t; ?>" <?php echo $f_type === $t ? 'selected' : ''; ?>><?php echo $t; ?></option>
+                        <option value="<?php echo eds_esc($t); ?>" <?php echo $f_type === $t ? 'selected' : ''; ?>><?php echo eds_esc($t); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
@@ -156,7 +163,7 @@ $display_date = date('F j Y', strtotime($date_str));
                 <select name="f_desig" class="form-select">
                     <option value="0">-- Select Designation --</option>
                     <?php foreach ($designations_list as $d): ?>
-                        <option value="<?php echo (int) $d['id']; ?>" <?php echo $f_desig === (int) $d['id'] ? 'selected' : ''; ?>><?php echo eds_esc($d['title']); ?></option>
+                        <option value="<?php echo (int) $d['id']; ?>" data-role-type="<?php echo eds_esc($d['type'] ?? ''); ?>" <?php echo $f_desig === (int) $d['id'] ? 'selected' : ''; ?>><?php echo eds_esc($d['title']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
@@ -165,7 +172,7 @@ $display_date = date('F j Y', strtotime($date_str));
                 <select name="f_shift" class="form-select">
                     <option value="0">-- Select Shift --</option>
                     <?php foreach ($shifts_list as $s): ?>
-                        <option value="<?php echo (int) $s['id']; ?>" <?php echo $f_shift === (int) $s['id'] ? 'selected' : ''; ?>><?php echo eds_esc($s['name']); ?></option>
+                        <option value="<?php echo (int) $s['id']; ?>" data-role-types="<?php echo eds_esc(implode(',', $s['role_types'] ?? [])); ?>" <?php echo $f_shift === (int) $s['id'] ? 'selected' : ''; ?>><?php echo eds_esc($s['name']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>

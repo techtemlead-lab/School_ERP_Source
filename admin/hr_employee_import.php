@@ -169,7 +169,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_file'])) {
     }
 
     $designations_lk = [];
-    foreach ($pdo->query("SELECT id, title FROM designations WHERE status='Active'") as $r) $designations_lk[mb_strtolower(trim($r['title']))] = $r['id'];
+    $designations_other = [];
+    $imp_dg_w = ["status='Active'"]; $imp_dg_p = [];
+    $imp_bid = branch_current_id();
+    if ($imp_bid !== null) {
+        $imp_dg_cols = $pdo->query("SHOW COLUMNS FROM designations")->fetchAll(PDO::FETCH_COLUMN);
+        if (in_array('branch_id', $imp_dg_cols, true)) {
+            $imp_dg_w[] = '(branch_id = ? OR branch_id IS NULL)';
+            $imp_dg_p[] = $imp_bid;
+        }
+    }
+    $imp_dg_st = $pdo->prepare("SELECT id, title, type FROM designations WHERE " . implode(' AND ', $imp_dg_w));
+    $imp_dg_st->execute($imp_dg_p);
+    foreach ($imp_dg_st->fetchAll() as $r) {
+        $tk = mb_strtolower(trim($r['title']));
+        $rt = (string) $r['type'];
+        $designations_lk[$rt][$tk] = (int) $r['id'];
+        $designations_other[$tk][] = $rt;
+    }
     $emp_types_lk = [];
     foreach ($pdo->query("SELECT id, name FROM employee_types WHERE status='Active'") as $r) $emp_types_lk[mb_strtolower(trim($r['name']))] = $r['id'];
     $shifts_lk = [];
@@ -202,9 +219,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_file'])) {
             default => 'Teachers',
         };
 
-        $designation_id = !empty($row['designation']) ? ($designations_lk[mb_strtolower($row['designation'])] ?? null) : null;
-        if (!empty($row['designation']) && !$designation_id) {
-            $errors[] = "ডেজিগনেশন '" . $row['designation'] . "' খুঁজে পাওয়া যায়নি (Admin > HR > Designation এ আগে যোগ করে নিন)";
+        $desig_key = !empty($row['designation']) ? mb_strtolower($row['designation']) : '';
+        $designation_id = $desig_key !== '' ? ($designations_lk[$type][$desig_key] ?? null) : null;
+        if ($desig_key !== '' && !$designation_id) {
+            if (!empty($designations_other[$desig_key])) {
+                $errors[] = "ডেজিগনেশন '" . $row['designation'] . "' নির্বাচিত Role Type ({$type})-এর নয় (পাওয়া গেছে: " . implode(', ', array_unique($designations_other[$desig_key])) . ")";
+            } else {
+                $errors[] = "ডেজিগনেশন '" . $row['designation'] . "' খুঁজে পাওয়া যায়নি (Admin > HR > Designation এ আগে যোগ করে নিন)";
+            }
         }
 
         $employee_type_id = !empty($row['employee_type']) ? ($emp_types_lk[mb_strtolower($row['employee_type'])] ?? null) : null;

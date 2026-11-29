@@ -6,6 +6,7 @@
 // হিসাব বাকি Result Reports-এর মতোই config/report_card_helpers.php এর শেয়ার্ড ফাংশন দিয়ে।
 
 require_once __DIR__ . '/../config/report_card_helpers.php';
+require_once __DIR__ . '/../config/class_scope_filter.php';
 
 $pdo->exec(
     "CREATE TABLE IF NOT EXISTS exam_attendance_subject (
@@ -39,13 +40,10 @@ $classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE statu
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
 $sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
 $groups   = $pdo->query("SELECT id, group_name, class_id FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
-$terms = []; $parts = [];
-if ($current_session_id) {
-    $t = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
-    $t->execute([$current_session_id]); $terms = $t->fetchAll();
-    $p = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
-    $p->execute([$current_session_id]); $parts = $p->fetchAll();
-}
+$all_terms = $pdo->query("SELECT id, session_id, term_name FROM exam_terms WHERE status = 'Active' ORDER BY rank ASC")->fetchAll();
+$all_parts = $pdo->query("SELECT id, session_id, part_name FROM exam_parts WHERE status = 'Active' ORDER BY rank ASC")->fetchAll();
+$terms = $current_session_id ? array_values(array_filter($all_terms, fn($t) => (int) $t['session_id'] === $current_session_id)) : [];
+$parts = $current_session_id ? array_values(array_filter($all_parts, fn($p) => (int) $p['session_id'] === $current_session_id)) : [];
 
 // -----------------------------------------------------------
 // ফিল্টার (GET)
@@ -54,10 +52,15 @@ $searched     = isset($_GET['search_result']);
 $f_session_id = (int) ($_GET['session_id'] ?? $current_session_id);
 $f_class_id   = (int) ($_GET['class_id'] ?? 0);
 $f_group_id   = (int) ($_GET['group_id'] ?? 0);
+if ($f_class_id > 0 && !csf_class_has_group($pdo, $f_class_id)) { $f_group_id = 0; }
 $f_shift_id   = (int) ($_GET['shift_id'] ?? 0);
 $f_section_id = (int) ($_GET['section_id'] ?? 0);
 $f_term_id    = (int) ($_GET['term_id'] ?? 0);
 $f_part_id    = (int) ($_GET['part_id'] ?? 0);
+if ($f_session_id > 0 && $f_session_id !== $current_session_id) {
+    $terms = array_values(array_filter($all_terms, fn($t) => (int) $t['session_id'] === $f_session_id));
+    $parts = array_values(array_filter($all_parts, fn($p) => (int) $p['session_id'] === $f_session_id));
+}
 
 $class_name = $term_name = $part_name = '';
 $defs = [];
@@ -258,17 +261,17 @@ if ($sorted_subjects) {
                 <label class="form-label fw-bold">Term <span class="text-danger">*</span></label>
                 <select name="term_id" class="form-select" required>
                     <option value="">Select Term</option>
-                    <?php foreach ($terms as $t): ?>
-                        <option value="<?php echo (int) $t['id']; ?>" <?php echo $f_term_id === (int) $t['id'] ? 'selected' : ''; ?>><?php echo sav($t['term_name']); ?></option>
+                    <?php foreach ($all_terms as $t): $t_sid = (int) $t['session_id']; ?>
+                        <option value="<?php echo (int) $t['id']; ?>" data-session="<?php echo $t_sid; ?>" <?php echo $f_term_id === (int) $t['id'] ? 'selected' : ''; ?> <?php echo ($f_session_id > 0 && $t_sid !== $f_session_id) ? 'hidden' : ''; ?>><?php echo sav($t['term_name']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
             <div class="col-md-3">
                 <label class="form-label fw-bold">Part</label>
-                <select name="part_id" class="form-select">
+                <select name="part_id" class="form-select" data-assigned-only="1">
                     <option value="0">All Parts (Combined)</option>
-                    <?php foreach ($parts as $p): ?>
-                        <option value="<?php echo (int) $p['id']; ?>" <?php echo $f_part_id === (int) $p['id'] ? 'selected' : ''; ?>><?php echo sav($p['part_name']); ?></option>
+                    <?php foreach ($all_parts as $p): $p_sid = (int) $p['session_id']; ?>
+                        <option value="<?php echo (int) $p['id']; ?>" data-session="<?php echo $p_sid; ?>" <?php echo $f_part_id === (int) $p['id'] ? 'selected' : ''; ?> <?php echo ($f_session_id > 0 && $p_sid !== $f_session_id) ? 'hidden' : ''; ?>><?php echo sav($p['part_name']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>

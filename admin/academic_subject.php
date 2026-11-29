@@ -8,6 +8,7 @@ require_once __DIR__ . '/../config/subject_rank.php';
 subject_rank_ensure($pdo); // বিষয়ের Rank (sort_order) কলাম নিশ্চিত করা
 require_once __DIR__ . '/../config/subject_religion.php';
 sr_ensure($pdo); // academic_subjects.religion কলাম (ফাঁকা = সবার জন্য)
+require_once __DIR__ . '/../config/class_scope_filter.php';
 
 // optional_count কলাম না থাকলে (পুরনো ডাটাবেস) যোগ করা
 try {
@@ -42,6 +43,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['quick_subject'])) {
         $fm = (int) ($_POST['full_marks'] ?? 0);
         $ty = $_POST['subject_type'] ?? 'Compulsory';
         if (!in_array($ty, ['Compulsory', 'Optional', 'Continuous Assessment'], true)) $ty = 'Compulsory';
+        if ($ty === 'Optional' && !csf_class_has_group($pdo, (int) $q['class_id'])) { $ty = 'Compulsory'; }
         if ($nm === '' || $fm <= 0) { echo json_encode(['ok' => false, 'msg' => 'নাম ও পূর্ণমান দিন']); exit(); }
         $dup = $pdo->prepare("SELECT id FROM academic_subjects WHERE class_id <=> ? AND group_id <=> ? AND subject_name = ? AND id <> ?");
         $dup->execute([$q['class_id'], $q['group_id'], $nm, $qid]);
@@ -106,6 +108,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (!in_array($subject_type, ['Compulsory', 'Optional', 'Continuous Assessment'], true)) {
             $subject_type = 'Compulsory';
+        }
+        if ($subject_type === 'Optional') {
+            $any_has_group = false;
+            foreach ($class_ids as $cid_chk) {
+                if (csf_class_has_group($pdo, (int) $cid_chk)) { $any_has_group = true; break; }
+            }
+            if (!$any_has_group) {
+                $subject_type = 'Compulsory';
+            }
         }
         $optional_param = $subject_type === 'Optional' ? $optional_deduct : null;
         $religion_param = sr_norm($_POST['religion'] ?? '');       // '' = সবার জন্য
@@ -344,7 +355,7 @@ function sjv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                         </style>
                     <?php else: ?>
                         <!-- Edit ভিউতে একটা Subject একটাই Class-এর সাথে সম্পর্কিত, তাই single select -->
-                        <select name="class_ids[]" id="classSelect" class="form-select" required onchange="filterCombinedSubjects(); filterGroupOptions();">
+                        <select name="class_ids[]" id="classSelect" class="form-select" required onchange="filterCombinedSubjects(); filterGroupOptions(); if (window.syncSubjectTypeEligibility) window.syncSubjectTypeEligibility();">
                             <option value="">Select Class</option>
                             <?php foreach ($classes as $c): ?>
                                 <option value="<?php echo (int) $c['id']; ?>" data-has-group="<?php echo (int) $c['has_group']; ?>" <?php echo (int) $d['class_id'] === (int) $c['id'] ? 'selected' : ''; ?>><?php echo sjv($c['class_name']); ?></option>
@@ -428,7 +439,7 @@ function sjv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                         <input class="form-check-input" type="radio" name="subject_type" id="typeCompulsory" value="Compulsory" <?php echo $d['subject_type'] === 'Compulsory' ? 'checked' : ''; ?>>
                         <label class="form-check-label" for="typeCompulsory">Compulsory</label>
                     </div>
-                    <div class="form-check">
+                    <div class="form-check" id="typeOptionalWrap">
                         <input class="form-check-input" type="radio" name="subject_type" id="typeOptional" value="Optional" <?php echo $d['subject_type'] === 'Optional' ? 'checked' : ''; ?>>
                         <label class="form-check-label" for="typeOptional">Optional</label>
                     </div>
@@ -536,22 +547,46 @@ function sjv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
     </div>
 
     <script>
-        // Subject Type = Optional হলে Optional Count সেটিং দেখানো + লাইভ Preview
+        // Subject Type = Optional হলে Optional Count সেটিং দেখানো + লাইভ Preview + has_group=0 হলে Optional লুকানো
         (function () {
             const row = document.getElementById('optionalRow');
             const inp = document.getElementById('optionalDeduct');
             const txt = document.getElementById('optDeductTxt');
+            const optWrap = document.getElementById('typeOptionalWrap');
+            const optRadio = document.getElementById('typeOptional');
+            const compRadio = document.getElementById('typeCompulsory');
             const bn = n => String(n).replace(/[0-9]/g, d => '০১২৩৪৫৬৭৮৯'[d]);
             function render() {
-                const isOpt = document.getElementById('typeOptional').checked;
+                const isOpt = optRadio && optRadio.checked && !optRadio.disabled;
                 row.style.display = isOpt ? '' : 'none';
                 inp.disabled = !isOpt; // Optional না হলে সাবমিটে যাবে না
                 const ded = Math.max(0, Math.min(10, parseInt(inp.value, 10) || 0));
                 txt.textContent = bn(ded);
             }
+            window.syncSubjectTypeEligibility = function () {
+                let allowOptional = true;
+                <?php if ($view === 'edit'): ?>
+                    const sel = document.getElementById('classSelect');
+                    const opt = sel && sel.options[sel.selectedIndex];
+                    allowOptional = !!(opt && opt.value && opt.dataset.hasGroup === '1');
+                <?php else: ?>
+                    const checked = Array.from(document.querySelectorAll('.subject-class-input:checked'));
+                    if (checked.length > 0) {
+                        allowOptional = checked.some(i => i.dataset.hasGroup === '1');
+                    }
+                <?php endif; ?>
+                if (optWrap && optRadio) {
+                    optWrap.style.display = allowOptional ? '' : 'none';
+                    optRadio.disabled = !allowOptional;
+                    if (!allowOptional && optRadio.checked && compRadio) {
+                        compRadio.checked = true;
+                    }
+                }
+                render();
+            };
             document.querySelectorAll('input[name="subject_type"]').forEach(r => r.addEventListener('change', render));
             inp.addEventListener('input', render);
-            render();
+            window.syncSubjectTypeEligibility();
         })();
 
         // "Combined With" ড্রপডাউনে শুধু একই Class-এর subject-গুলোই দেখানো হয়
@@ -649,6 +684,7 @@ function sjv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                 filterCombinedSubjects();
                 filterGroupOptions();
                 refreshCombinedState();
+                if (typeof window.syncSubjectTypeEligibility === 'function') window.syncSubjectTypeEligibility();
                 if (typeof updateMsLabels === 'function') updateMsLabels();
                 if (typeof renderSide === 'function') renderSide();
             }
@@ -709,6 +745,7 @@ function sjv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
             // ---- ডান পাশের প্যানেল: সিলেক্ট করা Class-গুলোর আগে তৈরি Subject (Class অনুযায়ী) ----
             const SUBJ_BY_CLASS = <?php echo json_encode($subj_by_class, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP); ?>;
             const CLASS_NAMES = <?php echo json_encode($class_name_map, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP); ?>;
+            const CLASS_HAS_GROUP = <?php echo json_encode(array_column(array_map(fn($c) => ['id' => (int) $c['id'], 'hg' => (int) $c['has_group']], $classes), 'hg', 'id')); ?>;
             const sideBody = document.getElementById('subjSideBody');
             const nameInput = document.querySelector('#subjForm input[name="subject_name"]');
             function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
@@ -731,7 +768,9 @@ function sjv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                 const nm = el('input', 'form-control form-control-sm'); nm.value = sb.n; nm.maxLength = 150;
                 const fm = el('input', 'form-control form-control-sm'); fm.type = 'number'; fm.min = 1; fm.value = sb.f; fm.title = 'Full Marks';
                 const ty = el('select', 'form-select form-select-sm');
-                [['Compulsory', 'Compulsory'], ['Optional', 'Optional'], ['Continuous Assessment', 'CA']].forEach(o => { const op = el('option', '', o[1]); op.value = o[0]; if (o[0] === sb.t) op.selected = true; ty.appendChild(op); });
+                const allowOpt = !!CLASS_HAS_GROUP[cid] || sb.t === 'Optional';
+                const tyOpts = allowOpt ? [['Compulsory', 'Compulsory'], ['Optional', 'Optional'], ['Continuous Assessment', 'CA']] : [['Compulsory', 'Compulsory'], ['Continuous Assessment', 'CA']];
+                tyOpts.forEach(o => { const op = el('option', '', o[1]); op.value = o[0]; if (o[0] === sb.t) op.selected = true; ty.appendChild(op); });
                 const msg = el('div', 'ss-err');
                 const bs = el('button', 'btn btn-sm btn-success', 'Save'); bs.type = 'button';
                 const bc = el('button', 'btn btn-sm btn-outline-secondary', 'Cancel'); bc.type = 'button';
@@ -830,9 +869,38 @@ function sjv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
     $f_type   = $_GET['f_type'] ?? 'All';
     $f_status = $_GET['f_status'] ?? 'All';
 
+    $f_class_id = ($f_class !== 'All' && ctype_digit((string) $f_class) && (int) $f_class > 0) ? (int) $f_class : 0;
+    if ($f_class_id === 0) { $f_class = 'All'; }
+    $f_class_has_group = $f_class_id > 0 ? csf_class_has_group($pdo, $f_class_id) : null;
+
+    // নির্বাচিত Class অনুযায়ী প্রযোজ্য Group লিস্ট (has_group = 0 হলে কোনো Group অপশন নয়)
+    $group_names_visible = [];
+    if ($f_class_id === 0) {
+        $group_names_visible = $group_names;
+    } elseif ($f_class_has_group) {
+        foreach ($group_names as $gname => $gclassIds) {
+            if (in_array($f_class_id, $gclassIds, true)) {
+                $group_names_visible[$gname] = $gclassIds;
+            }
+        }
+    }
+    if ($f_group !== 'All' && $f_group !== 'None' && !isset($group_names_visible[$f_group])) {
+        $f_group = 'All';
+    }
+
+    // নির্বাচিত Class/Group/Status অনুযায়ী DB-তে বিদ্যমান ও প্রযোজ্য Subject Type
+    $eligible_types = csf_eligible_subject_types($pdo, [
+        'class_id'   => $f_class_id,
+        'group_name' => $f_group,
+        'status'     => $f_status,
+    ]);
+    if ($f_type !== 'All' && !in_array($f_type, $eligible_types, true)) {
+        $f_type = 'All';
+    }
+
     $where = [];
     $params = [];
-    if ($f_class !== 'All') { $where[] = 'academic_subjects.class_id = ?'; $params[] = (int) $f_class; }
+    if ($f_class_id > 0) { $where[] = 'academic_subjects.class_id = ?'; $params[] = $f_class_id; }
     if ($f_name !== '')  { $where[] = 'academic_subjects.subject_name LIKE ?'; $params[] = "%$f_name%"; }
     if ($f_group !== 'All') {
         // Group নামের ভিত্তিতে ফিল্টার — Nine-এর Science আর Ten-এর Science দুটোই একসাথে আসবে
@@ -889,30 +957,32 @@ function sjv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                             <th></th>
                             <th></th>
                             <th>
-                                <select name="f_class" class="form-select form-select-sm" onchange="this.form.submit()">
+                                <select name="f_class" id="sjFilterClass" class="form-select form-select-sm" onchange="sjFilterClassChanged(this.form)">
                                     <option value="All">All</option>
                                     <?php foreach ($classes as $c): ?>
-                                        <option value="<?php echo (int) $c['id']; ?>" <?php echo (string) $f_class === (string) $c['id'] ? 'selected' : ''; ?>><?php echo sjv($c['class_name']); ?></option>
+                                        <option value="<?php echo (int) $c['id']; ?>" data-has-group="<?php echo (int) $c['has_group']; ?>" <?php echo (string) $f_class === (string) $c['id'] ? 'selected' : ''; ?>><?php echo sjv($c['class_name']); ?></option>
                                     <?php endforeach; ?>
                                 </select>
                             </th>
                             <th><input type="text" name="f_name" class="form-control form-control-sm" value="<?php echo sjv($f_name); ?>"></th>
                             <th></th>
                             <th>
-                                <select name="f_group" class="form-select form-select-sm" onchange="this.form.submit()">
-                                    <option value="All">All</option>
-                                    <option value="None" <?php echo $f_group === 'None' ? 'selected' : ''; ?>>No Group</option>
-                                    <?php foreach (array_keys($group_names) as $gname): ?>
-                                        <option value="<?php echo sjv($gname); ?>" <?php echo (string) $f_group === (string) $gname ? 'selected' : ''; ?>><?php echo sjv($gname); ?></option>
-                                    <?php endforeach; ?>
+                                <select name="f_group" id="sjFilterGroup" class="form-select form-select-sm" onchange="sjFilterGroupChanged(this.form)" <?php echo ($f_class_id > 0 && !$f_class_has_group) ? 'disabled' : ''; ?>>
+                                    <option value="All"><?php echo ($f_class_id > 0 && !$f_class_has_group) ? 'No Group' : 'All'; ?></option>
+                                    <?php if ($f_class_id === 0 || $f_class_has_group): ?>
+                                        <option value="None" <?php echo $f_group === 'None' ? 'selected' : ''; ?>>No Group</option>
+                                        <?php foreach ($group_names_visible as $gname => $gclassIds): ?>
+                                            <option value="<?php echo sjv($gname); ?>" data-classes="<?php echo sjv(implode(',', $gclassIds)); ?>" <?php echo (string) $f_group === (string) $gname ? 'selected' : ''; ?>><?php echo sjv($gname); ?></option>
+                                        <?php endforeach; ?>
+                                    <?php endif; ?>
                                 </select>
                             </th>
                             <th>
-                                <select name="f_type" class="form-select form-select-sm" onchange="this.form.submit()">
+                                <select name="f_type" id="sjFilterType" class="form-select form-select-sm" onchange="this.form.submit()">
                                     <option value="All" <?php echo $f_type === 'All' ? 'selected' : ''; ?>>All</option>
-                                    <option value="Compulsory" <?php echo $f_type === 'Compulsory' ? 'selected' : ''; ?>>Compulsory</option>
-                                    <option value="Optional" <?php echo $f_type === 'Optional' ? 'selected' : ''; ?>>Optional</option>
-                                    <option value="Continuous Assessment" <?php echo $f_type === 'Continuous Assessment' ? 'selected' : ''; ?>>Continuous Assessment</option>
+                                    <?php foreach ($eligible_types as $et): ?>
+                                        <option value="<?php echo sjv($et); ?>" <?php echo $f_type === $et ? 'selected' : ''; ?>><?php echo sjv($et); ?></option>
+                                    <?php endforeach; ?>
                                 </select>
                             </th>
                             <th></th>
@@ -997,6 +1067,18 @@ function sjv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
             <input type="hidden" name="move_subject" value="1">
         </form>
         <script>
+            function sjFilterClassChanged(form) {
+                var grp = document.getElementById('sjFilterGroup');
+                var typ = document.getElementById('sjFilterType');
+                if (grp) { grp.value = 'All'; }
+                if (typ) { typ.value = 'All'; }
+                form.submit();
+            }
+            function sjFilterGroupChanged(form) {
+                var typ = document.getElementById('sjFilterType');
+                if (typ) { typ.value = 'All'; }
+                form.submit();
+            }
             function sjMove(id, dir) {
                 // রিলোড ছাড়াই (AJAX): সারি অদলবদল + Rank/Srl. আপডেট; কিছু ভুল হলে পুরনো পদ্ধতিতে রিলোড
                 const tr = document.querySelector('tr[data-sid="' + id + '"]');
