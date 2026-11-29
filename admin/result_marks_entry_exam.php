@@ -6,6 +6,7 @@
 // সেই কলাম disabled/grey দেখাবে (স্ক্রিনশট অনুযায়ী) — আগে Assign Exam পেজে সেট করতে হবে।
 require_once __DIR__ . '/../config/report_card_helpers.php';
 require_once __DIR__ . '/../config/exam_att_grid.php';
+require_once __DIR__ . '/../config/result_scope.php';
 
 $mx_err = $_SESSION['mx_err'] ?? '';
 $mx_msg = $_SESSION['mx_msg'] ?? '';
@@ -100,35 +101,46 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_marks'])) {
              ON DUPLICATE KEY UPDATE marks_obtained = VALUES(marks_obtained)"
         );
 
-        // Eligibility + Attendance (Present) গেট — ব্রাউজার এড়িয়ে POST করলেও সার্ভার আটকাবে
+        // Branch + Class + Shift + Section ownership ও Eligibility + Attendance (Present) গেট
         $post_stids = [];
         foreach ($marks as $_sj => $_sm) { foreach ((array) $_sm as $_st => $_v) { $post_stids[(int) $_st] = true; } }
-        $gate = ea_mark_states($pdo, $class_id, $shift_id, $section_id, $term_id, $part_id, array_keys($post_stids), array_keys($assigned));
+        $scoped_stids = result_scope_students($pdo, array_keys($post_stids), $class_id, $shift_id, $section_id);
+        $scoped_map = array_flip($scoped_stids);
+        $gate = ea_mark_states($pdo, $class_id, $shift_id, $section_id, $term_id, $part_id, $scoped_stids, array_keys($assigned));
 
         $count = 0;
         $bad_range = 0;
         $blocked = 0;
-        foreach ($marks as $subj_id => $stu_marks) {
-            $subj_id = (int) $subj_id;
-            if (!isset($assigned[$subj_id])) { continue; } // এই সাবজেক্ট assign করা নেই — বাদ
-            $full_mark = $assigned[$subj_id];
-            foreach ((array) $stu_marks as $stid => $m) {
-                $stid = (int) $stid;
-                $m = trim((string) $m);
-                if ($stid <= 0) { continue; }
-                if (($gate['state'][$stid][$subj_id] ?? 'noelig') !== 'open') { $blocked++; continue; } // Eligible নয় / Attendance নেই / Absent
-                if ($m === '') {
-                    $stmt->execute([$current_session_id, $term_id, $part_id, $subj_id, $class_id, $shift_id, $section_id, $stid, null]);
+        $pdo->beginTransaction();
+        try {
+            foreach ($marks as $subj_id => $stu_marks) {
+                $subj_id = (int) $subj_id;
+                if (!isset($assigned[$subj_id])) { continue; } // এই সাবজেক্ট assign করা নেই — বাদ
+                $full_mark = $assigned[$subj_id];
+                foreach ((array) $stu_marks as $stid => $m) {
+                    $stid = (int) $stid;
+                    $m = trim((string) $m);
+                    if ($stid <= 0 || !isset($scoped_map[$stid])) { continue; }
+                    if (($gate['state'][$stid][$subj_id] ?? 'noelig') !== 'open') { $blocked++; continue; } // Eligible নয় / Attendance নেই / Absent
+                    if ($m === '') {
+                        $stmt->execute([$current_session_id, $term_id, $part_id, $subj_id, $class_id, $shift_id, $section_id, $stid, null]);
+                        $count++;
+                        continue;
+                    }
+                    if (!is_numeric($m) || (float) $m < 0 || (float) $m > $full_mark) {
+                        $bad_range++;
+                        continue;
+                    }
+                    $stmt->execute([$current_session_id, $term_id, $part_id, $subj_id, $class_id, $shift_id, $section_id, $stid, (float) $m]);
                     $count++;
-                    continue;
                 }
-                if (!is_numeric($m) || (float) $m < 0 || (float) $m > $full_mark) {
-                    $bad_range++;
-                    continue;
-                }
-                $stmt->execute([$current_session_id, $term_id, $part_id, $subj_id, $class_id, $shift_id, $section_id, $stid, (float) $m]);
-                $count++;
             }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            $_SESSION['mx_err'] = 'মার্ক সংরক্ষণে ত্রুটি হয়েছে, আবার চেষ্টা করুন।';
+            header('Location: index.php?page=result_marks_entry_exam&class_id=' . $class_id . '&shift_id=' . $shift_id . '&section_id=' . $section_id . '&term_id=' . $term_id . '&part_id=' . $part_id . '&group_id=' . (int) ($_POST['group_id'] ?? 0));
+            exit();
         }
         sec_log_activity($pdo, 'Result', 'Update', "ক্লাস আইডি {$class_id}, টার্ম আইডি {$term_id}, পার্ট আইডি {$part_id} এর Marks Entry (Exam) সংরক্ষণ করা হয়েছে");
         $_SESSION['mx_msg'] = $count . ' টা মার্ক সেভ করা হয়েছে।' . ($bad_range ? ' (' . $bad_range . ' টা মার্ক Full Mark এর বাইরে থাকায় বাদ দেওয়া হয়েছে।)' : '') . ($blocked ? ' (' . $blocked . ' টা ঘর Eligibility/Attendance (Present) না থাকায় বাদ দেওয়া হয়েছে।)' : '');
@@ -155,8 +167,11 @@ $shifts  = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status=
 
 $sections = [];
 if ($sel_class > 0 && $sel_shift > 0) {
-    $sec_stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE class_id=? AND shift_id=? AND status='Active' ORDER BY section_name ASC");
-    $sec_stmt->execute([$sel_class, $sel_shift]);
+    $sec_w = ['class_id=?', 'shift_id=?', "status='Active'"];
+    $sec_p = [$sel_class, $sel_shift];
+    branch_apply_filter($sec_w, $sec_p);
+    $sec_stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE " . implode(' AND ', $sec_w) . " ORDER BY section_name ASC");
+    $sec_stmt->execute($sec_p);
     $sections = $sec_stmt->fetchAll();
 }
 
@@ -196,7 +211,7 @@ if ($all_selected) {
     }
     unset($sub);
 
-    $me_where = ['class_id=?', 'shift_id=?', 'section_id=?', "status='Active'"];
+    $me_where = ['class_id=?', 'shift_id=?', 'section_id=?', "status='Active'", 'is_current=1'];
     $me_params = [$sel_class, $sel_shift, $sel_section];
     if ($mg_groups) { $me_where[] = 'group_id=?'; $me_params[] = $sel_group; }
     branch_apply_filter($me_where, $me_params);

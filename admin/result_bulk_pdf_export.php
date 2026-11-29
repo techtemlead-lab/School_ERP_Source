@@ -171,16 +171,19 @@ function bpe_build_html(array $student, array $result, string $inst_name, string
 // Export চাপলে — Class-এর সব Active স্টুডেন্টের PDF জেনারেট করে ZIP বানিয়ে ডাউনলোড
 // -----------------------------------------------------------------
 if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
+    @set_time_limit(0);
     $class_row = $pdo->prepare("SELECT class_name FROM academic_classes WHERE id = ?");
     $class_row->execute([$f_class_id]);
     $class_name = $class_row->fetchColumn() ?: '';
     $term_row = $pdo->prepare("SELECT term_name FROM exam_terms WHERE id = ?");
     $term_row->execute([$f_term_id]);
     $term_name = $term_row->fetchColumn() ?: '';
-    $session_name = $current_session['session_name'] ?? '';
+    $sess_row = $pdo->prepare("SELECT session_name FROM academic_sessions WHERE id = ?");
+    $sess_row->execute([$f_session_id]);
+    $session_name = $sess_row->fetchColumn() ?: ($current_session['session_name'] ?? '');
 
-    $stu_where = ["status = 'Active'", "class_id = ?"];
-    $stu_params = [$f_class_id];
+    $stu_where = ["status = 'Active'", "session_id = ?", "class_id = ?"];
+    $stu_params = [$f_session_id, $f_class_id];
     if (function_exists('branch_apply_filter')) { branch_apply_filter($stu_where, $stu_params); }
     $stu_stmt = $pdo->prepare("SELECT id, student_id, name_en, roll_no, group_id, (SELECT group_name FROM academic_groups WHERE academic_groups.id = students.group_id) AS group_name FROM students WHERE " . implode(' AND ', $stu_where) . " ORDER BY CAST(roll_no AS UNSIGNED) ASC, name_en ASC");
     $stu_stmt->execute($stu_params);
@@ -200,82 +203,99 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
     }
     $subject_ids = array_keys($defs);
     $in_subj = implode(',', array_fill(0, count($subject_ids), '?'));
+    $stu_ids = array_map('intval', array_column($students, 'id'));
+    $in_stu  = implode(',', array_fill(0, count($stu_ids), '?'));
+
+    $marks_all = [];
+    $mk_st = $pdo->prepare(
+        "SELECT student_id, subject_id, part_id, marks_obtained FROM exam_marks
+         WHERE term_id = ? AND student_id IN ($in_stu) AND subject_id IN ($in_subj)" . ($f_part_id ? " AND part_id = ?" : '')
+    );
+    $mk_p = array_merge([$f_term_id], $stu_ids, $subject_ids);
+    if ($f_part_id) { $mk_p[] = $f_part_id; }
+    $mk_st->execute($mk_p);
+    foreach ($mk_st->fetchAll() as $r) {
+        $marks_all[(int) $r['student_id']][(int) $r['subject_id']][(int) $r['part_id']] = $r['marks_obtained'];
+    }
+
+    $att_all = [];
+    $at_st = $pdo->prepare(
+        "SELECT student_id, subject_id, part_id, status FROM exam_attendance_subject
+         WHERE term_id = ? AND student_id IN ($in_stu) AND subject_id IN ($in_subj)" . ($f_part_id ? " AND part_id = ?" : '')
+    );
+    $at_st->execute($mk_p);
+    foreach ($at_st->fetchAll() as $r) {
+        $att_all[(int) $r['student_id']][(int) $r['subject_id']][(int) $r['part_id']] = $r['status'];
+    }
 
     rc_pdf_autoload_register();
 
-    $zip_path = sys_get_temp_dir() . '/result_pdf_export_' . uniqid() . '.zip';
+    $zip_path = sys_get_temp_dir() . '/result_pdf_export_' . bin2hex(random_bytes(8)) . '.zip';
     $zip = new ZipArchive();
     $zip->open($zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE);
 
-    $used_names = [];
-    $rc_comp_b = ($f_part_id === 0) ? rc_term_composition($pdo, (int) $f_term_id, (int) $f_class_id) : null;
-    foreach ($students as $student) {
-        $sid = (int) $student['id'];
-
-        $mk = $pdo->prepare("SELECT subject_id, part_id, marks_obtained FROM exam_marks WHERE term_id = ? AND student_id = ? AND subject_id IN ($in_subj)" . ($f_part_id ? " AND part_id = ?" : ''));
-        $mk_params = array_merge([$f_term_id, $sid], $subject_ids);
-        if ($f_part_id) { $mk_params[] = $f_part_id; }
-        $mk->execute($mk_params);
-        $marks_map = [];
-        foreach ($mk->fetchAll() as $r) { $marks_map[$r['subject_id']][$r['part_id']] = $r['marks_obtained']; }
-
-        $at = $pdo->prepare("SELECT subject_id, part_id, status FROM exam_attendance_subject WHERE term_id = ? AND student_id = ? AND subject_id IN ($in_subj)" . ($f_part_id ? " AND part_id = ?" : ''));
-        $at_params = array_merge([$f_term_id, $sid], $subject_ids);
-        if ($f_part_id) { $at_params[] = $f_part_id; }
-        $at->execute($at_params);
-        $att_map = [];
-        foreach ($at->fetchAll() as $r) { $att_map[$r['subject_id']][$r['part_id']] = $r['status']; }
-
-        $defs_use = $defs;
+    try {
+        $used_names = [];
+        $rc_comp_b = ($f_part_id === 0) ? rc_term_composition($pdo, (int) $f_term_id, (int) $f_class_id) : null;
+        $composed_all = null;
         if ($rc_comp_b) {
-            [$defs_use, $cm_b, $ca_b] = rc_compose_term($pdo, $rc_comp_b, (int) $f_class_id, $defs, [$sid => $marks_map], [$sid => $att_map], [$sid]);
-            $marks_map = $cm_b[$sid] ?? []; $att_map = $ca_b[$sid] ?? [];
-        }
-        // শাখা অনুযায়ী সাবজেক্ট বাদ; আরবি আলাদা ব্লকে
-        $result = rc_student_result_mode($defs_use, $marks_map, $att_map, $grade_bands, 'separate', rc_excluded_subjects($pdo, $defs_use, (int) $f_term_id, (int) $sid));
-        $html = bpe_build_html($student, $result, $inst_name, $inst_addr, $term_name, $session_name, $class_name);
-
-        $mpdf = new \Mpdf\Mpdf([
-            'mode' => 'utf-8',
-            'format' => 'A4',
-            'default_font' => 'freeserif',
-            'tempDir' => erp_pdf_temp_dir(),
-            'fontDir' => [__DIR__ . '/../config/pdf_lib/mpdf_ttfonts'],
-            'margin_top' => 12, 'margin_bottom' => 12, 'margin_left' => 14, 'margin_right' => 14,
-        ]);
-        $mpdf->WriteHTML($html);
-        $pdf_bytes = $mpdf->Output('', \Mpdf\Output\Destination::STRING_RETURN);
-
-        $safe_name = preg_replace('/[^A-Za-z0-9\x{0980}-\x{09FF}\- ]/u', '', $student['name_en']);
-        $file_name = ($student['roll_no'] ?: $sid) . '_' . trim($safe_name) . '.pdf';
-        // ডুপ্লিকেট নাম এড়াতে (একই রোল/নাম একাধিকবার থাকলে)
-        if (isset($used_names[$file_name])) {
-            $used_names[$file_name]++;
-            $file_name = pathinfo($file_name, PATHINFO_FILENAME) . '_' . $used_names[$file_name] . '.pdf';
-        } else {
-            $used_names[$file_name] = 1;
+            [$defs_comp_b, $cm_b, $ca_b] = rc_compose_term($pdo, $rc_comp_b, (int) $f_class_id, $defs, $marks_all, $att_all, $stu_ids);
+            $composed_all = [$defs_comp_b, $cm_b, $ca_b];
         }
 
-        $zip->addFromString($file_name, $pdf_bytes);
+        foreach ($students as $student) {
+            $sid = (int) $student['id'];
+            if ($composed_all) {
+                $defs_use = $composed_all[0];
+                $marks_map = $composed_all[1][$sid] ?? [];
+                $att_map = $composed_all[2][$sid] ?? [];
+            } else {
+                $defs_use = $defs;
+                $marks_map = $marks_all[$sid] ?? [];
+                $att_map = $att_all[$sid] ?? [];
+            }
+
+            $result = rc_student_result_mode($defs_use, $marks_map, $att_map, $grade_bands, 'separate', rc_excluded_subjects($pdo, $defs_use, (int) $f_term_id, (int) $sid));
+            $html = bpe_build_html($student, $result, $inst_name, $inst_addr, $term_name, $session_name, $class_name);
+
+            $mpdf = new \Mpdf\Mpdf([
+                'mode' => 'utf-8',
+                'format' => 'A4',
+                'default_font' => 'freeserif',
+                'tempDir' => erp_pdf_temp_dir(),
+                'fontDir' => [__DIR__ . '/../config/pdf_lib/mpdf_ttfonts'],
+                'margin_top' => 12, 'margin_bottom' => 12, 'margin_left' => 14, 'margin_right' => 14,
+            ]);
+            $mpdf->WriteHTML($html);
+            $pdf_bytes = $mpdf->Output('', \Mpdf\Output\Destination::STRING_RETURN);
+
+            $safe_name = preg_replace('/[^A-Za-z0-9\x{0980}-\x{09FF}\- ]/u', '', $student['name_en']);
+            $file_name = ($student['roll_no'] ?: $sid) . '_' . trim($safe_name) . '.pdf';
+            if (isset($used_names[$file_name])) {
+                $used_names[$file_name]++;
+                $file_name = pathinfo($file_name, PATHINFO_FILENAME) . '_' . $used_names[$file_name] . '.pdf';
+            } else {
+                $used_names[$file_name] = 1;
+            }
+
+            $zip->addFromString($file_name, $pdf_bytes);
+            unset($mpdf, $pdf_bytes, $html);
+        }
+        $zip->close();
+
+        $zip_download_name = 'result_' . preg_replace('/[^A-Za-z0-9_\-]/', '_', $class_name) . '_' . preg_replace('/[^A-Za-z0-9_\-]/', '_', $term_name) . '.zip';
+
+        while (ob_get_level() > 0) { ob_end_clean(); }
+
+        @ini_set('zlib.output_compression', 'Off');
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="' . $zip_download_name . '"');
+        header('Content-Length: ' . filesize($zip_path));
+        readfile($zip_path);
+        exit();
+    } finally {
+        if (is_file($zip_path)) { @unlink($zip_path); }
     }
-    $zip->close();
-
-    $zip_download_name = 'result_' . preg_replace('/[^A-Za-z0-9_\-]/', '_', $class_name) . '_' . preg_replace('/[^A-Za-z0-9_\-]/', '_', $term_name) . '.zip';
-
-    // admin/index.php-এর একদম শুরুতে পুরো পেজের জন্য একটা ob_start() করা আছে (redirect/header()
-    // যেন পেজের মাঝখান থেকেও কাজ করে তার জন্য) — কিন্তু তার মানে এই মুহূর্তের আগে যা কিছু
-    // echo হয়েছে (হেডার/সাইডবার HTML) সেটাও একই বাফারে জমা আছে। সেটা ছাড়া ফাইল ডাউনলোড
-    // করালে ZIP-এর আগে HTML চাংক জুড়ে গিয়ে ফাইলটা করাপ্ট হয়ে যায় — তাই এখানে ইচ্ছাকৃতভাবে
-    // সব বাফার মুছে ফেলে (ob_end_clean লুপে) শুধু ZIP বাইটগুলোই আউটপুট করা হচ্ছে।
-    while (ob_get_level() > 0) { ob_end_clean(); }
-
-    @ini_set('zlib.output_compression', 'Off'); // Content-Length-সহ বাইনারি ডাউনলোড — gzip নয়
-    header('Content-Type: application/zip');
-    header('Content-Disposition: attachment; filename="' . $zip_download_name . '"');
-    header('Content-Length: ' . filesize($zip_path));
-    readfile($zip_path);
-    @unlink($zip_path);
-    exit();
 }
 
 $bpe_err = $_SESSION['bpe_err'] ?? '';

@@ -8,6 +8,7 @@ erp_portal_require_role($pdo, $result_portal_role, 'result_marks_entry_subject')
 // Full Mark, exam_assign_subjects (Assign Exam পেজে সেট করা) থেকে আসে।
 require_once __DIR__ . '/../config/report_card_helpers.php';
 require_once __DIR__ . '/../config/exam_att_grid.php';
+require_once __DIR__ . '/../config/result_scope.php';
 
 $me_err = $_SESSION['me_err'] ?? '';
 $me_msg = $_SESSION['me_msg'] ?? '';
@@ -198,26 +199,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_marks'])) {
         $abs_stmt = $pdo->prepare("SELECT student_id FROM exam_attendance_subject WHERE term_id=? AND part_id=? AND subject_id=? AND status='Absent'");
         $abs_stmt->execute([$term_id, $part_id, $subject_id]);
         $absent_ids = array_flip(array_map('intval', $abs_stmt->fetchAll(PDO::FETCH_COLUMN)));
-        // Eligibility + Attendance (Present) গেট — ব্রাউজার এড়িয়ে POST করলেও সার্ভার আটকাবে
-        $gate = ea_mark_states($pdo, $class_id, $shift_id, $section_id, $term_id, $part_id, array_map('intval', array_keys($marks)), [$subject_id]);
+        // Branch + Class + Shift + Section ownership ও Eligibility + Attendance (Present) গেট
+        $scoped_stids = result_scope_students($pdo, array_map('intval', array_keys($marks)), $class_id, $shift_id, $section_id);
+        $scoped_map = array_flip($scoped_stids);
+        $gate = ea_mark_states($pdo, $class_id, $shift_id, $section_id, $term_id, $part_id, $scoped_stids, [$subject_id]);
         $blocked = 0;
-        foreach ($marks as $stid => $m) {
-            $stid = (int) $stid;
-            if (isset($absent_ids[$stid])) { continue; }
-            if (($gate['state'][$stid][$subject_id] ?? 'noelig') !== 'open') { $blocked++; continue; }
-            $m = trim((string) $m);
-            if ($stid <= 0) { continue; }
-            if ($m === '') {
-                $stmt->execute([$current_session_id, $term_id, $part_id, $subject_id, $class_id, $shift_id, $section_id, $stid, null]);
+        $pdo->beginTransaction();
+        try {
+            foreach ($marks as $stid => $m) {
+                $stid = (int) $stid;
+                if ($stid <= 0 || !isset($scoped_map[$stid])) { continue; }
+                if (isset($absent_ids[$stid])) { continue; }
+                if (($gate['state'][$stid][$subject_id] ?? 'noelig') !== 'open') { $blocked++; continue; }
+                $m = trim((string) $m);
+                if ($m === '') {
+                    $stmt->execute([$current_session_id, $term_id, $part_id, $subject_id, $class_id, $shift_id, $section_id, $stid, null]);
+                    $count++;
+                    continue;
+                }
+                if (!is_numeric($m) || (float) $m < 0 || (float) $m > $full_mark) {
+                    $bad_range++;
+                    continue;
+                }
+                $stmt->execute([$current_session_id, $term_id, $part_id, $subject_id, $class_id, $shift_id, $section_id, $stid, (float) $m]);
                 $count++;
-                continue;
             }
-            if (!is_numeric($m) || (float) $m < 0 || (float) $m > $full_mark) {
-                $bad_range++;
-                continue;
-            }
-            $stmt->execute([$current_session_id, $term_id, $part_id, $subject_id, $class_id, $shift_id, $section_id, $stid, (float) $m]);
-            $count++;
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            $_SESSION['me_err'] = 'মার্ক সংরক্ষণে ত্রুটি হয়েছে, আবার চেষ্টা করুন।';
+            header('Location: index.php?page=result_marks_entry_subject&class_id=' . $class_id . '&shift_id=' . $shift_id . '&section_id=' . $section_id . '&term_id=' . $term_id . '&part_id=' . $part_id . '&subject_id=' . $subject_id . '&group_id=' . (int) ($_POST['group_id'] ?? 0));
+            exit();
         }
         sec_log_activity($pdo, 'Result', 'Update', "ক্লাস আইডি {$class_id}, সাবজেক্ট আইডি {$subject_id}, টার্ম আইডি {$term_id} এর Marks Entry (Subject) সংরক্ষণ করা হয়েছে");
         $_SESSION['me_msg'] = $count . ' জন শিক্ষার্থীর মার্ক সেভ করা হয়েছে।' . ($bad_range ? ' (' . $bad_range . ' টা মার্ক Full Mark এর বাইরে থাকায় বাদ দেওয়া হয়েছে।)' : '') . ($blocked ? ' (' . $blocked . ' জন Eligible নয় / Attendance (Present) নেই বলে বাদ দেওয়া হয়েছে।)' : '');
@@ -263,8 +275,11 @@ $shifts  = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status=
 
 $sections = [];
 if ($sel_class > 0 && $sel_shift > 0) {
-    $sec_stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE class_id=? AND shift_id=? AND status='Active' ORDER BY section_name ASC");
-    $sec_stmt->execute([$sel_class, $sel_shift]);
+    $sec_w = ['class_id=?', 'shift_id=?', "status='Active'"];
+    $sec_p = [$sel_class, $sel_shift];
+    branch_apply_filter($sec_w, $sec_p);
+    $sec_stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE " . implode(' AND ', $sec_w) . " ORDER BY section_name ASC");
+    $sec_stmt->execute($sec_p);
     $sections = $sec_stmt->fetchAll();
 }
 
@@ -318,7 +333,7 @@ if ($all_selected && !$just_saved) {
         $assign_missing = true;
     }
 
-    $mes_where = ['s.class_id=?', 's.shift_id=?', 's.section_id=?', "s.status='Active'"];
+    $mes_where = ['s.class_id=?', 's.shift_id=?', 's.section_id=?', "s.status='Active'", 's.is_current=1'];
     $mes_params = [$sel_term, $sel_part, $sel_subject, $sel_term, $sel_part, $sel_subject, $sel_class, $sel_shift, $sel_section];
     if ($mg_groups) { $mes_where[] = 's.group_id=?'; $mes_params[] = $sel_group; }
     branch_apply_filter($mes_where, $mes_params, 's.branch_id');

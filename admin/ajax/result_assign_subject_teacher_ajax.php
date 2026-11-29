@@ -18,6 +18,7 @@ require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../config/portal_access.php';
 erp_portal_require_role($pdo, 'admin', 'result_assign_subject_teacher');
 require_once __DIR__ . '/../../config/subject_rank.php'; subject_rank_ensure($pdo);
+require_once __DIR__ . '/../../config/branch_scope.php';
 require_once __DIR__ . '/../../config/permissions.php';
 
 if (!perm_page_allowed($pdo, 'result_assign_subject_teacher')) {
@@ -61,8 +62,11 @@ if ($action === 'table') {
 
     $selected_teacher = null;
     if ($employee_pk > 0) {
-        $stmt = $pdo->prepare("SELECT e.*, d.title AS designation_title FROM employees e LEFT JOIN designations d ON d.id = e.designation_id WHERE e.id = ? AND e.type = 'Teachers'");
-        $stmt->execute([$employee_pk]);
+        $ew = ['e.id = ?', "e.type = 'Teachers'"];
+        $ep = [$employee_pk];
+        branch_apply_filter($ew, $ep, 'e.branch_id');
+        $stmt = $pdo->prepare("SELECT e.*, d.title AS designation_title FROM employees e LEFT JOIN designations d ON d.id = e.designation_id WHERE " . implode(' AND ', $ew));
+        $stmt->execute($ep);
         $selected_teacher = $stmt->fetch();
     }
 

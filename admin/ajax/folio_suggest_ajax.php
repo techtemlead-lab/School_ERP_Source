@@ -12,7 +12,16 @@ if (!isset($_SESSION['admin_logged'])) {
 }
 
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../config/security_helpers.php';
+require_once __DIR__ . '/../../config/permissions.php';
 require_once __DIR__ . '/../../config/branch_scope.php';
+
+sec_enforce_session($pdo, 'admin');
+if (!perm_page_allowed($pdo, 'finance_fees_recollection')) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'এই তথ্য দেখার অনুমতি নেই।']);
+    exit();
+}
 
 $q = trim($_GET['q'] ?? '');
 if (mb_strlen($q) < 2) {
@@ -23,7 +32,7 @@ if (mb_strlen($q) < 2) {
 // LIKE-এর বিশেষ চিহ্ন (% _ \) এস্কেপ করা
 $like = '%' . addcslashes($q, '%_\\') . '%';
 
-$where = ["fc.folio_no IS NOT NULL", "fc.folio_no <> ''", "fc.folio_no LIKE ?"];
+$where = ["fc.folio_no IS NOT NULL", "fc.folio_no <> ''", "fc.status = 'Paid'", "fc.folio_no LIKE ?"];
 $params = [$like];
 branch_apply_filter($where, $params, 's.branch_id');
 

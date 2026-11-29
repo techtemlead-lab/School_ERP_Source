@@ -13,7 +13,16 @@ if (!isset($_SESSION['admin_logged'])) {
 }
 
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../config/security_helpers.php';
+require_once __DIR__ . '/../../config/permissions.php';
 require_once __DIR__ . '/../../config/branch_scope.php';
+
+sec_enforce_session($pdo, 'admin');
+if (!perm_page_allowed($pdo, 'finance_fees_collection') && !perm_page_allowed($pdo, 'finance_quick_collection')) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'এই তথ্য দেখার অনুমতি নেই।']);
+    exit();
+}
 
 $session_id = (int) ($_GET['session_id'] ?? 0);
 $class_id   = (int) ($_GET['class_id'] ?? 0);

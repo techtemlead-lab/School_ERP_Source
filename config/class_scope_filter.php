@@ -17,7 +17,15 @@
  */
 $__cs_rows = [];
 try {
-    foreach ($pdo->query("SELECT id, class_id, shift_id FROM academic_sections")->fetchAll(PDO::FETCH_NUM) as $r) {
+    require_once __DIR__ . '/branch_scope.php';
+    $cs_w = ["status = 'Active'"];
+    $cs_p = [];
+    if (function_exists('branch_apply_filter')) {
+        branch_apply_filter($cs_w, $cs_p);
+    }
+    $cs_st = $pdo->prepare("SELECT id, class_id, shift_id FROM academic_sections WHERE " . implode(' AND ', $cs_w));
+    $cs_st->execute($cs_p);
+    foreach ($cs_st->fetchAll(PDO::FETCH_NUM) as $r) {
         $__cs_rows[] = [(int) $r[0], (int) $r[1], (int) $r[2]];
     }
 } catch (Throwable $e) {
