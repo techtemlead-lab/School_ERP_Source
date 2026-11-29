@@ -1,4 +1,7 @@
 <?php
+require_once __DIR__ . '/../config/website_settings.php';
+ws_ensure_schema($pdo);
+
 // admin/institute.php - Institute Settings (এখন আসল DB backend সহ)
 $institute_msg = $_SESSION['institute_msg'] ?? '';
 $institute_err = $_SESSION['institute_err'] ?? '';
@@ -125,14 +128,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['update_institute']) 
                     "UPDATE institute_settings SET
                         eiin_no = ?, institute_name = ?, phone_number = ?, slogan = ?, email = ?,
                         short_description = ?, why_choose_institute = ?,
+                        logo_shape = ?, logo_height = ?, logo_bg = ?,
                         favicon_path = " . ($remove_favicon ? "NULL" : "COALESCE(?, favicon_path)") . ",
                         banner_path  = " . ($remove_banner ? "NULL" : "COALESCE(?, banner_path)") . ",
                         logo_path    = " . ($remove_logo ? "NULL" : "COALESCE(?, logo_path)") . "
                      WHERE id = 1"
                 );
+                $in_logo_shape = array_key_exists($_POST['logo_shape'] ?? '', ws_logo_shapes()) ? $_POST['logo_shape'] : 'auto';
+                $in_logo_height = max(40, min(100, (int) ($_POST['logo_height'] ?? 64)));
+                $in_logo_bg = array_key_exists($_POST['logo_bg'] ?? '', ws_logo_bgs()) ? $_POST['logo_bg'] : 'transparent';
                 $bind = [
                     $eiin_no ?: null, $institute_name, $phone_number ?: null, $slogan ?: null, $email,
                     $short_desc, $why_choose ?: null,
+                    $in_logo_shape, $in_logo_height, $in_logo_bg,
                 ];
                 if (!$remove_favicon) { $bind[] = $final_favicon_path; }
                 if (!$remove_banner)  { $bind[] = $final_banner_path; }
@@ -179,6 +187,7 @@ if (!$settings) {
         'facebook_page' => '', 'youtube_video' => '', 'admin_theme' => 'Deep Green', 'website_theme' => 'E-Learning',
         'eiin_no' => '', 'institute_name' => '', 'phone_number' => '', 'slogan' => '', 'email' => '',
         'favicon_path' => null, 'banner_path' => null, 'logo_path' => null,
+        'logo_shape' => 'auto', 'logo_height' => 64, 'logo_bg' => 'transparent',
         'short_description' => '', 'why_choose_institute' => '', 'admission_type' => 'General',
     ];
 }
@@ -325,7 +334,7 @@ function institute_sanitize_richtext(string $html): string
                     <?php if (!empty($settings['logo_path'])): ?>
                         <div class="mt-2 d-flex align-items-center gap-2">
                             <a href="../<?php echo iv($settings['logo_path']); ?>" target="_blank">
-                                <img src="../<?php echo iv($settings['logo_path']); ?>" alt="Logo" style="width:36px;height:36px;object-fit:contain;border:1px solid #dee2e6;border-radius:4px;padding:2px;background:#fff;">
+                                <img src="../<?php echo iv($settings['logo_path']); ?>" alt="Logo" style="height:48px;width:auto;max-width:140px;object-fit:contain;border:1px solid #dee2e6;border-radius:4px;padding:3px;background:#fff;">
                             </a>
                             <div class="form-check mb-0">
                                 <input class="form-check-input" type="checkbox" name="remove_logo" value="1" id="removeLogo">
@@ -334,6 +343,24 @@ function institute_sanitize_richtext(string $html): string
                         </div>
                     <?php endif; ?>
                 </div>
+            </div>
+            <div class="row mb-3 align-items-center">
+                <label class="col-sm-3 col-form-label fw-bold text-end" style="font-size: 13.5px;">Logo Shape / Style</label>
+                <div class="col-sm-3">
+                    <select name="logo_shape" class="form-select">
+                        <?php $cur_ls = $settings['logo_shape'] ?? 'auto'; foreach (ws_logo_shapes() as $sk => $slbl): ?>
+                            <option value="<?php echo iv($sk); ?>" <?php echo $cur_ls === $sk ? 'selected' : ''; ?>><?php echo iv($slbl); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-sm-3">
+                    <div class="input-group">
+                        <span class="input-group-text small">Height</span>
+                        <input type="number" name="logo_height" class="form-control" min="40" max="100" value="<?php echo (int) ($settings['logo_height'] ?? 64); ?>">
+                        <span class="input-group-text small">px</span>
+                    </div>
+                </div>
+                <input type="hidden" name="logo_bg" value="<?php echo iv($settings['logo_bg'] ?? 'transparent'); ?>">
             </div>
             <div class="row mb-3 align-items-start">
                 <label class="col-sm-3 col-form-label fw-bold text-end pt-2" style="font-size: 13.5px;">Short Description <span class="text-danger">*</span></label>

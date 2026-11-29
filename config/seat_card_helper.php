@@ -1341,7 +1341,7 @@ if (!function_exists('ac_css')) {
     background: linear-gradient(135deg, #0f3d3e 0%, #0f766e 100%);
 }
 .admitcard2 .ad-logo {
-    width: 48px; height: 48px; flex: 0 0 48px; border-radius: 50%; background: #fff; padding: 3px;
+    min-width: 48px; max-width: 96px; height: 48px; flex: 0 0 auto; border-radius: 8px; background: #fff; padding: 3px 5px;
     display: flex; align-items: center; justify-content: center; overflow: hidden;
 }
 .admitcard2 .ad-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }

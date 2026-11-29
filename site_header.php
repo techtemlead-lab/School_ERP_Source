@@ -18,6 +18,8 @@ sms_ensure_schema($pdo);
 // এখানে একবার লোড করলেই t() হেল্পার ফাংশন এবং current_lang() পুরো পেজে ব্যবহার করা যাবে
 require_once __DIR__ . '/config/lang.php';
 require_once __DIR__ . '/config/html_security.php';
+require_once __DIR__ . '/config/website_settings.php';
+$ws = ws_get($pdo);
 
 if (!isset($inst)) {
     $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
@@ -43,13 +45,16 @@ if (is_array($inst) && array_diff(['institute_name', 'slogan', 'phone_number', '
 }
 
 $sms_settings_hdr = $pdo->query("SELECT * FROM sms_settings WHERE id = 1")->fetch();
-$show_video_home_hdr   = $sms_settings_hdr ? (bool) $sms_settings_hdr['show_video_home'] : true;
-$show_gallery_home_hdr = $sms_settings_hdr ? (bool) $sms_settings_hdr['show_gallery_home'] : true;
+$show_video_home_hdr   = (bool) ($ws['show_video_home'] ?? ($sms_settings_hdr['show_video_home'] ?? true));
+$show_gallery_home_hdr = (bool) ($ws['show_gallery_home'] ?? ($sms_settings_hdr['show_gallery_home'] ?? true));
+$hdr_theme_raw         = (string) ($inst['website_theme'] ?? ($sms_settings_hdr['website_theme'] ?? 'E-Learning'));
+$hdr_theme_class       = ($hdr_theme_raw === 'Standard') ? 'theme-standard' : 'theme-elearning';
+$hdr_eiin_portal       = !empty($ws['eiin_portal_url']) ? (erp_safe_url($ws['eiin_portal_url'], true) ?: 'about.php') : 'about.php';
 // Website Module > Home Page Settings > Breaking News Bar Position থেকে —
 // হিরো/স্লাইডার সেকশনের উপরে না নিচে দেখাবে (ডিফল্ট: উপরে)। "SELECT *" ব্যবহার করা
 // হচ্ছে যাতে sms_ensure_schema() দিয়ে কলাম self-heal হওয়ার সাথে সাথেই — কোনো নির্দিষ্ট
 // কলাম-নাম বাদ পড়ে যাওয়ার (এবং চুপচাপ পুরনো ভ্যালু রয়ে যাওয়ার) সুযোগ না থাকে
-$hdr_breaking_news_position = (isset($sms_settings_hdr['breaking_news_position']) && $sms_settings_hdr['breaking_news_position'] === 'below_hero')
+$hdr_breaking_news_position = (($ws['breaking_news_position'] ?? ($sms_settings_hdr['breaking_news_position'] ?? 'above_hero')) === 'below_hero')
     ? 'below_hero' : 'above_hero';
 
 // Website Module > Board Result — Admin থেকে সেভ করা Result লিংক থাকলে সেটাই দেখানো হবে,
@@ -114,15 +119,16 @@ $hdr_render_actions = function () use ($hdr_login_links) {
 };
 ?>
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
+<link rel="stylesheet" href="assets/css/public_site.css?v=1">
 <style>
     :root {
         --primary: #0a2540;
-        --accent: #10b981;
+        --accent: <?php echo $hdr_theme_class === 'theme-standard' ? '#1e3a8a' : '#10b981'; ?>;
         --secondary: #f8fafc;
         --text-dark: #1e293b;
         --text-light: #64748b;
-        --btn-blue: #3b82f6;
-        --teal-card: #00bcd4;
+        --btn-blue: <?php echo $hdr_theme_class === 'theme-standard' ? '#1e40af' : '#3b82f6'; ?>;
+        --teal-card: <?php echo $hdr_theme_class === 'theme-standard' ? '#1e3a8a' : '#00bcd4'; ?>;
     }
 
     /* ================= TOP BAR ================= */
@@ -164,11 +170,6 @@ $hdr_render_actions = function () use ($hdr_login_links) {
     .logo-container { display: flex; align-items: center; gap: 15px; text-decoration: none; min-width: 0; }
     /* ব্যানার ছবি আপলোড থাকলে লোগো+নামের বদলে ঠিক এই জায়গায় (একই উচ্চতায়) শুধু ব্যানার ছবিটা দেখাবে */
     .header-banner-img { height: 70px; width: auto; max-width: 100%; object-fit: contain; }
-    .site-logo {
-        width: 70px; height: 70px; object-fit: contain; flex-shrink: 0;
-        border-radius: 50%; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1); transition: transform 0.3s ease;
-    }
-    .site-logo:hover { transform: scale(1.05); }
     .school-name { min-width: 0; }
     .school-name h1 { font-size: 22px; color: var(--primary); line-height: 1.2; font-weight: 700; margin: 0; }
     .school-name p { font-size: 13px; color: var(--text-light); margin: 2px 0 0; line-height: 1.4; }
@@ -301,7 +302,6 @@ $hdr_render_actions = function () use ($hdr_login_links) {
         }
         .header-brand.is-stuck { box-shadow: 0 6px 20px rgba(10, 37, 64, 0.14); }
         .logo-container { flex: 1 1 auto; flex-direction: row; gap: 10px; }
-        .site-logo { width: 50px; height: 50px; }
         .school-name h1 {
             font-size: 18px; line-height: 1.3;
             display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
@@ -443,7 +443,6 @@ $hdr_render_actions = function () use ($hdr_login_links) {
         .top-bar { padding: 6px 12px; }
         .top-bar .tb-label { display: none; }
         .header-brand { padding: 7px 12px; gap: 10px; }
-        .site-logo { width: 46px; height: 46px; }
         .school-name h1 { font-size: 15.5px; line-height: 1.28; }
         .school-name p { font-size: 11.5px; margin-top: 1px; }
         .header-brand .header-actions { display: none; }
@@ -468,10 +467,10 @@ $hdr_render_actions = function () use ($hdr_login_links) {
     @media screen and (max-width: 991.98px) and (max-height: 500px) {
         html { scroll-padding-top: 70px; }
         .header-brand { padding-top: 5px; padding-bottom: 5px; }
-        .site-logo { width: 40px; height: 40px; }
         .school-name h1 { font-size: 15.5px; }
         .school-name p { display: none; }
     }
+    <?php echo ws_logo_css($ws); ?>
     @media (prefers-reduced-motion: reduce) {
         .navbar, .nav-backdrop, .header-brand, .nav-toggle { transition: none !important; }
     }
@@ -479,13 +478,14 @@ $hdr_render_actions = function () use ($hdr_login_links) {
         .nav-toggle, .hdr-quick-actions, .nav-backdrop, .nav-drawer-head, .nav-drawer-foot { display: none !important; }
     }
 </style>
+<script>document.body.classList.add('pub-body', '<?php echo $hdr_theme_class; ?>');</script>
 
 <!-- TOP HEADER -->
 <div class="top-bar">
     <div class="tb-eiin"><i class="fa-solid fa-building-columns tb-ico" aria-hidden="true"></i><?php echo t('eiin_label'); ?>: <?php echo site_val($inst['eiin_no'] ?? '', '123456'); ?></div>
     <div class="tb-links">
         <a href="tel:<?php echo $hdr_phone_link; ?>" class="tb-phone"><i class="fa-solid fa-phone tb-ico" aria-hidden="true"></i><span class="tb-label"><?php echo t('helpline_label'); ?>&nbsp;</span><?php echo $hdr_phone_text; ?></a>
-        <a href="#" class="tb-portal"><?php echo t('eiin_portal'); ?></a>
+        <a href="<?php echo htmlspecialchars($hdr_eiin_portal, ENT_QUOTES, 'UTF-8'); ?>" class="tb-portal"><?php echo t('eiin_portal'); ?></a>
         <div class="tb-lang-switch">
             <a href="<?php echo lang_switch_url('bn'); ?>" class="<?php echo current_lang() === 'bn' ? 'active' : ''; ?>">বাংলা</a>
             <span>|</span>
@@ -575,42 +575,87 @@ if (!function_exists('site_render_breaking_news_bar')) {
     <ul class="nav-links">
         <?php
         // কোন core মেনু কোন পেজে "active" দেখাবে
-        $hdr_active_map = ['nav_home' => 'home', 'nav_about' => 'about', 'nav_teachers' => 'teachers', 'nav_notice' => 'notices', 'nav_gallery' => 'gallery'];
-        // লিংক: '#anchor' হলে হোমপেজের সেকশন, ফাঁকা হলে page.php?id=..
-        $hdr_href = function (array $m) use ($sec) {
+        $hdr_active_map = [
+            'nav_home'     => 'home',
+            'nav_about'    => 'about',
+            'nav_academic' => 'academics',
+            'nav_teachers' => 'teachers',
+            'nav_notice'   => 'notices',
+            'nav_video'    => 'videos',
+            'nav_news'     => 'news',
+            'nav_career'   => 'careers',
+            'nav_gallery'  => 'gallery',
+            'nav_contact'  => 'contact',
+        ];
+        // লিংক: '#anchor' হলে রিয়েল পেজে বা হোমপেজ সেকশনে পাঠায়, ফাঁকা হলে page.php?id=..
+        $hdr_core_fallback = [
+            'nav_academic' => 'academics.php',
+            'nav_video'    => 'videos.php',
+            'nav_news'     => 'news.php',
+            'nav_career'   => 'careers.php',
+            'nav_contact'  => 'contact.php',
+            'nav_result'   => 'academic_result.php',
+        ];
+        $hdr_href = function (array $m) use ($sec, $hdr_core_fallback) {
+            $k = $m['title_key'] ?? '';
             $l = wm_url($m);
+            if (isset($hdr_core_fallback[$k]) && ($l === '' || $l[0] === '#')) {
+                return $hdr_core_fallback[$k];
+            }
             return (isset($l[0]) && $l[0] === '#' && strlen($l) > 1) ? $sec(substr($l, 1)) : $l;
         };
         foreach ($hdr_menu_tree as $mi):
             $key = $mi['title_key'] ?? '';
-            if ($key === 'nav_video' && !$show_video_home_hdr) continue;
-            if ($key === 'nav_gallery' && !$show_gallery_home_hdr) continue;
             $label = $key !== '' ? t($key) : htmlspecialchars($mi['title']);
             $ico   = htmlspecialchars($mi['icon'] ?: 'fa-link');
             $blank = !empty($mi['open_new_tab']) ? ' target="_blank" rel="noopener"' : '';
             $is_result = ($key === 'nav_result');
             $kids  = $mi['children'];
+            $builtin_kids = [];
+            if ($key === 'nav_about' && !$kids) {
+                $builtin_kids = [
+                    ['href' => 'about.php',      'label' => t('nav_about'),      'active' => $current_page === 'about'],
+                    ['href' => 'why_choose.php', 'label' => t('nav_why_choose'), 'active' => $current_page === 'why_choose'],
+                    ['href' => 'messages.php',   'label' => t('nav_messages'),   'active' => $current_page === 'messages'],
+                    ['href' => 'branches.php',   'label' => t('nav_branches'),   'active' => $current_page === 'branches'],
+                ];
+            } elseif ($key === 'nav_academic' && !$kids) {
+                $builtin_kids = [
+                    ['href' => 'academics.php',             'label' => t('nav_curriculum'),         'active' => $current_page === 'academics'],
+                    ['href' => 'academics.php#downloads',   'label' => t('nav_syllabus_downloads'), 'active' => false],
+                    ['href' => 'events.php',                'label' => t('nav_events'),             'active' => $current_page === 'events'],
+                ];
+                if ($show_video_home_hdr) {
+                    $builtin_kids[] = ['href' => 'videos.php', 'label' => t('nav_video'), 'active' => $current_page === 'videos'];
+                }
+            }
             $on = (isset($hdr_active_map[$key]) && $current_page === $hdr_active_map[$key])
                 || ($is_result && $hdr_is_result_pg)
+                || ($key === 'nav_about' && in_array($current_page, ['about', 'why_choose', 'messages', 'branches'], true))
+                || ($key === 'nav_academic' && in_array($current_page, ['academics', 'events', 'videos'], true))
                 || $current_page === 'page_' . $mi['id'];
             foreach ($kids as $k) { if ($current_page === 'page_' . $k['id']) $on = true; }
-            if ($is_result || $kids):
+            if ($is_result || $kids || $builtin_kids):
+                $dd_href = $is_result ? 'academic_result.php' : $hdr_href($mi);
         ?>
         <li class="nav-item-dropdown"<?php echo $is_result ? ' id="resultNavDropdown"' : ''; ?>>
-            <a href="#" class="nav-dd-toggle <?php echo $on ? 'active' : ''; ?>" role="button" aria-haspopup="true" aria-expanded="false"><span class="nav-ico" aria-hidden="true"><i class="fa-solid <?php echo $ico; ?>"></i></span><?php echo $label; ?> <i class="fa-solid fa-chevron-down nav-caret" aria-hidden="true"></i></a>
+            <a href="<?php echo htmlspecialchars($dd_href, ENT_QUOTES, 'UTF-8'); ?>" class="nav-dd-toggle <?php echo $on ? 'active' : ''; ?>" role="button" aria-haspopup="true" aria-expanded="false"><span class="nav-ico" aria-hidden="true"><i class="fa-solid <?php echo $ico; ?>"></i></span><?php echo $label; ?> <i class="fa-solid fa-chevron-down nav-caret" aria-hidden="true"></i></a>
             <div class="dropdown-menu">
                 <?php if ($is_result): ?>
-                <?php if ($hdr_board_results): foreach ($hdr_board_results as $br): ?>
-                <a href="<?php echo htmlspecialchars(erp_safe_url($br['result_link'], true) ?: '#', ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer"><?php echo htmlspecialchars($br['title']); ?></a>
+                <?php if ($hdr_board_results): foreach ($hdr_board_results as $br): $brSafe = erp_safe_url($br['result_link'], true); if (!$brSafe) continue; ?>
+                <a href="<?php echo htmlspecialchars($brSafe, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer"><?php echo htmlspecialchars($br['title']); ?></a>
                 <?php endforeach; else: ?>
                 <a href="https://www.educationboardresults.gov.bd/" target="_blank" rel="noopener"><?php echo t('nav_result_board'); ?></a>
                 <?php endif; ?>
                 <a href="academic_result.php" class="<?php echo $current_page === 'academic_result' ? 'active' : ''; ?>"><?php echo t('nav_result_academic'); ?></a>
                 <a href="result_statistics.php" class="<?php echo $current_page === 'result_statistics' ? 'active' : ''; ?>"><?php echo t('nav_result_stats'); ?></a>
                 <?php endif; ?>
-                <?php if (!$is_result && trim((string) $mi['link']) !== '' && trim((string) $mi['link']) !== '#'): ?>
+                <?php if (!$is_result && !$builtin_kids && trim((string) $mi['link']) !== '' && trim((string) $mi['link']) !== '#'): ?>
                 <a href="<?php echo htmlspecialchars($hdr_href($mi)); ?>"<?php echo $blank; ?>><?php echo $label; ?></a>
                 <?php endif; ?>
+                <?php foreach ($builtin_kids as $bk): ?>
+                <a href="<?php echo htmlspecialchars($bk['href'], ENT_QUOTES, 'UTF-8'); ?>" class="<?php echo $bk['active'] ? 'active' : ''; ?>"><?php echo htmlspecialchars($bk['label']); ?></a>
+                <?php endforeach; ?>
                 <?php foreach ($kids as $k): ?>
                 <a href="<?php echo htmlspecialchars($hdr_href($k)); ?>"<?php echo !empty($k['open_new_tab']) ? ' target="_blank" rel="noopener"' : ''; ?> class="<?php echo $current_page === 'page_' . $k['id'] ? 'active' : ''; ?>"><?php echo htmlspecialchars($k['title']); ?></a>
                 <?php endforeach; ?>

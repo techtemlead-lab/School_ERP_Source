@@ -220,6 +220,7 @@ function wgtv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT
                                 <td class="small text-truncate" style="max-width:200px;"><a href="<?php echo wgtv($gd['doc_link']); ?>" target="_blank"><?php echo wgtv($gd['doc_link']); ?></a></td>
                                 <td><?php echo $gd['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                 <td class="text-nowrap">
+                                    <button type="button" class="btn btn-sm <?php echo $gd['is_active'] ? 'btn-outline-warning' : 'btn-outline-success'; ?>" title="<?php echo $gd['is_active'] ? 'Hide' : 'Show'; ?>" onclick="return wcRowAction('index.php?page=<?php echo $wgt_tab_page; ?>', 'toggle_govt_doc', <?php echo (int) $gd['id']; ?>, '');"><i class="fa-solid <?php echo $gd['is_active'] ? 'fa-eye-slash' : 'fa-eye'; ?>"></i></button>
                                     <a href="index.php?page=<?php echo $wgt_tab_page; ?>&view=edit&id=<?php echo (int) $gd['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
                                     <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=<?php echo $wgt_tab_page; ?>', 'delete_govt_doc', <?php echo (int) $gd['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
                                 </td>

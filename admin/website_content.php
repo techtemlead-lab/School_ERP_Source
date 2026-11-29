@@ -454,7 +454,7 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
                                     <td><?php echo (int)$w['sort_order']; ?></td>
                                     <td><?php echo $w['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                     <td class="text-nowrap">
-                                        <a href="index.php?page=website_why_choose&view=edit&id=<?php echo (int) $w['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View / Edit"><i class="fa-solid fa-eye"></i></a>
+                                        <button type="button" class="btn btn-sm <?php echo $w['is_active'] ? 'btn-outline-warning' : 'btn-outline-success'; ?>" title="<?php echo $w['is_active'] ? 'Hide' : 'Show'; ?>" onclick="return wcRowAction('index.php?page=website_why_choose', 'toggle_why_choose', <?php echo (int) $w['id']; ?>, '');"><i class="fa-solid <?php echo $w['is_active'] ? 'fa-eye-slash' : 'fa-eye'; ?>"></i></button>
                                         <a href="index.php?page=website_why_choose&view=edit&id=<?php echo (int) $w['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=website_why_choose', 'delete_why_choose', <?php echo (int) $w['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
                                     </td>
@@ -736,7 +736,7 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
                                     <td class="small text-muted"><?php echo wcv(mb_strimwidth($c['content'], 0, 80, '...')); ?></td>
                                     <td><?php echo $c['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                     <td class="text-nowrap">
-                                        <a href="index.php?page=website_content&view=edit&id=<?php echo (int) $c['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View / Edit"><i class="fa-solid fa-eye"></i></a>
+                                        <button type="button" class="btn btn-sm <?php echo $c['is_active'] ? 'btn-outline-warning' : 'btn-outline-success'; ?>" title="<?php echo $c['is_active'] ? 'Hide' : 'Show'; ?>" onclick="return wcRowAction('index.php?page=website_content', 'toggle_content', <?php echo (int) $c['id']; ?>, '');"><i class="fa-solid <?php echo $c['is_active'] ? 'fa-eye-slash' : 'fa-eye'; ?>"></i></button>
                                         <a href="index.php?page=website_content&view=edit&id=<?php echo (int) $c['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=website_content', 'delete_content', <?php echo (int) $c['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
                                     </td>
@@ -829,7 +829,7 @@ function wcv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_Q
                                     <td><?php echo (int)$n['sort_order']; ?></td>
                                     <td><?php echo $n['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                     <td class="text-nowrap">
-                                        <a href="index.php?page=website_breaking_news&view=edit&id=<?php echo (int) $n['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View / Edit"><i class="fa-solid fa-eye"></i></a>
+                                        <button type="button" class="btn btn-sm <?php echo $n['is_active'] ? 'btn-outline-warning' : 'btn-outline-success'; ?>" title="<?php echo $n['is_active'] ? 'Hide' : 'Show'; ?>" onclick="return wcRowAction('index.php?page=website_breaking_news', 'toggle_breaking_news', <?php echo (int) $n['id']; ?>, '');"><i class="fa-solid <?php echo $n['is_active'] ? 'fa-eye-slash' : 'fa-eye'; ?>"></i></button>
                                         <a href="index.php?page=website_breaking_news&view=edit&id=<?php echo (int) $n['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=website_breaking_news', 'delete_breaking_news', <?php echo (int) $n['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
                                     </td>

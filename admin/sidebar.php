@@ -478,6 +478,7 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
             <ul class="collapse submenu" id="websiteModuleSubmenu">
+                <li><a href="index.php?page=website_settings">Website Settings</a></li>
                 <li><a href="index.php?page=website_slider">Slider List</a></li>
                 <li><a href="index.php?page=website_message">Message Corner</a></li>
                 <li><a href="index.php?page=website_why_choose">Why Choose Image</a></li>
@@ -494,6 +495,8 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
                 <li><a href="index.php?page=website_board_result">Board Result</a></li>
                 <li><a href="index.php?page=website_useful_links">Useful Links</a></li>
                 <li><a href="index.php?page=website_social">Social Media</a></li>
+                <li><a href="index.php?page=website_downloads">Downloads &amp; Syllabus</a></li>
+                <li><a href="index.php?page=website_inquiries">Contact Inquiries</a></li>
                 <?php if ($sb_is_govt_theme): ?>
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#govtThemeSubmenu" aria-expanded="false" title="Govt Theme Settings">

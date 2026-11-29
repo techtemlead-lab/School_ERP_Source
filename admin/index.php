@@ -152,8 +152,9 @@ if (empty($_SESSION['login_locked_until'])) { $_SESSION['login_locked_until'] = 
 // অন্তত একটা Branch তৈরি করা থাকলেই লগইন ফর্মে Branch সিলেক্ট দেখানো হবে (এক branch হলেও, যাতে
 // শুরু থেকেই স্পষ্ট থাকে — Super Admin ছাড়া বাকি সবার জন্য সিলেকশন করা বাধ্যতামূলক, যদি না তার
 // Username-এ User Management থেকে আগে থেকেই একটা নির্দিষ্ট Branch অ্যাসাইন করা থাকে)
-$branch_login_list  = branch_list_active($pdo);
+$branch_login_list   = branch_list_active($pdo);
 $branch_login_needed = !empty($branch_login_list);
+$single_branch_id    = (count($branch_login_list) === 1) ? (int) $branch_login_list[0]['id'] : 0;
 
 // Check Login
 if (!isset($_SESSION['admin_logged'])) {
@@ -202,7 +203,10 @@ if (!isset($_SESSION['admin_logged'])) {
                 $sa_active_branch_id = null;
                 if ($branch_login_needed) {
                     $sa_posted_branch_id = (int) ($_POST['branch_id'] ?? 0);
-                    $sa_valid_branch_ids = array_column($branch_login_list, 'id');
+                    if ($sa_posted_branch_id <= 0 && $single_branch_id > 0) {
+                        $sa_posted_branch_id = $single_branch_id;
+                    }
+                    $sa_valid_branch_ids = array_map('intval', array_column($branch_login_list, 'id'));
                     if ($sa_posted_branch_id <= 0 || !in_array($sa_posted_branch_id, $sa_valid_branch_ids, true)) {
                         $sa_branch_error = 'অনুগ্রহ করে আপনার Branch সিলেক্ট করুন।';
                     } else {
@@ -254,11 +258,13 @@ if (!isset($_SESSION['admin_logged'])) {
                     $branch_login_error = '';
                     $resolved_branch_id = null;
                     if ($branch_login_needed) {
-                        // এখন থেকে Branch সিলেক্ট করা বাধ্যতামূলক — user-এর একটা assigned
-                        // branch_id থাকলেও লগইন ফর্মে সেই branch-ই সিলেক্ট করতে হবে, খালি রেখে
-                        // বা অন্য branch সিলেক্ট করে লগইন করা যাবে না।
+                        // একটাই active branch থাকলে ফর্মে/পোস্টে সেটা অটো-সিলেক্ট হবে; ২ বা ততোধিক
+                        // branch থাকলে ম্যানুয়ালি সিলেক্ট করা বাধ্যতামূলক (এবং assigned branch থাকলে মিলতে হবে)।
                         $posted_branch_id = (int) ($_POST['branch_id'] ?? 0);
-                        $valid_branch_ids = array_column($branch_login_list, 'id');
+                        if ($posted_branch_id <= 0 && $single_branch_id > 0) {
+                            $posted_branch_id = $single_branch_id;
+                        }
+                        $valid_branch_ids = array_map('intval', array_column($branch_login_list, 'id'));
                         if ($posted_branch_id <= 0 || !in_array($posted_branch_id, $valid_branch_ids, true)) {
                             $branch_login_error = 'অনুগ্রহ করে আপনার Branch সিলেক্ট করুন।';
                         } elseif (!empty($su_row['branch_id']) && (int) $su_row['branch_id'] !== $posted_branch_id) {
@@ -346,14 +352,18 @@ if (!isset($_SESSION['admin_logged'])) {
 
                 <form method="POST" autocomplete="on">
                     <?php echo csrf_field(); ?>
-                    <?php if ($branch_login_needed): ?>
+                    <?php if ($branch_login_needed):
+                        $selected_branch_val = $_POST['branch_id'] ?? ($single_branch_id > 0 ? (string) $single_branch_id : '');
+                    ?>
                     <div class="lg-field">
                         <label class="lg-label">Branch</label>
                         <div class="lg-input"><i class="fa-solid fa-building-columns"></i>
                             <select name="branch_id" required>
-                                <option value="">-- Branch সিলেক্ট করুন --</option>
+                                <?php if ($single_branch_id <= 0): ?>
+                                    <option value="">-- Branch সিলেক্ট করুন --</option>
+                                <?php endif; ?>
                                 <?php foreach ($branch_login_list as $bl): ?>
-                                    <option value="<?php echo (int) $bl['id']; ?>" <?php echo (isset($_POST['branch_id']) && (string) $_POST['branch_id'] === (string) $bl['id']) ? 'selected' : ''; ?>><?php echo htmlspecialchars($bl['branch_name']); ?></option>
+                                    <option value="<?php echo (int) $bl['id']; ?>" <?php echo ((string) $selected_branch_val === (string) $bl['id']) ? 'selected' : ''; ?>><?php echo htmlspecialchars($bl['branch_name']); ?></option>
                                 <?php endforeach; ?>
                             </select></div>
                     </div>
@@ -1102,6 +1112,10 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Website Module > Useful Links';
                     } elseif ($page == 'website_social') {
                         echo 'Website Module > Social Media';
+                    } elseif ($page == 'website_downloads') {
+                        echo 'Website Module > Downloads & Syllabus';
+                    } elseif ($page == 'website_inquiries') {
+                        echo 'Website Module > Contact Inquiries';
                     } elseif ($page == 'website_govt_apa') {
                         echo 'Website Module > Govt Theme Settings > এপিএ (APA)';
                     } elseif ($page == 'website_govt_suddhachar') {
@@ -1247,6 +1261,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'transport_fees'            => 'transport_fees.php',
                 'transport_gps_settings'    => 'transport_gps_settings.php',
                 'transport_live_map'        => 'transport_live_map.php',
+                'website_settings' => 'website_settings.php',
                 'website_notice'  => 'website.php',
                 'website_slider'  => 'website.php',
                 'website_message' => 'website_message.php',
@@ -1263,6 +1278,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'website_board_result'  => 'website_misc.php',
                 'website_useful_links'  => 'website_misc.php',
                 'website_social'        => 'website_misc.php',
+                'website_downloads'     => 'website_misc.php',
+                'website_inquiries'     => 'website_misc.php',
                 'website_govt_apa'         => 'website_govt_theme.php',
                 'website_govt_suddhachar'  => 'website_govt_theme.php',
                 'student_import'  => 'student_import.php',

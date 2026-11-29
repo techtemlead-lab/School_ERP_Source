@@ -105,7 +105,7 @@ $lg_logo = login_ui_logo_url($pdo, '../');
                 <div class="lg-field">
                     <label class="lg-label">Employee (Teacher) ID</label>
                     <div class="lg-input"><i class="fa-solid fa-id-badge"></i>
-                        <input type="text" name="employee_id" placeholder="যেমন: 20260001" required autofocus></div>
+                        <input type="text" name="employee_id" placeholder="যেমন: 20260001" value="<?php echo tp_e($_POST['employee_id'] ?? ''); ?>" required autofocus></div>
                 </div>
                 <div class="lg-field">
                     <label class="lg-label">Password</label>

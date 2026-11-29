@@ -51,9 +51,36 @@ if (!function_exists('searchable_select_assets')) {
     var MIN_KEEP  = 3;     // এর নিচে নেমে গেলে আবার সাধারণ select
     var MAX_SHOW  = 400;   // একসাথে সর্বোচ্চ কয়টা অপশন আঁকবে (বাকিটা সার্চ করে পাবে)
     var MAP = new WeakMap();
+    var AUTO_SEEN = new WeakMap();
     var openW = null;
     var descValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
     var descIndex = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
+
+    function autoSelectIfSingle(sel) {
+        if (!sel || !sel.isConnected || sel.multiple || sel.size > 1 || sel.disabled) { return; }
+        if (sel.dataset.autoSelect === 'off' || sel.closest('.dataTables_length, .pagination')) { return; }
+        var curVal = descValue.get.call(sel);
+        var phOpt = sel.options[0];
+        var phText = phOpt ? String(phOpt.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        if (/(all|সব|সকল|any|none|combined|কোনো)/i.test(phText)) { return; }
+        var valid = [];
+        Array.prototype.forEach.call(sel.options, function (o) {
+            if (!o.disabled && !o.hidden && o.style.display !== 'none' && o.value !== '' && o.value !== '0') {
+                valid.push(o);
+            }
+        });
+        var sig = valid.map(function (o) { return o.value; }).join(',');
+        if (valid.length !== 1) { AUTO_SEEN.delete(sel); return; }
+        if (AUTO_SEEN.get(sel) === sig) { return; }
+        var isEntitySelect = /^(?:f_|s_|from_|to_|new_)?(?:branch|session|medium|shift|section|term|academic_session)(?:_id)?$/i.test(sel.name || '');
+        var hasSelectPrompt = /(select|সিলেক্ট|বেছে নিন|choose)/i.test(phText);
+        var intent = sel.required || sel.dataset.autoSelect === 'on' || (isEntitySelect && phOpt && (phOpt.value === '' || phOpt.value === '0') && hasSelectPrompt);
+        if (!intent) { return; }
+        AUTO_SEEN.set(sel, sig);
+        if (curVal !== '' && curVal !== '0') { return; }
+        descValue.set.call(sel, valid[0].value);
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
 
     function eligible(sel) {
         if (sel.multiple || sel.size > 1) { return false; }
@@ -287,6 +314,7 @@ if (!function_exists('searchable_select_assets')) {
         arr.forEach(check);
     }
     function check(sel) {
+        autoSelectIfSingle(sel);
         var w = MAP.get(sel);
         if (!sel.isConnected) { if (w) { destroy(sel); } return; }
         var n = sel.options.length;

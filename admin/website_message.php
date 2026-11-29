@@ -271,7 +271,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 <td><?php echo (int)$m['sort_order']; ?></td>
                                 <td><?php echo $m['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                 <td class="text-nowrap">
-                                    <a href="index.php?page=website_message&view=edit&id=<?php echo (int) $m['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View / Edit"><i class="fa-solid fa-eye"></i></a>
+                                    <button type="button" class="btn btn-sm <?php echo $m['is_active'] ? 'btn-outline-warning' : 'btn-outline-success'; ?>" title="<?php echo $m['is_active'] ? 'Hide' : 'Show'; ?>" onclick="return wcRowAction('index.php?page=website_message', 'toggle_message', <?php echo (int) $m['id']; ?>, '');"><i class="fa-solid <?php echo $m['is_active'] ? 'fa-eye-slash' : 'fa-eye'; ?>"></i></button>
                                     <a href="index.php?page=website_message&view=edit&id=<?php echo (int) $m['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
                                     <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=website_message', 'delete_message', <?php echo (int) $m['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
                                 </td>

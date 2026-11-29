@@ -69,6 +69,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $rank        = (int) ($_POST['rank'] ?? 1);
         $is_final    = ($_POST['is_final_term'] ?? 'NO') === 'YES' ? 1 : 0;
         $is_agg      = ($_POST['is_aggregated_result'] ?? 'NO') === 'YES' ? 1 : 0;
+        $web_pub     = ($_POST['website_result_publish'] ?? 'NO') === 'YES' ? 1 : 0;
         $status      = ($_POST['status'] ?? 'Active') === 'Inactive' ? 'Inactive' : 'Active';
         $session_id  = $current_session_id;
         $fee_month   = (int) ($_POST['fee_month'] ?? 0);
@@ -106,8 +107,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['et_err'] = $struct_err;
         } else {
             if ($id > 0) {
-                $sql = "UPDATE exam_terms SET term_name=?, rank=?, is_final_term=?, is_aggregated_result=?, status=?, fee_month=?, exam_fee_head_id=?" . ($has_struct ? ", parent_term_id=?, weight_pct=?" : "") . " WHERE id=?";
-                $args = [$term_name, $rank, $is_final, $is_agg, $status, $fee_month ?: null, $fee_head_id ?: null];
+                $sql = "UPDATE exam_terms SET term_name=?, rank=?, is_final_term=?, is_aggregated_result=?, website_result_publish=?, status=?, fee_month=?, exam_fee_head_id=?" . ($has_struct ? ", parent_term_id=?, weight_pct=?" : "") . " WHERE id=?";
+                $args = [$term_name, $rank, $is_final, $is_agg, $web_pub, $status, $fee_month ?: null, $fee_head_id ?: null];
                 if ($has_struct) { $args[] = $parent_id; $args[] = $weight; }
                 $args[] = $id;
                 $pdo->prepare($sql)->execute($args);
@@ -121,8 +122,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $pdo->prepare("UPDATE exam_terms SET formative_weight_pct = ? WHERE id = ?")->execute([$fw, $fid]);
                 }
             } else {
-                $sql = "INSERT INTO exam_terms (session_id, term_name, rank, is_final_term, is_aggregated_result, status, fee_month, exam_fee_head_id" . ($has_struct ? ", parent_term_id, weight_pct" : "") . ") VALUES (?, ?, ?, ?, ?, ?, ?, ?" . ($has_struct ? ", ?, ?" : "") . ")";
-                $args = [$session_id, $term_name, $rank, $is_final, $is_agg, $status, $fee_month ?: null, $fee_head_id ?: null];
+                $sql = "INSERT INTO exam_terms (session_id, term_name, rank, is_final_term, is_aggregated_result, website_result_publish, status, fee_month, exam_fee_head_id" . ($has_struct ? ", parent_term_id, weight_pct" : "") . ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?" . ($has_struct ? ", ?, ?" : "") . ")";
+                $args = [$session_id, $term_name, $rank, $is_final, $is_agg, $web_pub, $status, $fee_month ?: null, $fee_head_id ?: null];
                 if ($has_struct) { $args[] = $parent_id; $args[] = $weight; }
                 $pdo->prepare($sql)->execute($args);
                 $new_term_id = (int) $pdo->lastInsertId();
@@ -136,6 +137,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $pdo->prepare("UPDATE exam_terms SET formative_weight_pct = ? WHERE id = ?")->execute([$fw, $fid]);
                 }
             }
+        }
+    } elseif (isset($_POST['toggle_website_publish'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        if ($id > 0) {
+            $pdo->prepare("UPDATE exam_terms SET website_result_publish = NOT website_result_publish WHERE id = ?")->execute([$id]);
+            sec_log_activity($pdo, 'Result', 'Update', "Exam Term Website Publish টগল করা হয়েছে: আইডি {$id}");
+            $_SESSION['et_msg'] = 'Website Result Publish স্ট্যাটাস পরিবর্তন করা হয়েছে।';
         }
     } elseif (isset($_POST['delete_term'])) {
         $id = (int) ($_POST['id'] ?? 0);
@@ -169,7 +177,7 @@ $view = $_GET['view'] ?? 'list';
     }
     $d = $edit_row ?: [
         'id' => 0, 'term_name' => '', 'rank' => 0, 'is_final_term' => 0,
-        'is_aggregated_result' => 0, 'status' => 'Active', 'fee_month' => 0, 'exam_fee_head_id' => 0,
+        'is_aggregated_result' => 0, 'website_result_publish' => 0, 'status' => 'Active', 'fee_month' => 0, 'exam_fee_head_id' => 0,
         'parent_term_id' => (int) ($_GET['parent'] ?? 0), 'weight_pct' => '', // ?parent=ID হলে "+ Sub" বাটন থেকে এসেছে — প্যারেন্ট আগে থেকে সিলেক্ট
     ];
 
@@ -324,6 +332,20 @@ $view = $_GET['view'] ?? 'list';
             </div>
 
             <div class="row mb-4 align-items-center">
+                <label class="col-sm-3 col-form-label fw-bold text-end">Website Result Publish <span class="text-danger">*</span></label>
+                <div class="col-sm-6 d-flex gap-4 align-items-center">
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="website_result_publish" id="wpYes" value="YES" <?php echo !empty($d['website_result_publish']) ? 'checked' : ''; ?>>
+                        <label class="form-check-label" for="wpYes">YES (ওয়েবসাইটে দেখাবে)</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="radio" name="website_result_publish" id="wpNo" value="NO" <?php echo empty($d['website_result_publish']) ? 'checked' : ''; ?>>
+                        <label class="form-check-label" for="wpNo">NO (অপ্রকাশিত)</label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="row mb-4 align-items-center">
                 <label class="col-sm-3 col-form-label fw-bold text-end">Status <span class="text-danger">*</span></label>
                 <div class="col-sm-6">
                     <select name="status" class="form-select">
@@ -458,6 +480,7 @@ $view = $_GET['view'] ?? 'list';
                             <th>Final Term ?</th>
                             <th>Aggregated Result ?</th>
                             <?php if ($et_model_on): ?><th>Type / Weight</th><?php endif; ?>
+                            <th>Website Publish</th>
                             <th>Status</th>
                             <th>Actions</th>
                         </tr>
@@ -474,6 +497,7 @@ $view = $_GET['view'] ?? 'list';
                             </th>
                             <th></th>
                             <?php if ($et_model_on): ?><th></th><?php endif; ?>
+                            <th></th>
                             <th>
                                 <select name="f_status" id="et_f_status" class="form-select form-select-sm">
                                     <option value="All" <?php echo $f_status === 'All' ? 'selected' : ''; ?>>All</option>
@@ -493,6 +517,11 @@ $view = $_GET['view'] ?? 'list';
                                 <td><?php echo $row['is_final_term'] ? '<span class="badge bg-primary">Yes</span>' : '<span class="text-muted">No</span>'; ?></td>
                                 <td><?php echo $row['is_aggregated_result'] ? '<span class="badge bg-primary">Yes</span>' : '<span class="text-muted">No</span>'; ?></td>
                                 <?php if ($et_model_on): ?><td><?php echo rc_term_weight_cell_html($row, $et_names, $et_model_type); ?></td><?php endif; ?>
+                                <td>
+                                    <button type="button" class="btn btn-sm <?php echo !empty($row['website_result_publish']) ? 'btn-success' : 'btn-outline-secondary'; ?>" onclick="return wcRowAction('index.php?page=result_exam_terms', 'toggle_website_publish', <?php echo (int) $row['id']; ?>);" title="ওয়েবসাইট পাবলিশ টগল করুন">
+                                        <?php echo !empty($row['website_result_publish']) ? 'Published' : 'Hidden'; ?>
+                                    </button>
+                                </td>
                                 <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                                 <td class="text-nowrap">
                                     <?php if ($et_model_on && empty($row['parent_term_id']) && in_array($et_model_type, ['nested', 'standalone', 'avg_group'], true)): ?>
@@ -503,7 +532,7 @@ $view = $_GET['view'] ?? 'list';
                                 </td>
                             </tr>
                         <?php endforeach; else: ?>
-                            <tr><td colspan="<?php echo $et_model_on ? 8 : 7; ?>" class="text-center text-muted py-3">No data found</td></tr>
+                            <tr><td colspan="<?php echo $et_model_on ? 9 : 8; ?>" class="text-center text-muted py-3">No data found</td></tr>
                         <?php endif; ?>
                     </tbody>
                 </table>

@@ -364,6 +364,7 @@ if (!isset($page_map[$page])) { $page = 'dashboard'; }
             }
         }, { passive: true });
     </script>
+<?php if (isset($pdo)) { include __DIR__ . '/../config/class_scope_filter.php'; } // Class অনুযায়ী Shift/Section ও সিঙ্গেল-অপশন অটো-সিলেক্ট ?>
 <?php require_once __DIR__ . '/../config/searchable_select.php'; echo searchable_select_assets(); // বড় ড্রপডাউনে টাইপ করে সার্চ ?>
 <?php require_once __DIR__ . '/../config/table_print.php'; echo tprint_assets($pdo, $page ?? 'dashboard', 'teacher'); ?>
 </body>

@@ -104,10 +104,16 @@ function nl_qs(array $overrides = []): string
 </head>
 <body>
     <?php $current_page = 'notices'; require __DIR__ . '/site_header.php'; ?>
-    <div class="nl-banner"><?php echo t('all_notices'); ?></div>
+    <section class="pub-page-hero">
+        <div class="pub-hero-inner">
+            <div class="pub-breadcrumb"><a href="index.php"><?php echo t('nav_home'); ?></a> <span>/</span> <span><?php echo t('all_notices'); ?></span></div>
+            <h1><?php echo t('all_notices'); ?></h1>
+            <p><?php echo t('latest_notices_heading'); ?></p>
+        </div>
+    </section>
 
-    <div class="nl-wrap">
-        <div class="nl-card">
+    <div class="pub-container" style="max-width:940px;">
+        <div class="pub-card">
             <form method="GET" action="notices.php" class="nl-filters">
                 <input type="text" name="q" placeholder="<?php echo t('search_notice_ph'); ?>" value="<?php echo nl_val($f_title); ?>">
                 <?php if ($branches): ?>
@@ -148,9 +154,6 @@ function nl_qs(array $overrides = []): string
         <a href="index.php" class="nl-back">&larr; <?php echo t('back_to_home'); ?></a>
     </div>
 
-    <footer class="site-footer">
-        <div>&copy; <?php echo date('Y'); ?> <?php echo nl_val($inst['institute_name'], 'Your School Name'); ?> — <?php echo t('all_rights_reserved'); ?></div>
-        <div style="margin-top:6px;"><a href="index.php"><?php echo t('home_label'); ?></a>|<a href="notices.php"><?php echo t('all_notices'); ?></a></div>
-    </footer>
+    <?php require __DIR__ . '/site_footer.php'; ?>
 </body>
 </html>
