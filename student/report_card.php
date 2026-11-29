@@ -5,8 +5,10 @@ if (!isset($pdo, $student) || empty($_SESSION['student_logged'])) {
     erp_stop(403, 'Open this page from the Student Portal.');
 }
 require_once __DIR__ . '/../config/report_card_helpers.php';
+require_once __DIR__ . '/../config/public_result_helpers.php';
 require_once __DIR__ . '/../config/subject_religion.php';
 require_once __DIR__ . '/../config/exam_fee_helpers.php';
+pr_ensure_result_tables($pdo);
 
 function src_rc_e($v): string { return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8'); }
 

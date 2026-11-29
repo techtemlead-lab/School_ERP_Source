@@ -872,8 +872,16 @@ function demo_seed_features(PDO $pdo): void
             'term_name' => 'First Term',
             'rank' => 1,
             'is_final_term' => 0,
+            'website_result_publish' => 1,
             'status' => 'Active',
         ], ['session_id' => $sessionId, 'term_name' => 'First Term']);
+        if ($termId > 0) {
+            try {
+                if ((int) $pdo->query("SELECT COUNT(*) FROM exam_terms WHERE website_result_publish = 1")->fetchColumn() === 0) {
+                    $pdo->prepare("UPDATE exam_terms SET website_result_publish = 1 WHERE id = ?")->execute([$termId]);
+                }
+            } catch (Throwable $e) {}
+        }
     }
     $partId = 0;
     if ($sessionId) {

@@ -128,6 +128,7 @@ if ($et_model_on) { $rows = rc_term_tree_order($rows); }
                     <th>Final Term ?</th>
                     <th>Aggregated Result ?</th>
                     <?php if ($et_model_on): ?><th>Type / Weight</th><?php endif; ?>
+                    <th>Website Publish</th>
                     <th>Status</th>
                     <th>Actions</th>
                 </tr>
@@ -144,6 +145,7 @@ if ($et_model_on) { $rows = rc_term_tree_order($rows); }
                     </th>
                     <th></th>
                     <?php if ($et_model_on): ?><th></th><?php endif; ?>
+                    <th></th>
                     <th>
                         <select name="f_status" id="et_f_status" class="form-select form-select-sm">
                             <option value="All" <?php echo $f_status === 'All' ? 'selected' : ''; ?>>All</option>
@@ -163,6 +165,11 @@ if ($et_model_on) { $rows = rc_term_tree_order($rows); }
                         <td><?php echo $row['is_final_term'] ? '<span class="badge bg-primary">Yes</span>' : '<span class="text-muted">No</span>'; ?></td>
                         <td><?php echo $row['is_aggregated_result'] ? '<span class="badge bg-primary">Yes</span>' : '<span class="text-muted">No</span>'; ?></td>
                         <?php if ($et_model_on): ?><td><?php echo rc_term_weight_cell_html($row, $et_names, $et_model_type); ?></td><?php endif; ?>
+                        <td>
+                            <button type="button" class="btn btn-sm <?php echo !empty($row['website_result_publish']) ? 'btn-success' : 'btn-outline-secondary'; ?>" onclick="return wcRowAction('index.php?page=result_exam_terms', 'toggle_website_publish', <?php echo (int) $row['id']; ?>);" title="ওয়েবসাইট পাবলিশ টগল করুন">
+                                <?php echo !empty($row['website_result_publish']) ? 'Published' : 'Hidden'; ?>
+                            </button>
+                        </td>
                         <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                         <td class="text-nowrap">
                             <?php if ($et_model_on && empty($row['parent_term_id']) && in_array($et_model_type, ['nested', 'standalone', 'avg_group'], true)): ?>
@@ -173,7 +180,7 @@ if ($et_model_on) { $rows = rc_term_tree_order($rows); }
                         </td>
                     </tr>
                 <?php endforeach; else: ?>
-                    <tr><td colspan="<?php echo $et_model_on ? 8 : 7; ?>" class="text-center text-muted py-3">No data found</td></tr>
+                    <tr><td colspan="<?php echo $et_model_on ? 9 : 8; ?>" class="text-center text-muted py-3">No data found</td></tr>
                 <?php endif; ?>
             </tbody>
         </table>
