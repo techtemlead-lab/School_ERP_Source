@@ -56,7 +56,7 @@ $pdo->exec(
         calculate_merit_position_by_marks TINYINT(1) NOT NULL DEFAULT 0,
         enable_merit_tiebreaker TINYINT(1) NOT NULL DEFAULT 1,
         aggregate_result_type VARCHAR(50) NOT NULL DEFAULT 'Terms Wise Percentage',
-        report_card_template VARCHAR(30) NOT NULL DEFAULT 'Govt. / MPO',
+        report_card_template VARCHAR(50) NOT NULL DEFAULT 'Govt. / MPO',
         left_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Teacher',
         middle_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Coordinator',
         right_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Headmaster',
@@ -75,14 +75,8 @@ $pdo->exec(
 );
 $pdo->exec("INSERT IGNORE INTO exam_result_settings (id) VALUES (1)");
 
-// পুরনো ইনস্টলেশনে (নতুন কলাম যোগ হওয়ার আগে তৈরি হলে) কলাম না থাকলে নিরাপদে যোগ করা হয়
-$ers_cols = $pdo->query("SHOW COLUMNS FROM exam_result_settings")->fetchAll(PDO::FETCH_COLUMN);
-if (!in_array('show_absent_count', $ers_cols, true)) {
-    $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN show_absent_count TINYINT(1) NOT NULL DEFAULT 1 AFTER show_working_days_attend_absent");
-}
-if (!in_array('enable_merit_tiebreaker', $ers_cols, true)) {
-    $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN enable_merit_tiebreaker TINYINT(1) NOT NULL DEFAULT 1 AFTER calculate_merit_position_by_marks");
-}
+// পুরনো ইনস্টলেশনে (নতুন কলাম যোগ হওয়ার আগে তৈরি হলে) কলাম না থাকলে নিরাপদে যোগ ও VARCHAR(50) self-heal করা হয়
+rc_ensure_result_settings_schema($pdo);
 
 $pdo->exec(
     "CREATE TABLE IF NOT EXISTS exam_grade_points (
@@ -185,7 +179,8 @@ $pct_common_notes = [
     'প্রতিটা পরীক্ষার % আসে ঐ পরীক্ষার প্রাপ্ত নম্বর ÷ পূর্ণমান × ১০০ থেকে।',
     'পাস/ফেল ও গ্রেড ঠিক হয় ফাইনাল %-এর Grade Point সেটিং অনুযায়ী।',
 ];
-$report_templates = ['Govt. / MPO', 'School (Classic)'];
+$report_template_catalog = rc_report_card_templates();
+$report_templates = array_keys($report_template_catalog);
 $font_styles = ['Normal', 'Bold', 'Italic', 'Bold Italic'];
 $font_sizes = [10, 11, 12, 13, 14, 15, 16, 18, 20];
 
@@ -586,10 +581,13 @@ function render_color(string $name, string $label, string $val): void
         <div class="row mb-4 align-items-start">
             <label class="col-sm-3 col-form-label text-end">Report Card Templates</label>
             <div class="col-sm-8">
-                <?php foreach ($report_templates as $t): ?>
+                <?php foreach ($report_template_catalog as $t => $tdesc): ?>
                     <div class="form-check mb-2">
                         <input class="form-check-input" type="radio" name="report_card_template" id="tpl_<?php echo md5($t); ?>" value="<?php echo rsv($t); ?>" <?php echo $settings['report_card_template'] === $t ? 'checked' : ''; ?>>
-                        <label class="form-check-label" for="tpl_<?php echo md5($t); ?>"><?php echo rsv($t); ?></label>
+                        <label class="form-check-label" for="tpl_<?php echo md5($t); ?>">
+                            <strong><?php echo rsv($t); ?></strong>
+                            <span class="d-block small text-muted"><?php echo rsv($tdesc); ?></span>
+                        </label>
                     </div>
                 <?php endforeach; ?>
             </div>

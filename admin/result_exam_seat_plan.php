@@ -98,6 +98,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_seat_plan'])
         'room'       => trim($_POST['room'] ?? ''),
     ];
     $_SESSION['sp_opts'] = [
+        'template'   => sc_normalize_seat_template($_POST['template'] ?? 'modern_card'),
         'color_mode' => (($_POST['color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color',
         'show_photo' => !empty($_POST['show_photo']) ? 1 : 0,
     ];
@@ -141,13 +142,15 @@ $parts = $current_session_id
 if ($parts) { $parts->execute([$current_session_id]); $parts = $parts->fetchAll(); } else { $parts = []; }
 
 $sp_opts = is_array($_SESSION['sp_opts'] ?? null) ? $_SESSION['sp_opts'] : [];
+$sp_template = sc_normalize_seat_template($_GET['template'] ?? ($sp_opts['template'] ?? 'modern_card'));
 $sp_color = isset($_GET['color_mode'])
     ? (($_GET['color_mode'] === 'grayscale') ? 'grayscale' : 'color')
     : ((($sp_opts['color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color');
 $sp_photo = isset($_GET['show_photo'])
     ? (!empty($_GET['show_photo']) ? 1 : 0)
     : (!empty($sp_opts['show_photo']) ? 1 : 0);
-$_SESSION['sp_opts'] = ['color_mode' => $sp_color, 'show_photo' => $sp_photo];
+$_SESSION['sp_opts'] = ['template' => $sp_template, 'color_mode' => $sp_color, 'show_photo' => $sp_photo];
+$sp_templates_list = sc_seat_templates();
 
 $sp_brand_saved = !isset($sp_ac_settings['show_powered_by_seat']) || !empty($sp_ac_settings['show_powered_by_seat']);
 $sp_show_powered = erp_branding_resolve_show('seat_plan', $sp_brand_saved);
@@ -172,11 +175,12 @@ $view = $_GET['view'] ?? 'config';
     if (!empty($g['section_id'])) { $where[] = 'students.section_id = ?'; $params[] = $g['section_id']; }
     branch_apply_filter($where, $params, 'students.branch_id');
 
-    $sql = "SELECT students.*, academic_classes.class_name, academic_sections.section_name, academic_shifts.shift_name
+    $sql = "SELECT students.*, academic_classes.class_name, academic_sections.section_name, academic_shifts.shift_name, academic_groups.group_name
             FROM students
             LEFT JOIN academic_classes ON academic_classes.id = students.class_id
             LEFT JOIN academic_sections ON academic_sections.id = students.section_id
             LEFT JOIN academic_shifts ON academic_shifts.id = students.shift_id
+            LEFT JOIN academic_groups ON academic_groups.id = students.group_id
             WHERE " . implode(' AND ', $where) . "
             ORDER BY (students.roll_no + 0) ASC, students.roll_no ASC";
     $stmt = $pdo->prepare($sql);
@@ -198,7 +202,7 @@ $view = $_GET['view'] ?? 'config';
     $room = trim((string) ($g['room'] ?? ''));
     $seat_year = date('Y');
     ?>
-    <?php echo sc_css(); ?>
+    <?php echo sc_css($sp_template); ?>
 
     <div class="no-print d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
         <a href="index.php?page=result_exam_seat_plan" class="btn btn-secondary"><i class="fa-solid fa-arrow-left"></i> Back</a>
@@ -206,6 +210,11 @@ $view = $_GET['view'] ?? 'config';
             <form method="GET" class="d-flex align-items-center gap-2 flex-wrap">
                 <input type="hidden" name="page" value="result_exam_seat_plan">
                 <input type="hidden" name="view" value="output">
+                <select name="template" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Seat Plan Template">
+                    <?php foreach ($sp_templates_list as $tk => $tlbl): ?>
+                        <option value="<?php echo spv($tk); ?>"<?php echo $sp_template === $tk ? ' selected' : ''; ?>><?php echo spv($tlbl); ?></option>
+                    <?php endforeach; ?>
+                </select>
                 <select name="color_mode" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Print Color Mode">
                     <option value="color"<?php echo $sp_color === 'color' ? ' selected' : ''; ?>>Color</option>
                     <option value="grayscale"<?php echo $sp_color === 'grayscale' ? ' selected' : ''; ?>>Grayscale (B&amp;W)</option>
@@ -235,17 +244,25 @@ $view = $_GET['view'] ?? 'config';
     <?php if (!$students): ?>
         <div class="card-custom"><p class="text-muted mb-0">নির্বাচিত ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি।</p></div>
     <?php else: ?>
-        <div class="sc-grid<?php echo $sp_color === 'grayscale' ? ' sc-gray' : ''; ?>">
-            <?php foreach ($students as $st): ?>
-                <?php echo sc_card([
-                    'institute' => $sp_inst_name, 'logo' => $sp_logo_path,
-                    'room' => $room, 'term' => $term_name, 'part' => $part_name, 'year' => $seat_year,
-                    'name' => $st['name_en'], 'class' => $st['class_name'] ?? '', 'shift' => $st['shift_name'] ?? '',
-                    'section' => $st['section_name'] ?? '', 'roll' => $st['roll_no'], 'student_id' => $st['student_id'],
-                    'photo' => $st['photo_path'] ?? '', 'show_photo' => ($sp_photo === 1), 'show_powered_by' => $sp_show_powered,
-                ]); ?>
-            <?php endforeach; ?>
-        </div>
+        <?php
+        $sp_cards = [];
+        foreach ($students as $st) {
+            $sp_cards[] = [
+                'institute' => $sp_inst_name, 'logo' => $sp_logo_path,
+                'room' => $room, 'term' => $term_name, 'part' => $part_name, 'year' => $seat_year,
+                'name' => $st['name_en'], 'class' => $st['class_name'] ?? '', 'shift' => $st['shift_name'] ?? '',
+                'section' => $st['section_name'] ?? '', 'group' => $st['group_name'] ?? '',
+                'roll' => $st['roll_no'], 'student_id' => $st['student_id'],
+                'photo' => $st['photo_path'] ?? '', 'show_photo' => ($sp_photo === 1), 'show_powered_by' => $sp_show_powered,
+            ];
+        }
+        echo sc_render_seat_plan($sp_cards, [
+            'template' => $sp_template, 'color_mode' => $sp_color,
+            'institute' => $sp_inst_name, 'logo' => $sp_logo_path,
+            'term' => $term_name, 'part' => $part_name, 'year' => $seat_year,
+            'show_photo' => ($sp_photo === 1), 'show_powered_by' => $sp_show_powered,
+        ]);
+        ?>
     <?php endif; ?>
 
 <?php else: ?>
@@ -320,6 +337,14 @@ $view = $_GET['view'] ?? 'config';
             <hr>
             <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
                 <div class="d-flex align-items-center gap-3 flex-wrap">
+                    <div class="d-flex align-items-center gap-2">
+                        <label class="fw-bold mb-0 small">Template:</label>
+                        <select name="template" data-ss="off" class="form-select form-select-sm" style="width:auto;">
+                            <?php foreach ($sp_templates_list as $tk => $tlbl): ?>
+                                <option value="<?php echo spv($tk); ?>"<?php echo $sp_template === $tk ? ' selected' : ''; ?>><?php echo spv($tlbl); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
                     <div class="d-flex align-items-center gap-2">
                         <label class="fw-bold mb-0 small">Mode:</label>
                         <select name="color_mode" data-ss="off" class="form-select form-select-sm" style="width:auto;">
