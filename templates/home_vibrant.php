@@ -5,7 +5,7 @@
  * "Vibrant" — Dynamic Modern Bento Campus
  * Inspired by Geelong Grammar, DPS STS Dhaka, and Scholastica.
  */
-require_once __DIR__ . '/config/csrf.php';
+require_once __DIR__ . '/../config/csrf.php';
 $vib_lang = function_exists('current_lang') ? current_lang() : 'en';
 $vib_admission_on = function_exists('sp_module_enabled') ? sp_module_enabled('admission') : true;
 $vib_founded = trim((string) ($ws['founded_year'] ?? ''));
