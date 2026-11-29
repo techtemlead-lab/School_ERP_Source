@@ -1,9 +1,14 @@
 <?php
 require_once __DIR__.'/_guard.php';
+require_once __DIR__.'/_features.php';
 require_once __DIR__.'/../config/provisioning.php';
 masterRequireAccess($pdo_master,'create_tenant','add');
+ensureTenantSchoolPolicyColumn($pdo_master);
 $errors=[];$success=false;$manual_sql=null;$queued=false;
 $school_name=$school_code=$super_admin_username='';
+$policy = ($_SERVER['REQUEST_METHOD']??'GET')==='POST' && !empty($_POST['policy_submitted'])
+    ? master_policy_from_post($_POST)
+    : sp_default_policy();
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
  if(!csrf_verify($_POST['csrf_token']??null))$errors[]='Invalid security token. Reload the form.';
  else try {
@@ -104,7 +109,7 @@ require_once __DIR__ . '/_layout_top.php';
                         <div class="col-md-6">
                             <label class="form-label small fw-bold">Password *</label>
                             <div class="input-group">
-                                <input type="password" id="pw_super_admin" name="super_admin_password" minlength="12" class="form-control" required placeholder="কমপক্ষে ৬ ক্যারেক্টার" value="">
+                                <input type="password" id="pw_super_admin" name="super_admin_password" minlength="12" class="form-control" required placeholder="কমপক্ষে ১২ ক্যারেক্টার" value="">
                                 <button type="button" class="btn btn-outline-secondary" onclick="const f=document.getElementById('pw_super_admin'); f.type = f.type==='password' ? 'text' : 'password';">👁</button>
                             </div>
                         </div>
@@ -160,6 +165,8 @@ require_once __DIR__ . '/_layout_top.php';
                     </div>
 
                     <?php endif; ?>
+
+                    <?php master_render_policy_card($policy, ['is_edit' => false]); ?>
 
                     <button type="submit" class="btn btn-success fw-bold w-100 py-2">স্কুল তৈরি করো</button>
                 </form>

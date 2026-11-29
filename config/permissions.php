@@ -22,11 +22,17 @@
 //   role-based (is_super_admin / user_role==='Admin') ভাবে গার্ড করা আছে।
 // -----------------------------------------------------------
 
+require_once __DIR__ . '/school_policy.php';
+
 function perm_ensure_tables(PDO $pdo): void
 {
-    static $done = false;
-    if ($done) return;
-    $done = true;
+    if (function_exists('erp_once_per_pdo')) {
+        if (!erp_once_per_pdo($pdo, 'perm_tables')) return;
+    } else {
+        static $done = false;
+        if ($done) return;
+        $done = true;
+    }
 
     $pdo->exec(
         "CREATE TABLE IF NOT EXISTS user_menu_permissions (
@@ -143,32 +149,67 @@ function perm_load(PDO $pdo, int $system_user_id): array
 }
 
 // একটা নির্দিষ্ট পেজ (page_map এর key) এ বর্তমান লগইন করা ইউজারের এক্সেস আছে কিনা
+function perm_parent_page(string $page_key): ?string
+{
+    static $map = [
+        'live_class_host'                  => 'live_class',
+        'live_class_youtube_connect'       => 'live_class_settings',
+        'accounts_vendor_payment'          => 'accounts_vendor_bills',
+        'finance_students_due_details'     => 'finance_students_dues',
+        'finance_student_due_month_details'=> 'finance_students_dues',
+        'finance_voucher_print'            => 'finance_vouchers_list',
+        'hr_employee_view'                 => 'hr_employee_list',
+        'academic_class_import'            => 'academic_class',
+        'academic_subject_import'          => 'academic_subject',
+        'print_academic_calendar'          => 'academic_calendar',
+        'print_admission_slip'             => 'admission_applicants',
+        'admission_selection'              => 'admission_publish',
+        'admissions'                       => 'admission_applicants',
+        'student_promote'                  => 'student_migration',
+        'transport_stops'                  => 'transport_routes',
+        'result_merit_tiebreaker'          => 'result_settings',
+    ];
+    return $map[$page_key] ?? null;
+}
+
 function perm_page_allowed(PDO $pdo, string $page_key): bool
 {
+    if (!sp_page_enabled($page_key)) return false;
+
     if (perm_is_super_admin()) return true;
 
     $uid = perm_current_system_user_id();
-    if (!$uid) return true; // safety fallback — session ঠিকমতো সেট না হলে ব্লক না করা
+    if (!$uid) return false;
 
     $p = perm_load($pdo, $uid);
     if (!$p['restricted']) return true;
 
-    return in_array($page_key, $p['allowed'], true);
+    if (in_array($page_key, $p['allowed'], true)) return true;
+    $parent = perm_parent_page($page_key);
+    return $parent !== null && sp_page_enabled($parent) && in_array($parent, $p['allowed'], true);
 }
 
 // একটা মডিউলে (sidebar-এর একটা top-level menu) কমপক্ষে একটা পেজে এক্সেস আছে
 // কিনা — থাকলে মডিউলটা sidebar-এ দেখানো হবে, না থাকলে পুরো মডিউলটাই hide
 function perm_module_allowed(PDO $pdo, array $leaf_keys): bool
 {
+    $enabled_keys = [];
+    foreach ($leaf_keys as $key) {
+        if (sp_page_enabled((string) $key)) {
+            $enabled_keys[] = (string) $key;
+        }
+    }
+    if (empty($enabled_keys)) return false;
+
     if (perm_is_super_admin()) return true;
 
     $uid = perm_current_system_user_id();
-    if (!$uid) return true;
+    if (!$uid) return false;
 
     $p = perm_load($pdo, $uid);
     if (!$p['restricted']) return true;
 
-    foreach ($leaf_keys as $key) {
+    foreach ($enabled_keys as $key) {
         if (in_array($key, $p['allowed'], true)) return true;
     }
     return false;
@@ -193,15 +234,28 @@ function perm_flatten_module_keys(array $module): array
 // একটা পেজে একটা কাজ (add/edit/delete) করার অনুমতি। View না থাকলে কোনো কাজই না।
 function perm_action_allowed(PDO $pdo, string $page_key, string $action): bool
 {
+    if (!sp_page_enabled($page_key)) return false;
     if (perm_is_super_admin()) return true;
     $uid = perm_current_system_user_id();
-    if (!$uid) return true;
+    if (!$uid) return false;
     $p = perm_load($pdo, $uid);
     if (!$p['restricted']) return true;
-    if (!in_array($page_key, $p['allowed'], true)) return false;
-    $a = $p['actions'][$page_key] ?? ['add' => true, 'edit' => true, 'delete' => true];
+    $effective_key = $page_key;
+    if (!in_array($effective_key, $p['allowed'], true)) {
+        $parent = perm_parent_page($page_key);
+        if ($parent !== null && in_array($parent, $p['allowed'], true)) {
+            $effective_key = $parent;
+        } else {
+            return false;
+        }
+    }
+    $a = $p['actions'][$effective_key] ?? ['add' => true, 'edit' => true, 'delete' => true];
     return !empty($a[$action]);
 }
+
+function perm_can_add(PDO $pdo, string $page_key): bool { return perm_action_allowed($pdo, $page_key, 'add'); }
+function perm_can_edit(PDO $pdo, string $page_key): bool { return perm_action_allowed($pdo, $page_key, 'edit'); }
+function perm_can_delete(PDO $pdo, string $page_key): bool { return perm_action_allowed($pdo, $page_key, 'delete'); }
 
 // বর্তমান রিকোয়েস্ট কোন ধরনের কাজ: 'delete' | 'edit' | 'add' | null (দেখা/সার্চ/রিপোর্ট ইত্যাদি — আটকানো হয় না)।
 // পেজগুলোর ফর্মের নামের সাধারণ রীতি (delete_x, update_x, save_x + id>0 ইত্যাদি) দেখে আন্দাজ করা হয়।
@@ -216,25 +270,42 @@ function perm_classify_request(): ?string
     $has = function (array $list, string $re) { foreach ($list as $n) { if (preg_match($re, $n)) return true; } return false; };
 
     $del_re  = '/(^|_)(delete|del|remove|destroy|trash)(_|$)/';
-    $edit_re = '/(^|_)(update|edit|modify|toggle|change|approve|reject|activate|deactivate)(_|$)/';
+    $edit_re = '/(^|_)(update|edit|modify|toggle|change|approve|reject|activate|deactivate|disconnect)(_|$)/';
     $add_re  = '/(^|_)(save|add|create|insert|store|new|submit|publish)(_|$)/';
-    $skip_re = '/(^|_)(search|filter|show|view|load|export|print|download|report|login|logout|csrf|token)(_|$)/';
+    $skip_re = '/^(search|filter|show|view|load|export|print|download|report|page|csrf_token|f_.*|p_.*|do_search|month|year|session_id|class_id|section_id|shift_id|branch_id)$/';
 
-    // GET-এ ডিলিট লিংক (?delete=ID / ?action=delete)
+    // GET-এ ডিলিট বা স্টেট-চেঞ্জ লিংক (?delete=ID / ?action=delete / ?toggle=...)
     if ($method !== 'POST') {
-        foreach (array_keys($_GET) as $g) { if (preg_match($del_re, strtolower($g)) && $g !== 'page') return 'delete'; }
-        if (isset($_GET['action']) && is_scalar($_GET['action']) && preg_match($del_re, strtolower((string) $_GET['action']))) return 'delete';
+        foreach ($_GET as $gk => $gv) {
+            $gk_l = strtolower((string) $gk);
+            if ($gk_l === 'page') continue;
+            if (preg_match($del_re, $gk_l)) return 'delete';
+            if (preg_match('/(^|_)(toggle|approve|reject|disconnect)(_|$)/', $gk_l)) return 'edit';
+        }
+        if (isset($_GET['action']) && is_scalar($_GET['action'])) {
+            $ga = strtolower((string) $_GET['action']);
+            if (preg_match($del_re, $ga)) return 'delete';
+            if (preg_match('/(^|_)(toggle|approve|reject|disconnect)(_|$)/', $ga)) return 'edit';
+        }
         return null;
     }
-    if (isset($_POST['change_password'])) return null; // নিজের পাসওয়ার্ড বদল সব পেজেই (মডালে) থাকে — আটকানো হয় না
     if ($has($names, $del_re) || $has($vals, $del_re)) return 'delete';
     $id_posted = false;
     foreach (['id', 'edit_id', 'update_id', 'record_id'] as $k) { if (!empty($_POST[$k]) && (int) $_POST[$k] > 0) { $id_posted = true; } }
     $explicit_add = $has($names, $add_re) || $has($vals, $add_re);
     if ($has($names, $edit_re) || $has($vals, $edit_re)) return 'edit';
     if ($explicit_add) return $id_posted ? 'edit' : 'add';
-    if ($id_posted && !$has($names, $skip_re)) return 'edit';
-    return null;
+    // শুধু read-only ফিল্টার/সার্চ/এক্সপোর্ট হলে তবেই null (সব key allowlisted read-only হতে হবে)
+    if (!empty($names)) {
+        $all_read_only = true;
+        foreach ($names as $n) {
+            if (!preg_match($skip_re, $n)) { $all_read_only = false; break; }
+        }
+        if ($all_read_only && !$has($vals, $del_re) && !$has($vals, $edit_re) && !$has($vals, $add_re)) {
+            return null;
+        }
+    }
+    return 'edit';
 }
 
 // বর্তমান রিকোয়েস্টের জন্য এই পেজে কাজটা করার অনুমতি আছে কিনা (পেজ রাউটার ও AJAX গার্ড দুটোই এটা ব্যবহার করে)

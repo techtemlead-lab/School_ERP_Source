@@ -47,7 +47,7 @@ services:
       - ./shared/sessions/main:/var/lib/php/sessions
       - ./php-production.ini:/usr/local/etc/php/conf.d/erp-production.ini:ro
     depends_on: {master-db: {condition: service_healthy}}
-    networks: [master_private]
+    networks: [master_private, outbound]
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS -H \"Host: $$ERP_PRIMARY_HOST\" http://127.0.0.1/health.php >/dev/null"]
       interval: 20s
@@ -64,7 +64,7 @@ services:
       - ./shared/tenant-profiles/tawhaa:/run/erp:ro
       - ./php-production.ini:/usr/local/etc/php/conf.d/erp-production.ini:ro
     depends_on: {main-db: {condition: service_healthy}}
-    networks: [tenant_private]
+    networks: [tenant_private, outbound]
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS -H 'Host: tawhaaschool.com' http://127.0.0.1/health.php >/dev/null"]
       interval: 20s
@@ -97,7 +97,7 @@ services:
     command: ["php", "cron/provision_worker.php"]
     env_file: [./secrets/provisioner.env]
     depends_on: {master-db: {condition: service_healthy}, main-db: {condition: service_healthy}}
-    networks: [master_private, tenant_private]
+    networks: [master_private, tenant_private, outbound]
     healthcheck: {test: ["CMD", "php", "cron/health_worker.php", "provisioner"], interval: 30s, timeout: 5s, retries: 3, start_period: 60s}
   bootstrap:
     <<: *app

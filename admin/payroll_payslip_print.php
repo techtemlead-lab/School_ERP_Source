@@ -3,6 +3,18 @@
 // Finalized Salary Sheet থেকে একজন নির্দিষ্ট Employee-এর জন্য ইনডিভিজুয়াল প্রিন্টযোগ্য Pay Slip
 // (Basic + Addition/Deduction হেড-ভিত্তিক ব্রেকডাউন, Net Salary, Payment Status সহ) তৈরি করা হয়।
 
+require_once __DIR__ . '/../config/school_policy.php';
+if (!sp_module_enabled('hr')) {
+    echo '<div class="alert alert-warning">HR / Payroll মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
+    return;
+}
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, 'payroll_payslip_print');
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'payroll_payslip_print')) {
+    include __DIR__ . '/access_denied.php';
+    return;
+}
+
 function pspv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 function psp_money($n): string { return number_format((float) $n, 2); }
 
@@ -40,6 +52,10 @@ $view = $_GET['view'] ?? 'list';
     // =====================================================================
     $item_id = (int) ($_GET['item_id'] ?? 0);
 
+    $pw = ['si.id = ?']; $pp = [$item_id];
+    branch_apply_filter($pw, $pp, 's.branch_id');
+    branch_apply_filter($pw, $pp, 'e.branch_id');
+
     $stmt = $pdo->prepare(
         "SELECT si.*, e.employee_id AS emp_code, e.name AS emp_name, e.mobile AS emp_mobile,
                 e.bank_account_no, e.photo_path, d.title AS designation_name,
@@ -51,9 +67,9 @@ $view = $_GET['view'] ?? 'list';
          LEFT JOIN payroll_payscales p ON p.id = s.payscale_id
          LEFT JOIN employee_types et ON et.id = p.employee_type_id
          LEFT JOIN designations d ON d.id = e.designation_id
-         WHERE si.id = ?"
+         WHERE " . implode(' AND ', $pw)
     );
-    $stmt->execute([$item_id]);
+    $stmt->execute($pp);
     $slip = $stmt->fetch();
 
     if (!$slip) {
@@ -255,13 +271,34 @@ if ($fr_bid2 !== null) {
     $f_year     = (int) ($_GET['f_year'] ?? date('Y'));
     $f_month    = (int) ($_GET['f_month'] ?? date('n'));
     $f_payscale = (int) ($_GET['f_payscale'] ?? 0);
+    $f_role     = trim((string) ($_GET['f_role'] ?? ''));
+    $role_types = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'];
+    if ($f_role !== '' && !in_array($f_role, $role_types, true)) { $f_role = ''; }
+    $f_desig    = (int) ($_GET['f_desig'] ?? 0);
+    $f_emp      = (int) ($_GET['f_emp'] ?? 0);
     $f_keyword  = trim($_GET['f_keyword'] ?? '');
 
-    $payscales = $pdo->query("SELECT id, title FROM payroll_payscales ORDER BY title ASC")->fetchAll();
+    $ps_w = []; $ps_p = [];
+    branch_apply_filter($ps_w, $ps_p, 'branch_id');
+    $ps_st = $pdo->prepare("SELECT id, title FROM payroll_payscales" . ($ps_w ? ' WHERE ' . implode(' AND ', $ps_w) : '') . " ORDER BY title ASC");
+    $ps_st->execute($ps_p);
+    $payscales = $ps_st->fetchAll();
+
+    $designations = $pdo->query("SELECT id, type, title FROM designations WHERE status = 'Active' ORDER BY title ASC")->fetchAll();
+    $ew = ["is_current = 1"]; $ep = [];
+    branch_apply_filter($ew, $ep, 'branch_id');
+    $est = $pdo->prepare("SELECT id, employee_id, name, type AS role_type, designation_id FROM employees WHERE " . implode(' AND ', $ew) . " ORDER BY name ASC");
+    $est->execute($ep);
+    $employees_list = $est->fetchAll();
 
     $where = ["s.status = 'Finalized'", "s.year = ?", "s.month = ?"];
     $params = [$f_year, $f_month];
+    branch_apply_filter($where, $params, 's.branch_id');
+    branch_apply_filter($where, $params, 'e.branch_id');
     if ($f_payscale > 0) { $where[] = "s.payscale_id = ?"; $params[] = $f_payscale; }
+    if ($f_role !== '')  { $where[] = "e.type = ?"; $params[] = $f_role; }
+    if ($f_desig > 0)    { $where[] = "e.designation_id = ?"; $params[] = $f_desig; }
+    if ($f_emp > 0)      { $where[] = "e.id = ?"; $params[] = $f_emp; }
     if ($f_keyword !== '') {
         $where[] = "(e.name LIKE ? OR e.employee_id LIKE ?)";
         $params[] = '%' . $f_keyword . '%';
@@ -296,7 +333,7 @@ if ($fr_bid2 !== null) {
                     <?php endforeach; ?>
                 </select>
             </div>
-            <div class="col-md-3">
+            <div class="col-md-2">
                 <label class="form-label fw-bold">Payscale</label>
                 <select name="f_payscale" class="form-select">
                     <option value="0">All Payscales</option>
@@ -305,15 +342,65 @@ if ($fr_bid2 !== null) {
                     <?php endforeach; ?>
                 </select>
             </div>
+            <div class="col-md-2">
+                <label class="form-label fw-bold">Role Type</label>
+                <select name="f_role" id="pspRoleSelect" class="form-select" onchange="pspCascade('role')">
+                    <option value="">All Roles</option>
+                    <?php foreach ($role_types as $rt): ?>
+                        <option value="<?php echo pspv($rt); ?>" <?php echo $f_role === $rt ? 'selected' : ''; ?>><?php echo pspv($rt); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label fw-bold">Designation</label>
+                <select name="f_desig" id="pspDesigSelect" class="form-select" onchange="pspCascade('desig')">
+                    <option value="0">All Designations</option>
+                    <?php foreach ($designations as $dg): ?>
+                        <option value="<?php echo (int) $dg['id']; ?>" data-role="<?php echo pspv($dg['type']); ?>" <?php echo $f_desig === (int) $dg['id'] ? 'selected' : ''; ?>><?php echo pspv($dg['title']); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label fw-bold">Employee</label>
+                <select name="f_emp" id="pspEmpSelect" class="form-select">
+                    <option value="0">All Employees</option>
+                    <?php foreach ($employees_list as $el): ?>
+                        <option value="<?php echo (int) $el['id']; ?>" data-role="<?php echo pspv($el['role_type']); ?>" data-desig="<?php echo (int) $el['designation_id']; ?>" <?php echo $f_emp === (int) $el['id'] ? 'selected' : ''; ?>><?php echo pspv($el['employee_id'] . ' - ' . $el['name']); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
             <div class="col-md-3">
                 <label class="form-label fw-bold">Employee Name / ID</label>
                 <input type="text" name="f_keyword" class="form-control" placeholder="Search..." value="<?php echo pspv($f_keyword); ?>">
             </div>
-            <div class="col-md-1">
-                <button type="submit" class="btn btn-primary w-100 fw-bold" style="background-color:#1e3a8a;"><i class="fa-solid fa-magnifying-glass"></i></button>
+            <div class="col-md-2">
+                <button type="submit" class="btn btn-primary w-100 fw-bold" style="background-color:#1e3a8a;"><i class="fa-solid fa-magnifying-glass"></i> Search</button>
             </div>
         </form>
     </div>
+    <script>
+    function pspCascade(lvl) {
+        var role = document.getElementById('pspRoleSelect').value;
+        var dgSel = document.getElementById('pspDesigSelect');
+        var empSel = document.getElementById('pspEmpSelect');
+        if (lvl === 'role') {
+            Array.from(dgSel.options).forEach(function (opt) {
+                if (opt.value === '0') { opt.hidden = false; return; }
+                opt.hidden = !!role && opt.dataset.role !== role;
+            });
+            if (dgSel.value !== '0' && dgSel.options[dgSel.selectedIndex]?.hidden) { dgSel.value = '0'; }
+        }
+        var desig = dgSel.value;
+        Array.from(empSel.options).forEach(function (opt) {
+            if (opt.value === '0') { opt.hidden = false; return; }
+            var okR = !role || opt.dataset.role === role;
+            var okD = desig === '0' || opt.dataset.desig === desig;
+            opt.hidden = !(okR && okD);
+        });
+        if (empSel.value !== '0' && empSel.options[empSel.selectedIndex]?.hidden) { empSel.value = '0'; }
+    }
+    pspCascade('role');
+    </script>
 
     <div class="card-custom">
         <h6 class="fw-bold mb-3">

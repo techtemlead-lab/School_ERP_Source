@@ -137,7 +137,9 @@ $view = $_GET['view'] ?? 'list';
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
+                    <?php if (($view === 'edit' && perm_action_allowed($pdo, 'library_categories', 'edit')) || ($view === 'add' && perm_action_allowed($pdo, 'library_categories', 'add'))): ?>
                     <button type="submit" name="save_category" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                    <?php endif; ?>
                     <a href="index.php?page=library_categories" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
@@ -155,7 +157,11 @@ $view = $_GET['view'] ?? 'list';
         <?php if ($lc_err): ?><div class="alert alert-danger py-2"><?php echo lv($lc_err); ?></div><?php endif; ?>
 
         <div class="d-flex justify-content-between align-items-center mb-3">
-            <a href="index.php?page=library_categories&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i> Add Category</a>
+            <div>
+                <?php if (perm_action_allowed($pdo, 'library_categories', 'add')): ?>
+                <a href="index.php?page=library_categories&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i> Add Category</a>
+                <?php endif; ?>
+            </div>
             <span class="text-muted small">Showing 1-<?php echo count($rows); ?> of <?php echo count($rows); ?> items.</span>
         </div>
 
@@ -178,12 +184,16 @@ $view = $_GET['view'] ?? 'list';
                             <td><span class="badge bg-info text-dark"><?php echo (int) $row['book_count']; ?></span></td>
                             <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                             <td class="text-nowrap">
+                                <?php if (perm_action_allowed($pdo, 'library_categories', 'edit')): ?>
                                 <a href="index.php?page=library_categories&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                <?php endif; ?>
+                                <?php if (perm_action_allowed($pdo, 'library_categories', 'delete')): ?>
                                 <form method="POST" action="index.php?page=library_categories" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                     <input type="hidden" name="id" value="<?php echo (int) $row['id']; ?>">
                                     <button type="submit" name="delete_category" class="btn btn-sm btn-outline-danger" title="Delete"><i class="fa-solid fa-trash"></i></button>
                                 </form>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; else: ?>

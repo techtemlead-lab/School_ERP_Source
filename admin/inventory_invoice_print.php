@@ -4,17 +4,9 @@ require_once __DIR__ . '/../config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/../config/db.php';
 
-if (!isset($_SESSION['admin_logged'])) {
-    die('আপনি লগইন করা নেই। প্রথমে লগইন করুন।');
-}
-
-require_once __DIR__ . '/../config/permissions.php';
+require_once __DIR__ . '/../config/portal_access.php';
 require_once __DIR__ . '/../config/branch_scope.php';
-// Inventory/Sales পেজের অনুমতি না থাকলে Invoice দেখা যাবে না
-if (!perm_page_allowed($pdo, 'inventory_sales') && !perm_page_allowed($pdo, 'inventory_due') && !perm_page_allowed($pdo, 'inventory_sales_return')) {
-    http_response_code(403);
-    die('এই Invoice দেখার অনুমতি আপনার নেই।');
-}
+erp_portal_require_role($pdo, 'admin', ['inventory_sales', 'inventory_due', 'inventory_sales_return']);
 
 function ipv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 

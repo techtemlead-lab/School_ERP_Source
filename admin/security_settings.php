@@ -1,11 +1,12 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged'])) { http_response_code(403); exit('Access denied.'); }
 // admin/security_settings.php - System & Security > Session Timeout Settings
 // কতক্ষণ নিষ্ক্রিয় (Idle) থাকলে একটা লগইন সেশন স্বয়ংক্রিয়ভাবে লগআউট হয়ে যাবে, এবং একই
 // ইউজার একসাথে একাধিক ব্রাউজার/ডিভাইসে লগইন থাকতে পারবে কিনা — এই দুটো সেটিং এখান থেকে।
 require_once __DIR__ . '/../config/security_helpers.php';
 sec_ensure_tables($pdo);
 
-$is_super_admin = $_SESSION['is_super_admin'] ?? true;
+$is_super_admin = !empty($_SESSION['is_super_admin']);
 if (!$is_super_admin) {
     echo '<div class="card-custom"><div class="alert alert-danger mb-0"><i class="fa-solid fa-lock me-2"></i>শুধুমাত্র <b>Super Admin</b> Security Settings পরিবর্তন করতে পারবেন।</div></div>';
     return;

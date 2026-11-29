@@ -161,7 +161,7 @@ if (!function_exists('ac_next_journal_no')) {
     {
         $today = date('Ymd');
         $like = $prefix . '-' . $today . '-%';
-        $stmt = $pdo->prepare("SELECT journal_no FROM accounts_journals WHERE journal_no LIKE ? ORDER BY id DESC LIMIT 1");
+        $stmt = $pdo->prepare("SELECT journal_no FROM accounts_journals WHERE journal_no LIKE ? ORDER BY id DESC LIMIT 1 FOR UPDATE");
         $stmt->execute([$like]);
         $last = $stmt->fetchColumn();
         $seq = 1;
@@ -193,9 +193,26 @@ if (!function_exists('ac_post_journal')) {
 
         $total_dr = 0.0;
         $total_cr = 0.0;
+        $acctStmt = $pdo->prepare("SELECT id FROM accounts_chart WHERE id = ? AND is_group = 0 AND status = 'Active' LIMIT 1");
         foreach ($lines as $l) {
-            $total_dr += (float) ($l['debit'] ?? 0);
-            $total_cr += (float) ($l['credit'] ?? 0);
+            $accId = (int) ($l['account_id'] ?? 0);
+            $dr = round((float) ($l['debit'] ?? 0), 2);
+            $cr = round((float) ($l['credit'] ?? 0), 2);
+            if ($dr < 0 || $cr < 0) {
+                throw new RuntimeException('জার্নাল লাইনে ঋণাত্মক পরিমাণ দেওয়া যাবে না।');
+            }
+            if ($dr > 0 && $cr > 0) {
+                throw new RuntimeException('একই জার্নাল লাইনে Debit এবং Credit একসাথে দেওয়া যাবে না।');
+            }
+            if ($dr <= 0 && $cr <= 0) {
+                continue;
+            }
+            $acctStmt->execute([$accId]);
+            if (!$acctStmt->fetchColumn()) {
+                throw new RuntimeException('অবৈধ বা নিষ্ক্রিয় অ্যাকাউন্ট হেড নির্বাচন করা হয়েছে।');
+            }
+            $total_dr += $dr;
+            $total_cr += $cr;
         }
         if (round($total_dr, 2) !== round($total_cr, 2)) {
             throw new RuntimeException('Debit ও Credit-এর সমষ্টি সমান নয় — জার্নাল পোস্ট করা যাবে না।');
@@ -207,7 +224,10 @@ if (!function_exists('ac_post_journal')) {
         $prefix_map = ['Journal' => 'JV', 'Receipt' => 'RV', 'Payment' => 'PV', 'Contra' => 'CV'];
         $prefix = $prefix_map[$journal_type] ?? 'JV';
 
-        $pdo->beginTransaction();
+        $ownTx = !$pdo->inTransaction();
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
         try {
             $journal_no = ac_next_journal_no($pdo, $prefix);
             $pdo->prepare(
@@ -226,10 +246,14 @@ if (!function_exists('ac_post_journal')) {
                 $line_stmt->execute([$journal_id, (int) $l['account_id'], $debit, $credit, $l['remarks'] ?? null]);
             }
 
-            $pdo->commit();
+            if ($ownTx) {
+                $pdo->commit();
+            }
             return $journal_id;
         } catch (Throwable $e) {
-            $pdo->rollBack();
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             throw $e;
         }
     }

@@ -51,9 +51,36 @@ if (!function_exists('searchable_select_assets')) {
     var MIN_KEEP  = 3;     // এর নিচে নেমে গেলে আবার সাধারণ select
     var MAX_SHOW  = 400;   // একসাথে সর্বোচ্চ কয়টা অপশন আঁকবে (বাকিটা সার্চ করে পাবে)
     var MAP = new WeakMap();
+    var AUTO_SEEN = new WeakMap();
     var openW = null;
     var descValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
     var descIndex = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
+
+    function autoSelectIfSingle(sel) {
+        if (!sel || !sel.isConnected || sel.multiple || sel.size > 1 || sel.disabled) { return; }
+        if (sel.dataset.autoSelect === 'off' || sel.closest('.dataTables_length, .pagination')) { return; }
+        var curVal = descValue.get.call(sel);
+        var phOpt = sel.options[0];
+        var phText = phOpt ? String(phOpt.textContent || '').replace(/\s+/g, ' ').trim() : '';
+        if (/(all|সব|সকল|any|none|combined|কোনো)/i.test(phText)) { return; }
+        var valid = [];
+        Array.prototype.forEach.call(sel.options, function (o) {
+            if (!o.disabled && !o.hidden && o.style.display !== 'none' && o.value !== '' && o.value !== '0') {
+                valid.push(o);
+            }
+        });
+        var sig = valid.map(function (o) { return o.value; }).join(',');
+        if (valid.length !== 1) { AUTO_SEEN.delete(sel); return; }
+        if (AUTO_SEEN.get(sel) === sig) { return; }
+        var isEntitySelect = /^(?:f_|s_|from_|to_|new_)?(?:branch|session|medium|shift|section|term|academic_session)(?:_id)?$/i.test(sel.name || '');
+        var hasSelectPrompt = /(select|সিলেক্ট|বেছে নিন|choose)/i.test(phText);
+        var intent = sel.required || sel.dataset.autoSelect === 'on' || (isEntitySelect && phOpt && (phOpt.value === '' || phOpt.value === '0') && hasSelectPrompt);
+        if (!intent) { return; }
+        AUTO_SEEN.set(sel, sig);
+        if (curVal !== '' && curVal !== '0') { return; }
+        descValue.set.call(sel, valid[0].value);
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
 
     function eligible(sel) {
         if (sel.multiple || sel.size > 1) { return false; }
@@ -169,7 +196,11 @@ if (!function_exists('searchable_select_assets')) {
                 Array.prototype.forEach.call(ch.children, function (o) { items.push(mk(o, ch.disabled)); });
             } else if (ch.tagName === 'OPTION') { items.push(mk(ch, false)); }
         });
-        function mk(o, gd) { return { opt: o, text: o.textContent.replace(/\s+/g, ' ').trim(), low: norm(o.textContent), dis: o.disabled || gd, blank: o.value === '', off: o.hidden || o.style.display === 'none' }; }
+        function mk(o, gd) {
+            var isDis = !!(o.disabled || gd);
+            var isOff = !!(o.hidden || isDis || o.style.display === 'none');
+            return { opt: o, text: o.textContent.replace(/\s+/g, ' ').trim(), low: norm(o.textContent), dis: isDis, blank: o.value === '', off: isOff };
+        }
         w.items = items;
     }
 
@@ -179,7 +210,8 @@ if (!function_exists('searchable_select_assets')) {
         var curIdx = descIndex.get.call(w.sel);
         w.items.forEach(function (it) {
             if (it.group !== undefined) { pendingGroup = it.group; return; }
-            if (it.off) { return; }
+            var opt = it.opt;
+            if (it.off || opt.hidden || opt.disabled || opt.style.display === 'none') { return; }
             if (toks.length && !toks.every(function (t) { return it.low.indexOf(t) !== -1; })) { return; }
             if (shown.length >= MAX_SHOW) { extra++; return; }
             if (pendingGroup !== null) { html += '<li class="ss-grp">' + esc(pendingGroup) + '</li>'; pendingGroup = null; }
@@ -287,6 +319,7 @@ if (!function_exists('searchable_select_assets')) {
         arr.forEach(check);
     }
     function check(sel) {
+        autoSelectIfSingle(sel);
         var w = MAP.get(sel);
         if (!sel.isConnected) { if (w) { destroy(sel); } return; }
         var n = sel.options.length;
@@ -304,6 +337,14 @@ if (!function_exists('searchable_select_assets')) {
     }
     new MutationObserver(function (ms) {
         ms.forEach(function (m) {
+            if (m.type === 'attributes') {
+                var at = m.target;
+                if (at && at.nodeType === 1 && (at.tagName === 'SELECT' || at.tagName === 'OPTION' || at.tagName === 'OPTGROUP')) {
+                    var as = at.tagName === 'SELECT' ? at : (at.closest ? at.closest('select') : null);
+                    if (as) { schedule(as); }
+                }
+                return;
+            }
             var t = m.target, s = t.nodeType === 1 && t.closest ? t.closest('select') : null;
             if (s) { schedule(s); }
             m.addedNodes.forEach(scan);
@@ -312,7 +353,20 @@ if (!function_exists('searchable_select_assets')) {
                 if (n.tagName === 'SELECT') { schedule(n); } else if (n.querySelectorAll) { n.querySelectorAll('select').forEach(schedule); }
             });
         });
-    }).observe(document.documentElement, { childList: true, subtree: true });
+    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'disabled', 'style'] });
+
+    document.addEventListener('ss:refresh', function (e) {
+        var el = e && e.target;
+        if (!el || el.tagName !== 'SELECT') { return; }
+        autoSelectIfSingle(el);
+        var w = MAP.get(el);
+        if (w) {
+            w.fresh = false;
+            refresh(w);
+        } else {
+            schedule(el);
+        }
+    }, true);
 
     function init() { document.querySelectorAll('select').forEach(schedule); }
     if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', init); } else { init(); }

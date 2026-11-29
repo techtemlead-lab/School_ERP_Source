@@ -16,13 +16,21 @@ erp_session_start();
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../config/monthly_fee_helpers.php';
 require_once __DIR__ . '/../config/admission_fee_helpers.php';
+require_once __DIR__ . '/../config/payment_gateway_engine.php';
 mf_ensure_tables($pdo);
 af_ensure_tables($pdo);
 
-$provider = $_REQUEST['provider'] ?? '';
-$status = $_REQUEST['status'] ?? '';
-$tran_id = trim($_REQUEST['tran_id'] ?? '');
-$val_id = trim($_REQUEST['val_id'] ?? '');
+$req_provider = trim((string) ($_REQUEST['provider'] ?? ''));
+$status = trim((string) ($_REQUEST['status'] ?? ''));
+$tran_id = trim((string) ($_REQUEST['tran_id'] ?? ''));
+$val_id = trim((string) ($_REQUEST['val_id'] ?? ''));
+
+function fpcb_reply_ipn(bool $ok, string $msg): void
+{
+    header('Content-Type: application/json; charset=UTF-8');
+    echo json_encode(['ok' => $ok, 'message' => $msg]);
+    exit();
+}
 
 function fpcb_redirect(string $payment_status): void
 {
@@ -31,6 +39,7 @@ function fpcb_redirect(string $payment_status): void
 }
 
 if ($tran_id === '') {
+    if ($status === 'ipn') { fpcb_reply_ipn(false, 'MISSING_TRAN_ID'); }
     header('Location: login.php');
     exit();
 }
@@ -40,176 +49,73 @@ $c_stmt->execute([$tran_id]);
 $claim = $c_stmt->fetch();
 
 if (!$claim) {
+    if ($status === 'ipn') { fpcb_reply_ipn(false, 'NOT_FOUND'); }
     header('Location: login.php');
     exit();
 }
 
 if ($claim['status'] === 'Approved') {
-    if ($status === 'ipn') { echo 'OK'; exit(); }
+    if ($status === 'ipn') { fpcb_reply_ipn(true, 'OK'); }
     fpcb_redirect('success');
 }
 
+$session_owns_claim = !empty($_SESSION['student_pk']) && (int) $_SESSION['student_pk'] === (int) $claim['student_id'];
+
 if ($status === 'fail' || $status === 'cancel') {
-    $pdo->prepare("UPDATE monthly_fee_online_claims SET status = 'Rejected' WHERE id = ?")->execute([$claim['id']]);
-    if ($status === 'ipn') { echo 'IGNORED'; exit(); }
+    if ($session_owns_claim) {
+        $pdo->prepare("UPDATE monthly_fee_online_claims SET status = 'Rejected' WHERE id = ? AND status = 'Pending'")->execute([$claim['id']]);
+    }
+    if ($status === 'ipn') { fpcb_reply_ipn(false, 'IGNORED'); }
     fpcb_redirect('failed');
 }
 
 $gateway = af_gateway_settings($pdo);
-$verified = false;
-$val_error = null;
-
-function fpcb_curl_get(string $url, array $extra_headers = []): array
-{
-    if (!function_exists('curl_init')) { return [null, 'cURL extension নেই।']; }
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20,
-        CURLOPT_SSL_VERIFYPEER => true, CURLOPT_HTTPHEADER => $extra_headers,
-    ]);
-    $response = curl_exec($ch);
-    $err = $response === false ? curl_error($ch) : null;
-    curl_close($ch);
-    return [$response, $err];
-}
-
-function fpcb_curl_post(string $url, array $post_fields, array $extra_headers = [], bool $json = false): array
-{
-    if (!function_exists('curl_init')) { return [null, 'cURL extension নেই।']; }
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => $json ? json_encode($post_fields) : http_build_query($post_fields),
-        CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_HTTPHEADER => array_merge($json ? ['Content-Type: application/json'] : [], $extra_headers),
-    ]);
-    $response = curl_exec($ch);
-    $err = $response === false ? curl_error($ch) : null;
-    curl_close($ch);
-    return [$response, $err];
-}
-
-switch ($provider) {
-
-    // ================= SSLCommerz =================
-    case 'sslcommerz':
-        $sandbox = !empty($gateway['sslcz_sandbox']);
-        $validation_url = $sandbox
-            ? 'https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php'
-            : 'https://securepay.sslcommerz.com/validator/api/validationserverAPI.php';
-        if ($val_id === '' || empty($gateway['sslcz_store_id']) || empty($gateway['sslcz_store_password'])) {
-            $val_error = 'val_id বা Store Credential পাওয়া যায়নি।';
-            break;
-        }
-        $query = http_build_query([
-            'val_id' => $val_id, 'store_id' => $gateway['sslcz_store_id'],
-            'store_passwd' => $gateway['sslcz_store_password'], 'v' => 1, 'format' => 'json',
-        ]);
-        [$response, $val_error] = fpcb_curl_get($validation_url . '?' . $query);
-        if ($response) {
-            $decoded = json_decode($response, true);
-            if (
-                is_array($decoded) && in_array($decoded['status'] ?? '', ['VALID', 'VALIDATED'], true)
-                && ($decoded['tran_id'] ?? '') === $tran_id
-                && abs((float) ($decoded['amount'] ?? 0) - (float) $claim['amount']) < 0.5
-            ) {
-                $verified = true;
-            } else {
-                $val_error = 'SSLCommerz Validation ব্যর্থ: ' . json_encode($decoded);
-            }
-        }
-        break;
-
-    // ================= ShurjoPay =================
-    case 'shurjopay':
-        $sp_base = !empty($gateway['shurjopay_sandbox']) ? 'https://sandbox.shurjopayment.com' : 'https://engine.shurjopayment.com';
-        [$tok_response, $val_error] = fpcb_curl_post($sp_base . '/api/get_token', [
-            'username' => $gateway['shurjopay_username'], 'password' => $gateway['shurjopay_password'],
-        ]);
-        $token = null;
-        if ($tok_response) {
-            $tok = json_decode($tok_response, true);
-            $token = $tok['token'] ?? null;
-        }
-        if ($token) {
-            [$response, $val_error] = fpcb_curl_post($sp_base . '/api/verification', ['order_id' => $tran_id], ['Authorization: Bearer ' . $token]);
-            if ($response) {
-                $decoded = json_decode($response, true);
-                $row = is_array($decoded) && isset($decoded[0]) ? $decoded[0] : $decoded;
-                if (
-                    is_array($row) && (string) ($row['sp_code'] ?? '') === '1000'
-                    && abs((float) ($row['amount'] ?? 0) - (float) $claim['amount']) < 0.5
-                ) {
-                    $verified = true;
-                } else {
-                    $val_error = 'ShurjoPay Verification ব্যর্থ: ' . json_encode($row);
-                }
-            }
-        } else {
-            $val_error = 'ShurjoPay token পাওয়া যায়নি।';
-        }
-        break;
-
-    // ================= PayStation =================
-    case 'paystation':
-        [$response, $val_error] = fpcb_curl_post('https://api.paystation.com.bd/transaction-status', [
-            'invoice_number' => $tran_id,
-        ], ['merchantId: ' . ($gateway['paystation_merchant_id'] ?? '')]);
-        if ($response) {
-            $decoded = json_decode($response, true);
-            $trx_status = $decoded['trx_status'] ?? $decoded['status'] ?? '';
-            if (
-                is_array($decoded) && strtolower((string) $trx_status) === 'success'
-                && abs((float) ($decoded['trx_amount'] ?? $decoded['payment_amount'] ?? 0) - (float) $claim['amount']) < 0.5
-            ) {
-                $verified = true;
-            } else {
-                $val_error = 'PayStation Verification ব্যর্থ: ' . json_encode($decoded);
-            }
-        }
-        break;
-
-    // ================= EPS =================
-    case 'eps':
-        $eps_base = !empty($gateway['eps_sandbox']) ? 'https://sandboxpg.eps.com.bd' : 'https://gateway.eps.com.bd';
-        [$response, $val_error] = fpcb_curl_post($eps_base . '/v1/EPSEngine/verify', [
-            'merchantId' => $gateway['eps_merchant_id'], 'username' => $gateway['eps_username'],
-            'password' => $gateway['eps_password'], 'orderID' => $tran_id,
-        ], [], true);
-        if ($response) {
-            $decoded = json_decode($response, true);
-            $eps_status = strtolower((string) ($decoded['status'] ?? $decoded['transactionStatus'] ?? ''));
-            if (
-                is_array($decoded) && in_array($eps_status, ['success', 'completed', 'paid'], true)
-                && abs((float) ($decoded['amount'] ?? 0) - (float) $claim['amount']) < 0.5
-            ) {
-                $verified = true;
-            } else {
-                $val_error = 'EPS Verification ব্যর্থ: ' . json_encode($decoded);
-            }
-        }
-        break;
-
-    default:
-        $val_error = 'অজানা Payment Provider।';
-}
-
-if (!$verified) {
-    error_log("Monthly fee payment validation failed ($provider) for tran_id $tran_id: " . $val_error);
-    $pdo->prepare("UPDATE monthly_fee_online_claims SET status = 'Rejected' WHERE id = ?")->execute([$claim['id']]);
-    if ($status === 'ipn') { echo 'IGNORED'; exit(); }
+$provider = trim((string) ($claim['provider'] ?: ($gateway['auto_provider'] ?? '')));
+if ($req_provider !== '' && $provider !== '' && !hash_equals($provider, $req_provider)) {
+    error_log("Monthly fee provider mismatch for tran_id $tran_id: expected=$provider got=$req_provider");
+    if ($status === 'ipn') { fpcb_reply_ipn(false, 'PROVIDER_MISMATCH'); }
     fpcb_redirect('failed');
 }
 
-// ------------------------------------------------------------
-// ভ্যালিডেটেড — প্রতিটা Account Head-এ Finance-এ Paid এন্ট্রি + Claim Approved
-// ------------------------------------------------------------
-$provider_label = af_provider_label($provider);
-$result = mf_post_to_finance($pdo, $claim, $provider_label . ' (Auto)');
-$pdo->prepare(
-    "UPDATE monthly_fee_online_claims SET status = 'Approved', gateway_val_id = ?, verified_by = ?, verified_at = NOW(), folio_no = ? WHERE id = ?"
-)->execute([$val_id ?: $tran_id, $provider_label . ' (Auto)', $result['folio_no'], $claim['id']]);
+$v = erp_gateway_verify($gateway, $provider, $tran_id, $val_id, (float) $claim['amount']);
+if (!$v['verified']) {
+    error_log("Monthly fee payment validation failed ($provider) for tran_id $tran_id: " . ($v['error'] ?? 'unknown'));
+    if ($session_owns_claim) {
+        $pdo->prepare("UPDATE monthly_fee_online_claims SET status = 'Rejected' WHERE id = ? AND status = 'Pending'")->execute([$claim['id']]);
+    }
+    if ($status === 'ipn') { fpcb_reply_ipn(false, 'IGNORED'); }
+    fpcb_redirect('failed');
+}
 
-if ($status === 'ipn') { echo 'OK'; exit(); }
+$provider_label = af_provider_label($provider);
+$pdo->beginTransaction();
+try {
+    $l_stmt = $pdo->prepare("SELECT * FROM monthly_fee_online_claims WHERE id = ? LIMIT 1 FOR UPDATE");
+    $l_stmt->execute([$claim['id']]);
+    $locked = $l_stmt->fetch();
+    if (!$locked) {
+        $pdo->rollBack();
+        if ($status === 'ipn') { fpcb_reply_ipn(false, 'NOT_FOUND'); }
+        fpcb_redirect('failed');
+    }
+    if ($locked['status'] === 'Approved') {
+        $pdo->commit();
+        if ($status === 'ipn') { fpcb_reply_ipn(true, 'OK'); }
+        fpcb_redirect('success');
+    }
+    $result = mf_post_to_finance($pdo, $locked, $provider_label . ' (Auto)');
+    $upd = $pdo->prepare(
+        "UPDATE monthly_fee_online_claims SET status = 'Approved', gateway_val_id = ?, verified_by = ?, verified_at = NOW(), folio_no = ? WHERE id = ? AND status = 'Pending'"
+    );
+    $upd->execute([$v['val_id'], $provider_label . ' (Auto)', $result['folio_no'], $locked['id']]);
+    $pdo->commit();
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) { $pdo->rollBack(); }
+    error_log("Monthly fee callback tx error ($tran_id): " . $e->getMessage());
+    if ($status === 'ipn') { fpcb_reply_ipn(false, 'ERROR'); }
+    fpcb_redirect('failed');
+}
+
+if ($status === 'ipn') { fpcb_reply_ipn(true, 'OK'); }
 
 fpcb_redirect('success');

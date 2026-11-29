@@ -6,7 +6,7 @@
 //   - অন্য সবাই (Admin/Teacher/Accountant/HR/Data Entry Operator ইত্যাদি): শুধু
 //     View + Edit করতে পারবে — নতুন ব্রাঞ্চ Add বা Delete করতে পারবে না
 //     (এটা users_list.php/sms_users_*.php-এ ব্যবহৃত একই is_super_admin প্যাটার্ন)
-$is_super_admin = $_SESSION['is_super_admin'] ?? true;
+$is_super_admin = !empty($_SESSION['is_super_admin']);
 
 $branch_msg = $_SESSION['branch_msg'] ?? '';
 $branch_err = $_SESSION['branch_err'] ?? '';
@@ -72,10 +72,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (isset($_POST['save_branch'])) {
         $id = (int) ($_POST['id'] ?? 0);
 
-        // নতুন ব্রাঞ্চ (id=0) শুধু Super Admin অ্যাড করতে পারবে — Update (id>0)
-        // সবার জন্যই খোলা
-        if ($id === 0 && !$is_super_admin) {
-            $_SESSION['branch_err'] = 'নতুন ব্রাঞ্চ যোগ করার অনুমতি শুধু Super Admin-এর আছে।';
+        // নতুন ব্রাঞ্চ তৈরি/অন্য ব্রাঞ্চ এডিট শুধু Super Admin পারবে; ব্রাঞ্চ অ্যাডমিন শুধু নিজের ব্রাঞ্চের বেসিক তথ্য আপডেট করতে পারবে
+        $own_bid = branch_current_id();
+        if (!$is_super_admin && ($id === 0 || $own_bid === null || $id !== $own_bid)) {
+            $_SESSION['branch_err'] = 'অন্য ব্রাঞ্চ পরিবর্তন বা নতুন ব্রাঞ্চ তৈরির অনুমতি শুধু Super Admin-এর আছে।';
             header('Location: index.php?page=branch');
             exit();
         }
@@ -112,6 +112,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['branch_err'] = $sig['error'];
             } else {
                 if ($id > 0) {
+                    if (!$is_super_admin) {
+                        $cur_st = $pdo->prepare("SELECT status FROM branches WHERE id = ?");
+                        $cur_st->execute([$id]);
+                        $status = (string) ($cur_st->fetchColumn() ?: 'Active');
+                    }
                     $stmt = $pdo->prepare(
                         "UPDATE branches SET short_name=?, branch_name=?, address=?, city=?, zip_code=?, phone=?, fax=?, email=?,
                             weekly_holidays=?, map_iframe=?, status=?, signature_path=COALESCE(?, signature_path)
@@ -144,6 +149,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
         $id = (int) ($_POST['id'] ?? 0);
+        $ref_st = $pdo->prepare("SELECT (SELECT COUNT(*) FROM students WHERE branch_id = ?) + (SELECT COUNT(*) FROM employees WHERE branch_id = ?)");
+        $ref_st->execute([$id, $id]);
+        if ((int) $ref_st->fetchColumn() > 0) {
+            $_SESSION['branch_err'] = 'এই ব্রাঞ্চে এখনো শিক্ষার্থী বা কর্মচারী রেকর্ড রয়েছে — ডিলিট করা যাবে না।';
+            header('Location: index.php?page=branch');
+            exit();
+        }
         $del_stmt = $pdo->prepare("SELECT branch_name, short_name FROM branches WHERE id = ?");
         $del_stmt->execute([$id]);
         $del_branch = $del_stmt->fetch();
@@ -163,10 +175,17 @@ if ($add_mode && !$is_super_admin) {
     exit();
 }
 
-$branches = $pdo->query("SELECT * FROM branches ORDER BY id ASC")->fetchAll();
+$own_bid_view = branch_current_id();
+if (!$is_super_admin && $own_bid_view !== null) {
+    $bst = $pdo->prepare("SELECT * FROM branches WHERE id = ?");
+    $bst->execute([$own_bid_view]);
+    $branches = $bst->fetchAll();
+} else {
+    $branches = $pdo->query("SELECT * FROM branches ORDER BY id ASC")->fetchAll();
+}
 
 $edit_branch = null;
-if ($edit_id > 0) {
+if ($edit_id > 0 && ($is_super_admin || ($own_bid_view !== null && $edit_id === $own_bid_view))) {
     $stmt = $pdo->prepare("SELECT * FROM branches WHERE id = ?");
     $stmt->execute([$edit_id]);
     $edit_branch = $stmt->fetch();
@@ -274,7 +293,9 @@ $show_form = $edit_branch || $add_mode;
                     </div>
                     <div class="row">
                         <div class="col-sm-8 offset-sm-3">
+                            <?php if (perm_action_allowed($pdo, 'branch', $edit_branch ? 'edit' : 'add')): ?>
                             <button type="submit" name="save_branch" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $edit_branch ? 'Update Branch' : 'Add Branch'; ?></button>
+                            <?php endif; ?>
                             <a href="index.php?page=branch" class="btn btn-secondary px-4 fw-bold ms-2">বাতিল</a>
                         </div>
                     </div>
@@ -286,7 +307,7 @@ $show_form = $edit_branch || $add_mode;
         <!-- ===================== Branch List ===================== -->
         <div class="d-flex justify-content-between align-items-center mb-4">
             <h4 class="fw-bold text-dark mb-0"><i class="fa-solid fa-building"></i> Branch Settings</h4>
-            <?php if ($is_super_admin): ?>
+            <?php if ($is_super_admin && perm_can_add($pdo, 'branch')): ?>
                 <a href="index.php?page=branch&mode=add" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;">
                     <i class="fa-solid fa-plus"></i> Add Branch
                 </a>
@@ -334,8 +355,10 @@ $show_form = $edit_branch || $add_mode;
                             <td class="small"><?php echo bv(str_replace(',', ', ', $b['weekly_holidays'])); ?></td>
                             <td><?php echo $b['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                             <td class="text-end text-nowrap">
+                                <?php if (perm_can_edit($pdo, 'branch')): ?>
                                 <a href="index.php?page=branch&edit=<?php echo (int) $b['id']; ?>" class="btn btn-outline-primary btn-sm">Edit</a>
-                                <?php if ($is_super_admin): ?>
+                                <?php endif; ?>
+                                <?php if ($is_super_admin && perm_can_delete($pdo, 'branch')): ?>
                                     <form method="POST" action="index.php?page=branch" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                         <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                         <input type="hidden" name="id" value="<?php echo (int) $b['id']; ?>">

@@ -8,18 +8,35 @@
  * (২০ মিনিট পর পর নতুন করে login হবে)।
  */
 
+require_once __DIR__ . '/http_security.php';
+
 function traccar_get_settings(PDO $pdo): array
 {
     static $cache = null;
-    if ($cache !== null) return $cache;
+    if ($cache === null) { $cache = new SplObjectStorage(); }
+    if ($cache->offsetExists($pdo)) return $cache[$pdo];
     $row = $pdo->query("SELECT * FROM transport_gps_settings WHERE id = 1")->fetch();
-    $cache = $row ?: [];
-    return $cache;
+    $res = $row ?: [];
+    if (!empty($res['password'])) {
+        $res['password'] = (string) erp_secret_decrypt((string) $res['password']);
+    }
+    $cache[$pdo] = $res;
+    return $res;
 }
 
 function traccar_cookie_path(array $settings): string
 {
-    return sys_get_temp_dir() . '/traccar_cookie_' . md5((string) ($settings['base_url'] ?? '') . ($settings['username'] ?? '')) . '.txt';
+    global $pdo;
+    $dir = sys_get_temp_dir() . '/erp_traccar_cookies';
+    if (!is_dir($dir)) { @mkdir($dir, 0700, true); }
+    @chmod($dir, 0700);
+    $dbKey = ($pdo instanceof PDO) ? (string) $pdo->query('SELECT DATABASE()')->fetchColumn() : 'default';
+    $file = $dir . '/cookie_' . hash('sha256', $dbKey . '|' . (string) ($settings['base_url'] ?? '') . '|' . (string) ($settings['username'] ?? '')) . '.txt';
+    if (!is_file($file)) {
+        @touch($file);
+    }
+    @chmod($file, 0600);
+    return $file;
 }
 
 /**
@@ -30,51 +47,53 @@ function traccar_ensure_session(array $settings): bool
 {
     if (function_exists('erp_is_demo') && (erp_is_demo() || erp_env('ERP_INTEGRATIONS_ENABLED','1')==='0')) { return false; }
     $base_url = rtrim($settings['base_url'] ?? '', '/');
-    if ($base_url === '' || empty($settings['username']) || empty($settings['password'])) return false;
+    $pw = (string) erp_secret_decrypt((string) ($settings['password'] ?? ''));
+    if ($base_url === '' || empty($settings['username']) || $pw === '') return false;
 
     $cookie_file = traccar_cookie_path($settings);
-    $is_fresh = file_exists($cookie_file) && (time() - filemtime($cookie_file) < 1200); // ২০ মিনিট পর্যন্ত reuse
+    $is_fresh = file_exists($cookie_file) && filesize($cookie_file) > 0 && (time() - filemtime($cookie_file) < 1200); // ২০ মিনিট পর্যন্ত reuse
 
     if ($is_fresh) return true;
 
-    $ch = curl_init($base_url . '/api/session');
+    [$ch, $err] = erp_safe_curl_init($base_url . '/api/session', 10);
+    if (!$ch) return false;
     curl_setopt_array($ch, [
         CURLOPT_POST           => true,
-        CURLOPT_POSTFIELDS     => http_build_query(['email' => $settings['username'], 'password' => $settings['password']]),
-        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_POSTFIELDS     => http_build_query(['email' => $settings['username'], 'password' => $pw]),
         CURLOPT_COOKIEJAR      => $cookie_file,
-        CURLOPT_TIMEOUT        => 10,
-        CURLOPT_SSL_VERIFYPEER => true,
     ]);
     $resp = curl_exec($ch);
-    $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $http_code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
 
+    @chmod($cookie_file, 0600);
     return $resp !== false && $http_code === 200;
 }
 
 /**
  * একটা authenticated GET কল — /api/devices, /api/positions ইত্যাদির জন্য
- * ব্যর্থ হলে null রিটার্ন করে।
+ * ৪0১ পেলে cookie মুছে একবার retry করে। ব্যর্থ হলে null রিটার্ন করে।
  */
-function traccar_api_get(array $settings, string $endpoint): ?array
+function traccar_api_get(array $settings, string $endpoint, bool $retried = false): ?array
 {
     if (!traccar_ensure_session($settings)) return null;
 
     $base_url = rtrim($settings['base_url'] ?? '', '/');
     $cookie_file = traccar_cookie_path($settings);
 
-    $ch = curl_init($base_url . $endpoint);
+    [$ch, $err] = erp_safe_curl_init($base_url . $endpoint, 10);
+    if (!$ch) return null;
     curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_COOKIEFILE     => $cookie_file,
-        CURLOPT_TIMEOUT        => 10,
-        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_COOKIEFILE => $cookie_file,
     ]);
     $resp = curl_exec($ch);
-    $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $http_code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
 
+    if ($http_code === 401 && !$retried) {
+        @unlink($cookie_file);
+        return traccar_api_get($settings, $endpoint, true);
+    }
     if ($resp === false || $http_code !== 200) return null;
     $data = json_decode($resp, true);
     return is_array($data) ? $data : null;

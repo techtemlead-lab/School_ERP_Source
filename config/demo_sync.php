@@ -33,7 +33,7 @@ function demo_source_iterator(): RecursiveIteratorIterator
         new RecursiveDirectoryIterator(demo_root(), FilesystemIterator::SKIP_DOTS),
         static function (SplFileInfo $current): bool {
             if ($current->isDir()) {
-                return !in_array($current->getFilename(), ['.git', 'pdf_lib', 'uploads', 'logs', 'node_modules'], true);
+                return !in_array($current->getFilename(), ['.git', 'pdf_lib', 'uploads', 'logs', 'node_modules', 'tests', 'deployment'], true);
             }
             return true;
         }
@@ -43,7 +43,22 @@ function demo_source_iterator(): RecursiveIteratorIterator
 
 function demo_source_fingerprint(): string
 {
+    static $memo = null;
+    if ($memo !== null) {
+        return $memo;
+    }
     $root = demo_root();
+    $ttl = (getenv('APP_ENV') === 'local') ? 5 : 60;
+    $cacheFile = rtrim(sys_get_temp_dir(), '/\\') . '/school_erp_demo_fp_' . substr(md5($root), 0, 10) . '.txt';
+    if (is_file($cacheFile)) {
+        $mtime = @filemtime($cacheFile);
+        if ($mtime !== false && (time() - $mtime) < $ttl) {
+            $cached = trim((string) @file_get_contents($cacheFile));
+            if (preg_match('/^[a-f0-9]{64}$/', $cached)) {
+                return $memo = $cached;
+            }
+        }
+    }
     $lines = [];
     foreach (demo_source_iterator() as $file) {
         /** @var SplFileInfo $file */
@@ -57,7 +72,9 @@ function demo_source_fingerprint(): string
         $lines[] = $rel . '|' . $file->getSize() . '|' . $file->getMTime();
     }
     sort($lines);
-    return hash('sha256', implode("\n", $lines));
+    $memo = hash('sha256', implode("\n", $lines));
+    @file_put_contents($cacheFile, $memo, LOCK_EX);
+    return $memo;
 }
 
 function demo_source_is_tracked(string $rel): bool
@@ -65,10 +82,19 @@ function demo_source_is_tracked(string $rel): bool
     $rel = str_replace('\\', '/', $rel);
     if (str_starts_with($rel, '.git/') || str_starts_with($rel, 'config/pdf_lib/')
         || str_starts_with($rel, 'uploads/') || str_starts_with($rel, 'logs/')
-        || str_starts_with($rel, 'master/assets/uploads/')) {
+        || str_starts_with($rel, 'master/assets/uploads/')
+        || str_starts_with($rel, 'tests/') || str_starts_with($rel, 'deployment/')) {
         return false;
     }
-    if ($rel === 'sql/demo_golden_snapshot.sql' || $rel === 'cron/demo_code_fingerprint.txt') {
+    if (in_array($rel, [
+        'sql/demo_golden_snapshot.sql',
+        'cron/demo_code_fingerprint.txt',
+        'sql/master_schema.sql',
+        'sql/master_first_admin.sql',
+        'config/provisioning.php',
+        'config/demo_worker.php',
+        'config/demo_requests.php',
+    ], true)) {
         return false;
     }
     $ext = strtolower(pathinfo($rel, PATHINFO_EXTENSION));
@@ -488,16 +514,19 @@ function demo_run_helper_ensures(PDO $pdo): void
 function demo_sync_schema(PDO $pdo): void
 {
     $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
-    $creates = demo_collect_create_statements();
-    foreach ($creates as $sql) {
-        demo_exec_create($pdo, $sql);
+    try {
+        $creates = demo_collect_create_statements();
+        foreach ($creates as $sql) {
+            demo_exec_create($pdo, $sql);
+        }
+        foreach ($creates as $sql) {
+            demo_apply_create_columns($pdo, $sql);
+        }
+        demo_apply_ensure_column_calls($pdo);
+        demo_run_helper_ensures($pdo);
+    } finally {
+        $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
     }
-    foreach ($creates as $sql) {
-        demo_apply_create_columns($pdo, $sql);
-    }
-    demo_apply_ensure_column_calls($pdo);
-    demo_run_helper_ensures($pdo);
-    $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
 }
 
 function demo_sync_insert(PDO $pdo, string $table, array $data, array $match = []): int
@@ -843,8 +872,16 @@ function demo_seed_features(PDO $pdo): void
             'term_name' => 'First Term',
             'rank' => 1,
             'is_final_term' => 0,
+            'website_result_publish' => 1,
             'status' => 'Active',
         ], ['session_id' => $sessionId, 'term_name' => 'First Term']);
+        if ($termId > 0) {
+            try {
+                if ((int) $pdo->query("SELECT COUNT(*) FROM exam_terms WHERE website_result_publish = 1")->fetchColumn() === 0) {
+                    $pdo->prepare("UPDATE exam_terms SET website_result_publish = 1 WHERE id = ?")->execute([$termId]);
+                }
+            } catch (Throwable $e) {}
+        }
     }
     $partId = 0;
     if ($sessionId) {
@@ -980,7 +1017,7 @@ function demo_seed_features(PDO $pdo): void
             'teacher_id' => $employeeId,
             'title' => 'Recorded science lesson',
             'video_type' => 'youtube',
-            'video_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'video_url' => 'https://www.youtube.com/watch?v=aqz-KE-bpKQ',
             'status' => 'Active',
         ], ['title' => 'Recorded science lesson']);
     }
@@ -1264,37 +1301,40 @@ function demo_seed_empty_tables(PDO $pdo): void
         'transport_events' => true,
     ];
     $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
-    $tables = $pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
-    foreach ($tables as $table) {
-        if (isset($skip[$table]) || str_ends_with($table, '_log') || str_ends_with($table, '_logs')) {
-            continue;
-        }
-        if (demo_count($pdo, $table) > 0) {
-            continue;
-        }
-        $cols = demo_columns($pdo, $table);
-        $data = [];
-        foreach ($cols as $name => $meta) {
-            if (stripos((string) $meta['EXTRA'], 'auto_increment') !== false) {
+    try {
+        $tables = $pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+        foreach ($tables as $table) {
+            if (isset($skip[$table]) || str_ends_with($table, '_log') || str_ends_with($table, '_logs')) {
                 continue;
             }
-            $nullable = $meta['IS_NULLABLE'] === 'YES' || $meta['COLUMN_DEFAULT'] !== null;
-            if ($nullable) {
+            if (demo_count($pdo, $table) > 0) {
                 continue;
             }
-            $data[$name] = demo_dummy_value($meta);
-        }
-        if (!$data) {
-            try {
-                $pdo->exec("INSERT INTO `$table` () VALUES ()");
-            } catch (Throwable $e) {
-                error_log("Demo filler {$table} skipped: " . $e->getMessage());
+            $cols = demo_columns($pdo, $table);
+            $data = [];
+            foreach ($cols as $name => $meta) {
+                if (stripos((string) $meta['EXTRA'], 'auto_increment') !== false) {
+                    continue;
+                }
+                $nullable = $meta['IS_NULLABLE'] === 'YES' || $meta['COLUMN_DEFAULT'] !== null;
+                if ($nullable) {
+                    continue;
+                }
+                $data[$name] = demo_dummy_value($meta);
             }
-            continue;
+            if (!$data) {
+                try {
+                    $pdo->exec("INSERT INTO `$table` () VALUES ()");
+                } catch (Throwable $e) {
+                    error_log("Demo filler {$table} skipped: " . $e->getMessage());
+                }
+                continue;
+            }
+            demo_sync_insert($pdo, $table, $data);
         }
-        demo_sync_insert($pdo, $table, $data);
+    } finally {
+        $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
     }
-    $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
 }
 
 function demo_sync_state_ready(PDO $pdo): void
@@ -1518,7 +1558,7 @@ function demo_sync_database(PDO $pdo): void
 function demo_refresh_if_code_changed(PDO $pdo): void
 {
     static $done = false;
-    if ($done) {
+    if ($done || !empty($GLOBALS['demo_skip_code_refresh'])) {
         return;
     }
     $done = true;

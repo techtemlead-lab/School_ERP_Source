@@ -23,6 +23,14 @@ if (!$_mu || !$_mu['is_active']) {
     header('Location: login.php');
     exit();
 }
+$masterIdleLimit = 1800;
+$lastActivity = (int) ($_SESSION['master_last_activity'] ?? time());
+if ((time() - $lastActivity) > $masterIdleLimit) {
+    unset($_SESSION['master_user_id'], $_SESSION['master_name'], $_SESSION['master_role'], $_SESSION['master_last_activity']);
+    header('Location: login.php?idle=1');
+    exit();
+}
+$_SESSION['master_last_activity'] = time();
 $_SESSION['master_name'] = $_mu['name'];
 $_SESSION['master_role'] = $_mu['role'];
 

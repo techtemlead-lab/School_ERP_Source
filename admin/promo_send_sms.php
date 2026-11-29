@@ -409,9 +409,11 @@ $redirect_qs = pss_esc(http_build_query($_GET));
                 </div>
             </div>
         </div>
+        <?php if (perm_can_add($pdo, 'promo_send_sms')): ?>
         <div class="mt-3">
             <button type="submit" name="send_sms" class="btn btn-success px-4 fw-bold" onclick="return confirm('পাঠাতে চান, নিশ্চিত?');"><i class="fa-solid fa-paper-plane me-1"></i> Send</button>
         </div>
+        <?php endif; ?>
     </form>
 </div>
 

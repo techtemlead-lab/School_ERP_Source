@@ -3,6 +3,21 @@
 // Finalized Salary Sheet থেকে employee-দের Net Salary পরিশোধ (Cash/Bank/bKash/Nagad) করা হয়,
 // পেমেন্ট রেকর্ড হয় payroll_salary_sheet_items টেবিলে, এবং একটা প্রিন্টযোগ্য Payment Statement দেখা যায়।
 
+require_once __DIR__ . '/../config/school_policy.php';
+if (!sp_module_enabled('hr')) {
+    echo '<div class="alert alert-warning">HR / Payroll মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
+    return;
+}
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, 'payroll_salary_payment');
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'payroll_salary_payment')) {
+    include __DIR__ . '/access_denied.php';
+    return;
+}
+$sp_can_add    = function_exists('perm_can_add') ? perm_can_add($pdo, 'payroll_salary_payment') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'payroll_salary_payment', 'add'));
+$sp_can_edit   = function_exists('perm_can_edit') ? perm_can_edit($pdo, 'payroll_salary_payment') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'payroll_salary_payment', 'edit'));
+$sp_can_delete = function_exists('perm_can_delete') ? perm_can_delete($pdo, 'payroll_salary_payment') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'payroll_salary_payment', 'delete'));
+
 $sp_err = $_SESSION['sp_err'] ?? '';
 $sp_msg = $_SESSION['sp_msg'] ?? '';
 unset($_SESSION['sp_err'], $_SESSION['sp_msg']);
@@ -34,6 +49,7 @@ sp_ensure_column($pdo, 'payroll_salary_sheet_items', 'payment_reference', "VARCH
 sp_ensure_column($pdo, 'payroll_salary_sheet_items', 'payment_remarks', "VARCHAR(255) NULL AFTER payment_reference");
 sp_ensure_column($pdo, 'payroll_salary_sheet_items', 'paid_by', "VARCHAR(100) NULL AFTER payment_remarks");
 sp_ensure_column($pdo, 'payroll_salary_sheet_items', 'paid_at', "TIMESTAMP NULL AFTER paid_by");
+branch_ensure_column($pdo, 'payroll_salary_sheets');
 
 // -----------------------------------------------------------
 // POST Handlers
@@ -46,19 +62,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (isset($_POST['pay_employees'])) {
+        if (!$sp_can_edit && !$sp_can_add) {
+            $_SESSION['sp_err'] = 'আপনার Salary পরিশোধ করার অনুমতি নেই।';
+            header('Location: index.php?page=payroll_salary_payment');
+            exit();
+        }
         $sheet_id   = (int) ($_POST['sheet_id'] ?? 0);
-        $item_ids   = array_map('intval', $_POST['item_ids'] ?? []);
+        $item_ids   = array_values(array_unique(array_filter(array_map('intval', $_POST['item_ids'] ?? []), fn($v) => $v > 0)));
         $method     = trim($_POST['payment_method'] ?? '');
         $pay_date   = trim($_POST['payment_date'] ?? '');
         $reference  = trim($_POST['payment_reference'] ?? '');
         $remarks    = trim($_POST['payment_remarks'] ?? '');
 
-        $sstmt = $pdo->prepare("SELECT * FROM payroll_salary_sheets WHERE id = ?");
-        $sstmt->execute([$sheet_id]);
+        $sw = ['id = ?']; $sp = [$sheet_id];
+        branch_apply_filter($sw, $sp);
+        $sstmt = $pdo->prepare("SELECT * FROM payroll_salary_sheets WHERE " . implode(' AND ', $sw));
+        $sstmt->execute($sp);
         $sheet = $sstmt->fetch();
 
         if (!$sheet) {
-            $_SESSION['sp_err'] = 'Salary Sheet পাওয়া যায়নি।';
+            $_SESSION['sp_err'] = 'Salary Sheet পাওয়া যায়নি অথবা আপনার ব্রাঞ্চের আওতাধীন নয়।';
             header('Location: index.php?page=payroll_salary_payment');
             exit();
         } elseif ($sheet['status'] !== 'Finalized') {
@@ -79,46 +102,71 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         } else {
             $placeholders = implode(',', array_fill(0, count($item_ids), '?'));
-            $params = array_merge(
-                [$method, $pay_date, $reference ?: null, $remarks ?: null, $_SESSION['admin_user'] ?? ''],
-                $item_ids,
-                [$sheet_id]
-            );
-            $stmt = $pdo->prepare(
-                "UPDATE payroll_salary_sheet_items
-                 SET payment_status = 'Paid', payment_method = ?, payment_date = ?, payment_reference = ?, payment_remarks = ?, paid_by = ?, paid_at = NOW()
-                 WHERE id IN ($placeholders) AND sheet_id = ? AND payment_status = 'Unpaid'"
-            );
-            $stmt->execute($params);
-            $affected = $stmt->rowCount();
-            $_SESSION['sp_msg'] = $affected . ' জন Employee-কে Salary পরিশোধ করা হয়েছে।';
-            $paid_sum_stmt = $pdo->prepare(
-                "SELECT COALESCE(SUM(net_salary),0) FROM payroll_salary_sheet_items WHERE id IN ($placeholders) AND sheet_id = ?"
-            );
-            $paid_sum_stmt->execute(array_merge($item_ids, [$sheet_id]));
-            $paid_sum = (float) $paid_sum_stmt->fetchColumn();
-            sec_log_activity($pdo, 'Payroll', 'Update', "{$affected} জন Employee-কে Salary পরিশোধ করা হয়েছে ({$method}, ৳" . number_format($paid_sum, 2) . ") — {$months[(int) $sheet['month']]} {$sheet['year']}");
+            $pdo->beginTransaction();
+            try {
+                $lk = $pdo->prepare(
+                    "SELECT id, net_salary FROM payroll_salary_sheet_items
+                     WHERE id IN ($placeholders) AND sheet_id = ? AND payment_status = 'Unpaid' FOR UPDATE"
+                );
+                $lk->execute(array_merge($item_ids, [$sheet_id]));
+                $to_pay_rows = $lk->fetchAll();
+                $paid_ids = array_map(fn($r) => (int) $r['id'], $to_pay_rows);
+                $paid_sum = array_sum(array_map(fn($r) => (float) $r['net_salary'], $to_pay_rows));
+                $affected = 0;
+
+                if ($paid_ids) {
+                    $ph_paid = implode(',', array_fill(0, count($paid_ids), '?'));
+                    $stmt = $pdo->prepare(
+                        "UPDATE payroll_salary_sheet_items
+                         SET payment_status = 'Paid', payment_method = ?, payment_date = ?, payment_reference = ?, payment_remarks = ?, paid_by = ?, paid_at = NOW()
+                         WHERE id IN ($ph_paid) AND sheet_id = ? AND payment_status = 'Unpaid'"
+                    );
+                    $stmt->execute(array_merge([$method, $pay_date, $reference ?: null, $remarks ?: null, $_SESSION['admin_user'] ?? ''], $paid_ids, [$sheet_id]));
+                    $affected = $stmt->rowCount();
+                }
+                $pdo->commit();
+                $_SESSION['sp_msg'] = $affected . ' জন Employee-কে Salary পরিশোধ করা হয়েছে।';
+                sec_log_activity($pdo, 'Payroll', 'Update', "{$affected} জন Employee-কে Salary পরিশোধ করা হয়েছে ({$method}, ৳" . number_format($paid_sum, 2) . ") — {$months[(int) $sheet['month']]} {$sheet['year']}");
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) { $pdo->rollBack(); }
+                $_SESSION['sp_err'] = 'Salary পরিশোধ করা যায়নি।';
+            }
             header('Location: index.php?page=payroll_salary_payment&view=pay&id=' . $sheet_id);
             exit();
         }
     }
 
     if (isset($_POST['unpay_employee'])) {
+        if (!$sp_can_edit && !$sp_can_delete) {
+            $_SESSION['sp_err'] = 'আপনার Payment বাতিল করার অনুমতি নেই।';
+            header('Location: index.php?page=payroll_salary_payment');
+            exit();
+        }
         $item_id  = (int) ($_POST['item_id'] ?? 0);
         $sheet_id = (int) ($_POST['sheet_id'] ?? 0);
+        $uw = ['si.id = ?', 'si.sheet_id = ?']; $up = [$item_id, $sheet_id];
+        branch_apply_filter($uw, $up, 's.branch_id');
         $emp_row = $pdo->prepare(
-            "SELECT e.name, e.employee_id, si.net_salary FROM payroll_salary_sheet_items si JOIN employees e ON e.id = si.employee_id WHERE si.id = ? AND si.sheet_id = ?"
+            "SELECT e.name, e.employee_id, si.net_salary
+             FROM payroll_salary_sheet_items si
+             JOIN payroll_salary_sheets s ON s.id = si.sheet_id
+             JOIN employees e ON e.id = si.employee_id
+             WHERE " . implode(' AND ', $uw)
         );
-        $emp_row->execute([$item_id, $sheet_id]);
+        $emp_row->execute($up);
         $emp_info = $emp_row->fetch();
-        $stmt = $pdo->prepare(
-            "UPDATE payroll_salary_sheet_items
-             SET payment_status = 'Unpaid', payment_method = NULL, payment_date = NULL, payment_reference = NULL, payment_remarks = NULL, paid_by = NULL, paid_at = NULL
-             WHERE id = ? AND sheet_id = ?"
-        );
-        $stmt->execute([$item_id, $sheet_id]);
-        $_SESSION['sp_msg'] = 'Payment বাতিল করা হয়েছে, এখন এটি আবার Unpaid দেখাবে।';
-        sec_log_activity($pdo, 'Payroll', 'Update', "Salary Payment বাতিল করা হয়েছে: " . ($emp_info['name'] ?? "Item #$item_id") . " (৳" . number_format((float) ($emp_info['net_salary'] ?? 0), 2) . ")");
+        if (!$emp_info) {
+            $_SESSION['sp_err'] = 'এই Payment বাতিল করার অনুমতি নেই অথবা পাওয়া যায়নি।';
+        } else {
+            $stmt = $pdo->prepare(
+                "UPDATE payroll_salary_sheet_items
+                 SET payment_status = 'Unpaid', payment_method = NULL, payment_date = NULL, payment_reference = NULL, payment_remarks = NULL, paid_by = NULL, paid_at = NULL
+                 WHERE id = ? AND sheet_id = ?"
+            );
+            $stmt->execute([$item_id, $sheet_id]);
+            $_SESSION['sp_msg'] = 'Payment বাতিল করা হয়েছে, এখন এটি আবার Unpaid দেখাবে।';
+            sec_log_activity($pdo, 'Payroll', 'Update', "Salary Payment বাতিল করা হয়েছে: " . ($emp_info['name'] ?? "Item #$item_id") . " (৳" . number_format((float) ($emp_info['net_salary'] ?? 0), 2) . ")");
+        }
         header('Location: index.php?page=payroll_salary_payment&view=pay&id=' . $sheet_id);
         exit();
     }
@@ -132,14 +180,16 @@ $view = $_GET['view'] ?? 'list';
     // একটা নির্দিষ্ট Salary Sheet-এর Employee-দের Payment করা
     // =====================================================================
     $sheet_id = (int) ($_GET['id'] ?? 0);
+    $vw = ['s.id = ?']; $vp = [$sheet_id];
+    branch_apply_filter($vw, $vp, 's.branch_id');
     $sstmt = $pdo->prepare(
         "SELECT s.*, p.title AS payscale_title, et.name AS employee_type_name
          FROM payroll_salary_sheets s
          LEFT JOIN payroll_payscales p ON p.id = s.payscale_id
          LEFT JOIN employee_types et ON et.id = p.employee_type_id
-         WHERE s.id = ?"
+         WHERE " . implode(' AND ', $vw)
     );
-    $sstmt->execute([$sheet_id]);
+    $sstmt->execute($vp);
     $sheet = $sstmt->fetch();
 
     if (!$sheet) {
@@ -339,7 +389,7 @@ if ($fr_bid2 !== null) {
                                 <td><?php echo $it['payment_date'] ? spv(date('d M Y', strtotime($it['payment_date']))) : '—'; ?></td>
                                 <td><?php echo spv($it['payment_reference'] ?: '—'); ?></td>
                                 <td class="no-print text-nowrap">
-                                    <?php if ($it['payment_status'] === 'Paid'): ?>
+                                    <?php if ($it['payment_status'] === 'Paid' && ($sp_can_edit || $sp_can_delete)): ?>
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Undo Payment" onclick="return spRowAction('index.php?page=payroll_salary_payment', {item_id: <?php echo (int) $it['id']; ?>, sheet_id: <?php echo (int) $sheet_id; ?>, unpay_employee: '1'}, 'Payment বাতিল করবেন?');"><i class="fa-solid fa-rotate-left"></i></button>
                                     <?php endif; ?>
                                 </td>
@@ -358,7 +408,7 @@ if ($fr_bid2 !== null) {
                 </table>
             </div>
 
-            <?php if ($unpaid_count > 0 && $sheet['status'] === 'Finalized'): ?>
+            <?php if ($unpaid_count > 0 && $sheet['status'] === 'Finalized' && ($sp_can_edit || $sp_can_add)): ?>
             <div class="border rounded p-3 mt-3 no-print bg-light">
                 <h6 class="fw-bold mb-3"><i class="fa-solid fa-money-bill-wave"></i> নির্বাচিত Employee-দের Salary পরিশোধ করুন</h6>
                 <div class="row g-3">
@@ -407,7 +457,9 @@ if ($fr_bid2 !== null) {
     // =====================================================================
     // Finalized Salary Sheet-গুলোর তালিকা, Payment Status সহ (LIST VIEW)
     // =====================================================================
-    $sheets = $pdo->query(
+    $sh_w = ["s.status = 'Finalized'"]; $sh_p = [];
+    branch_apply_filter($sh_w, $sh_p, 's.branch_id');
+    $sheets_stmt = $pdo->prepare(
         "SELECT s.*, p.title AS payscale_title,
                 (SELECT COUNT(*) FROM payroll_salary_sheet_items si WHERE si.sheet_id = s.id) AS emp_count,
                 (SELECT COUNT(*) FROM payroll_salary_sheet_items si WHERE si.sheet_id = s.id AND si.payment_status = 'Paid') AS paid_count,
@@ -415,9 +467,11 @@ if ($fr_bid2 !== null) {
                 (SELECT COALESCE(SUM(net_salary),0) FROM payroll_salary_sheet_items si WHERE si.sheet_id = s.id AND si.payment_status = 'Paid') AS total_paid
          FROM payroll_salary_sheets s
          LEFT JOIN payroll_payscales p ON p.id = s.payscale_id
-         WHERE s.status = 'Finalized'
+         WHERE " . implode(' AND ', $sh_w) . "
          ORDER BY s.year DESC, s.month DESC, s.id DESC"
-    )->fetchAll();
+    );
+    $sheets_stmt->execute($sh_p);
+    $sheets = $sheets_stmt->fetchAll();
     ?>
     <div class="card-custom">
         <?php if ($sp_err): ?><div class="alert alert-danger py-2"><?php echo spv($sp_err); ?></div><?php endif; ?>

@@ -276,7 +276,8 @@ if ($sales) {
                           FROM canteen_sale_items si LEFT JOIN canteen_menu_items mi ON mi.id = si.menu_item_id
                           WHERE si.sale_id IN ($in) ORDER BY si.id")->fetchAll() as $r) { $items_by_sale[(int) $r['sale_id']][] = $r; }
 }
-$can_return = canteen_can_manage();
+$can_return = canteen_can_manage() && canteen_can_action('edit');
+$can_add_sale = canteen_can_action('add');
 ?>
 
 <div class="card-custom">
@@ -342,7 +343,9 @@ $can_return = canteen_can_manage();
                 </div>
                 </div>
 
+                <?php if ($can_add_sale): ?>
                 <button type="submit" name="sale_submit" class="btn btn-primary fw-bold" id="posConfirmBtn">Confirm Sale</button>
+                <?php endif; ?>
             </form>
         </div>
 
@@ -546,7 +549,9 @@ function posItemSearch() {
                         const item = document.createElement('button');
                         item.type = 'button';
                         item.className = 'list-group-item list-group-item-action d-flex justify-content-between';
-                        item.innerHTML = `<span>${it.name}</span><span class="text-muted">৳${parseFloat(it.price).toFixed(2)}</span>`;
+                        const nm = document.createElement('span'); nm.textContent = it.name || '';
+                        const pr = document.createElement('span'); pr.className = 'text-muted'; pr.textContent = '৳' + parseFloat(it.price || 0).toFixed(2);
+                        item.appendChild(nm); item.appendChild(pr);
                         item.onclick = function () {
                             posAddItemRow(it.id, it.name, parseFloat(it.price));
                             box.innerHTML = '';
@@ -618,7 +623,8 @@ function posSelectPerson(p) {
     input.setAttribute('readonly', 'readonly');
 
     const badgeClass = p.type === 'student' ? 'bg-info' : 'bg-primary';
-    document.getElementById('personTypeBadge').innerHTML = `<span class="badge ${badgeClass}">${typeLabel} নির্বাচিত</span>`;
+    const pb = document.getElementById('personTypeBadge'); pb.textContent = '';
+    const bSpan = document.createElement('span'); bSpan.className = 'badge ' + badgeClass; bSpan.textContent = typeLabel + ' নির্বাচিত'; pb.appendChild(bSpan);
     document.getElementById('personClearBtn').classList.remove('d-none');
     document.getElementById('personSearchResults').innerHTML = '';
 }

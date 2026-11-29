@@ -1,4 +1,5 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged'])) { http_response_code(403); exit('Access denied.'); }
 // admin/security_active_sessions.php - System & Security > Active Sessions
 // এই মুহূর্তে সিস্টেমে কারা লগইন অবস্থায় আছে (active_sessions টেবিল থেকে) — কোন IP/Device/
 // Browser থেকে, কতক্ষণ ধরে, শেষ কখন কিছু করেছে। এডমিন চাইলে কোনো একটা সেশনকে সাথে সাথে
@@ -7,7 +8,7 @@
 require_once __DIR__ . '/../config/security_helpers.php';
 sec_ensure_tables($pdo);
 
-$is_super_admin = $_SESSION['is_super_admin'] ?? true;
+$is_super_admin = !empty($_SESSION['is_super_admin']);
 if (!$is_super_admin) {
     echo '<div class="card-custom"><div class="alert alert-danger mb-0"><i class="fa-solid fa-lock me-2"></i>শুধুমাত্র <b>Super Admin</b> Active Sessions দেখতে/ম্যানেজ করতে পারবেন।</div></div>';
     return;
@@ -31,15 +32,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (isset($_POST['force_logout'])) {
-        $target_key = trim($_POST['session_key'] ?? '');
-        $chk = $pdo->prepare("SELECT username FROM active_sessions WHERE session_key = ? AND status = 'Active'");
-        $chk->execute([$target_key]);
-        $target_username = $chk->fetchColumn();
+        $target_id = (int) ($_POST['session_row_id'] ?? 0);
+        $chk = $pdo->prepare("SELECT id, username, session_key FROM active_sessions WHERE id = ? AND status = 'Active' LIMIT 1");
+        $chk->execute([$target_id]);
+        $target_row = $chk->fetch();
 
-        if (!$target_username) {
-            $_SESSION['as_err'] = 'এই সেশনটা আর Active নেই (হয়তো ইতিমধ্যে লগআউট হয়ে গেছে)।';
+        if (!$target_row || $target_row['session_key'] === $my_session_key) {
+            $_SESSION['as_err'] = 'এই সেশনটা আর Active নেই অথবা এটি আপনার বর্তমান সেশন।';
         } else {
-            $pdo->prepare("UPDATE active_sessions SET status = 'ForceLogout' WHERE session_key = ?")->execute([$target_key]);
+            $pdo->prepare("UPDATE active_sessions SET status = 'ForceLogout' WHERE id = ?")->execute([$target_id]);
+            $target_username = $target_row['username'];
             sec_log_activity($pdo, 'Security', 'Force Logout', "{$target_username}-এর সেশন জোরপূর্বক লগআউট করা হয়েছে");
             $_SESSION['as_msg'] = "{$target_username}-এর সেশন জোরপূর্বক লগআউট করা হয়েছে — পরবর্তী পেজ লোডেই তিনি লগইন পেজে চলে যাবেন।";
         }
@@ -108,9 +110,9 @@ $csrf = htmlspecialchars(csrf_token());
                             <?php if ($is_me): ?>
                                 <span class="text-muted small">—</span>
                             <?php else: ?>
-                                <form method="POST" action="index.php?page=security_active_sessions" class="d-inline" onsubmit="return confirm('<?php echo asv($row['username']); ?>-কে জোরপূর্বক লগআউট করবেন?');">
+                                <form method="POST" action="index.php?page=security_active_sessions" class="d-inline" onsubmit="return confirm(<?php echo asv(json_encode($row['username'] . '-কে জোরপূর্বক লগআউট করবেন?')); ?>);">
                                     <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
-                                    <input type="hidden" name="session_key" value="<?php echo asv($row['session_key']); ?>">
+                                    <input type="hidden" name="session_row_id" value="<?php echo (int) $row['id']; ?>">
                                     <button type="submit" name="force_logout" class="btn btn-sm btn-outline-danger"><i class="fa-solid fa-power-off"></i> Force Logout</button>
                                 </form>
                             <?php endif; ?>

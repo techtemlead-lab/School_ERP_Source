@@ -97,15 +97,22 @@ $sel_term    = (int) ($_GET['term_id'] ?? 0);
 $sel_part    = (int) ($_GET['part_id'] ?? 0);
 $sel_group   = (int) ($_GET['group_id'] ?? 0);
 $ax_groups   = $sel_class > 0 ? ee_groups_of_class($pdo, $sel_class) : [];
+if (!$ax_groups || !isset($ax_groups[$sel_group])) $sel_group = 0;
 
 $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status='Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
 $shifts  = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status='Active' ORDER BY shift_name ASC")->fetchAll();
 
 $sections = [];
 if ($sel_class > 0 && $sel_shift > 0) {
-    $sec_stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE class_id=? AND shift_id=? AND status='Active' ORDER BY section_name ASC");
-    $sec_stmt->execute([$sel_class, $sel_shift]);
+    $sec_w = ['class_id=?', 'shift_id=?', "status='Active'"];
+    $sec_p = [$sel_class, $sel_shift];
+    branch_apply_filter($sec_w, $sec_p);
+    $sec_stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE " . implode(' AND ', $sec_w) . " ORDER BY section_name ASC");
+    $sec_stmt->execute($sec_p);
     $sections = $sec_stmt->fetchAll();
+}
+if ($sel_section > 0 && !in_array($sel_section, array_map(fn($r) => (int) $r['id'], $sections), true)) {
+    $sel_section = 0;
 }
 
 $terms_stmt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id=? AND status='Active' ORDER BY rank ASC");
@@ -244,7 +251,9 @@ function toggleAxColumn(subjectId, headerBox) {
     function setGroups(list) {
         elGroup.innerHTML = '<option value="0">-- Select --</option>';
         list.forEach(function (g) { var o = document.createElement('option'); o.value = g.id; o.textContent = g.name; elGroup.appendChild(o); });
+        elGroup.disabled = !list.length;
         elGroupRow.style.display = list.length ? '' : 'none';
+        try { elGroup.dispatchEvent(new CustomEvent('ss:refresh', { bubbles: true })); } catch (e) {}
     }
     var elWrap    = document.getElementById('rax_result_wrap');
 

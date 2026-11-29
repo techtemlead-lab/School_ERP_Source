@@ -17,13 +17,17 @@ if (!isset($_SESSION['admin_logged']) && empty($_SESSION['teacher_logged'])) {
 
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../config/portal_access.php';
-erp_portal_require_role($pdo, 'admin', 'result_exam_routine');
+require_once __DIR__ . '/../../config/security_helpers.php';
+$__er_role = erp_portal_link_role(['admin', 'teacher']);
+erp_portal_require_role($pdo, $__er_role, 'result_exam_routine');
 require_once __DIR__ . '/../../config/subject_rank.php'; subject_rank_ensure($pdo);
 require_once __DIR__ . '/../../config/branch_scope.php';
 require_once __DIR__ . '/../../config/permissions.php';
 
-// Teacher Portal থেকে এলে নিজের branch-এ লক (teacher/_bootstrap.php-এর tp_apply_branch_scope-এর মতো)
-if (!empty($_SESSION['teacher_logged']) && !empty($_SESSION['teacher_id']) && !defined('PORTAL_BRANCH_ID')) {
+$is_teacher_ctx = ($__er_role === 'teacher');
+
+// Teacher Portal থেকে এলে নিজের branch-এ লক
+if ($is_teacher_ctx && !empty($_SESSION['teacher_id']) && !defined('PORTAL_BRANCH_ID')) {
     try {
         if (!branch_multi_branch_mode($pdo)) {
             define('PORTAL_BRANCH_ID', null);
@@ -36,13 +40,15 @@ if (!empty($_SESSION['teacher_logged']) && !empty($_SESSION['teacher_id']) && !d
     } catch (\Throwable $e) { define('PORTAL_BRANCH_ID', null); }
 }
 
-if (empty($_SESSION['teacher_logged']) && !perm_page_allowed($pdo, 'result_exam_routine')) {
+if (!$is_teacher_ctx && !perm_page_allowed($pdo, 'result_exam_routine')) {
     http_response_code(403);
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode(['success' => false, 'message' => 'এই পেজ দেখার অনুমতি নেই।']);
     exit();
 }
-perm_write_guard($pdo, 'result_exam_routine'); // Read-only ইউজারের সেভ আটকায়
+if (!$is_teacher_ctx) {
+    perm_write_guard($pdo, 'result_exam_routine'); // Read-only ইউজারের সেভ আটকায়
+}
 
 function erv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -59,8 +65,11 @@ if ($action === 'sections') {
 
     $sections = [];
     if ($class_id > 0 && $shift_id > 0) {
-        $stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE class_id=? AND shift_id=? AND status='Active' ORDER BY section_name ASC");
-        $stmt->execute([$class_id, $shift_id]);
+        $sw = ['class_id=?', 'shift_id=?', "status='Active'"];
+        $sp = [$class_id, $shift_id];
+        branch_apply_filter($sw, $sp);
+        $stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE " . implode(' AND ', $sw) . " ORDER BY section_name ASC");
+        $stmt->execute($sp);
         $sections = $stmt->fetchAll();
     }
 

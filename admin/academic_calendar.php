@@ -152,7 +152,9 @@ $view = $_GET['view'] ?? 'list';
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
+                    <?php if (perm_action_allowed($pdo, 'academic_calendar', $view === 'edit' ? 'edit' : 'add')): ?>
                     <button type="submit" name="save_holiday" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;border-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                    <?php endif; ?>
                     <a href="index.php?page=academic_calendar" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
@@ -195,8 +197,12 @@ $view = $_GET['view'] ?? 'list';
                 <a href="index.php?page=academic_calendar&display=calendar" class="btn <?php echo $display === 'calendar' ? 'btn-primary' : 'btn-outline-primary'; ?> fw-bold" style="<?php echo $display === 'calendar' ? 'background-color:#1e3a8a;border-color:#1e3a8a;' : ''; ?>"><i class="fa-solid fa-calendar-days"></i> Calendar View</a>
             </div>
             <div class="d-flex gap-2">
+                <?php if (perm_can_add($pdo, 'academic_calendar')): ?>
                 <a href="index.php?page=academic_calendar&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+                <?php endif; ?>
+                <?php if (perm_page_allowed($pdo, 'print_academic_calendar')): ?>
                 <a href="index.php?page=print_academic_calendar" target="_blank" class="btn btn-outline-danger fw-bold"><i class="fa-solid fa-file-pdf"></i> Download PDF</a>
+                <?php endif; ?>
             </div>
         </div>
 
@@ -324,9 +330,13 @@ $view = $_GET['view'] ?? 'list';
                         <div id="acFormMsg" class="text-danger small"></div>
                     </div>
                     <div class="modal-footer">
+                        <?php if (perm_can_delete($pdo, 'academic_calendar')): ?>
                         <button type="button" class="btn btn-outline-danger d-none" id="acDeleteBtn"><i class="fa-solid fa-trash"></i> Delete</button>
+                        <?php endif; ?>
                         <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                        <?php if (perm_can_add($pdo, 'academic_calendar') || perm_can_edit($pdo, 'academic_calendar')): ?>
                         <button type="button" class="btn btn-primary fw-bold" id="acSaveBtn" style="background-color:#1e3a8a;border-color:#1e3a8a;">Save</button>
+                        <?php endif; ?>
                     </div>
                 </div>
             </div>
@@ -635,8 +645,12 @@ $view = $_GET['view'] ?? 'list';
                                 <td><span class="badge bg-info text-dark"><?php echo acv($row['holiday_type']); ?></span></td>
                                 <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                                 <td class="text-nowrap">
+                                    <?php if (perm_can_edit($pdo, 'academic_calendar')): ?>
                                     <a href="index.php?page=academic_calendar&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                    <?php endif; ?>
+                                    <?php if (perm_can_delete($pdo, 'academic_calendar')): ?>
                                     <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=academic_calendar', 'delete_holiday', <?php echo (int) $row['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; else: ?>

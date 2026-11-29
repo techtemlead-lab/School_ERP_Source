@@ -1,12 +1,20 @@
 <?php
 // admin/student_migration.php - Student Migration Process (Bulk Batch Migration)
-// ধাপ ১ (config): Migrated From (Session/Class/Shift/Section) + Migrated To criteria বাছাই
-// ধাপ ২ (review): মিলে যাওয়া সব শিক্ষার্থীর লিস্ট + auto Roll No (এডিটযোগ্য)
-// ধাপ ৩ (confirm): সবাইকে একসাথে migrate — পুরনো রেকর্ড archive, নতুন রেকর্ড current
+require_once __DIR__ . '/../config/school_policy.php';
+if (!sp_module_enabled('student')) {
+    echo '<div class="alert alert-warning">Student মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
+    return;
+}
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, 'student_migration');
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'student_migration')) {
+    include __DIR__ . '/access_denied.php';
+    return;
+}
 
-// students.is_current/promoted_from_id কলাম দুটো পুরনো ইনস্টলেশনে না থাকতে পারে
-// (student_promote.php-এর সাথে একই self-heal প্যাটার্ন) — না থাকলে নিচের UPDATE/INSERT
-// "Unknown column" Fatal error দিয়ে পুরো Bulk Migration ব্যর্থ করত।
+$mg_can_edit = function_exists('perm_can_edit') ? perm_can_edit($pdo, 'student_migration') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'student_migration', 'edit'));
+$mg_can_add  = function_exists('perm_can_add') ? perm_can_add($pdo, 'student_migration') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'student_migration', 'add'));
+
 $mg_cols = $pdo->query("SHOW COLUMNS FROM students")->fetchAll(PDO::FETCH_COLUMN);
 if (!in_array('is_current', $mg_cols, true)) {
     $pdo->exec("ALTER TABLE students ADD COLUMN is_current TINYINT(1) NOT NULL DEFAULT 1");
@@ -14,9 +22,13 @@ if (!in_array('is_current', $mg_cols, true)) {
 if (!in_array('promoted_from_id', $mg_cols, true)) {
     $pdo->exec("ALTER TABLE students ADD COLUMN promoted_from_id INT NULL DEFAULT NULL AFTER is_current");
 }
-// students.student_id-এর UNIQUE constraint সরিয়ে non-unique INDEX করা — student_promote.php-এর
-// সাথে হুবহু একই কারণে ও একই প্যাটার্নে (দেখুন সেই ফাইলের কমেন্ট) — নাহলে Bulk Migration-ও
-// প্রতিটা ছাত্রের জন্য "Duplicate entry" এরর দিয়ে ব্যর্থ হতো।
+if (!in_array('group_id', $mg_cols, true)) {
+    $pdo->exec("ALTER TABLE students ADD COLUMN group_id INT NULL AFTER section_id");
+}
+if (!in_array('optional_subject_id', $mg_cols, true)) {
+    $pdo->exec("ALTER TABLE students ADD COLUMN optional_subject_id INT NULL AFTER group_id");
+}
+
 $mg_idx = $pdo->query(
     "SELECT NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND INDEX_NAME = 'uniq_student_id' LIMIT 1"
 )->fetchColumn();
@@ -30,13 +42,64 @@ unset($_SESSION['mg_err'], $_SESSION['mg_msg']);
 
 function mgv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
+function mg_resolve_target_group_and_opt(PDO $pdo, int $to_class_id, int $to_has_group, ?int $old_group_id, ?int $old_opt_id, array $old_group_names, array $target_groups_by_name): array
+{
+    $new_group_id = null;
+    if ($to_has_group === 1 && $old_group_id) {
+        $gname = $old_group_names[$old_group_id] ?? '';
+        if ($gname !== '') {
+            $key = mb_strtolower(trim($gname));
+            if (isset($target_groups_by_name[$key])) {
+                $new_group_id = $target_groups_by_name[$key];
+            }
+        }
+    }
+
+    $new_opt_id = null;
+    if ($old_opt_id) {
+        $os = $pdo->prepare("SELECT TRIM(subject_name) FROM academic_subjects WHERE id = ? LIMIT 1");
+        $os->execute([$old_opt_id]);
+        $os_name = $os->fetchColumn();
+        if ($os_name) {
+            if ($new_group_id !== null) {
+                $ms = $pdo->prepare(
+                    "SELECT id FROM academic_subjects
+                     WHERE class_id = ? AND subject_type = 'Optional' AND status = 'Active'
+                       AND LOWER(TRIM(subject_name)) = LOWER(?) AND (group_id = ? OR group_id IS NULL)
+                     ORDER BY (group_id IS NOT NULL) DESC LIMIT 1"
+                );
+                $ms->execute([$to_class_id, $os_name, $new_group_id]);
+            } else {
+                $ms = $pdo->prepare(
+                    "SELECT id FROM academic_subjects
+                     WHERE class_id = ? AND subject_type = 'Optional' AND status = 'Active'
+                       AND LOWER(TRIM(subject_name)) = LOWER(?) AND group_id IS NULL
+                     LIMIT 1"
+                );
+                $ms->execute([$to_class_id, $os_name]);
+            }
+            $mapped = $ms->fetchColumn();
+            if ($mapped) { $new_opt_id = (int) $mapped; }
+        }
+    }
+
+    return [$new_group_id, $new_opt_id];
+}
+
 $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
-$classes  = $pdo->query("SELECT id, class_name FROM academic_classes ORDER BY rank ASC, class_name ASC")->fetchAll();
-$sections = $pdo->query("SELECT id, section_name, class_id FROM academic_sections ORDER BY section_name ASC")->fetchAll();
-$shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts ORDER BY shift_name ASC")->fetchAll();
+$classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes ORDER BY rank ASC, class_name ASC")->fetchAll();
+$mg_sw = []; $mg_sp = []; branch_apply_filter($mg_sw, $mg_sp);
+$mg_sst = $pdo->prepare("SELECT id, section_name, class_id FROM academic_sections" . ($mg_sw ? ' WHERE ' . implode(' AND ', $mg_sw) : '') . " ORDER BY section_name ASC");
+$mg_sst->execute($mg_sp);
+$sections = $mg_sst->fetchAll();
+
+$mg_shw = []; $mg_shp = []; branch_apply_filter($mg_shw, $mg_shp);
+$mg_shst = $pdo->prepare("SELECT id, shift_name FROM academic_shifts" . ($mg_shw ? ' WHERE ' . implode(' AND ', $mg_shw) : '') . " ORDER BY shift_name ASC");
+$mg_shst->execute($mg_shp);
+$shifts = $mg_shst->fetchAll();
 
 // -----------------------------------------------------------
-// ধাপ ১ → ধাপ ২: "Review Migration" — criteria সেশনে রেখে review পেজে যাওয়া
+// ধাপ ১ → ধাপ ২: "Review Migration"
 // -----------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['review_migration'])) {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
@@ -60,8 +123,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['review_migration'])) 
         exit();
     }
 
-    // Migrated From ও Migrated To যদি হুবহু একই Session+Class+Shift+Section হয়, তাহলে মাইগ্রেশনের
-    // কোনো অর্থ নেই (একই ক্লাস থেকে একই ক্লাসে) — এরর দেখিয়ে আটকে দেওয়া হচ্ছে
     if ($from_session === $to_session && $from_class === $to_class && $from_shift === $to_shift && $from_section === $to_section) {
         $_SESSION['mg_err'] = 'Migrated From ও Migrated To একই Session/Class/Shift/Section হতে পারবে না — অন্তত একটা আলাদা করে সিলেক্ট করুন।';
         header('Location: index.php?page=student_migration');
@@ -77,11 +138,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['review_migration'])) 
 }
 
 // -----------------------------------------------------------
-// ধাপ ৩: "Confirm Migration" — আসল migrate কাজ সম্পন্ন করা
+// ধাপ ৩: "Confirm Migration"
 // -----------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_migration'])) {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['mg_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+        header('Location: index.php?page=student_migration');
+        exit();
+    }
+    if (!$mg_can_edit && !$mg_can_add) {
+        $_SESSION['mg_err'] = 'আপনার মাইগ্রেশন করার অনুমতি নেই।';
         header('Location: index.php?page=student_migration');
         exit();
     }
@@ -90,13 +156,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_migration']))
     $to_class   = (int) ($_POST['to_class_id'] ?? 0);
     $to_shift   = (int) ($_POST['to_shift_id'] ?? 0);
     $to_section = (int) ($_POST['to_section_id'] ?? 0);
-    $student_ids = $_POST['student_id'] ?? [];   // পুরনো রো-এর id গুলো
-    $roll_nos    = $_POST['roll_no'] ?? [];       // সংশ্লিষ্ট নতুন Roll No (এডিট করা থাকতে পারে)
+    $student_ids = $_POST['student_id'] ?? [];
+    $roll_nos    = $_POST['roll_no'] ?? [];
 
     if (!$to_session || !$to_class || !$to_shift || !$to_section || !$student_ids) {
         $_SESSION['mg_err'] = 'মাইগ্রেশনের তথ্য অসম্পূর্ণ, আবার চেষ্টা করুন।';
         header('Location: index.php?page=student_migration');
         exit();
+    }
+
+    // Check target class has_group & prepare group lookup maps
+    $tc_st = $pdo->prepare("SELECT has_group FROM academic_classes WHERE id = ? LIMIT 1");
+    $tc_st->execute([$to_class]);
+    $to_has_group = (int) $tc_st->fetchColumn();
+
+    $old_group_names = [];
+    foreach ($pdo->query("SELECT id, group_name FROM academic_groups")->fetchAll() as $gr) {
+        $old_group_names[(int) $gr['id']] = (string) $gr['group_name'];
+    }
+    $target_groups_by_name = [];
+    if ($to_has_group === 1) {
+        $tg_st = $pdo->prepare("SELECT id, group_name FROM academic_groups WHERE class_id = ? AND status = 'Active'");
+        $tg_st->execute([$to_class]);
+        foreach ($tg_st->fetchAll() as $tg) {
+            $target_groups_by_name[mb_strtolower(trim((string) $tg['group_name']))] = (int) $tg['id'];
+        }
     }
 
     $migrated_count = 0;
@@ -110,27 +194,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_migration']))
             $new_roll = trim($roll_nos[$idx] ?? '');
             if (!$old_id || $new_roll === '') continue;
 
+            if (!branch_student_ok($pdo, $old_id)) { $skipped_count++; continue; }
             $stmt = $pdo->prepare("SELECT * FROM students WHERE id = ? AND is_current = 1");
             $stmt->execute([$old_id]);
             $old = $stmt->fetch();
             if (!$old) { $skipped_count++; continue; }
 
-            // ডুপ্লিকেট migration ঠেকানো (একই student_id + নতুন session আগে থেকে থাকলে স্কিপ)
             $chk = $pdo->prepare("SELECT id FROM students WHERE student_id = ? AND session_id = ?");
             $chk->execute([$old['student_id'], $to_session]);
             if ($chk->fetch()) { $skipped_count++; continue; }
+
+            [$resolved_group_id, $resolved_opt_id] = mg_resolve_target_group_and_opt(
+                $pdo,
+                $to_class,
+                $to_has_group,
+                !empty($old['group_id']) ? (int) $old['group_id'] : null,
+                !empty($old['optional_subject_id']) ? (int) $old['optional_subject_id'] : null,
+                $old_group_names,
+                $target_groups_by_name
+            );
 
             $pdo->prepare("UPDATE students SET is_current = 0 WHERE id = ?")->execute([$old_id]);
 
             $new_data = $old;
             unset($new_data['id'], $new_data['created_at'], $new_data['updated_at']);
-            $new_data['session_id']       = $to_session;
-            $new_data['class_id']         = $to_class;
-            $new_data['shift_id']         = $to_shift;
-            $new_data['section_id']       = $to_section;
-            $new_data['roll_no']          = $new_roll;
-            $new_data['is_current']       = 1;
-            $new_data['promoted_from_id'] = $old_id;
+            $new_data['session_id']          = $to_session;
+            $new_data['class_id']            = $to_class;
+            $new_data['shift_id']            = $to_shift;
+            $new_data['section_id']          = $to_section;
+            $new_data['group_id']            = $resolved_group_id;
+            $new_data['optional_subject_id'] = $resolved_opt_id;
+            $new_data['roll_no']             = $new_roll;
+            $new_data['is_current']          = 1;
+            $new_data['promoted_from_id']    = $old_id;
 
             $cols = implode(', ', array_keys($new_data));
             $placeholders = implode(', ', array_fill(0, count($new_data), '?'));
@@ -160,13 +256,17 @@ $view = $_GET['view'] ?? 'config';
     <?php
     $cr = $_SESSION['mg_criteria'];
 
+    $mg_rw = ['students.is_current = 1', 'students.session_id = ?', 'students.class_id = ?', 'students.shift_id = ?', 'students.section_id = ?'];
+    $mg_rp = [$cr['from_session_id'], $cr['from_class_id'], $cr['from_shift_id'], $cr['from_section_id']];
+    branch_apply_filter($mg_rw, $mg_rp, 'students.branch_id');
     $stmt = $pdo->prepare(
-        "SELECT students.*, academic_classes.class_name FROM students
+        "SELECT students.*, academic_classes.class_name, academic_groups.group_name FROM students
          LEFT JOIN academic_classes ON academic_classes.id = students.class_id
-         WHERE students.is_current = 1 AND students.session_id = ? AND students.class_id = ? AND students.shift_id = ? AND students.section_id = ?
-         ORDER BY students.roll_no ASC, students.name_en ASC"
+         LEFT JOIN academic_groups ON academic_groups.id = students.group_id
+         WHERE " . implode(' AND ', $mg_rw) . "
+         ORDER BY (students.roll_no + 0) ASC, students.roll_no ASC, students.name_en ASC"
     );
-    $stmt->execute([$cr['from_session_id'], $cr['from_class_id'], $cr['from_shift_id'], $cr['from_section_id']]);
+    $stmt->execute($mg_rp);
     $students = $stmt->fetchAll();
 
     $to_session_row = array_values(array_filter($sessions, fn($s) => (int) $s['id'] === (int) $cr['to_session_id']))[0] ?? null;
@@ -178,7 +278,11 @@ $view = $_GET['view'] ?? 'config';
             গন্তব্য: <strong><?php echo mgv($to_session_row['session_name'] ?? ''); ?></strong> সেশনের
             <strong><?php echo mgv($to_class_row['class_name'] ?? ''); ?></strong> ক্লাসে —
             মোট <strong><?php echo count($students); ?></strong> জন শিক্ষার্থী পাওয়া গেছে।
-            নিচে Roll No স্বয়ংক্রিয়ভাবে বসানো হয়েছে (বর্তমান রোল অনুযায়ী ক্রমানুসারে) — চাইলে ম্যানুয়ালি বদলে দিতে পারেন।
+            <?php if (!empty($to_class_row['has_group'])): ?>
+                (নতুন ক্লাসের Group স্বয়ংক্রিয়ভাবে নাম অনুযায়ী ম্যাপ হবে)
+            <?php else: ?>
+                (নতুন ক্লাসে Group না থাকায় group_id NULL হবে)
+            <?php endif; ?>
         </p>
 
         <?php if (!$students): ?>
@@ -195,7 +299,7 @@ $view = $_GET['view'] ?? 'config';
                 <div class="table-responsive">
                     <table class="table table-bordered align-middle">
                         <thead class="table-dark">
-                            <tr><th>Student ID</th><th>Name</th><th>Current Class</th><th>Current Roll</th><th>নতুন Roll No</th></tr>
+                            <tr><th>Student ID</th><th>Name</th><th>Current Class</th><th>Current Group</th><th>Current Roll</th><th>নতুন Roll No</th></tr>
                         </thead>
                         <tbody>
                             <?php foreach ($students as $i => $st): ?>
@@ -203,6 +307,7 @@ $view = $_GET['view'] ?? 'config';
                                     <td><?php echo mgv($st['student_id']); ?></td>
                                     <td><?php echo mgv($st['name_en']); ?></td>
                                     <td><?php echo mgv($st['class_name'] ?? '-'); ?></td>
+                                    <td><?php echo mgv($st['group_name'] ?? 'N/A'); ?></td>
                                     <td><?php echo mgv($st['roll_no']); ?></td>
                                     <td style="max-width:120px;">
                                         <input type="hidden" name="student_id[]" value="<?php echo (int) $st['id']; ?>">
@@ -215,7 +320,9 @@ $view = $_GET['view'] ?? 'config';
                 </div>
 
                 <div class="text-center mt-3">
-                    <button type="submit" name="confirm_migration" class="btn btn-success px-5 fw-bold" onclick="return confirm('নিশ্চিত? এই সবাইকে migrate করা হবে।');">Confirm Migration</button>
+                    <?php if ($mg_can_edit || $mg_can_add): ?>
+                        <button type="submit" name="confirm_migration" class="btn btn-success px-5 fw-bold" onclick="return confirm('নিশ্চিত? এই সবাইকে migrate করা হবে।');">Confirm Migration</button>
+                    <?php endif; ?>
                     <a href="index.php?page=student_migration" class="btn btn-secondary px-4 ms-2">Cancel</a>
                 </div>
             </form>
@@ -230,7 +337,6 @@ $view = $_GET['view'] ?? 'config';
         <form method="POST" action="index.php?page=student_migration" onsubmit="return migCheckSameClass()">
             <?php echo csrf_field(); ?>
             <div class="row">
-                <!-- Migrated From -->
                 <div class="col-md-6">
                     <fieldset class="border rounded p-4" style="border-color:#38bdf8 !important;">
                         <legend class="float-none w-auto px-2 text-info fs-6">Migrated From</legend>
@@ -273,7 +379,6 @@ $view = $_GET['view'] ?? 'config';
                     </fieldset>
                 </div>
 
-                <!-- Migrated To -->
                 <div class="col-md-6">
                     <fieldset class="border rounded p-4" style="border-color:#38bdf8 !important;">
                         <legend class="float-none w-auto px-2 text-info fs-6">Migrated To</legend>
@@ -353,7 +458,6 @@ $view = $_GET['view'] ?? 'config';
         filterFromSections();
         filterToSections();
 
-        // Migrated From ও Migrated To হুবহু একই (Session+Class+Shift+Section) হলে Submit করার আগেই আটকে দেওয়া হয়
         function migCheckSameClass() {
             const f = document.querySelector('[name="from_session_id"]').value;
             const fc = document.getElementById('fromClassSelect').value;

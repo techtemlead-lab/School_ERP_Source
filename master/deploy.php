@@ -1,7 +1,7 @@
 <?php
 require_once __DIR__ . '/_guard.php';
 masterRequireAccess($pdo_master, 'deploy', 'edit');
-if(erp_env('APP_ENV')==='production'){
+if(erp_env('APP_ENV', 'production')!=='local' || ($_SESSION['master_role']??'')!=='superadmin'){
  $pageTitle='Production releases';$activeKey='deploy';require __DIR__.'/_layout_top.php';
  echo '<div class="card-custom p-4"><h2>Production releases</h2><p>Push or merge reviewed changes to the stable branch. GitHub Actions verifies the application, creates a private backup and applies additive migrations before updating each runtime.</p><p>School SQL credentials and direct database maintenance are restricted to the operator runtime.</p><a class="btn btn-primary" href="https://github.com/techtemlead-lab/School_ERP_Source/actions/workflows/deploy-stable.yml" target="_blank" rel="noopener">View release pipeline</a></div>';
  require __DIR__.'/_layout_bottom.php';exit;
@@ -12,19 +12,43 @@ if(erp_env('APP_ENV')==='production'){
 // -- কমেন্ট লাইন ও /* */ ব্লক বাদ দিয়ে ';' দিয়ে split করে
 // clean statement-দের array রিটার্ন করে।
 function parseSqlStatements(string $sql): array {
-    $sql = preg_replace('/\/\*.*?\*\//s', '', $sql);
-    $lines = explode("\n", $sql);
-    $lines = array_filter($lines, function ($l) {
-        $t = ltrim($l);
-        return $t !== '' && !str_starts_with($t, '--');
-    });
-    $sql = implode("\n", $lines);
-    $stmts = array_map('trim', explode(';', $sql));
-    $stmts = array_filter($stmts, fn($s) => strlen($s) > 3);
-    return array_values($stmts);
+    $sql = str_replace("\r\n", "\n", $sql);
+    $statements = [];
+    $buf = '';
+    $len = strlen($sql);
+    $inQuote = null;
+    for ($i = 0; $i < $len; $i++) {
+        $ch = $sql[$i];
+        if ($inQuote !== null) {
+            $buf .= $ch;
+            if ($ch === '\\' && $i + 1 < $len) { $buf .= $sql[++$i]; continue; }
+            if ($ch === $inQuote) { $inQuote = null; }
+            continue;
+        }
+        if ($ch === "'" || $ch === '"') { $inQuote = $ch; $buf .= $ch; continue; }
+        if ($ch === '-' && $i + 1 < $len && $sql[$i + 1] === '-') {
+            $nl = strpos($sql, "\n", $i);
+            $i = $nl === false ? $len : $nl;
+            continue;
+        }
+        if ($ch === '/' && $i + 1 < $len && $sql[$i + 1] === '*') {
+            $end = strpos($sql, '*/', $i + 2);
+            $i = $end === false ? $len : $end + 1;
+            continue;
+        }
+        if ($ch === ';') {
+            $t = trim($buf);
+            if (strlen($t) > 3) { $statements[] = $t; }
+            $buf = '';
+            continue;
+        }
+        $buf .= $ch;
+    }
+    if (strlen(trim($buf)) > 3) { $statements[] = trim($buf); }
+    return $statements;
 }
 
-$tenants = $pdo_master->query("SELECT id, school_name, school_code, db_host, db_name, db_user, db_pass FROM tenants ORDER BY school_name ASC")->fetchAll();
+$tenants = $pdo_master->query("SELECT id, school_name, school_code, db_host, db_name, db_user, db_pass FROM tenants WHERE deleted_at IS NULL ORDER BY school_name ASC")->fetchAll();
 
 $results = [];
 $ran = false;
@@ -45,8 +69,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             foreach ($targets as $t) {
                 $log = [];
                 try {
+                    $dbHost = erp_env('TENANT_DB_HOST', '') ?: $t['db_host'];
                     $tp = new PDO(
-                        "mysql:host={$t['db_host']};dbname={$t['db_name']};charset=utf8mb4",
+                        "mysql:host={$dbHost};dbname={$t['db_name']};charset=utf8mb4",
                         $t['db_user'], $t['db_pass'],
                         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
                     );

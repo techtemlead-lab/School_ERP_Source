@@ -91,7 +91,7 @@ function ea_render_grid(PDO $pdo, int $sel_class, int $sel_shift, int $sel_secti
         return;
     }
 
-    $where = ['class_id=?', 'shift_id=?', 'section_id=?', "status='Active'"];
+    $where = ['class_id=?', 'shift_id=?', 'section_id=?', "status='Active'", 'is_current=1'];
     $params = [$sel_class, $sel_shift, $sel_section];
     if ($groups) { $where[] = 'group_id=?'; $params[] = $sel_group; }
     branch_apply_filter($where, $params);

@@ -46,7 +46,7 @@ $lc_status_poll_url = $lc_status_poll_url ?? null;
         hmsManager.triggerOnSubscribe();
         var hmsStore = hmsManager.getStore();
         var actions = hmsManager.getActions();
-        await actions.join({ authToken: "<?php echo $lc_token; ?>", userName: "<?php echo $lc_user_name; ?>" });
+        await actions.join({ authToken: <?php echo json_encode((string) $lc_token, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>, userName: <?php echo json_encode((string) $lc_user_name, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?> });
         status.textContent = "কানেক্টেড ✅";
         controls.style.display = 'flex';
 
@@ -107,7 +107,7 @@ $lc_status_poll_url = $lc_status_poll_url ?? null;
             for (var i = lastMsgCount; i < msgs.length; i++) {
                 try {
                     var payload = JSON.parse(msgs[i].message);
-                    if (payload && payload.type === 'mic_lock' && !isHost) { applyMicLock(!!payload.locked); }
+                    if (payload && payload.type === 'mic_lock' && !isHost && msgs[i].senderRole === 'host') { applyMicLock(!!payload.locked); }
                 } catch (e) { /* অন্য মেসেজ হলে উপেক্ষা */ }
             }
             lastMsgCount = msgs.length;

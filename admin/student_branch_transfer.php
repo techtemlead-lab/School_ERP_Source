@@ -6,7 +6,20 @@
 // ট্রান্সফার হলে)। শুধু Super Admin-ই এই কাজ করতে পারবে — সাধারণ (branch-locked)
 // ইউজারের নিজের branch-এর বাইরে কোনো অ্যাক্সেসই নেই, তাই তাকে এই ফিচার দেখানো
 // বা ব্যবহার করতে দেওয়া নিরাপদ না।
-$is_super_admin = $_SESSION['is_super_admin'] ?? true;
+require_once __DIR__ . '/../config/school_policy.php';
+if (!sp_module_enabled('student')) {
+    echo '<div class="alert alert-warning">Student মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
+    return;
+}
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, 'student_branch_transfer');
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'student_branch_transfer')) {
+    include __DIR__ . '/access_denied.php';
+    return;
+}
+$sbt_can_edit = function_exists('perm_can_edit') ? perm_can_edit($pdo, 'student_branch_transfer') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'student_branch_transfer', 'edit'));
+
+$is_super_admin = !empty($_SESSION['is_super_admin']);
 
 if (!$is_super_admin) {
     echo '<div class="card-custom"><div class="alert alert-danger mb-0"><i class="fa-solid fa-lock"></i> এই ফিচার শুধু Super Admin-ই ব্যবহার করতে পারবে।</div></div>';
@@ -52,8 +65,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_transfer'])) 
     $stu_stmt->execute([$student_id]);
     $student_row = $stu_stmt->fetch();
 
-    if (!$student_row) {
-        $_SESSION['sbt_err'] = 'স্টুডেন্ট খুঁজে পাওয়া যায়নি।';
+    if (!$student_row || !branch_student_ok($pdo, $student_id)) {
+        $_SESSION['sbt_err'] = 'স্টুডেন্ট খুঁজে পাওয়া যায়নি অথবা আপনার ব্রাঞ্চের আওতাধীন নয়।';
     } elseif ($to_branch_id <= 0 || !in_array($to_branch_id, $valid_branch_ids, true)) {
         $_SESSION['sbt_err'] = 'সঠিক Branch সিলেক্ট করুন।';
     } elseif ((int) $student_row['branch_id'] === $to_branch_id) {
@@ -61,12 +74,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_transfer'])) 
     } else {
         $from_branch_id = $student_row['branch_id'] !== null ? (int) $student_row['branch_id'] : null;
 
-        $pdo->prepare("UPDATE students SET branch_id = ? WHERE id = ?")->execute([$to_branch_id, $student_id]);
-
-        $log_stmt = $pdo->prepare(
-            "INSERT INTO student_branch_transfer_logs (student_id, from_branch_id, to_branch_id, transferred_by) VALUES (?, ?, ?, ?)"
-        );
-        $log_stmt->execute([$student_id, $from_branch_id, $to_branch_id, $_SESSION['admin_user'] ?? null]);
+        branch_ensure_column($pdo, 'finance_fee_collections');
+        $pdo->beginTransaction();
+        try {
+            if ($from_branch_id !== null) {
+                $pdo->prepare("UPDATE finance_fee_collections SET branch_id = ? WHERE student_id = ? AND branch_id IS NULL")
+                    ->execute([$from_branch_id, $student_id]);
+            }
+            $pdo->prepare("UPDATE students SET branch_id = ? WHERE id = ?")->execute([$to_branch_id, $student_id]);
+            $log_stmt = $pdo->prepare(
+                "INSERT INTO student_branch_transfer_logs (student_id, from_branch_id, to_branch_id, transferred_by) VALUES (?, ?, ?, ?)"
+            );
+            $log_stmt->execute([$student_id, $from_branch_id, $to_branch_id, $_SESSION['admin_user'] ?? null]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            throw $e;
+        }
 
         $to_branch_name = '';
         foreach ($branches as $b) { if ((int) $b['id'] === $to_branch_id) { $to_branch_name = $b['branch_name']; break; } }

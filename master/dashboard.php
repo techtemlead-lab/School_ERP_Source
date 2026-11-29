@@ -7,7 +7,7 @@ ensureTenantBlockedStatus($pdo_master);
 
 $total     = (int) $pdo_master->query("SELECT COUNT(*) FROM tenants WHERE deleted_at IS NULL")->fetchColumn();
 $active    = (int) $pdo_master->query("SELECT COUNT(*) FROM tenants WHERE status='Active' AND deleted_at IS NULL")->fetchColumn();
-$trial     = (int) $pdo_master->query("SELECT COUNT(*) FROM tenants WHERE (status='Trial' OR plan='Trial') AND deleted_at IS NULL")->fetchColumn();
+$trial     = (int) $pdo_master->query("SELECT COUNT(*) FROM tenants WHERE plan='Trial' AND status='Active' AND deleted_at IS NULL")->fetchColumn();
 $suspended = (int) $pdo_master->query("SELECT COUNT(*) FROM tenants WHERE status='Suspended' AND deleted_at IS NULL")->fetchColumn();
 $blocked   = (int) $pdo_master->query("SELECT COUNT(*) FROM tenants WHERE status='Blocked' AND deleted_at IS NULL")->fetchColumn();
 $trashed   = (int) $pdo_master->query("SELECT COUNT(*) FROM tenants WHERE deleted_at IS NOT NULL")->fetchColumn();

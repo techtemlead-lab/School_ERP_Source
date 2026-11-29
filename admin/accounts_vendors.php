@@ -8,7 +8,7 @@ $vd_err = $_SESSION['vd_err'] ?? '';
 unset($_SESSION['vd_msg'], $_SESSION['vd_err']);
 
 $view = $_GET['view'] ?? 'list';
-function vd(string $val): string { return htmlspecialchars($val, ENT_QUOTES, 'UTF-8'); }
+function vd(?string $val): string { return htmlspecialchars((string) $val, ENT_QUOTES, 'UTF-8'); }
 function vd_money($n): string { return number_format((float) $n, 2); }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -108,13 +108,17 @@ $vendors = $pdo->query(
                 <div class="col-sm-6"><input type="number" step="0.01" name="opening_due" class="form-control" value="<?php echo vd_money($d['opening_due']); ?>"></div></div>
             <hr>
             <div class="row"><div class="col-sm-6 offset-sm-3">
+                <?php if (perm_action_allowed($pdo, 'accounts_vendors', $view === 'edit' ? 'edit' : 'add')): ?>
                 <button type="submit" name="save_vendor" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                <?php endif; ?>
                 <a href="index.php?page=accounts_vendors" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
             </div></div>
         </form>
     <?php else: ?>
         <div class="d-flex justify-content-between align-items-center mb-3">
+            <?php if (perm_can_add($pdo, 'accounts_vendors')): ?>
             <a href="index.php?page=accounts_vendors&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i> নতুন ভেন্ডর</a>
+            <?php else: ?><span></span><?php endif; ?>
             <span class="text-muted small">মোট <?php echo count($vendors); ?> জন ভেন্ডর</span>
         </div>
         <div class="table-responsive">
@@ -129,18 +133,24 @@ $vendors = $pdo->query(
                             <td class="text-nowrap"><?php echo vd_money((float) $v['opening_due'] + (float) $v['due']); ?></td>
                             <td><?php echo $v['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                             <td class="text-nowrap">
+                                <?php if (perm_page_allowed($pdo, 'accounts_vendor_bills')): ?>
                                 <a href="index.php?page=accounts_vendor_bills&vendor_id=<?php echo (int) $v['id']; ?>" class="btn btn-sm btn-outline-info" title="Bills"><i class="fa-solid fa-file-invoice-dollar"></i></a>
+                                <?php endif; ?>
+                                <?php if (perm_can_edit($pdo, 'accounts_vendors')): ?>
                                 <a href="index.php?page=accounts_vendors&view=edit&id=<?php echo (int) $v['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
                                 <form method="POST" action="index.php?page=accounts_vendors" class="d-inline">
                                     <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                     <input type="hidden" name="id" value="<?php echo (int) $v['id']; ?>">
                                     <button type="submit" name="toggle_vendor" class="btn btn-sm btn-outline-secondary" title="Active/Inactive"><i class="fa-solid fa-toggle-on"></i></button>
                                 </form>
+                                <?php endif; ?>
+                                <?php if (perm_can_delete($pdo, 'accounts_vendors')): ?>
                                 <form method="POST" action="index.php?page=accounts_vendors" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                     <input type="hidden" name="id" value="<?php echo (int) $v['id']; ?>">
                                     <button type="submit" name="delete_vendor" class="btn btn-sm btn-outline-danger" title="Delete"><i class="fa-solid fa-trash"></i></button>
                                 </form>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>

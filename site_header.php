@@ -17,6 +17,13 @@ sms_ensure_schema($pdo);
 // Bangla/English ভাষা টগল সিস্টেম — যেহেতু site_header.php সব পাবলিক পেজেই require হয়,
 // এখানে একবার লোড করলেই t() হেল্পার ফাংশন এবং current_lang() পুরো পেজে ব্যবহার করা যাবে
 require_once __DIR__ . '/config/lang.php';
+require_once __DIR__ . '/config/html_security.php';
+require_once __DIR__ . '/config/website_settings.php';
+require_once __DIR__ . '/config/website_templates.php';
+$ws = ws_get($pdo);
+$wtState = $wtState ?? wt_resolve_state($pdo);
+$website_theme = $wtState['active_theme'];
+$hdr_admission_on = sp_module_enabled('admission');
 
 if (!isset($inst)) {
     $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
@@ -42,14 +49,50 @@ if (is_array($inst) && array_diff(['institute_name', 'slogan', 'phone_number', '
 }
 
 $sms_settings_hdr = $pdo->query("SELECT * FROM sms_settings WHERE id = 1")->fetch();
-$show_video_home_hdr   = $sms_settings_hdr ? (bool) $sms_settings_hdr['show_video_home'] : true;
-$show_gallery_home_hdr = $sms_settings_hdr ? (bool) $sms_settings_hdr['show_gallery_home'] : true;
-// Website Module > Home Page Settings > Breaking News Bar Position থেকে —
-// হিরো/স্লাইডার সেকশনের উপরে না নিচে দেখাবে (ডিফল্ট: উপরে)। "SELECT *" ব্যবহার করা
-// হচ্ছে যাতে sms_ensure_schema() দিয়ে কলাম self-heal হওয়ার সাথে সাথেই — কোনো নির্দিষ্ট
-// কলাম-নাম বাদ পড়ে যাওয়ার (এবং চুপচাপ পুরনো ভ্যালু রয়ে যাওয়ার) সুযোগ না থাকে
-$hdr_breaking_news_position = (isset($sms_settings_hdr['breaking_news_position']) && $sms_settings_hdr['breaking_news_position'] === 'below_hero')
-    ? 'below_hero' : 'above_hero';
+$show_video_home_hdr   = (bool) ($ws['show_video_home'] ?? ($sms_settings_hdr['show_video_home'] ?? true));
+$show_gallery_home_hdr = (bool) ($ws['show_gallery_home'] ?? ($sms_settings_hdr['show_gallery_home'] ?? true));
+$hdr_theme_raw         = $website_theme;
+$hdr_theme_slug_map    = [
+    'E-Learning'    => 'theme-elearning',
+    'Standard'      => 'theme-standard',
+    'International' => 'theme-international',
+    'Metro'         => 'theme-metro',
+    'Vibrant'       => 'theme-vibrant',
+    'Govt Theme-1'  => 'theme-govt',
+];
+$hdr_theme_class       = $hdr_theme_slug_map[$hdr_theme_raw] ?? 'theme-elearning';
+$hdr_eiin_portal       = !empty($ws['eiin_portal_url']) ? (erp_safe_url($ws['eiin_portal_url'], true) ?: 'about.php') : 'about.php';
+$hdr_bn_raw = (string) ($ws['breaking_news_position'] ?? ($sms_settings_hdr['breaking_news_position'] ?? 'above_hero'));
+$hdr_breaking_news_position = in_array($hdr_bn_raw, ['above_hero', 'below_navbar', 'below_hero', 'hidden'], true)
+    ? $hdr_bn_raw : 'above_hero';
+
+if (!function_exists('wt_hex_luminance')) {
+    function wt_hex_luminance(string $hex): float
+    {
+        $h = ltrim(wt_hex_or_default($hex, '#004E54'), '#');
+        $chan = [];
+        for ($i = 0; $i < 3; $i++) {
+            $c = hexdec(substr($h, $i * 2, 2)) / 255.0;
+            $chan[] = ($c <= 0.03928) ? ($c / 12.92) : pow(($c + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * $chan[0] + 0.7152 * $chan[1] + 0.0722 * $chan[2];
+    }
+    function wt_contrast_ratio(string $hex1, string $hex2): float
+    {
+        $l1 = wt_hex_luminance($hex1);
+        $l2 = wt_hex_luminance($hex2);
+        return (max($l1, $l2) + 0.05) / (min($l1, $l2) + 0.05);
+    }
+    function wt_contrast_on_hex(string $bgHex): string
+    {
+        return wt_contrast_ratio($bgHex, '#FFFFFF') >= 4.5 ? '#FFFFFF' : '#0F172A';
+    }
+}
+$wtOnPrimary = wt_contrast_on_hex($wtState['primary_color']);
+$wtOnAccent  = wt_contrast_on_hex($wtState['accent_color']);
+$wtAccentInk = wt_contrast_ratio($wtState['accent_color'], '#FFFFFF') >= 4.5
+    ? $wtState['accent_color']
+    : $wtState['primary_color'];
 
 // Website Module > Board Result — Admin থেকে সেভ করা Result লিংক থাকলে সেটাই দেখানো হবে,
 // না থাকলে ডিফল্ট eboardresults লিংক (আগে এটা সবসময় হার্ডকোডেড ছিল, Admin থেকে বদলানো যেত না)
@@ -96,9 +139,11 @@ $hdr_login_links   = [
     ['href' => 'admin/index.php',   'label' => t('admin_login'),   'short' => t('admin_short'),   'icon' => 'fa-user-shield'],
 ];
 // "ভর্তি আবেদন" + "লগইন" বাটন — ডেস্কটপ/ট্যাবলেটে হেডারের ডান পাশে, ছোট মোবাইলে হেডারের ঠিক নিচে আলাদা সারিতে
-$hdr_render_actions = function () use ($hdr_login_links) {
+$hdr_render_actions = function () use ($hdr_login_links, $hdr_admission_on) {
     ?>
+        <?php if ($hdr_admission_on): ?>
         <a href="admission_form.php" class="btn-apply"><i class="fa-solid fa-file-signature" aria-hidden="true"></i><span><?php echo t('admission_apply_btn'); ?></span></a>
+        <?php endif; ?>
         <div class="login-dropdown">
             <button type="button" class="btn-header-login" aria-haspopup="true" aria-expanded="false">
                 <i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i><span><?php echo t('login_label'); ?></span><i class="fa-solid fa-chevron-down hdr-caret" aria-hidden="true"></i>
@@ -113,20 +158,28 @@ $hdr_render_actions = function () use ($hdr_login_links) {
 };
 ?>
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
+<link rel="stylesheet" href="assets/css/public_site.css?v=2">
+<style><?php echo wt_palette_css_vars($wtState); ?></style>
 <style>
     :root {
-        --primary: #0a2540;
-        --accent: #10b981;
+        --pub-on-primary: <?php echo $wtOnPrimary; ?>;
+        --pub-on-accent: <?php echo $wtOnAccent; ?>;
+        --pub-accent-ink: <?php echo $wtAccentInk; ?>;
+        --pub-primary-deep: var(--pub-primary-dark);
+        --pub-accent-dark: var(--pub-primary);
+        --pub-hero-bg: linear-gradient(135deg, var(--pub-primary-dark) 0%, var(--pub-primary) 64%, var(--pub-accent) 100%);
+        --primary: var(--pub-primary);
+        --accent: var(--pub-accent);
         --secondary: #f8fafc;
         --text-dark: #1e293b;
-        --text-light: #64748b;
-        --btn-blue: #3b82f6;
-        --teal-card: #00bcd4;
+        --text-light: #475569;
+        --btn-blue: var(--pub-primary);
+        --teal-card: var(--pub-primary);
     }
 
     /* ================= TOP BAR ================= */
     .top-bar {
-        background: var(--primary);
+        background: var(--pub-primary-dark);
         color: #fff;
         padding: 8px 5%;
         display: flex;
@@ -163,31 +216,27 @@ $hdr_render_actions = function () use ($hdr_login_links) {
     .logo-container { display: flex; align-items: center; gap: 15px; text-decoration: none; min-width: 0; }
     /* ব্যানার ছবি আপলোড থাকলে লোগো+নামের বদলে ঠিক এই জায়গায় (একই উচ্চতায়) শুধু ব্যানার ছবিটা দেখাবে */
     .header-banner-img { height: 70px; width: auto; max-width: 100%; object-fit: contain; }
-    .site-logo {
-        width: 70px; height: 70px; object-fit: contain; flex-shrink: 0;
-        border-radius: 50%; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1); transition: transform 0.3s ease;
-    }
-    .site-logo:hover { transform: scale(1.05); }
     .school-name { min-width: 0; }
     .school-name h1 { font-size: 22px; color: var(--primary); line-height: 1.2; font-weight: 700; margin: 0; }
     .school-name p { font-size: 13px; color: var(--text-light); margin: 2px 0 0; line-height: 1.4; }
 
     .header-actions { display: flex; align-items: center; gap: 12px; }
     .btn-apply {
-        background: linear-gradient(135deg, #2563eb, #1d4ed8); color: white; padding: 10px 20px; border-radius: 8px;
+        background: var(--pub-accent); color: var(--pub-on-accent); padding: 10px 20px; border-radius: 8px;
         text-decoration: none; font-weight: 700; font-size: 14px; line-height: 1.3; font-family: inherit; white-space: nowrap;
         display: flex; align-items: center; gap: 8px;
-        box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25); transition: transform 0.2s ease;
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16); transition: transform 0.2s ease, filter 0.2s ease;
     }
-    .btn-apply:hover { transform: translateY(-2px); }
+    .btn-apply:hover { transform: translateY(-2px); filter: brightness(0.94); }
 
     .login-dropdown { position: relative; }
     .btn-header-login {
-        background: var(--accent); color: white; padding: 10px 20px; border-radius: 8px; border: none;
+        background: var(--pub-primary); color: var(--pub-on-primary); padding: 10px 20px; border-radius: 8px; border: none;
         cursor: pointer; font-weight: 700; font-size: 14px; line-height: 1.3; font-family: inherit; white-space: nowrap;
         display: flex; align-items: center; gap: 8px;
-        box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.18);
     }
+    .btn-header-login:hover { background: var(--pub-primary-dark); }
     .btn-header-login .hdr-caret { font-size: 10px; transition: transform 0.2s ease; }
     .login-dropdown.open .hdr-caret { transform: rotate(180deg); }
     .dropdown-menu {
@@ -200,7 +249,7 @@ $hdr_render_actions = function () use ($hdr_login_links) {
         text-decoration: none; font-size: 13px; font-weight: 600; line-height: 1.4; white-space: nowrap;
     }
     .dropdown-menu a:last-child { border-bottom: none; }
-    .dropdown-menu a:hover, .dropdown-menu a.active { background: #f8fafc; color: var(--accent); }
+    .dropdown-menu a:hover, .dropdown-menu a.active { background: #f8fafc; color: var(--pub-accent-ink); }
     /* ক্লিক/ট্যাপে খোলা (JS দিয়ে .open ক্লাস) */
     .login-dropdown.open .dropdown-menu,
     .nav-item-dropdown.open .dropdown-menu { display: block; }
@@ -221,7 +270,7 @@ $hdr_render_actions = function () use ($hdr_login_links) {
     /* row-gap 0 — মেনু দুই লাইনে গেলেও লাইনের মাঝে বড় ফাঁকা জায়গা থাকবে না */
     .nav-links { display: flex; list-style: none; column-gap: 20px; row-gap: 0; align-items: center; flex-wrap: wrap; margin: 0; padding: 0; }
     .nav-links > li > a { display: block; padding: 15px 0; text-decoration: none; color: var(--text-dark); font-weight: 600; font-size: 15px; line-height: 1.6; transition: color 0.3s; }
-    .nav-links > li > a:hover, .nav-links > li > a.active { color: var(--accent); }
+    .nav-links > li > a:hover, .nav-links > li > a.active { color: var(--pub-accent-ink); }
 
     /* শুধু মাউসওয়ালা ডেস্কটপে hover-এ ড্রপডাউন খুলবে। টাচ ফোনে hover "আটকে" থাকে বলে আগে
        ফলাফল/লগইন মেনু একবার খুললে আর বন্ধ হতো না — তাই মোবাইলে শুধু ট্যাপে খোলা/বন্ধ হবে */
@@ -300,7 +349,6 @@ $hdr_render_actions = function () use ($hdr_login_links) {
         }
         .header-brand.is-stuck { box-shadow: 0 6px 20px rgba(10, 37, 64, 0.14); }
         .logo-container { flex: 1 1 auto; flex-direction: row; gap: 10px; }
-        .site-logo { width: 50px; height: 50px; }
         .school-name h1 {
             font-size: 18px; line-height: 1.3;
             display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
@@ -376,13 +424,13 @@ $hdr_render_actions = function () use ($hdr_login_links) {
             transition: background 0.2s ease, color 0.2s ease;
         }
         .navbar .nav-links > li > a:hover { background: #f1f5f9; color: var(--text-dark); }
-        .navbar .nav-links > li > a.active { background: #ecfdf5; color: #047857; }
+        .navbar .nav-links > li > a.active { background: var(--pub-surface); color: var(--pub-primary); }
         .nav-ico {
             display: inline-flex; align-items: center; justify-content: center; flex: 0 0 32px;
             width: 32px; height: 32px; border-radius: 9px;
-            background: #f1f5f9; color: var(--primary); font-size: 14px;
+            background: #f1f5f9; color: var(--pub-primary); font-size: 14px;
         }
-        .navbar .nav-links > li > a.active .nav-ico { background: var(--accent); color: #fff; }
+        .navbar .nav-links > li > a.active .nav-ico { background: var(--pub-primary); color: var(--pub-on-primary); }
         .nav-item-dropdown > a .nav-caret { margin-left: auto; font-size: 12px; color: #94a3b8; }
         .nav-item-dropdown.open > a .nav-caret { transform: rotate(180deg); }
         .navbar .nav-item-dropdown .dropdown-menu {
@@ -405,9 +453,9 @@ $hdr_render_actions = function () use ($hdr_login_links) {
         .drawer-cta {
             display: flex; align-items: center; justify-content: center; gap: 8px;
             padding: 12px 14px; border-radius: 10px;
-            background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #fff; text-decoration: none;
+            background: var(--pub-accent); color: var(--pub-on-accent); text-decoration: none;
             font-size: 15px; font-weight: 700; line-height: 1.3;
-            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
         }
         .drawer-label { display: block; margin: 14px 2px 8px; font-size: 12px; font-weight: 700; color: #64748b; }
         .drawer-login-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -417,7 +465,7 @@ $hdr_render_actions = function () use ($hdr_login_links) {
             color: var(--text-dark); text-decoration: none; text-align: center;
             font-size: 12.5px; font-weight: 600; line-height: 1.3;
         }
-        .drawer-login-grid a i { font-size: 17px; color: var(--accent); }
+        .drawer-login-grid a i { font-size: 17px; color: var(--pub-accent-ink); }
         .drawer-call {
             display: flex; align-items: center; gap: 10px; margin-top: 14px;
             color: var(--primary); text-decoration: none; font-size: 13.5px; font-weight: 600;
@@ -442,7 +490,6 @@ $hdr_render_actions = function () use ($hdr_login_links) {
         .top-bar { padding: 6px 12px; }
         .top-bar .tb-label { display: none; }
         .header-brand { padding: 7px 12px; gap: 10px; }
-        .site-logo { width: 46px; height: 46px; }
         .school-name h1 { font-size: 15.5px; line-height: 1.28; }
         .school-name p { font-size: 11.5px; margin-top: 1px; }
         .header-brand .header-actions { display: none; }
@@ -467,10 +514,10 @@ $hdr_render_actions = function () use ($hdr_login_links) {
     @media screen and (max-width: 991.98px) and (max-height: 500px) {
         html { scroll-padding-top: 70px; }
         .header-brand { padding-top: 5px; padding-bottom: 5px; }
-        .site-logo { width: 40px; height: 40px; }
         .school-name h1 { font-size: 15.5px; }
         .school-name p { display: none; }
     }
+    <?php echo ws_logo_css($ws); ?>
     @media (prefers-reduced-motion: reduce) {
         .navbar, .nav-backdrop, .header-brand, .nav-toggle { transition: none !important; }
     }
@@ -478,13 +525,14 @@ $hdr_render_actions = function () use ($hdr_login_links) {
         .nav-toggle, .hdr-quick-actions, .nav-backdrop, .nav-drawer-head, .nav-drawer-foot { display: none !important; }
     }
 </style>
+<script>document.body.classList.add('pub-body', '<?php echo $hdr_theme_class; ?>');</script>
 
 <!-- TOP HEADER -->
 <div class="top-bar">
     <div class="tb-eiin"><i class="fa-solid fa-building-columns tb-ico" aria-hidden="true"></i><?php echo t('eiin_label'); ?>: <?php echo site_val($inst['eiin_no'] ?? '', '123456'); ?></div>
     <div class="tb-links">
         <a href="tel:<?php echo $hdr_phone_link; ?>" class="tb-phone"><i class="fa-solid fa-phone tb-ico" aria-hidden="true"></i><span class="tb-label"><?php echo t('helpline_label'); ?>&nbsp;</span><?php echo $hdr_phone_text; ?></a>
-        <a href="#" class="tb-portal"><?php echo t('eiin_portal'); ?></a>
+        <a href="<?php echo htmlspecialchars($hdr_eiin_portal, ENT_QUOTES, 'UTF-8'); ?>" class="tb-portal"><?php echo t('eiin_portal'); ?></a>
         <div class="tb-lang-switch">
             <a href="<?php echo lang_switch_url('bn'); ?>" class="<?php echo current_lang() === 'bn' ? 'active' : ''; ?>">বাংলা</a>
             <span>|</span>
@@ -533,8 +581,9 @@ if (!function_exists('site_render_breaking_news_bar')) {
         // গিয়ে আবার শুরুতে ফিরলে দেখার সময় কোনো ফাঁক/লাফ বোঝা যাবে না
         $render_items = function (array $items) {
             foreach ($items as $i => $bn) {
-                if (!empty($bn['link'])):
-                    ?><a href="<?php echo htmlspecialchars($bn['link']); ?>" target="_blank" rel="noopener"><?php echo htmlspecialchars($bn['news_text']); ?></a><?php
+                $bnSafe = !empty($bn['link']) ? erp_safe_url($bn['link'], true) : '';
+                if ($bnSafe !== ''):
+                    ?><a href="<?php echo htmlspecialchars($bnSafe, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer"><?php echo htmlspecialchars($bn['news_text']); ?></a><?php
                 else:
                     echo htmlspecialchars($bn['news_text']);
                 endif;
@@ -574,42 +623,87 @@ if (!function_exists('site_render_breaking_news_bar')) {
     <ul class="nav-links">
         <?php
         // কোন core মেনু কোন পেজে "active" দেখাবে
-        $hdr_active_map = ['nav_home' => 'home', 'nav_about' => 'about', 'nav_teachers' => 'teachers', 'nav_notice' => 'notices', 'nav_gallery' => 'gallery'];
-        // লিংক: '#anchor' হলে হোমপেজের সেকশন, ফাঁকা হলে page.php?id=..
-        $hdr_href = function (array $m) use ($sec) {
+        $hdr_active_map = [
+            'nav_home'     => 'home',
+            'nav_about'    => 'about',
+            'nav_academic' => 'academics',
+            'nav_teachers' => 'teachers',
+            'nav_notice'   => 'notices',
+            'nav_video'    => 'videos',
+            'nav_news'     => 'news',
+            'nav_career'   => 'careers',
+            'nav_gallery'  => 'gallery',
+            'nav_contact'  => 'contact',
+        ];
+        // লিংক: '#anchor' হলে রিয়েল পেজে বা হোমপেজ সেকশনে পাঠায়, ফাঁকা হলে page.php?id=..
+        $hdr_core_fallback = [
+            'nav_academic' => 'academics.php',
+            'nav_video'    => 'videos.php',
+            'nav_news'     => 'news.php',
+            'nav_career'   => 'careers.php',
+            'nav_contact'  => 'contact.php',
+            'nav_result'   => 'academic_result.php',
+        ];
+        $hdr_href = function (array $m) use ($sec, $hdr_core_fallback) {
+            $k = $m['title_key'] ?? '';
             $l = wm_url($m);
+            if (isset($hdr_core_fallback[$k]) && ($l === '' || $l[0] === '#')) {
+                return $hdr_core_fallback[$k];
+            }
             return (isset($l[0]) && $l[0] === '#' && strlen($l) > 1) ? $sec(substr($l, 1)) : $l;
         };
         foreach ($hdr_menu_tree as $mi):
             $key = $mi['title_key'] ?? '';
-            if ($key === 'nav_video' && !$show_video_home_hdr) continue;
-            if ($key === 'nav_gallery' && !$show_gallery_home_hdr) continue;
             $label = $key !== '' ? t($key) : htmlspecialchars($mi['title']);
             $ico   = htmlspecialchars($mi['icon'] ?: 'fa-link');
             $blank = !empty($mi['open_new_tab']) ? ' target="_blank" rel="noopener"' : '';
             $is_result = ($key === 'nav_result');
             $kids  = $mi['children'];
+            $builtin_kids = [];
+            if ($key === 'nav_about' && !$kids) {
+                $builtin_kids = [
+                    ['href' => 'about.php',      'label' => t('nav_about'),      'active' => $current_page === 'about'],
+                    ['href' => 'why_choose.php', 'label' => t('nav_why_choose'), 'active' => $current_page === 'why_choose'],
+                    ['href' => 'messages.php',   'label' => t('nav_messages'),   'active' => $current_page === 'messages'],
+                    ['href' => 'branches.php',   'label' => t('nav_branches'),   'active' => $current_page === 'branches'],
+                ];
+            } elseif ($key === 'nav_academic' && !$kids) {
+                $builtin_kids = [
+                    ['href' => 'academics.php',             'label' => t('nav_curriculum'),         'active' => $current_page === 'academics'],
+                    ['href' => 'academics.php#downloads',   'label' => t('nav_syllabus_downloads'), 'active' => false],
+                    ['href' => 'events.php',                'label' => t('nav_events'),             'active' => $current_page === 'events'],
+                ];
+                if ($show_video_home_hdr) {
+                    $builtin_kids[] = ['href' => 'videos.php', 'label' => t('nav_video'), 'active' => $current_page === 'videos'];
+                }
+            }
             $on = (isset($hdr_active_map[$key]) && $current_page === $hdr_active_map[$key])
                 || ($is_result && $hdr_is_result_pg)
+                || ($key === 'nav_about' && in_array($current_page, ['about', 'why_choose', 'messages', 'branches'], true))
+                || ($key === 'nav_academic' && in_array($current_page, ['academics', 'events', 'videos'], true))
                 || $current_page === 'page_' . $mi['id'];
             foreach ($kids as $k) { if ($current_page === 'page_' . $k['id']) $on = true; }
-            if ($is_result || $kids):
+            if ($is_result || $kids || $builtin_kids):
+                $dd_href = $is_result ? 'academic_result.php' : $hdr_href($mi);
         ?>
         <li class="nav-item-dropdown"<?php echo $is_result ? ' id="resultNavDropdown"' : ''; ?>>
-            <a href="#" class="nav-dd-toggle <?php echo $on ? 'active' : ''; ?>" role="button" aria-haspopup="true" aria-expanded="false"><span class="nav-ico" aria-hidden="true"><i class="fa-solid <?php echo $ico; ?>"></i></span><?php echo $label; ?> <i class="fa-solid fa-chevron-down nav-caret" aria-hidden="true"></i></a>
+            <a href="<?php echo htmlspecialchars($dd_href, ENT_QUOTES, 'UTF-8'); ?>" class="nav-dd-toggle <?php echo $on ? 'active' : ''; ?>" role="button" aria-haspopup="true" aria-expanded="false"><span class="nav-ico" aria-hidden="true"><i class="fa-solid <?php echo $ico; ?>"></i></span><?php echo $label; ?> <i class="fa-solid fa-chevron-down nav-caret" aria-hidden="true"></i></a>
             <div class="dropdown-menu">
                 <?php if ($is_result): ?>
-                <?php if ($hdr_board_results): foreach ($hdr_board_results as $br): ?>
-                <a href="<?php echo htmlspecialchars($br['result_link']); ?>" target="_blank" rel="noopener"><?php echo htmlspecialchars($br['title']); ?></a>
+                <?php if ($hdr_board_results): foreach ($hdr_board_results as $br): $brSafe = erp_safe_url($br['result_link'], true); if (!$brSafe) continue; ?>
+                <a href="<?php echo htmlspecialchars($brSafe, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer"><?php echo htmlspecialchars($br['title']); ?></a>
                 <?php endforeach; else: ?>
                 <a href="https://www.educationboardresults.gov.bd/" target="_blank" rel="noopener"><?php echo t('nav_result_board'); ?></a>
                 <?php endif; ?>
                 <a href="academic_result.php" class="<?php echo $current_page === 'academic_result' ? 'active' : ''; ?>"><?php echo t('nav_result_academic'); ?></a>
                 <a href="result_statistics.php" class="<?php echo $current_page === 'result_statistics' ? 'active' : ''; ?>"><?php echo t('nav_result_stats'); ?></a>
                 <?php endif; ?>
-                <?php if (!$is_result && trim((string) $mi['link']) !== '' && trim((string) $mi['link']) !== '#'): ?>
+                <?php if (!$is_result && !$builtin_kids && trim((string) $mi['link']) !== '' && trim((string) $mi['link']) !== '#'): ?>
                 <a href="<?php echo htmlspecialchars($hdr_href($mi)); ?>"<?php echo $blank; ?>><?php echo $label; ?></a>
                 <?php endif; ?>
+                <?php foreach ($builtin_kids as $bk): ?>
+                <a href="<?php echo htmlspecialchars($bk['href'], ENT_QUOTES, 'UTF-8'); ?>" class="<?php echo $bk['active'] ? 'active' : ''; ?>"><?php echo htmlspecialchars($bk['label']); ?></a>
+                <?php endforeach; ?>
                 <?php foreach ($kids as $k): ?>
                 <a href="<?php echo htmlspecialchars($hdr_href($k)); ?>"<?php echo !empty($k['open_new_tab']) ? ' target="_blank" rel="noopener"' : ''; ?> class="<?php echo $current_page === 'page_' . $k['id'] ? 'active' : ''; ?>"><?php echo htmlspecialchars($k['title']); ?></a>
                 <?php endforeach; ?>
@@ -621,7 +715,9 @@ if (!function_exists('site_render_breaking_news_bar')) {
     </ul>
 
     <div class="nav-drawer-foot">
+        <?php if ($hdr_admission_on): ?>
         <a href="admission_form.php" class="drawer-cta"><i class="fa-solid fa-file-signature" aria-hidden="true"></i> <?php echo t('admission_apply_btn'); ?></a>
+        <?php endif; ?>
         <span class="drawer-label"><?php echo t('login_label'); ?></span>
         <div class="drawer-login-grid">
             <?php foreach ($hdr_login_links as $ll): ?>
@@ -634,6 +730,7 @@ if (!function_exists('site_render_breaking_news_bar')) {
     </div>
 </nav>
 <div class="nav-backdrop" id="siteNavBackdrop" data-nav-close aria-hidden="true"></div>
+<?php if ($hdr_breaking_news_position === 'below_navbar'): site_render_breaking_news_bar($hdr_breaking_news); endif; ?>
 <noscript><style>
     @media screen and (max-width: 991.98px) {
         .navbar { position: static !important; transform: none !important; visibility: visible !important; width: auto !important; max-width: none !important; box-shadow: none !important; }

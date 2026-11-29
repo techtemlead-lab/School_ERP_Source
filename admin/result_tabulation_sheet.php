@@ -8,6 +8,7 @@
 // (Part সিলেক্ট না করলে Term-এর সব Part যোগ হয়ে Combined রেজাল্ট)।
 
 require_once __DIR__ . '/../config/report_card_helpers.php';
+require_once __DIR__ . '/../config/class_scope_filter.php';
 
 // exam_attendance_subject টেবিল এখনো তৈরি না হয়ে থাকলে যেন পেজ ক্র্যাশ না করে
 $pdo->exec(
@@ -51,17 +52,14 @@ $inst_display_name = ($branch['branch_name'] ?? null) ?: ($institute['institute_
 $inst_phone = $branch['phone'] ?? ($institute['phone_number'] ?? '');
 
 $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
-$classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
+$classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
 $sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
 $groups   = $pdo->query("SELECT id, group_name, class_id FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
-$terms = []; $parts = [];
-if ($current_session_id) {
-    $t = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
-    $t->execute([$current_session_id]); $terms = $t->fetchAll();
-    $p = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
-    $p->execute([$current_session_id]); $parts = $p->fetchAll();
-}
+$all_terms = $pdo->query("SELECT id, session_id, term_name FROM exam_terms WHERE status = 'Active' ORDER BY rank ASC")->fetchAll();
+$all_parts = $pdo->query("SELECT id, session_id, part_name FROM exam_parts WHERE status = 'Active' ORDER BY rank ASC")->fetchAll();
+$terms = array_values(array_filter($all_terms, fn($t) => (int) $t['session_id'] === $current_session_id));
+$parts = array_values(array_filter($all_parts, fn($p) => (int) $p['session_id'] === $current_session_id));
 
 
 // Class Teacher স্কোপ (Teacher Portal > My Class): শুধু নিজের Class/Section, শুধু Publish হওয়া Term
@@ -95,11 +93,19 @@ $searched     = isset($_GET['search_result']);
 $f_session_id = (int) ($_GET['session_id'] ?? $current_session_id);
 $f_class_id   = (int) ($_GET['class_id'] ?? 0);
 $f_group_id   = (int) ($_GET['group_id'] ?? 0);
+if ($f_class_id > 0 && !csf_class_has_group($pdo, $f_class_id)) { $f_group_id = 0; }
 $f_shift_id   = (int) ($_GET['shift_id'] ?? 0);
 $f_section_id = (int) ($_GET['section_id'] ?? 0);
 $f_term_id    = (int) ($_GET['term_id'] ?? 0);
 $f_part_id    = (int) ($_GET['part_id'] ?? 0);
 $show_merit   = $searched ? isset($_GET['show_merit']) : true;
+if ($f_session_id > 0 && $f_session_id !== $current_session_id) {
+    $terms = array_values(array_filter($all_terms, fn($t) => (int) $t['session_id'] === $f_session_id));
+    $parts = array_values(array_filter($all_parts, fn($p) => (int) $p['session_id'] === $f_session_id));
+    if (function_exists('ct_scope_active') && ct_scope_active()) {
+        $terms = ct_scope_published_terms($pdo, $terms);
+    }
+}
 
 $class_name = $shift_name = $section_name = $group_name = $term_name = $part_name = $sheet_session_name = '';
 $defs = [];
@@ -290,17 +296,18 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
                 <label class="form-label fw-bold">Term <span class="text-danger">*</span></label>
                 <select name="term_id" class="form-select" required>
                     <option value="">Select Term</option>
-                    <?php foreach ($terms as $t): ?>
-                        <option value="<?php echo (int) $t['id']; ?>" <?php echo $f_term_id === (int) $t['id'] ? 'selected' : ''; ?>><?php echo tsv($t['term_name']); ?></option>
+                    <?php $term_src = (function_exists('ct_scope_active') && ct_scope_active()) ? $terms : $all_terms;
+                    foreach ($term_src as $t): $t_sid = (int) ($t['session_id'] ?? $f_session_id); ?>
+                        <option value="<?php echo (int) $t['id']; ?>" data-session="<?php echo $t_sid; ?>" <?php echo $f_term_id === (int) $t['id'] ? 'selected' : ''; ?> <?php echo ($f_session_id > 0 && $t_sid !== $f_session_id) ? 'hidden' : ''; ?>><?php echo tsv($t['term_name']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
             <div class="col-md-3">
                 <label class="form-label fw-bold">Part</label>
-                <select name="part_id" class="form-select">
+                <select name="part_id" class="form-select" data-assigned-only="1">
                     <option value="0">All Parts (Combined)</option>
-                    <?php foreach ($parts as $p): ?>
-                        <option value="<?php echo (int) $p['id']; ?>" <?php echo $f_part_id === (int) $p['id'] ? 'selected' : ''; ?>><?php echo tsv($p['part_name']); ?></option>
+                    <?php foreach ($all_parts as $p): $p_sid = (int) $p['session_id']; ?>
+                        <option value="<?php echo (int) $p['id']; ?>" data-session="<?php echo $p_sid; ?>" <?php echo $f_part_id === (int) $p['id'] ? 'selected' : ''; ?> <?php echo ($f_session_id > 0 && $p_sid !== $f_session_id) ? 'hidden' : ''; ?>><?php echo tsv($p['part_name']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>

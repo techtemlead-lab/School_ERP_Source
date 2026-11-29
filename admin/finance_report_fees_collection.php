@@ -104,7 +104,7 @@ if ($searched && $f_start !== '' && $f_end !== '') {
     };
 
     if ($want_recv) {
-        $where = ['DATE(fc.collected_at) BETWEEN ? AND ?'];
+        $where = ["fc.status = 'Paid'", 'DATE(fc.collected_at) BETWEEN ? AND ?'];
         $params = [$f_start, $f_end];
         if ($f_session > 0) { $where[] = 'fc.session_id = ?'; $params[] = $f_session; }
         if ($f_class > 0) { $where[] = 's.class_id = ?'; $params[] = $f_class; }

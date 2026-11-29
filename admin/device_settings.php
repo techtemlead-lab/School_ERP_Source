@@ -7,70 +7,108 @@
 // Self-healing: এই দুটো টেবিল আগে কোথাও তৈরি হতো না (schema.sql-এও ছিল না),
 // এখন এখানেই প্রথমবার পেজ লোড হওয়ার সময় না থাকলে বানিয়ে নেওয়া হচ্ছে —
 // পুরনো সব client DB-তেও পরের পেজ-লোডেই আপনাআপনি ঠিক হয়ে যাবে।
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS attendance_devices (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        device_name VARCHAR(150) NOT NULL,
-        brand VARCHAR(50) NOT NULL,
-        device_model VARCHAR(100) NULL,
-        device_for ENUM('student','employee','both') NOT NULL DEFAULT 'both',
-        branch_id INT NULL,
-        connection_type ENUM('cloud','local') NOT NULL DEFAULT 'local',
-        cloud_provider VARCHAR(100) NULL,
-        api_base_url VARCHAR(255) NULL,
-        api_key VARCHAR(255) NULL,
-        api_secret VARCHAR(255) NULL,
-        cloud_device_sn VARCHAR(100) NULL,
-        ip_address VARCHAR(50) NULL,
-        port INT NOT NULL DEFAULT 4370,
-        device_serial VARCHAR(100) NULL,
-        comm_key VARCHAR(50) NULL,
-        protocol VARCHAR(30) NOT NULL DEFAULT 'zkteco_tcp',
-        status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-        notes TEXT NULL,
-        live_status VARCHAR(20) NULL,
-        last_seen_at DATETIME NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
+require_once __DIR__ . '/../config/http_security.php';
 
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS device_attendance_logs (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        device_id INT NULL,
-        person_type ENUM('student','employee') NULL,
-        person_uid VARCHAR(100) NOT NULL,
-        punch_type ENUM('in','out') NOT NULL DEFAULT 'in',
-        punch_time DATETIME NOT NULL,
-        verify_mode VARCHAR(20) NULL,
-        raw_payload TEXT NULL,
-        is_processed TINYINT(1) NOT NULL DEFAULT 0,
-        processed_at DATETIME NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        INDEX idx_person (person_type, person_uid, punch_time),
-        INDEX idx_device (device_id, punch_time)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
-foreach (['verify_mode' => "VARCHAR(20) NULL", 'is_processed' => "TINYINT(1) NOT NULL DEFAULT 0", 'processed_at' => "DATETIME NULL"] as $dcol => $ddef) {
-    $has = $pdo->query("SHOW COLUMNS FROM device_attendance_logs LIKE '$dcol'")->fetch();
-    if (!$has) { try { $pdo->exec("ALTER TABLE device_attendance_logs ADD COLUMN `$dcol` $ddef"); } catch (Throwable $e) {} }
+if (erp_once_per_pdo($pdo, 'device_settings_tables')) {
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS attendance_devices (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            device_name VARCHAR(150) NOT NULL,
+            brand VARCHAR(50) NOT NULL,
+            device_model VARCHAR(100) NULL,
+            device_for ENUM('student','employee','both') NOT NULL DEFAULT 'both',
+            branch_id INT NULL,
+            connection_type ENUM('cloud','local') NOT NULL DEFAULT 'local',
+            cloud_provider VARCHAR(100) NULL,
+            api_base_url VARCHAR(255) NULL,
+            api_key VARCHAR(255) NULL,
+            api_secret VARCHAR(255) NULL,
+            cloud_device_sn VARCHAR(100) NULL,
+            ip_address VARCHAR(50) NULL,
+            port INT NOT NULL DEFAULT 4370,
+            device_serial VARCHAR(100) NULL,
+            comm_key VARCHAR(50) NULL,
+            protocol VARCHAR(30) NOT NULL DEFAULT 'zkteco_tcp',
+            status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
+            notes TEXT NULL,
+            live_status VARCHAR(20) NULL,
+            last_seen_at DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS device_attendance_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            device_id INT NULL,
+            person_type ENUM('student','employee') NULL,
+            person_uid VARCHAR(100) NOT NULL,
+            punch_type ENUM('in','out') NOT NULL DEFAULT 'in',
+            punch_time DATETIME NOT NULL,
+            verify_mode VARCHAR(20) NULL,
+            raw_payload TEXT NULL,
+            is_processed TINYINT(1) NOT NULL DEFAULT 0,
+            processed_at DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_person (person_type, person_uid, punch_time),
+            INDEX idx_device (device_id, punch_time)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+    foreach (['verify_mode' => "VARCHAR(20) NULL", 'is_processed' => "TINYINT(1) NOT NULL DEFAULT 0", 'processed_at' => "DATETIME NULL"] as $dcol => $ddef) {
+        $has = $pdo->query("SHOW COLUMNS FROM device_attendance_logs LIKE '$dcol'")->fetch();
+        if (!$has) { try { $pdo->exec("ALTER TABLE device_attendance_logs ADD COLUMN `$dcol` $ddef"); } catch (Throwable $e) {} }
+    }
+    try { $pdo->exec("ALTER TABLE device_attendance_logs ADD UNIQUE KEY uq_device_uid_time (device_id, person_uid, punch_time)"); } catch (Throwable $e) {}
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS attendance_agent_settings (
+            id INT PRIMARY KEY,
+            secret VARCHAR(64) NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS student_daily_attendance (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            student_id INT NOT NULL,
+            class_id INT NULL,
+            section_id INT NULL,
+            shift_id INT NULL,
+            attendance_date DATE NOT NULL,
+            status ENUM('Present','Absent') NOT NULL DEFAULT 'Absent',
+            marked_by VARCHAR(100) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_student_date (student_id, attendance_date)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+    foreach (['check_in_time' => 'DATETIME NULL', 'check_out_time' => 'DATETIME NULL'] as $scol => $sdef) {
+        $has = $pdo->query("SHOW COLUMNS FROM student_daily_attendance LIKE '$scol'")->fetch();
+        if (!$has) { try { $pdo->exec("ALTER TABLE student_daily_attendance ADD COLUMN `$scol` $sdef"); } catch (Throwable $e) {} }
+    }
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS employee_daily_attendance (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            employee_id INT NOT NULL,
+            attendance_date DATE NOT NULL,
+            check_in_time DATETIME NULL,
+            check_out_time DATETIME NULL,
+            status ENUM('Present','Absent') NOT NULL DEFAULT 'Present',
+            marked_by VARCHAR(100) NULL,
+            source VARCHAR(30) NOT NULL DEFAULT 'device',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_employee_date (employee_id, attendance_date)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    try {
+        $pdo->exec("UPDATE attendance_devices SET live_status = NULL WHERE connection_type = 'local' AND live_status = 'offline' AND last_seen_at IS NULL");
+    } catch (Throwable $e) {}
 }
-// পুরনো ভার্সনে person_type/punch_type NOT NULL ছিল (পাঞ্চ এলেই সাথে সাথে person
-// ম্যাচ করে বসানো হতো) — এখন প্রথমে raw log সেভ হয়, processing পরে হয়, তাই nullable করা দরকার
-try { $pdo->exec("ALTER TABLE device_attendance_logs MODIFY COLUMN person_type ENUM('student','employee') NULL"); } catch (Throwable $e) {}
-try { $pdo->exec("ALTER TABLE device_attendance_logs MODIFY COLUMN punch_type ENUM('in','out') NOT NULL DEFAULT 'in'"); } catch (Throwable $e) {}
-try { $pdo->exec("ALTER TABLE device_attendance_logs ADD UNIQUE KEY uq_device_uid_time (device_id, person_uid, punch_time)"); } catch (Throwable $e) {}
 
-// zk_receiver.php / zk_agent_list.php (ZKTeco ADMS push + LAN Sync Agent) — একই
-// স্কিম এখানেও ensure করা হচ্ছে যাতে এই পেজ আগে ভিজিট হলেও কোনো সমস্যা না হয়
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS attendance_agent_settings (
-        id INT PRIMARY KEY,
-        secret VARCHAR(64) NOT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
 $agent_secret = $pdo->query("SELECT secret FROM attendance_agent_settings WHERE id = 1")->fetchColumn();
 if (!$agent_secret) {
     $agent_secret = bin2hex(random_bytes(16));
@@ -78,50 +116,7 @@ if (!$agent_secret) {
     $reread = $pdo->query("SELECT secret FROM attendance_agent_settings WHERE id = 1")->fetchColumn();
     if ($reread) { $agent_secret = $reread; }
 }
-$agent_base_url = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? '') . '/admin';
-
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS student_daily_attendance (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        student_id INT NOT NULL,
-        class_id INT NULL,
-        section_id INT NULL,
-        shift_id INT NULL,
-        attendance_date DATE NOT NULL,
-        status ENUM('Present','Absent') NOT NULL DEFAULT 'Absent',
-        marked_by VARCHAR(100) NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY uniq_student_date (student_id, attendance_date)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
-foreach (['check_in_time' => 'DATETIME NULL', 'check_out_time' => 'DATETIME NULL'] as $scol => $sdef) {
-    $has = $pdo->query("SHOW COLUMNS FROM student_daily_attendance LIKE '$scol'")->fetch();
-    if (!$has) { try { $pdo->exec("ALTER TABLE student_daily_attendance ADD COLUMN `$scol` $sdef"); } catch (Throwable $e) {} }
-}
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS employee_daily_attendance (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        employee_id INT NOT NULL,
-        attendance_date DATE NOT NULL,
-        check_in_time DATETIME NULL,
-        check_out_time DATETIME NULL,
-        status ENUM('Present','Absent') NOT NULL DEFAULT 'Present',
-        marked_by VARCHAR(100) NULL,
-        source VARCHAR(30) NOT NULL DEFAULT 'device',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY uniq_employee_date (employee_id, attendance_date)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
-
-// এক-বারের ক্লিনআপ: আগে Local ডিভাইসেও fsockopen টেস্ট চালানোর ফলে ভুলভাবে
-// live_status='offline' সেভ হয়ে গিয়েছিল (সার্ভার তো প্রাইভেট IP-তে কখনোই পৌঁছাতে
-// পারে না)। সেই স্টেল/ভুল স্ট্যাটাস মুছে "Unknown" এ ফিরিয়ে দেওয়া হচ্ছে — zk_receiver.php
-// ডেটা পেলে এমনিতেই এটা "online" হয়ে যাবে।
-try {
-    $pdo->exec("UPDATE attendance_devices SET live_status = NULL WHERE connection_type = 'local' AND live_status = 'offline' AND last_seen_at IS NULL");
-} catch (Throwable $e) {}
+$agent_base_url = erp_canonical_base_url('/admin');
 
 $dev_msg = $_SESSION['dev_msg'] ?? '';
 $dev_err = $_SESSION['dev_err'] ?? '';
@@ -139,13 +134,28 @@ $valid_protocols = ['zkteco_tcp' => 'ZKTeco TCP/UDP (SDK)', 'push_sdk' => 'Push 
 // -----------------------------------------------------------
 function device_test_connection(array $device): array
 {
+    if (function_exists('erp_is_demo') && (erp_is_demo() || erp_env('ERP_INTEGRATIONS_ENABLED', '1') === '0')) {
+        return ['online' => false, 'note' => 'Demo মোডে বাহ্যিক ডিভাইস টেস্ট নিষ্ক্রিয়।'];
+    }
     if ($device['connection_type'] === 'local') {
         $ip   = trim((string) ($device['ip_address'] ?? ''));
         $port = (int) ($device['port'] ?? 4370);
         if ($ip === '') {
             return ['online' => false, 'note' => 'IP Address সেট করা নেই।'];
         }
-        $conn = @fsockopen($ip, $port ?: 4370, $errno, $errstr, 3);
+        $allowLocal = erp_env('APP_ENV') === 'local' && erp_env('ERP_ALLOW_LOCAL_HTTP') === '1';
+        $ips = filter_var($ip, FILTER_VALIDATE_IP) ? [$ip] : (@gethostbynamel($ip) ?: []);
+        if (empty($ips)) {
+            return ['online' => false, 'note' => 'অবৈধ IP/Host।'];
+        }
+        if (!$allowLocal) {
+            foreach ($ips as $resolved) {
+                if (erp_is_disallowed_ip($resolved)) {
+                    return ['online' => false, 'note' => 'প্রাইভেট/রিজার্ভড IP সরাসরি টেস্ট করা যাবে না।'];
+                }
+            }
+        }
+        $conn = @fsockopen($ips[0], $port ?: 4370, $errno, $errstr, 3);
         if ($conn) {
             fclose($conn);
             return ['online' => true, 'note' => "সংযোগ সফল ({$ip}:{$port})"];
@@ -158,13 +168,11 @@ function device_test_connection(array $device): array
     if ($url === '') {
         return ['online' => false, 'note' => 'API Base URL সেট করা নেই।'];
     }
-    $ch = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_NOBODY         => true,
-        CURLOPT_TIMEOUT        => 5,
-        CURLOPT_SSL_VERIFYPEER => true,
-    ]);
+    [$ch, $ssrfErr] = erp_safe_curl_init($url, 5);
+    if (!$ch) {
+        return ['online' => false, 'note' => 'অবৈধ API Base URL: ' . ($ssrfErr ?: 'blocked')];
+    }
+    curl_setopt($ch, CURLOPT_NOBODY, true);
     curl_exec($ch);
     $http_ok = curl_errno($ch) === 0;
     $curl_err = curl_error($ch);
@@ -218,6 +226,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Local/LAN ডিভাইসের জন্য Brand সিলেক্ট না করলেও চলবে — বেশিরভাগ LAN ডিভাইসই
         // ZKTeco, তাই ডিফল্ট বসিয়ে দেওয়া হচ্ছে (অন্য প্রোডাক্টের quick-add প্যাটার্নের মতো)।
         if ($connection_type === 'local' && $brand === '') { $brand = 'ZKTeco'; }
+        $my_bid = branch_current_id();
+        if (!branch_is_super_admin() && $my_bid !== null) {
+            $branch_id = $my_bid;
+        }
         if ($device_name === '' && $connection_type === 'local' && $device_serial !== '') { $device_name = 'Device ' . $device_serial; }
 
         if ($device_name === '' || $brand === '') {
@@ -226,17 +238,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['dev_err'] = 'Local ডিভাইসের জন্য IP Address আবশ্যক।';
         } elseif ($connection_type === 'cloud' && $api_base_url === '') {
             $_SESSION['dev_err'] = 'Cloud ডিভাইসের জন্য API Base URL আবশ্যক।';
+        } elseif ($connection_type === 'cloud' && !erp_validate_outbound_url($api_base_url)['ok']) {
+            $_SESSION['dev_err'] = 'Cloud API Base URL নিরাপদ ও বৈধ HTTP/HTTPS হতে হবে।';
         } else {
-            // Local ডিভাইস নতুন করে যোগ করার সময় একই Serial Number আগে থেকেই থাকলে
-            // ডুপ্লিকেট row না বানিয়ে সেই existing device-টাই আপডেট করে দেওয়া হচ্ছে।
             if ($id === 0 && $connection_type === 'local' && $device_serial !== '') {
-                $dup = $pdo->prepare("SELECT id FROM attendance_devices WHERE device_serial = ? LIMIT 1");
-                $dup->execute([$device_serial]);
+                [$dbSql, $dbPar] = branch_sql_and('branch_id');
+                $dup = $pdo->prepare("SELECT id FROM attendance_devices WHERE device_serial = ?" . $dbSql . " LIMIT 1");
+                $dup->execute(array_merge([$device_serial], $dbPar));
                 $dup_id = $dup->fetchColumn();
                 if ($dup_id) { $id = (int) $dup_id; }
             }
 
             if ($id > 0) {
+                [$ubSql, $ubPar] = branch_sql_and('branch_id');
+                $chkOwn = $pdo->prepare("SELECT id FROM attendance_devices WHERE id = ?" . $ubSql . " LIMIT 1");
+                $chkOwn->execute(array_merge([$id], $ubPar));
+                if (!$chkOwn->fetchColumn()) {
+                    $_SESSION['dev_err'] = 'ডিভাইস খুঁজে পাওয়া যায়নি বা আপনার ব্রাঞ্চের আওতাভুক্ত নয়।';
+                    header('Location: index.php?page=device_settings');
+                    exit();
+                }
                 $stmt = $pdo->prepare(
                     "UPDATE attendance_devices SET
                         device_name=?, brand=?, device_model=?, device_for=?, branch_id=?, connection_type=?,
@@ -275,19 +296,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     } elseif (isset($_POST['delete_device'])) {
         $id = (int) ($_POST['id'] ?? 0);
-        $del_dev_stmt = $pdo->prepare("SELECT device_name FROM attendance_devices WHERE id = ?");
-        $del_dev_stmt->execute([$id]);
+        [$delSql, $delPar] = branch_sql_and('branch_id');
+        $del_dev_stmt = $pdo->prepare("SELECT device_name FROM attendance_devices WHERE id = ?" . $delSql . " LIMIT 1");
+        $del_dev_stmt->execute(array_merge([$id], $delPar));
         $del_device_name = $del_dev_stmt->fetchColumn();
-        $pdo->prepare("DELETE FROM attendance_devices WHERE id = ?")->execute([$id]);
-        sec_log_activity($pdo, 'Device Settings', 'Delete', "ডিভাইস মুছে ফেলা হয়েছে: " . ($del_device_name ?: "#$id"));
-        $_SESSION['dev_msg'] = 'ডিভাইস মুছে ফেলা হয়েছে।';
+        if ($del_device_name === false) {
+            $_SESSION['dev_err'] = 'ডিভাইস খুঁজে পাওয়া যায়নি বা অনুমতি নেই।';
+        } else {
+            $pdo->prepare("DELETE FROM attendance_devices WHERE id = ?" . $delSql)->execute(array_merge([$id], $delPar));
+            sec_log_activity($pdo, 'Device Settings', 'Delete', "ডিভাইস মুছে ফেলা হয়েছে: " . ($del_device_name ?: "#$id"));
+            $_SESSION['dev_msg'] = 'ডিভাইস মুছে ফেলা হয়েছে।';
+        }
         header('Location: index.php?page=device_settings');
         exit();
 
     } elseif (isset($_POST['test_connection'])) {
         $id = (int) ($_POST['id'] ?? 0);
-        $stmt = $pdo->prepare("SELECT * FROM attendance_devices WHERE id = ?");
-        $stmt->execute([$id]);
+        [$tcSql, $tcPar] = branch_sql_and('branch_id');
+        $stmt = $pdo->prepare("SELECT * FROM attendance_devices WHERE id = ?" . $tcSql);
+        $stmt->execute(array_merge([$id], $tcPar));
         $device = $stmt->fetch();
 
         if ($device) {
@@ -313,20 +340,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit();
 
     } elseif (isset($_POST['reprocess_pending'])) {
-        // person_type IS NULL মানে আগে কোনো student/employee-এর সাথে ম্যাচ হয়নি —
-        // admin হয়তো এখন rfid_card_no/student_id/Device ID বসিয়ে দিয়েছেন, তাই আবার চেষ্টা
-        $logs = $pdo->query("SELECT * FROM device_attendance_logs WHERE person_type IS NULL AND is_processed = 0 ORDER BY punch_time ASC LIMIT 500")->fetchAll();
+        [$rpSql, $rpPar] = branch_sql_and('d.branch_id');
+        $logsStmt = $pdo->prepare("SELECT l.* FROM device_attendance_logs l LEFT JOIN attendance_devices d ON d.id = l.device_id WHERE l.person_type IS NULL AND l.is_processed = 0" . $rpSql . " ORDER BY l.punch_time ASC LIMIT 500");
+        $logsStmt->execute($rpPar);
+        $logs = $logsStmt->fetchAll();
         $done = 0; $matched = 0;
         foreach ($logs as $log) {
             $uid = $log['person_uid'];
             $punchTime = $log['punch_time'];
             $punchType = $log['punch_type'];
 
-            // NOTE: student/employee এডিট ফর্মে "Finger ID" যেই কলামে সেভ হয় সেটা আসলে
-            // tracking_id (device_serial আলাদা, ওটা GPS/Transport ট্র্যাকারের MAC-এর জন্য) —
-            // তাই এখানে tracking_id-ও ম্যাচ করা হচ্ছে, নাহলে "Finger ID" বসালেও Unmatched থেকে যাবে।
-            $stu = $pdo->prepare("SELECT id, class_id, section_id, shift_id FROM students WHERE status = 'Active' AND (rfid_card_no = ? OR student_id = ? OR device_serial = ? OR tracking_id = ?) LIMIT 1");
-            $stu->execute([$uid, $uid, $uid, $uid]);
+            [$sbSql, $sbPar] = branch_sql_and('branch_id');
+            $stu = $pdo->prepare("SELECT id, class_id, section_id, shift_id FROM students WHERE status = 'Active' AND (rfid_card_no = ? OR student_id = ? OR device_serial = ? OR tracking_id = ?)" . $sbSql . " LIMIT 1");
+            $stu->execute(array_merge([$uid, $uid, $uid, $uid], $sbPar));
             $stuRow = $stu->fetch();
             $personType = null;
 
@@ -343,8 +369,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $pdo->prepare("UPDATE student_daily_attendance SET check_out_time = ?, status = 'Present' WHERE id = ?")->execute([$punchTime, $row['id']]);
                 }
             } else {
-                $emp = $pdo->prepare("SELECT id FROM employees WHERE status = 'Active' AND (rfid_card_no = ? OR employee_id = ? OR device_serial = ? OR tracking_id = ?) LIMIT 1");
-                $emp->execute([$uid, $uid, $uid, $uid]);
+                $emp = $pdo->prepare("SELECT id FROM employees WHERE status = 'Active' AND (rfid_card_no = ? OR employee_id = ? OR device_serial = ? OR tracking_id = ?)" . $sbSql . " LIMIT 1");
+                $emp->execute(array_merge([$uid, $uid, $uid, $uid], $sbPar));
                 $empRow = $emp->fetch();
                 if ($empRow) {
                     $personType = 'employee';
@@ -372,11 +398,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit();
 
     } elseif (isset($_POST['skip_all_pending'])) {
-        // আগে এটা শুধু is_processed=1 করে "pending" থেকে সরাতো, কিন্তু রো-টা টেবিলে
-        // থেকেই যেত (Live Data-এ "Unmatched" হয়েই দেখাতে থাকতো) — এখন সরাসরি
-        // ডিলিট করে দেওয়া হচ্ছে, যাতে লিস্ট থেকেও একেবারে সরে যায়।
-        $del = $pdo->prepare("DELETE FROM device_attendance_logs WHERE person_type IS NULL AND is_processed = 0");
-        $del->execute();
+        [$skSql, $skPar] = branch_sql_and('d.branch_id');
+        if ($skSql !== '') {
+            $del = $pdo->prepare("DELETE l FROM device_attendance_logs l LEFT JOIN attendance_devices d ON d.id = l.device_id WHERE l.person_type IS NULL AND l.is_processed = 0" . $skSql);
+            $del->execute($skPar);
+        } else {
+            $del = $pdo->prepare("DELETE FROM device_attendance_logs WHERE person_type IS NULL AND is_processed = 0");
+            $del->execute();
+        }
         $skipped = $del->rowCount();
         $_SESSION['dev_msg'] = "{$skipped} টি অ্যানম্যাচড log স্থায়ীভাবে ডিলিট করা হয়েছে (কোনো attendance তৈরি হয়নি)।";
         header('Location: index.php?page=device_settings#liveTab');
@@ -388,12 +417,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // -----------------------------------------------------------
 // Data fetch
 // -----------------------------------------------------------
-$devices = $pdo->query("SELECT d.*, b.short_name AS branch_name FROM attendance_devices d LEFT JOIN branches b ON b.id = d.branch_id ORDER BY d.id DESC")->fetchAll();
+[$devListSql, $devListPar] = branch_sql_and('d.branch_id');
+$devStmt = $pdo->prepare("SELECT d.*, b.short_name AS branch_name FROM attendance_devices d LEFT JOIN branches b ON b.id = d.branch_id WHERE 1=1" . $devListSql . " ORDER BY d.id DESC");
+$devStmt->execute($devListPar);
+$devices = $devStmt->fetchAll();
 
 $edit_device = null;
 if ($edit_id > 0) {
-    $stmt = $pdo->prepare("SELECT * FROM attendance_devices WHERE id = ?");
-    $stmt->execute([$edit_id]);
+    [$edSql, $edPar] = branch_sql_and('branch_id');
+    $stmt = $pdo->prepare("SELECT * FROM attendance_devices WHERE id = ?" . $edSql);
+    $stmt->execute(array_merge([$edit_id], $edPar));
     $edit_device = $stmt->fetch();
 }
 
@@ -415,10 +448,13 @@ $recent_logs = $pdo->query(
      LEFT JOIN attendance_devices d ON d.id = l.device_id
      LEFT JOIN students s ON l.person_type = 'student' AND (s.rfid_card_no = l.person_uid OR s.student_id = l.person_uid OR s.device_serial = l.person_uid OR s.tracking_id = l.person_uid)
      LEFT JOIN employees e ON l.person_type = 'employee' AND (e.rfid_card_no = l.person_uid OR e.employee_id = l.person_uid OR e.device_serial = l.person_uid OR e.tracking_id = l.person_uid)
+     WHERE 1=1 " . branch_sql_and('d.branch_id') . "
      ORDER BY l.punch_time DESC LIMIT 50"
 )->fetchAll();
 
-$pending_count = (int) $pdo->query("SELECT COUNT(*) FROM device_attendance_logs WHERE person_type IS NULL AND is_processed = 0")->fetchColumn();
+$pending_count = (int) $pdo->query(
+    "SELECT COUNT(*) FROM device_attendance_logs l LEFT JOIN attendance_devices d ON d.id = l.device_id WHERE l.person_type IS NULL AND l.is_processed = 0 " . branch_sql_and('d.branch_id')
+)->fetchColumn();
 
 function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 ?>
@@ -581,7 +617,9 @@ function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
                             </div>
                         </div>
 
+                        <?php if (perm_action_allowed($pdo, 'device_settings', $edit_device ? 'edit' : 'add')): ?>
                         <button type="submit" name="save_device" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $edit_device ? 'Update Device' : 'Add Device'; ?></button>
+                        <?php endif; ?>
                         <?php if ($edit_device): ?><a href="index.php?page=device_settings" class="btn btn-secondary px-4 fw-bold ms-2">Cancel Edit</a><?php endif; ?>
                     </form>
                 </div>
@@ -617,17 +655,21 @@ function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
                                             ?>
                                         </td>
                                         <td class="text-end">
+                                            <?php if (perm_can_edit($pdo, 'device_settings')): ?>
                                             <form method="POST" action="index.php?page=device_settings" class="d-inline">
                                                 <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                                 <input type="hidden" name="id" value="<?php echo (int) $d['id']; ?>">
                                                 <button type="submit" name="test_connection" class="btn btn-outline-info btn-sm" title="Test Connection"><i class="fa-solid fa-plug-circle-check"></i></button>
                                             </form>
                                             <a href="index.php?page=device_settings&edit=<?php echo (int) $d['id']; ?>" class="btn btn-outline-primary btn-sm">Edit</a>
+                                            <?php endif; ?>
+                                            <?php if (perm_can_delete($pdo, 'device_settings')): ?>
                                             <form method="POST" action="index.php?page=device_settings" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                                 <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                                 <input type="hidden" name="id" value="<?php echo (int) $d['id']; ?>">
                                                 <button type="submit" name="delete_device" class="btn btn-danger btn-sm">Delete</button>
                                             </form>
+                                            <?php endif; ?>
                                         </td>
                                     </tr>
                                 <?php endforeach; else: ?>
@@ -646,14 +688,18 @@ function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
                 <h6 class="fw-bold mb-0">Live Punch Data (সর্বশেষ ৫০টি)</h6>
                 <div>
                     <?php if ($pending_count > 0): ?>
+                        <?php if (perm_can_edit($pdo, 'device_settings')): ?>
                         <form method="POST" action="index.php?page=device_settings" class="d-inline">
                             <?php echo csrf_field(); ?>
                             <button type="submit" name="reprocess_pending" class="btn btn-outline-success btn-sm fw-bold" onclick="return confirm('<?php echo $pending_count; ?> টি pending log প্রসেস করবেন? পুরনো তারিখের attendance-ও তৈরি হয়ে যাবে।');"><i class="fa-solid fa-rotate-right"></i> Reprocess (<?php echo $pending_count; ?>)</button>
                         </form>
+                        <?php endif; ?>
+                        <?php if (perm_can_delete($pdo, 'device_settings')): ?>
                         <form method="POST" action="index.php?page=device_settings" class="d-inline">
                             <?php echo csrf_field(); ?>
                             <button type="submit" name="skip_all_pending" class="btn btn-outline-danger btn-sm fw-bold" onclick="return confirm('<?php echo $pending_count; ?> টি পুরনো Unmatched log স্থায়ীভাবে ডিলিট করবেন? এটা আর ফিরিয়ে আনা যাবে না, কোনো attendance-ও তৈরি হবে না।');"><i class="fa-solid fa-trash"></i> পুরনো সব ডিলিট করুন</button>
                         </form>
+                        <?php endif; ?>
                     <?php endif; ?>
                     <a href="index.php?page=device_settings#liveTab" class="btn btn-outline-secondary btn-sm"><i class="fa-solid fa-rotate"></i> Refresh</a>
                 </div>

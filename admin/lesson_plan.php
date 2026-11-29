@@ -16,12 +16,12 @@
 // This controller is included only by the authenticated portal routers.
 require_once __DIR__ . '/../config/runtime.php';
 $lp_route = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');
-if (!in_array($lp_route, ['/admin/index.php', '/teacher/index.php'], true) || !isset($pdo)) {
+if (!preg_match('~/(admin|teacher)/index\.php$~', $lp_route, $lpm) || !isset($pdo)) {
     erp_stop(404, 'Open lesson plans from your school portal.');
 }
 require_once __DIR__ . '/../config/permissions.php';
 require_once __DIR__ . '/../config/lesson_plan_helpers.php';
-$is_teacher_ctx = $lp_route === '/teacher/index.php';
+$is_teacher_ctx = ($lpm[1] === 'teacher');
 $lp_role = $is_teacher_ctx ? 'teacher' : 'admin';
 lp_require_role($pdo, $lp_role);
 lp_ensure_tables($pdo);

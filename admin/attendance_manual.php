@@ -45,6 +45,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_attendance'])) {
         if (!$p_class || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $p_date)) {
             $_SESSION['ma_err'] = 'Day ও Class অবশ্যই সিলেক্ট করতে হবে।';
         } else {
+            $aw = ['class_id = ?', "status = 'Active'", 'is_current = 1'];
+            $ap = [$p_class];
+            if ($p_shift > 0)   { $aw[] = 'shift_id = ?';   $ap[] = $p_shift; }
+            if ($p_section > 0) { $aw[] = 'section_id = ?'; $ap[] = $p_section; }
+            branch_apply_filter($aw, $ap);
+            $ast = $pdo->prepare("SELECT id FROM students WHERE " . implode(' AND ', $aw));
+            $ast->execute($ap);
+            $allowed_sids = array_flip(array_map('intval', $ast->fetchAll(PDO::FETCH_COLUMN)));
+
             $stmt = $pdo->prepare(
                 "INSERT INTO student_daily_attendance (student_id, class_id, section_id, shift_id, attendance_date, status, marked_by)
                  VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -53,13 +62,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_attendance'])) {
             );
             $marked_by = $_SESSION['admin_user'] ?? 'admin';
             $count = 0;
-            foreach ($statuses as $sid => $st) {
-                $sid = (int) $sid;
-                $st  = ($st === 'Present') ? 'Present' : 'Absent';
-                if ($sid > 0) {
+            $pdo->beginTransaction();
+            try {
+                foreach ($statuses as $sid => $st) {
+                    $sid = (int) $sid;
+                    if ($sid <= 0 || !isset($allowed_sids[$sid])) { continue; }
+                    $st  = ($st === 'Present') ? 'Present' : 'Absent';
                     $stmt->execute([$sid, $p_class ?: null, $p_section ?: null, $p_shift ?: null, $p_date, $st, $marked_by]);
                     $count++;
                 }
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) { $pdo->rollBack(); }
+                $_SESSION['ma_err'] = 'অ্যাটেন্ডেন্স সেভ করা যায়নি, আবার চেষ্টা করুন।';
+                header('Location: index.php?page=attendance_manual&date=' . urlencode($p_date) . '&f_class=' . $p_class . '&f_shift=' . $p_shift . '&f_section=' . $p_section);
+                exit();
             }
             sec_log_activity($pdo, 'Attendance', 'Update', "শিক্ষার্থীদের ম্যানুয়াল অ্যাটেন্ডেন্স সেভ করা হয়েছে: {$count} জন ({$p_date}, Class ID: {$p_class})");
             $_SESSION['ma_msg'] = $count . " জন শিক্ষার্থীর অ্যাটেন্ডেন্স সেভ করা হয়েছে ({$p_date})।";
@@ -80,7 +97,26 @@ $f_section = (int) ($_GET['f_section'] ?? 0);
 
 $classes_list  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
 $shifts_list   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
-$sections_list = $pdo->query("SELECT id, section_name, class_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
+$sec_w = ["status = 'Active'"]; $sec_p = []; branch_apply_filter($sec_w, $sec_p);
+$sec_st = $pdo->prepare("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE " . implode(' AND ', $sec_w) . " ORDER BY section_name ASC");
+$sec_st->execute($sec_p);
+$sections_list = $sec_st->fetchAll();
+
+if ($f_shift > 0) {
+    $valid_shifts = array_flip(array_map('intval', array_column($shifts_list, 'id')));
+    if (!isset($valid_shifts[$f_shift])) { $f_shift = 0; }
+}
+if ($f_class <= 0) {
+    $f_section = 0;
+} elseif ($f_section > 0) {
+    $valid_sec = false;
+    foreach ($sections_list as $sec) {
+        if ((int) $sec['id'] === $f_section && (int) $sec['class_id'] === $f_class && (!$f_shift || empty($sec['shift_id']) || (int) $sec['shift_id'] === $f_shift)) {
+            $valid_sec = true; break;
+        }
+    }
+    if (!$valid_sec) { $f_section = 0; }
+}
 
 // -----------------------------------------------------------
 // Students List (নির্দিষ্ট ক্লাস/শিফট/সেকশনের বর্তমান শিক্ষার্থীরা) + সেদিনের আগে থেকে সেভ করা status (থাকলে)
@@ -91,7 +127,7 @@ if ($f_class > 0) {
                    sda.status AS saved_status
             FROM students s
             LEFT JOIN student_daily_attendance sda ON sda.student_id = s.id AND sda.attendance_date = ?
-            WHERE s.class_id = ?";
+            WHERE s.class_id = ? AND s.status = 'Active' AND s.is_current = 1";
     $params = [$f_date, $f_class];
     if ($f_shift > 0)   { $sql .= " AND s.shift_id = ?";   $params[] = $f_shift; }
     if ($f_section > 0) { $sql .= " AND s.section_id = ?"; $params[] = $f_section; }
@@ -171,8 +207,8 @@ if ($f_class > 0) {
                 <label class="form-label fw-bold small">Section</label>
                 <select name="f_section" class="form-select" onchange="document.getElementById('filterForm').submit()">
                     <option value="0">-- All --</option>
-                    <?php foreach ($sections_list as $sec): if ($f_class && (int) $sec['class_id'] !== $f_class) continue; ?>
-                        <option value="<?php echo (int) $sec['id']; ?>" <?php echo $f_section === (int) $sec['id'] ? 'selected' : ''; ?>>
+                    <?php foreach ($sections_list as $sec): $sec_hidden = ($f_class && (int) $sec['class_id'] !== $f_class) || ($f_shift && !empty($sec['shift_id']) && (int) $sec['shift_id'] === $f_shift ? false : ($f_shift && !empty($sec['shift_id']))); ?>
+                        <option value="<?php echo (int) $sec['id']; ?>" data-class="<?php echo (int) $sec['class_id']; ?>" data-shift="<?php echo (int) ($sec['shift_id'] ?? 0); ?>" <?php echo $f_section === (int) $sec['id'] ? 'selected' : ''; ?> <?php echo $sec_hidden ? 'hidden disabled' : ''; ?>>
                             <?php echo ma_esc($sec['section_name']); ?>
                         </option>
                     <?php endforeach; ?>

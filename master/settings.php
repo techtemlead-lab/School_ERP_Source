@@ -25,31 +25,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $uploadDir = __DIR__ . '/assets/uploads/';
             if (!is_dir($uploadDir)) @mkdir($uploadDir, 0755, true);
 
-            // লোগো আপলোড
-            if (isset($_FILES['panel_logo']) && $_FILES['panel_logo']['error'] === 0 && $_FILES['panel_logo']['size'] <= 2097152 && in_array((new finfo(FILEINFO_MIME_TYPE))->file($_FILES['panel_logo']['tmp_name']), ['image/jpeg','image/png','image/webp'], true)) {
+            // লোগো আপলোড (SVG নিষিদ্ধ — XSS রোধে)
+            if (isset($_FILES['panel_logo']) && ($_FILES['panel_logo']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
                 $ext = strtolower(pathinfo($_FILES['panel_logo']['name'], PATHINFO_EXTENSION));
-                if (in_array($ext, ['jpg', 'jpeg', 'png', 'webp'], true)) {
-                    $fname = 'panel_logo_' . time() . '.' . $ext;
+                $mime = ($_FILES['panel_logo']['error'] === 0) ? (new finfo(FILEINFO_MIME_TYPE))->file($_FILES['panel_logo']['tmp_name']) : '';
+                if ($_FILES['panel_logo']['error'] !== 0 || $_FILES['panel_logo']['size'] > 2097152 || !in_array($mime, ['image/jpeg','image/png','image/webp'], true) || !in_array($ext, ['jpg', 'jpeg', 'png', 'webp'], true)) {
+                    $error = 'লোগোর জন্য সর্বোচ্চ ২MB এর jpg, jpeg, png অথবা webp ছবি দিন।';
+                } else {
+                    $fname = 'panel_logo_' . bin2hex(random_bytes(8)) . '.' . $ext;
                     if (move_uploaded_file($_FILES['panel_logo']['tmp_name'], $uploadDir . $fname)) {
                         $pdo_master->prepare("INSERT INTO saas_settings (setting_key, setting_value) VALUES ('panel_logo', ?)
                             ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)")->execute([$fname]);
                     }
-                } else {
-                    $error = 'লোগোর জন্য শুধু jpg, jpeg, png, svg, webp ফরম্যাট চলবে।';
                 }
             }
 
             // ফেভিকন আপলোড
-            if (isset($_FILES['panel_favicon']) && $_FILES['panel_favicon']['error'] === 0 && $_FILES['panel_favicon']['size'] <= 2097152 && in_array((new finfo(FILEINFO_MIME_TYPE))->file($_FILES['panel_favicon']['tmp_name']), ['image/png','image/webp','image/x-icon','image/vnd.microsoft.icon'], true)) {
+            if (isset($_FILES['panel_favicon']) && ($_FILES['panel_favicon']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
                 $ext = strtolower(pathinfo($_FILES['panel_favicon']['name'], PATHINFO_EXTENSION));
-                if (in_array($ext, ['ico', 'png', 'webp'], true)) {
-                    $fname = 'panel_favicon_' . time() . '.' . $ext;
+                $mime = ($_FILES['panel_favicon']['error'] === 0) ? (new finfo(FILEINFO_MIME_TYPE))->file($_FILES['panel_favicon']['tmp_name']) : '';
+                if ($_FILES['panel_favicon']['error'] !== 0 || $_FILES['panel_favicon']['size'] > 2097152 || !in_array($mime, ['image/png','image/webp','image/x-icon','image/vnd.microsoft.icon'], true) || !in_array($ext, ['ico', 'png', 'webp'], true)) {
+                    $error = 'ফেভিকনের জন্য সর্বোচ্চ ২MB এর ico, png অথবা webp ছবি দিন।';
+                } else {
+                    $fname = 'panel_favicon_' . bin2hex(random_bytes(8)) . '.' . $ext;
                     if (move_uploaded_file($_FILES['panel_favicon']['tmp_name'], $uploadDir . $fname)) {
                         $pdo_master->prepare("INSERT INTO saas_settings (setting_key, setting_value) VALUES ('panel_favicon', ?)
                             ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)")->execute([$fname]);
                     }
-                } else {
-                    $error = 'ফেভিকনের জন্য শুধু ico, png, svg, webp ফরম্যাট চলবে।';
                 }
             }
 
@@ -108,18 +110,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // ── SMS Gateway সেভ ──
         if ($action === 'save_sms') {
             $activeTab = 'sms';
-            saveSaasSmsSettings($pdo_master, [
-                'api_url'         => $_POST['api_url']         ?? '',
-                'api_key'         => $_POST['api_key']         ?? '',
-                'sender_id'       => $_POST['sender_id']       ?? '',
-                'param_phone'     => $_POST['param_phone']     ?? 'to',
-                'param_message'   => $_POST['param_message']   ?? 'message',
-                'param_apikey'    => $_POST['param_apikey']    ?? 'api_key',
-                'param_sender'    => $_POST['param_sender']    ?? 'sender_id',
-                'method'          => $_POST['method']          ?? 'GET',
-                'success_keyword' => $_POST['success_keyword'] ?? '',
-            ]);
-            $success = 'SMS Gateway সেভ হয়েছে।';
+            require_once __DIR__ . '/../config/http_security.php';
+            $smsUrl = trim($_POST['api_url'] ?? '');
+            if ($smsUrl !== '') {
+                $chkSms = erp_validate_outbound_url($smsUrl);
+                if (!$chkSms['ok']) {
+                    $error = 'অবৈধ SMS Gateway API URL: ' . $chkSms['error'];
+                }
+            }
+            if ($error === '') {
+                saveSaasSmsSettings($pdo_master, [
+                    'api_url'         => $smsUrl,
+                    'api_key'         => $_POST['api_key']         ?? '',
+                    'sender_id'       => $_POST['sender_id']       ?? '',
+                    'param_phone'     => $_POST['param_phone']     ?? 'to',
+                    'param_message'   => $_POST['param_message']   ?? 'message',
+                    'param_apikey'    => $_POST['param_apikey']    ?? 'api_key',
+                    'param_sender'    => $_POST['param_sender']    ?? 'sender_id',
+                    'method'          => $_POST['method']          ?? 'GET',
+                    'success_keyword' => $_POST['success_keyword'] ?? '',
+                ]);
+                $success = 'SMS Gateway সেভ হয়েছে।';
+            }
         }
 
         // ── টেস্ট SMS পাঠানো ──
@@ -195,8 +207,8 @@ require_once __DIR__ . '/_layout_top.php';
                         <div class="brand-preview-box"><img src="<?php echo htmlspecialchars($branding['logo']); ?>" alt="logo"></div>
                         <button type="submit" form="remove-logo-form" class="btn btn-sm btn-outline-danger mb-2"><i class="fa fa-trash me-1"></i> লোগো রিমুভ করো</button>
                     <?php endif; ?>
-                    <input type="file" name="panel_logo" class="form-control" accept=".jpg,.jpeg,.png,.svg,.webp">
-                    <small class="text-muted">jpg, png, svg, webp — টপবারে দেখাবে</small>
+                    <input type="file" name="panel_logo" class="form-control" accept=".jpg,.jpeg,.png,.webp">
+                    <small class="text-muted">jpg, png, webp — টপবারে দেখাবে</small>
                 </div>
 
                 <div class="mb-3">
@@ -376,7 +388,7 @@ require_once __DIR__ . '/_layout_top.php';
                     </div>
                     <div class="col-md-6">
                         <label class="form-label small fw-bold">API Key</label>
-                        <input type="text" name="api_key" class="form-control" value="<?php echo htmlspecialchars(getSaasSmsSetting($pdo_master, 'api_key')); ?>">
+                        <input type="password" name="api_key" class="form-control" autocomplete="new-password" placeholder="<?php echo getSaasSmsSetting($pdo_master, 'api_key') !== '' ? '••••••• (বদলাতে না চাইলে খালি রাখুন)' : 'API Key লিখুন'; ?>">
                     </div>
                     <div class="col-md-6">
                         <label class="form-label small fw-bold">Sender ID (ঐচ্ছিক)</label>
@@ -384,7 +396,7 @@ require_once __DIR__ . '/_layout_top.php';
                     </div>
                     <div class="col-md-3">
                         <label class="form-label small fw-bold">Phone Param নাম</label>
-                        <input type="tel" name="param_phone" class="form-control phone-11" inputmode="numeric" maxlength="11" pattern="[0-9]{11}" title="১১ ডিজিটের মোবাইল নম্বর দিন" value="<?php echo htmlspecialchars(getSaasSmsSetting($pdo_master, 'param_phone', 'to')); ?>">
+                        <input type="text" name="param_phone" class="form-control" value="<?php echo htmlspecialchars(getSaasSmsSetting($pdo_master, 'param_phone', 'to')); ?>">
                     </div>
                     <div class="col-md-3">
                         <label class="form-label small fw-bold">Message Param নাম</label>

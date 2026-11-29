@@ -5,6 +5,17 @@
 // টেবিল তৈরি ও পারমিশন-চেক এক জায়গায়, বারবার লেখা লাগে না।
 // প্যাটার্ন inventory_common.php-এর সাথে সংগতিপূর্ণ রাখা হয়েছে।
 
+if (!function_exists('sp_module_enabled')) {
+    require_once __DIR__ . '/../config/school_policy.php';
+}
+if (!sp_module_enabled('canteen')) {
+    if (function_exists('erp_stop')) {
+        erp_stop(403, 'Canteen module is disabled for this school.');
+    }
+    http_response_code(403);
+    exit('Canteen module is disabled for this school.');
+}
+
 $pdo->exec("CREATE TABLE IF NOT EXISTS canteen_settings (
     id INT PRIMARY KEY,
     allow_due_sale TINYINT(1) NOT NULL DEFAULT 1
@@ -171,10 +182,17 @@ function canteen_get_settings(PDO $pdo): array
  */
 function canteen_can_manage(): bool
 {
+    if (!sp_module_enabled('canteen')) { return false; }
     // fail-closed: session-এ key না থাকলে Super Admin ধরা হবে না (লগইনে দুই পথেই key সেট হয়)
     $is_super_admin = !empty($_SESSION['is_super_admin']);
-    $user_role      = $_SESSION['user_role'] ?? '';
-    return $is_super_admin || $user_role === 'Admin';
+    if ($is_super_admin) { return true; }
+    $user_role = $_SESSION['user_role'] ?? '';
+    if ($user_role !== 'Admin') { return false; }
+    if (function_exists('perm_page_allowed') && isset($GLOBALS['pdo'])) {
+        $pg = (string) ($_GET['page'] ?? 'canteen_menu');
+        return perm_page_allowed($GLOBALS['pdo'], $pg);
+    }
+    return true;
 }
 
 function canteen_require_manage(): void
@@ -189,7 +207,25 @@ function canteen_require_manage(): void
 /** POS / Due / Print / AJAX — Super Admin, Admin ও Canteen Staff */
 function canteen_can_sell(): bool
 {
-    return !empty($_SESSION['is_super_admin']) || in_array($_SESSION['user_role'] ?? '', ['Admin', 'Canteen Staff'], true);
+    if (!sp_module_enabled('canteen')) { return false; }
+    if (!empty($_SESSION['is_super_admin'])) { return true; }
+    if (!in_array($_SESSION['user_role'] ?? '', ['Admin', 'Canteen Staff'], true)) { return false; }
+    if (function_exists('perm_page_allowed') && isset($GLOBALS['pdo'])) {
+        $pg = (string) ($_GET['page'] ?? 'canteen_pos');
+        return perm_page_allowed($GLOBALS['pdo'], $pg);
+    }
+    return true;
+}
+
+function canteen_can_action(string $action): bool
+{
+    if (!sp_module_enabled('canteen')) { return false; }
+    if (!empty($_SESSION['is_super_admin'])) { return true; }
+    if (function_exists('perm_action_allowed') && isset($GLOBALS['pdo'])) {
+        $pg = (string) ($_GET['page'] ?? 'canteen_pos');
+        return perm_action_allowed($GLOBALS['pdo'], $pg, $action);
+    }
+    return true;
 }
 
 function cv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }

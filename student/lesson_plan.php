@@ -5,7 +5,7 @@
 // $student, $pdo — index.php থেকে available
 
 require_once __DIR__ . '/../config/runtime.php';
-if (($_SERVER['SCRIPT_NAME'] ?? '') !== '/student/index.php' || !isset($pdo)) {
+if (!preg_match('~/student/index\.php$~', str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '')) || !isset($pdo)) {
     erp_stop(404, 'Open lesson plans from your student portal.');
 }
 require_once __DIR__ . '/../config/lesson_plan_helpers.php';

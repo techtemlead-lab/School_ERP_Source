@@ -20,15 +20,15 @@ if (!function_exists('rc_to_embed_url')) {
                 || preg_match('~youtube\.com/embed/([A-Za-z0-9_-]+)~', $url, $m)) {
                 return 'https://www.youtube.com/embed/' . $m[1];
             }
-            return $url;
+            return '';
         }
         if ($type === 'vimeo') {
             if (preg_match('~vimeo\.com/(?:video/)?(\d+)~', $url, $m)) {
                 return 'https://player.vimeo.com/video/' . $m[1];
             }
-            return $url;
+            return '';
         }
-        return $url;
+        return '';
     }
 }
 
@@ -52,7 +52,13 @@ $pdo->exec(
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
 
-$is_teacher_ctx = !empty($_SESSION['teacher_logged']);
+require_once __DIR__ . '/../config/portal_access.php';
+require_once __DIR__ . '/../config/branch_scope.php';
+require_once __DIR__ . '/../config/html_security.php';
+branch_ensure_column($pdo, 'elearning_recorded_classes');
+$rc_role = erp_portal_controller_role(['admin', 'teacher']);
+erp_portal_require_role($pdo, $rc_role, 'recorded_class');
+$is_teacher_ctx = ($rc_role === 'teacher');
 $me_teacher_id  = $is_teacher_ctx ? (int) ($_SESSION['teacher_id'] ?? 0) : 0;
 
 function rc_teacher_class_subjects(PDO $pdo, int $teacher_id): array
@@ -99,6 +105,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $video_url   = trim($_POST['video_url'] ?? '');
 
         $valid = $class_id && $subject_id && $title !== '' && $video_url !== '';
+        if ($valid && (erp_safe_url($video_url, false) === '' || rc_to_embed_url($video_url, $video_type) === '')) {
+            $valid = false;
+            $_SESSION['rc_err'] = 'শুধু বৈধ YouTube অথবা Vimeo ভিডিও লিংক ব্যবহার করুন।';
+        }
         if ($valid && $is_teacher_ctx) {
             if (!isset($rc_allowed_map[$class_id]) || !in_array($subject_id, $rc_allowed_map[$class_id], true)) {
                 $valid = false;
@@ -112,17 +122,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $teacher_id_to_save = $is_teacher_ctx ? $me_teacher_id : ((int) ($_POST['teacher_id'] ?? 0) ?: null);
 
             if ($rc_id) {
-                $sql = "UPDATE elearning_recorded_classes SET class_id=?, section_id=?, subject_id=?, title=?, description=?, video_type=?, video_url=? WHERE id=?";
-                $params = [$class_id, $section_id, $subject_id, $title, $description, $video_type, $video_url, $rc_id];
-                if ($is_teacher_ctx) { $sql .= " AND teacher_id=?"; $params[] = $me_teacher_id; }
+                $uw = ['id=?']; $params = [$class_id, $section_id, $subject_id, $title, $description, $video_type, $video_url, $rc_id];
+                if ($is_teacher_ctx) { $uw[] = 'teacher_id=?'; $params[] = $me_teacher_id; }
+                branch_apply_filter($uw, $params);
+                $sql = "UPDATE elearning_recorded_classes SET class_id=?, section_id=?, subject_id=?, title=?, description=?, video_type=?, video_url=? WHERE " . implode(' AND ', $uw);
                 $pdo->prepare($sql)->execute($params);
                 $_SESSION['rc_msg'] = 'রেকর্ডেড ক্লাস আপডেট হয়েছে।';
                 sec_log_activity($pdo, 'Recorded Class', 'Update', "রেকর্ডেড ক্লাস আপডেট করা হয়েছে: {$title}");
             } else {
                 $pdo->prepare(
-                    "INSERT INTO elearning_recorded_classes (class_id, section_id, subject_id, teacher_id, title, description, video_type, video_url)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-                )->execute([$class_id, $section_id, $subject_id, $teacher_id_to_save, $title, $description, $video_type, $video_url]);
+                    "INSERT INTO elearning_recorded_classes (class_id, section_id, subject_id, teacher_id, title, description, video_type, video_url, branch_id)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                )->execute([$class_id, $section_id, $subject_id, $teacher_id_to_save, $title, $description, $video_type, $video_url, branch_id_for_insert()]);
                 $_SESSION['rc_msg'] = 'রেকর্ডেড ক্লাস যোগ হয়েছে।';
                 sec_log_activity($pdo, 'Recorded Class', 'Create', "নতুন রেকর্ডেড ক্লাস যোগ করা হয়েছে: {$title}");
             }
@@ -133,13 +144,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isset($_POST['delete_recorded_class'])) {
         $rc_id = (int) ($_POST['rc_id'] ?? 0);
-        $del_rc_title_row = $pdo->prepare("SELECT title FROM elearning_recorded_classes WHERE id = ?");
-        $del_rc_title_row->execute([$rc_id]);
+        $dw = ['id=?']; $dp = [$rc_id];
+        if ($is_teacher_ctx) { $dw[] = 'teacher_id=?'; $dp[] = $me_teacher_id; }
+        branch_apply_filter($dw, $dp);
+        $del_rc_title_row = $pdo->prepare("SELECT title FROM elearning_recorded_classes WHERE " . implode(' AND ', $dw));
+        $del_rc_title_row->execute($dp);
         $del_rc_title = $del_rc_title_row->fetchColumn();
-        $sql = "DELETE FROM elearning_recorded_classes WHERE id=?";
-        $params = [$rc_id];
-        if ($is_teacher_ctx) { $sql .= " AND teacher_id=?"; $params[] = $me_teacher_id; }
-        $pdo->prepare($sql)->execute($params);
+        $pdo->prepare("DELETE FROM elearning_recorded_classes WHERE " . implode(' AND ', $dw))->execute($dp);
         $_SESSION['rc_msg'] = 'রেকর্ডেড ক্লাসটি মুছে ফেলা হয়েছে।';
         sec_log_activity($pdo, 'Recorded Class', 'Delete', "রেকর্ডেড ক্লাস মুছে ফেলা হয়েছে: " . ($del_rc_title ?: "#$rc_id"));
         header('Location: index.php?page=recorded_class');
@@ -148,10 +159,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isset($_POST['toggle_status'])) {
         $rc_id = (int) ($_POST['rc_id'] ?? 0);
-        $sql = "UPDATE elearning_recorded_classes SET status = IF(status='Active','Inactive','Active') WHERE id=?";
-        $params = [$rc_id];
-        if ($is_teacher_ctx) { $sql .= " AND teacher_id=?"; $params[] = $me_teacher_id; }
-        $pdo->prepare($sql)->execute($params);
+        $tw = ['id=?']; $params = [$rc_id];
+        if ($is_teacher_ctx) { $tw[] = 'teacher_id=?'; $params[] = $me_teacher_id; }
+        branch_apply_filter($tw, $params);
+        $pdo->prepare("UPDATE elearning_recorded_classes SET status = IF(status='Active','Inactive','Active') WHERE " . implode(' AND ', $tw))->execute($params);
         header('Location: index.php?page=recorded_class');
         exit();
     }
@@ -175,10 +186,10 @@ $rc_teachers = $is_teacher_ctx ? [] : $pdo->query("SELECT id, name FROM employee
 $rc_edit_id = (int) ($_GET['edit'] ?? 0);
 $rc_edit = null;
 if ($rc_edit_id) {
-    $sql = "SELECT * FROM elearning_recorded_classes WHERE id = ?";
-    $params = [$rc_edit_id];
-    if ($is_teacher_ctx) { $sql .= " AND teacher_id = ?"; $params[] = $me_teacher_id; }
-    $stmt = $pdo->prepare($sql);
+    $ew = ['id = ?']; $params = [$rc_edit_id];
+    if ($is_teacher_ctx) { $ew[] = 'teacher_id = ?'; $params[] = $me_teacher_id; }
+    branch_apply_filter($ew, $params);
+    $stmt = $pdo->prepare("SELECT * FROM elearning_recorded_classes WHERE " . implode(' AND ', $ew));
     $stmt->execute($params);
     $rc_edit = $stmt->fetch();
 }
@@ -189,7 +200,10 @@ $list_sql = "SELECT r.*, c.class_name, s.section_name, sub.subject_name
              LEFT JOIN academic_sections s ON s.id = r.section_id
              LEFT JOIN academic_subjects sub ON sub.id = r.subject_id";
 $list_params = [];
-if ($is_teacher_ctx) { $list_sql .= " WHERE r.teacher_id = ?"; $list_params[] = $me_teacher_id; }
+$rlw = [];
+if ($is_teacher_ctx) { $rlw[] = 'r.teacher_id = ?'; $list_params[] = $me_teacher_id; }
+branch_apply_filter($rlw, $list_params, 'r.branch_id');
+if ($rlw) { $list_sql .= ' WHERE ' . implode(' AND ', $rlw); }
 $list_sql .= " ORDER BY r.created_at DESC";
 $stmt = $pdo->prepare($list_sql);
 $stmt->execute($list_params);
@@ -324,7 +338,7 @@ $rc_list = $stmt->fetchAll();
                             <td><?php echo rc_e($r['title']); ?></td>
                             <td><?php echo rc_e($r['class_name']); ?><?php echo $r['section_name'] ? ' / ' . rc_e($r['section_name']) : ' (সব সেকশন)'; ?></td>
                             <td><?php echo rc_e($r['subject_name']); ?></td>
-                            <td><a href="<?php echo rc_e($r['video_url']); ?>" target="_blank"><?php echo ucfirst($r['video_type']); ?> লিংক</a></td>
+                            <td><?php $rc_link = erp_safe_url($r['video_url'] ?? '', false); ?><?php if ($rc_link !== ''): ?><a href="<?php echo rc_e($rc_link); ?>" target="_blank" rel="noopener noreferrer"><?php echo ucfirst($r['video_type']); ?> লিংক</a><?php else: ?><span class="text-muted">Invalid URL</span><?php endif; ?></td>
                             <td>
                                 <form method="POST" class="d-inline">
                                     <?php echo csrf_field(); ?>

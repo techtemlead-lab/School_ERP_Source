@@ -143,7 +143,9 @@ function gv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
+                    <?php if (perm_action_allowed($pdo, 'academic_group', $view === 'edit' ? 'edit' : 'add')): ?>
                     <button type="submit" name="save_group" id="grpSaveBtn" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                    <?php endif; ?>
                     <a href="index.php?page=academic_group" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
@@ -211,7 +213,9 @@ function gv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
         <?php if ($grp_err): ?><div class="alert alert-danger py-2"><?php echo htmlspecialchars($grp_err); ?></div><?php endif; ?>
 
         <div class="d-flex justify-content-between align-items-center mb-3">
+            <?php if (perm_can_add($pdo, 'academic_group')): ?>
             <a href="index.php?page=academic_group&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+            <?php else: ?><span></span><?php endif; ?>
             <span class="text-muted small">Showing 1-<?php echo count($rows); ?> of <?php echo count($rows); ?> items.</span>
         </div>
 
@@ -283,8 +287,12 @@ function gv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
                                 <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                                 <td class="text-nowrap">
                                     <a href="index.php?page=academic_group&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View / Edit"><i class="fa-solid fa-eye"></i></a>
+                                    <?php if (perm_can_edit($pdo, 'academic_group')): ?>
                                     <a href="index.php?page=academic_group&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                    <?php endif; ?>
+                                    <?php if (perm_can_delete($pdo, 'academic_group')): ?>
                                     <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=academic_group', 'delete_group', <?php echo (int) $row['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; else: ?>

@@ -125,9 +125,11 @@ $month_year = tr_valid_month($_GET['month_year'] ?? '') ? $_GET['month_year'] : 
             <label class="form-label fw-bold">Month</label>
             <input type="month" name="month_year" class="form-control" value="<?php echo date('Y-m'); ?>" required>
         </div>
+        <?php if (perm_action_allowed($pdo, 'transport_fees', 'add')): ?>
         <div class="col-md-6">
             <button type="submit" name="generate_invoices" class="btn btn-primary fw-bold w-100" style="background-color:#1e3a8a;"><i class="fa-solid fa-file-invoice"></i> Generate Invoices</button>
         </div>
+        <?php endif; ?>
     </form>
 
     <?php
@@ -189,16 +191,20 @@ $month_year = tr_valid_month($_GET['month_year'] ?? '') ? $_GET['month_year'] : 
                         </td>
                         <td>
                             <?php if ($row['status'] !== 'Paid'): ?>
-                            <form method="POST" action="index.php?page=transport_fees" class="d-flex gap-1">
-                                <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
-                                <input type="hidden" name="invoice_id" value="<?php echo (int) $row['id']; ?>">
-                                <input type="hidden" name="month_year_ref" value="<?php echo lv($month_year); ?>">
-                                <input type="number" step="0.01" min="1" max="<?php echo $due; ?>" name="pay_amount" class="form-control form-control-sm" style="width:90px;" placeholder="৳" value="<?php echo $due; ?>" required>
-                                <select name="payment_method" class="form-select form-select-sm" style="width:90px;">
-                                    <option>Cash</option><option>bKash</option><option>Nagad</option><option>Bank</option>
-                                </select>
-                                <button type="submit" name="collect_payment" class="btn btn-sm btn-success">Collect</button>
-                            </form>
+                                <?php if (perm_action_allowed($pdo, 'transport_fees', 'edit') || perm_action_allowed($pdo, 'transport_fees', 'add')): ?>
+                                <form method="POST" action="index.php?page=transport_fees" class="d-flex gap-1">
+                                    <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
+                                    <input type="hidden" name="invoice_id" value="<?php echo (int) $row['id']; ?>">
+                                    <input type="hidden" name="month_year_ref" value="<?php echo lv($month_year); ?>">
+                                    <input type="number" step="0.01" min="1" max="<?php echo $due; ?>" name="pay_amount" class="form-control form-control-sm" style="width:90px;" placeholder="৳" value="<?php echo $due; ?>" required>
+                                    <select name="payment_method" class="form-select form-select-sm" style="width:90px;">
+                                        <option>Cash</option><option>bKash</option><option>Nagad</option><option>Bank</option>
+                                    </select>
+                                    <button type="submit" name="collect_payment" class="btn btn-sm btn-success">Collect</button>
+                                </form>
+                                <?php else: ?>
+                                    <span class="text-muted small">View only</span>
+                                <?php endif; ?>
                             <?php else: ?>
                                 <span class="text-muted small">পরিশোধিত</span>
                             <?php endif; ?>

@@ -195,7 +195,9 @@ $returns = $rh_stmt->fetchAll();
                         </tbody>
                     </table>
                     <div class="mb-3"><input type="text" name="reason" class="form-control" placeholder="ফেরতের কারণ (optional)"></div>
+                    <?php if (perm_action_allowed($pdo, 'inventory_sales_return', 'add') || perm_action_allowed($pdo, 'inventory_sales_return', 'edit')): ?>
                     <button type="submit" name="return_submit" class="btn btn-danger">Return সম্পন্ন করুন</button>
+                    <?php endif; ?>
                 </form>
             <?php endif; ?>
         </div>

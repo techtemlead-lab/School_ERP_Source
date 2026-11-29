@@ -45,11 +45,13 @@ function fe_compute(array $setting, array $components, array $tests, array $in):
     } elseif ($tests) {
         $ratios = []; $got = 0.0; $max_all = 0.0;
         foreach ($tests as $t) {
-            $max_all += (float) $t['max_score'];
+            $t_max = (float) $t['max_score'];
+            if ($t_max <= 0) { continue; }
+            $max_all += $t_max;
             $v = $in['t'][$t['id']] ?? null;
             if ($v === null) { continue; }
-            $got += min((float) $t['max_score'], max(0.0, (float) $v));
-            $ratios[] = min(1.0, max(0.0, (float) $v / (float) $t['max_score']));
+            $got += min($t_max, max(0.0, (float) $v));
+            $ratios[] = min(1.0, max(0.0, (float) $v / $t_max));
         }
         if ($ratios) {
             if ($setting['aggregate_method'] === 'Sum') {

@@ -10,7 +10,7 @@ function demo_control(): PDO {
 }
 function demo_token_hash(string $token): string {
     $secret=erp_env('DEMO_TOKEN_SECRET');
-    if (strlen($secret)<32) throw new RuntimeException('DEMO_TOKEN_SECRET must contain at least 32 characters');
+    if (strlen($secret)<32) throw new LogicException('DEMO_TOKEN_SECRET must contain at least 32 characters');
     return hash_hmac('sha256',$token,$secret);
 }
 function demo_allocated_sandbox(PDO $control,string $hash,int $hour): ?array {
@@ -66,11 +66,12 @@ function demo_guard_request(): void {
             }
         };$scan($_POST);$scan($_GET);
     }
+    if (empty($_FILES)) { return; }
     $used=0;$directory=dirname(__DIR__).'/uploads/demo/'.$GLOBALS['demo_sandbox']['db_name'];
     if (is_dir($directory)) foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory,FilesystemIterator::SKIP_DOTS)) as $file) $used+=$file->getSize();
     // Word files are accepted only by the confidential teacher-question controller.
     // Its upload helper validates the document structure before saving it.
-    $question_upload=$path==='/teacher/index.php' && $page==='teacher_questions';
+    $question_upload=in_array($path,['/teacher/index.php','/teacher/','/teacher'],true) && $page==='teacher_questions';
     $inspect=function(array $file) use (&$inspect,&$used,$question_upload): void {
         if (is_array($file['name'] ?? null)) {
             foreach ($file['name'] as $key=>$name) $inspect(['name'=>$name,'tmp_name'=>$file['tmp_name'][$key],'error'=>$file['error'][$key],'size'=>$file['size'][$key]]);

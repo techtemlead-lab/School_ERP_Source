@@ -19,7 +19,7 @@ $menus = [
     'domain_tracker' => 'Domain Tracker',
     'activity'       => 'Activity Log',
     'settings'       => 'Settings',
-    'sms'            => 'SMS পাঠানো',
+    'demo_requests'  => 'Demo Requests',
 ];
 
 $error = '';
@@ -48,18 +48,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($chk->fetch()) {
                     $error = 'এই ইউজারনেম আগে থেকেই আছে।';
                 } elseif ($uid) {
-                    if ($password !== '') {
-                        $pdo_master->prepare("UPDATE master_users SET name=?, username=?, email=?, role=?, password=? WHERE id=?")
-                            ->execute([$name, $username, $email, $role, password_hash($password, PASSWORD_DEFAULT), $uid]);
-                    } else {
-                        $pdo_master->prepare("UPDATE master_users SET name=?, username=?, email=?, role=? WHERE id=?")
-                            ->execute([$name, $username, $email, $role, $uid]);
+                    $curUserStmt = $pdo_master->prepare("SELECT role FROM master_users WHERE id=?");
+                    $curUserStmt->execute([$uid]);
+                    $curRole = (string) ($curUserStmt->fetchColumn() ?: '');
+                    if ($curRole === 'superadmin' && $role !== 'superadmin') {
+                        $saCount = (int) $pdo_master->query("SELECT COUNT(*) FROM master_users WHERE role='superadmin' AND is_active=1 AND id != " . (int) $uid)->fetchColumn();
+                        if ($saCount < 1) {
+                            $error = 'সিস্টেমে অন্তত একজন সক্রিয় Superadmin থাকতে হবে।';
+                        }
                     }
-                    logActivity($pdo_master, null, 'user_updated', $name . ' (' . $username . ')');
-                    $success = 'ইউজার আপডেট হয়েছে।';
+                    if (!$error && $password !== '' && strlen($password) < 12) {
+                        $error = 'পাসওয়ার্ড কমপক্ষে ১২ ক্যারেক্টারের হতে হবে।';
+                    }
+                    if (!$error) {
+                        if ($password !== '') {
+                            $pdo_master->prepare("UPDATE master_users SET name=?, username=?, email=?, role=?, password=? WHERE id=?")
+                                ->execute([$name, $username, $email, $role, password_hash($password, PASSWORD_DEFAULT), $uid]);
+                        } else {
+                            $pdo_master->prepare("UPDATE master_users SET name=?, username=?, email=?, role=? WHERE id=?")
+                                ->execute([$name, $username, $email, $role, $uid]);
+                        }
+                        logActivity($pdo_master, null, 'user_updated', $name . ' (' . $username . ')');
+                        $success = 'ইউজার আপডেট হয়েছে।';
+                    }
                 } else {
-                    if (strlen($password) < 6) {
-                        $error = 'নতুন ইউজারের জন্য কমপক্ষে ৬ ক্যারেক্টারের পাসওয়ার্ড দাও।';
+                    if (strlen($password) < 12) {
+                        $error = 'নতুন ইউজারের জন্য কমপক্ষে ১২ ক্যারেক্টারের পাসওয়ার্ড দাও।';
                     } else {
                         $pdo_master->prepare("INSERT INTO master_users (name, username, email, role, password, is_active) VALUES (?,?,?,?,?,1)")
                             ->execute([$name, $username, $email, $role, password_hash($password, PASSWORD_DEFAULT)]);
@@ -68,8 +82,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
 
-                // পারমিশন সেভ (admin রোলের জন্য)
-                if ($uid || (!$error && $role === 'admin')) {
+                // পারমিশন সেভ (সফলভাবে সেভ হওয়া admin রোলের জন্য)
+                if (!$error && $role === 'admin') {
                     $targetId = $uid ?: (int) $pdo_master->lastInsertId();
                     foreach ($menus as $key => $label) {
                         $canView = isset($_POST["perm_{$key}_view"]) ? 1 : 0;
@@ -86,8 +100,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'toggle_active') {
             $uid = (int) ($_POST['user_id'] ?? 0);
             if ($uid !== (int) $_SESSION['master_user_id']) {
-                $pdo_master->prepare("UPDATE master_users SET is_active = 1 - is_active WHERE id=?")->execute([$uid]);
-                $success = 'ইউজার স্ট্যাটাস বদলানো হয়েছে।';
+                $saChk = $pdo_master->prepare("SELECT role, is_active FROM master_users WHERE id=?");
+                $saChk->execute([$uid]);
+                $uinfo = $saChk->fetch();
+                if ($uinfo && $uinfo['role'] === 'superadmin' && (int) $uinfo['is_active'] === 1) {
+                    $saCount = (int) $pdo_master->query("SELECT COUNT(*) FROM master_users WHERE role='superadmin' AND is_active=1 AND id != " . (int) $uid)->fetchColumn();
+                    if ($saCount < 1) {
+                        $error = 'একমাত্র সক্রিয় Superadmin-কে নিষ্ক্রিয় করা যাবে না।';
+                    }
+                }
+                if (!$error) {
+                    $pdo_master->prepare("UPDATE master_users SET is_active = 1 - is_active WHERE id=?")->execute([$uid]);
+                    logActivity($pdo_master, null, 'user_status_toggled', 'user #' . $uid);
+                    $success = 'ইউজার স্ট্যাটাস বদলানো হয়েছে।';
+                }
             } else {
                 $error = 'নিজেকে নিষ্ক্রিয় করা যাবে না।';
             }

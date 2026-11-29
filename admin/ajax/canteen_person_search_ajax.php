@@ -11,8 +11,18 @@ if (!isset($_SESSION['admin_logged'])) {
 }
 
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../config/security_helpers.php';
 require_once __DIR__ . '/../../config/branch_scope.php';
-if (empty($_SESSION['is_super_admin']) && !in_array($_SESSION['user_role'] ?? '', ['Admin', 'Canteen Staff'], true)) {
+require_once __DIR__ . '/../../config/permissions.php';
+if (sec_enforce_session($pdo, 'admin') !== null) {
+    http_response_code(401);
+    echo json_encode(['success' => false, 'message' => 'সেশন শেষ হয়ে গেছে।']);
+    exit();
+}
+if (
+    !perm_page_allowed($pdo, 'canteen_pos')
+    || (empty($_SESSION['is_super_admin']) && !in_array($_SESSION['user_role'] ?? '', ['Admin', 'Canteen Staff'], true))
+) {
     http_response_code(403);
     echo json_encode(['success' => false, 'message' => 'অনুমতি নেই।']);
     exit();
@@ -21,14 +31,15 @@ if (empty($_SESSION['is_super_admin']) && !in_array($_SESSION['user_role'] ?? ''
 $action = $_GET['action'] ?? '';
 
 if ($action === 'search') {
-    $q = trim($_GET['q'] ?? '');
+    $q = trim((string) ($_GET['q'] ?? ''));
     if ($q === '') {
         echo json_encode(['success' => true, 'results' => []]);
         exit();
     }
-    $like = '%' . $q . '%';
+    $escaped_q = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q);
+    $like = '%' . $escaped_q . '%';
 
-    $cpsa_st_where = ['(name_en LIKE ? OR student_id LIKE ? OR roll_no LIKE ?)'];
+    $cpsa_st_where = ["status = 'Active'", 'is_current = 1', "(name_en LIKE ? ESCAPE '\\\\' OR student_id LIKE ? ESCAPE '\\\\' OR roll_no LIKE ? ESCAPE '\\\\')"];
     $cpsa_st_params = [$like, $like, $like];
     branch_apply_filter($cpsa_st_where, $cpsa_st_params);
     $stStmt = $pdo->prepare(
@@ -38,7 +49,7 @@ if ($action === 'search') {
     $stStmt->execute($cpsa_st_params);
     $students = $stStmt->fetchAll();
 
-    $cpsa_em_where = ['is_current = 1', '(name LIKE ? OR employee_id LIKE ?)'];
+    $cpsa_em_where = ['is_current = 1', "status = 'Active'", "(name LIKE ? ESCAPE '\\\\' OR employee_id LIKE ? ESCAPE '\\\\')"];
     $cpsa_em_params = [$like, $like];
     branch_apply_filter($cpsa_em_where, $cpsa_em_params);
     $emStmt = $pdo->prepare(

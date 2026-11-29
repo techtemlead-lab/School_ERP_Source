@@ -19,13 +19,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_gps_settings']))
         $school_lng         = trim($_POST['school_lng'] ?? '') ?: null;
         $geofence_radius_m  = max(50, (int) ($_POST['geofence_radius_m'] ?? 200));
 
+        if ($base_url !== '') {
+            $chk_url = erp_validate_outbound_url($base_url);
+            if (!$chk_url['ok']) {
+                $_SESSION['tg_err'] = 'অবৈধ Traccar URL: ' . $chk_url['error'];
+                header('Location: index.php?page=transport_gps_settings');
+                exit();
+            }
+        }
         // পাসওয়ার্ড খালি রাখলে আগেরটা বহাল থাকবে (edit করার সময় বারবার পাসওয়ার্ড দিতে না হয়)
         if ($password === '') {
             $stmt = $pdo->prepare("UPDATE transport_gps_settings SET base_url=?, username=?, poll_interval_sec=?, school_lat=?, school_lng=?, geofence_radius_m=?, connection_status='Not Tested' WHERE id=1");
             $stmt->execute([$base_url, $username, $poll_interval_sec, $school_lat, $school_lng, $geofence_radius_m]);
         } else {
+            $enc_pw = (string) erp_secret_encrypt($password);
             $stmt = $pdo->prepare("UPDATE transport_gps_settings SET base_url=?, username=?, password=?, poll_interval_sec=?, school_lat=?, school_lng=?, geofence_radius_m=?, connection_status='Not Tested' WHERE id=1");
-            $stmt->execute([$base_url, $username, $password, $poll_interval_sec, $school_lat, $school_lng, $geofence_radius_m]);
+            $stmt->execute([$base_url, $username, $enc_pw, $poll_interval_sec, $school_lat, $school_lng, $geofence_radius_m]);
         }
         $_SESSION['tg_msg'] = 'সেটিংস সংরক্ষণ করা হয়েছে। এখন "Test Connection" চাপুন।';
         sec_log_activity($pdo, 'Transport', 'Update', 'GPS Settings আপডেট করা হয়েছে।');
@@ -85,7 +94,9 @@ $mapped_vehicles = $pdo->query("SELECT vehicle_no, bus_no, vehicle_name, gps_dev
                     <div class="form-text">স্কুলের এই radius এর মধ্যে গাড়ি ঢুকলে "Arrived School" ইভেন্ট তৈরি হবে</div>
                 </div>
 
+                <?php if (perm_action_allowed($pdo, 'transport_gps_settings', 'edit')): ?>
                 <button type="submit" name="save_gps_settings" class="btn btn-primary fw-bold px-4" style="background-color:#1e3a8a;">Save Settings</button>
+                <?php endif; ?>
                 <button type="button" id="testConnBtn" class="btn btn-outline-secondary fw-bold px-4"><i class="fa-solid fa-plug"></i> Test Connection</button>
             </form>
 
@@ -129,13 +140,26 @@ document.getElementById('testConnBtn').addEventListener('click', async function 
     const resultDiv = document.getElementById('testConnResult');
     btn.disabled = true;
     btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Testing...';
-    resultDiv.innerHTML = '';
+    resultDiv.textContent = '';
     try {
-        const res = await fetch('ajax/traccar_test.php');
+        const csrfInput = btn.form ? btn.form.querySelector('input[name="csrf_token"]') : null;
+        const body = new URLSearchParams();
+        if (csrfInput) { body.set('csrf_token', csrfInput.value); }
+        const res = await fetch('ajax/traccar_test.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+            body: body.toString()
+        });
         const data = await res.json();
-        resultDiv.innerHTML = `<div class="alert ${data.success ? 'alert-success' : 'alert-danger'} py-2">${data.message}</div>`;
+        const box = document.createElement('div');
+        box.className = 'alert ' + (data && data.success ? 'alert-success' : 'alert-danger') + ' py-2';
+        box.textContent = (data && data.message) ? String(data.message) : 'অজানা প্রতিক্রিয়া।';
+        resultDiv.appendChild(box);
     } catch (e) {
-        resultDiv.innerHTML = '<div class="alert alert-danger py-2">সার্ভারে সমস্যা হয়েছে, আবার চেষ্টা করুন।</div>';
+        const box = document.createElement('div');
+        box.className = 'alert alert-danger py-2';
+        box.textContent = 'সার্ভারে সমস্যা হয়েছে, আবার চেষ্টা করুন।';
+        resultDiv.appendChild(box);
     }
     btn.disabled = false;
     btn.innerHTML = '<i class="fa-solid fa-plug"></i> Test Connection';

@@ -16,7 +16,9 @@ if (!isset($_SESSION['admin_logged'])) {
 
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../config/portal_access.php';
+require_once __DIR__ . '/../../config/security_helpers.php';
 erp_portal_require_role($pdo, 'admin', 'result_working_days');
+sec_enforce_session($pdo, 'admin');
 require_once __DIR__ . '/../../config/permissions.php';
 require_once __DIR__ . '/../../config/academic_calendar_helpers.php';
 
@@ -40,6 +42,7 @@ function calculate_working_days(PDO $pdo, string $start, string $end, array $wee
     $s = strtotime($start);
     $e = strtotime($end);
     if (!$s || !$e || $e < $s) return 0;
+    if (($e - $s) > 1830 * 86400) return 0;
 
     // শুধু "ছুটি ধরা হবে" Category-র এন্ট্রি বাদ যাবে (Exam/Event ইত্যাদি কাজের দিন থেকে যাবে)
     $holiday_ranges = ac_holiday_ranges($pdo, $start, $end);
@@ -66,12 +69,13 @@ $class_ids  = array_map('intval', (array) ($_GET['class_id'] ?? []));
 $start_date = trim($_GET['start_date'] ?? '');
 $end_date   = trim($_GET['end_date'] ?? '');
 
-$valid = ($term_id > 0 && $class_ids && $start_date !== '' && $end_date !== '' && strtotime($end_date) >= strtotime($start_date));
+$s_ts = preg_match('/^\d{4}-\d{2}-\d{2}$/', $start_date) ? strtotime($start_date) : false;
+$e_ts = preg_match('/^\d{4}-\d{2}-\d{2}$/', $end_date) ? strtotime($end_date) : false;
+$valid = ($term_id > 0 && $class_ids && $s_ts !== false && $e_ts !== false && $e_ts >= $s_ts && ($e_ts - $s_ts) <= 1830 * 86400);
 
 $total = null;
 if ($valid) {
-    $branch_row = $pdo->query("SELECT weekly_holidays FROM branches WHERE status='Active' ORDER BY id ASC LIMIT 1")->fetch();
-    $weekly_holidays = array_filter(array_map('trim', explode(',', $branch_row['weekly_holidays'] ?? 'Friday')));
+    $weekly_holidays = ac_weekly_holidays($pdo);
     $total = calculate_working_days($pdo, $start_date, $end_date, $weekly_holidays);
 }
 

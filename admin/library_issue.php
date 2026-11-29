@@ -151,11 +151,13 @@ if ($student_pk > 0) {
     $selected_student = $stmt->fetch();
     if ($selected_student && !lib_student_scoped($pdo, $student_pk)) { $selected_student = null; }
 
-    $istmt = $pdo->prepare("SELECT li.*, lb.title, lb.book_code FROM library_issues li
-                             JOIN library_books lb ON lb.id = li.book_id
-                             WHERE li.student_id = ? AND li.status = 'Issued' ORDER BY li.due_date ASC");
-    $istmt->execute([$student_pk]);
-    $student_issues = $istmt->fetchAll();
+    if ($selected_student) {
+        $istmt = $pdo->prepare("SELECT li.*, lb.title, lb.book_code FROM library_issues li
+                                 JOIN library_books lb ON lb.id = li.book_id
+                                 WHERE li.student_id = ? AND li.status = 'Issued' ORDER BY li.due_date ASC");
+        $istmt->execute([$student_pk]);
+        $student_issues = $istmt->fetchAll();
+    }
 }
 
 $preselect_book_id = (int) ($_GET['book_id'] ?? 0);
@@ -282,7 +284,9 @@ $default_due_date = date('Y-m-d', strtotime('+' . (int) $settings['max_days_allo
                             <input type="text" name="remarks" class="form-control" placeholder="কোনো নোট থাকলে লিখুন">
                         </div>
 
+                        <?php if (perm_action_allowed($pdo, 'library_issue', 'add')): ?>
                         <button type="submit" name="issue_book" class="btn btn-success px-4 fw-bold"><i class="fa-solid fa-check"></i> Issue Book</button>
+                        <?php endif; ?>
                     </form>
                 <?php endif; ?>
             </div>

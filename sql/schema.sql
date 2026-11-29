@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS admin (
     username VARCHAR(100) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ডিফল্ট অ্যাডমিন ইউজার তৈরি (username: admin — পাসওয়ার্ড বিক্রেতা আলাদাভাবে দেবেন)
 -- ⚠️ লগইন করার পরপরই Change Password থেকে পাসওয়ার্ড বদলে ফেলুন
@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS admissions (
     marksheet_path VARCHAR(255) NULL,
     status ENUM('Pending','Approved','Rejected') NOT NULL DEFAULT 'Pending',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ==========================================================
 -- আগে থেকেই admissions টেবিল থাকলে (পুরনো ভার্সনে), এই ALTER গুলো
@@ -66,14 +66,14 @@ CREATE TABLE IF NOT EXISTS academic_sessions (
     end_month VARCHAR(20) NULL,
     is_current_session TINYINT(1) NOT NULL DEFAULT 0,
     status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS academic_mediums (
     id INT AUTO_INCREMENT PRIMARY KEY,
     medium_name VARCHAR(100) NOT NULL,
     medium_code VARCHAR(20) NULL,
     status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS academic_shifts (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS academic_shifts (
     orange_limit INT NOT NULL DEFAULT 0,
     red_limit INT NOT NULL DEFAULT 0,
     status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS academic_classes (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS academic_classes (
     class_code VARCHAR(5) NULL,
     has_group TINYINT(1) NOT NULL DEFAULT 0,
     status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS academic_sections (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -103,14 +103,14 @@ CREATE TABLE IF NOT EXISTS academic_sections (
     shift_id INT NULL,
     section_name VARCHAR(100) NOT NULL,
     status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS academic_groups (
     id INT AUTO_INCREMENT PRIMARY KEY,
     class_id INT NULL,
     group_name VARCHAR(100) NOT NULL,
     status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS academic_subjects (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -123,13 +123,13 @@ CREATE TABLE IF NOT EXISTS academic_subjects (
     group_id INT NULL,
     optional_count INT NULL,
     status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active'
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS inventory_items (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(150) NOT NULL,
     stock_qty INT NOT NULL DEFAULT 0
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS supplier_ledger (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -140,7 +140,7 @@ CREATE TABLE IF NOT EXISTS supplier_ledger (
     paid_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
     due_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
     date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS sales_invoices (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -150,7 +150,7 @@ CREATE TABLE IF NOT EXISTS sales_invoices (
     paid_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
     due_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
     date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ==========================================================
 -- Institute Settings — সিঙ্গেল-রো টেবিল (সবসময় id=1)
@@ -173,7 +173,7 @@ CREATE TABLE IF NOT EXISTS institute_settings (
     short_description TEXT NULL,
     why_choose_institute TEXT NULL,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ডিফল্ট একটা রো তৈরি (জেনেরিক ডেমো ভ্যালু দিয়ে — নতুন প্রতিটা School নিজের
 -- Institute Settings পেজ থেকে এটা বদলে নেবে, তাই এখানে কোনো নির্দিষ্ট client এর
@@ -198,7 +198,7 @@ CREATE TABLE IF NOT EXISTS notices (
     notice_date DATE NOT NULL,
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS sliders (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -210,7 +210,7 @@ CREATE TABLE IF NOT EXISTS sliders (
     sort_order INT NOT NULL DEFAULT 0,
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS gallery_items (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -219,7 +219,7 @@ CREATE TABLE IF NOT EXISTS gallery_items (
     sort_order INT NOT NULL DEFAULT 0,
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ডেমো ডাটা (আগে যা হার্ডকোড ছিল index.php তে, সেগুলোই এখন DB তে) —
 -- না থাকলে টেবিল খালি থাকবে, index.php নিজে থেকে খালি অবস্থাও হ্যান্ডল করে
@@ -244,7 +244,7 @@ SELECT * FROM (SELECT 'আধুনিক ও ডিজিটাল ক্লা
 WHERE (SELECT COUNT(*) FROM sliders) = 1;
 
 INSERT INTO sliders (title, subtitle, image_path, button_text, button_link, sort_order)
-SELECT * FROM (SELECT 'একাদশ শ্রেণিতে ভর্তি চলছে!', '২০২৬-২০২৭ শিক্ষাবর্ষে মানসম্মত শিক্ষার নতুন পথচলায় অংশ নিতে আজই আবেদন করুন।', 'https://images.unsplash.com/photo-1523050854058-8df90110c9f1?q=80&w=1400', 'ভর্তি ফরম পূরণ করুন', 'admission.php', 3) AS tmp
+SELECT * FROM (SELECT 'একাদশ শ্রেণিতে ভর্তি চলছে!', '২০২৬-২০২৭ শিক্ষাবর্ষে মানসম্মত শিক্ষার নতুন পথচলায় অংশ নিতে আজই আবেদন করুন।', 'https://images.unsplash.com/photo-1523050854058-8df90110c9f1?q=80&w=1400', 'ভর্তি ফরম পূরণ করুন', 'admission_form.php', 3) AS tmp
 WHERE (SELECT COUNT(*) FROM sliders) = 2;
 
 INSERT INTO gallery_items (caption, image_path, sort_order)

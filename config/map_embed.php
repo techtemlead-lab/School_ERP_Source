@@ -16,6 +16,12 @@ function map_embed_src($raw): string
     }
     $src = trim(html_entity_decode($src, ENT_QUOTES | ENT_HTML5, 'UTF-8')); // দুইবার escape হয়ে থাকলেও ঠিক থাকবে
     if ($src === '' || !preg_match('#^https://#i', $src)) return '';
+    $parts = parse_url($src);
+    $host = strtolower((string) ($parts['host'] ?? ''));
+    $path = (string) ($parts['path'] ?? '');
+    $isGoogleMap = preg_match('/^(?:[a-z0-9-]+\.)*google\.[a-z.]+$/i', $host) && str_starts_with($path, '/maps');
+    $isOsmMap = preg_match('/^(?:[a-z0-9-]+\.)*openstreetmap\.org$/i', $host);
+    if (!$isGoogleMap && !$isOsmMap) return '';
     return $src;
 }
 

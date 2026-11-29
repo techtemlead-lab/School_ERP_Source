@@ -14,7 +14,19 @@ if (!isset($_SESSION['admin_logged'])) {
 }
 
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../config/security_helpers.php';
 require_once __DIR__ . '/../../config/branch_scope.php';
+require_once __DIR__ . '/../../config/permissions.php';
+if (sec_enforce_session($pdo, 'admin') !== null) {
+    http_response_code(401);
+    echo json_encode(['success' => false, 'message' => 'Session expired']);
+    exit();
+}
+if (!perm_page_allowed($pdo, 'transport_live_map')) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Unauthorized']);
+    exit();
+}
 require_once __DIR__ . '/../transport_common.php'; // branch_id কলাম নিশ্চিত করে
 
 $lw = []; $lp = [];

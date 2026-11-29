@@ -1,9 +1,8 @@
 <?php
 // teacher/login.php - Teacher Portal Login (Employee ID + Password)
 require_once __DIR__ . '/_bootstrap.php';
-require_once __DIR__ . '/../config/default_password.php';
 require_once __DIR__.'/../config/auth_rate_limit.php';
-if(($_SERVER['REQUEST_METHOD']??'GET')==='POST')erp_login_limit($pdo,'teacher');
+if(($_SERVER['REQUEST_METHOD']??'GET')==='POST')erp_login_limit($pdo,'teacher',(string)($_POST['employee_id']??''));
 
 // আগে থেকেই লগইন থাকলে সরাসরি ড্যাশবোর্ডে
 if (!empty($_SESSION['teacher_logged'])) {
@@ -28,29 +27,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
         $employee_id = trim($_POST['employee_id'] ?? '');
         $password    = $_POST['password'] ?? '';
 
-        $stmt = $pdo->prepare("SELECT * FROM employees WHERE employee_id = ? AND status = 'Active' LIMIT 1");
+        $stmt = $pdo->prepare("SELECT * FROM employees WHERE employee_id = ? AND type = 'Teachers' AND status = 'Active' LIMIT 1");
         $stmt->execute([$employee_id]);
         $row = $stmt->fetch();
 
         $ok = false;
 
-        if ($row) {
-            if (empty($row['password'])) {
-                // এই এমপ্লয়ির জন্য এখনো কোনো পাসওয়ার্ড সেট হয়নি —
-                // ডিফল্ট পাসওয়ার্ড (config/default_password.php)
-                if (hash_equals(erp_default_password(), (string) $password)) {
-                    $hash = password_hash($password, PASSWORD_DEFAULT);
-                    $pdo->prepare('UPDATE employees SET password = ?, must_change_password = 1 WHERE id = ?')
-                        ->execute([$hash, $row['id']]);
-                    $ok = true;
-                }
-            } elseif (password_verify($password, $row['password'])) {
-                $ok = true;
-            }
+        if ($row && !empty($row['password']) && password_verify($password, $row['password'])) {
+            $ok = true;
         }
 
         if ($ok) {
             session_regenerate_id(true); // session fixation প্রতিরোধ
+            $_SESSION['csrf_token']          = bin2hex(random_bytes(32));
             $_SESSION['teacher_logged']      = true;
             $_SESSION['teacher_id']          = (int) $row['id'];
             $_SESSION['teacher_employee_id'] = $row['employee_id'];
@@ -59,7 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
             $_SESSION['t_login_attempts']    = 0;
             // এই ব্রাউজারে অন্তত একবার সফল লগইন হয়েছে — তাই পরের বার থেকে
             // "প্রথমবার লগইনের নিয়ম" নোটিশটা আর দেখানো হবে না (৫ বছরের কুকি)
-            setcookie('tp_seen_first_login_note', '1', time() + 60 * 60 * 24 * 365 * 5, '/');
+            setcookie('tp_seen_first_login_note', '1', ['expires' => time() + 60 * 60 * 24 * 365 * 5, 'path' => '/', 'secure' => erp_https(), 'httponly' => true, 'samesite' => 'Lax']);
             header('Location: index.php');
             exit();
         }
@@ -116,7 +105,7 @@ $lg_logo = login_ui_logo_url($pdo, '../');
                 <div class="lg-field">
                     <label class="lg-label">Employee (Teacher) ID</label>
                     <div class="lg-input"><i class="fa-solid fa-id-badge"></i>
-                        <input type="text" name="employee_id" placeholder="যেমন: 20260001" required autofocus></div>
+                        <input type="text" name="employee_id" placeholder="যেমন: 20260001" value="<?php echo tp_e($_POST['employee_id'] ?? ''); ?>" required autofocus></div>
                 </div>
                 <div class="lg-field">
                     <label class="lg-label">Password</label>

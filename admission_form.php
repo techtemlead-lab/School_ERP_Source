@@ -5,6 +5,10 @@
 require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
+require_once __DIR__ . '/config/school_policy.php';
+if (!sp_module_enabled('admission')) {
+    erp_stop(403, 'Online admission is currently disabled for this institution.');
+}
 require_once __DIR__ . '/config/csrf.php';
 require_once __DIR__ . '/config/admission_fee_helpers.php';
 require_once __DIR__ . '/config/lang.php';
@@ -57,6 +61,11 @@ $osel = fn($key, $value) => (($old[$key] ?? '') == $value) ? 'selected' : '';
         --err-bg: #fdf0ee;
     }
     * { box-sizing: border-box; }
+    .d-none { display: none !important; }
+    .small { font-size: 12px; }
+    .mt-1 { margin-top: 4px; }
+    .text-danger { color: var(--err); }
+    .is-invalid { border-color: var(--err) !important; box-shadow: 0 0 0 2px rgba(179,38,30,0.14); }
     body {
         font-family: 'IBM Plex Sans', 'Segoe UI', sans-serif;
         color: var(--ink);
@@ -329,7 +338,7 @@ $osel = fn($key, $value) => (($old[$key] ?? '') == $value) ? 'selected' : '';
             </div>
             <div class="af-field">
                 <label><?php echo t('af_class'); ?> <span class="req">*</span></label>
-                <select name="class_id" id="classSelect" required onchange="afFilterSections()">
+                <select name="class_id" id="classSelect" required>
                     <option value=""><?php echo t('af_select_class'); ?></option>
                     <?php foreach ($classes as $c): ?>
                         <option value="<?php echo (int) $c['id']; ?>" <?php echo $osel('class_id', $c['id']); ?>><?php echo afv($c['class_name']); ?></option>
@@ -532,15 +541,7 @@ $osel = fn($key, $value) => (($old[$key] ?? '') == $value) ? 'selected' : '';
 </div>
 
 <script>
-function afFilterSections() {
-    const classId = document.getElementById('classSelect').value;
-    const select = document.getElementById('sectionSelect');
-    Array.from(select.options).forEach(opt => {
-        if (!opt.value) { opt.hidden = false; return; }
-        opt.hidden = classId && opt.dataset.class !== classId;
-    });
-}
-afFilterSections();
+// Branch / Class / Shift / Section ডিপেন্ডেন্ট ফিল্টার ও সিঙ্গেল-অপশন অটো-সিলেক্ট নিচের class_scope_filter.php থেকে চলে
 
 // ---- Admission Fee / Payment section (Session+Class অনুযায়ী দেখানো হয়) ----
 <?php if ($af_payment_active): ?>
@@ -589,6 +590,17 @@ function afCopyPresentAddress() {
         permanent.readOnly = false;
     }
 }
+const afPresentAddr = document.getElementById('presentAddress');
+if (afPresentAddr) {
+    afPresentAddr.addEventListener('input', function () {
+        if (document.getElementById('sameAsPresent').checked) {
+            document.getElementById('permanentAddress').value = this.value;
+        }
+    });
+}
+if (document.getElementById('sameAsPresent') && document.getElementById('sameAsPresent').checked) {
+    afCopyPresentAddress();
+}
 
 // ফোন নম্বর ফিল্ড (.phone-11 ক্লাস): টাইপ করার সাথে সাথেই সংখ্যা ছাড়া অন্য কিছু নেয় না, ১১ ডিজিটের বেশি হলে কেটে দেয়
 document.querySelectorAll('.phone-11').forEach(function (input) {
@@ -615,5 +627,7 @@ document.querySelectorAll('.phone-11').forEach(function (input) {
     input.addEventListener('blur', checkPhone11);
 });
 </script>
+<?php if (isset($pdo)) { include __DIR__ . '/config/class_scope_filter.php'; } ?>
+<?php require_once __DIR__ . '/config/searchable_select.php'; echo searchable_select_assets(); ?>
 </body>
 </html>

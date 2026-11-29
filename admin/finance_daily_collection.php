@@ -61,7 +61,7 @@ $rows = [];
 $grand_total = 0.0;
 
 if ($searched && $date_from !== '' && $date_to !== '') {
-    $where = ["fc.folio_no IS NOT NULL", "fc.folio_no <> ''", "DATE(fc.collected_at) BETWEEN ? AND ?"];
+    $where = ["fc.folio_no IS NOT NULL", "fc.folio_no <> ''", "fc.status = 'Paid'", "DATE(fc.collected_at) BETWEEN ? AND ?"];
     $params = [$date_from, $date_to];
     if ($f_head > 0) { $where[] = 'fc.ac_head_id = ?'; $params[] = $f_head; }
     if ($f_received !== '') { $where[] = 'fc.collected_by = ?'; $params[] = $f_received; }

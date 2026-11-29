@@ -1,28 +1,39 @@
 <?php
 // teacher/index.php - School ERP Teacher Portal (Dashboard শেল + রাউটার)
 require_once __DIR__ . '/_bootstrap.php';
+require_once __DIR__ . '/../config/school_policy.php';
 ob_start(); // পুরো পেজ output buffer করা হচ্ছে (admin/index.php এর মতোই) — এখানে include হওয়া
             // পেজগুলো (homework.php, live_class.php, recorded_class.php ইত্যাদি) POST হ্যান্ডেল
             // করে header('Location: ...') দিয়ে redirect করে; HTML প্রিন্ট শুরু হয়ে যাওয়ার পরও
             // সেটা যাতে "headers already sent" warning ছাড়াই কাজ করে
 tp_require_login();
 
-// Logout
+// Logout (শুধু Teacher পোর্টাল লগআউট — অন্য পোর্টাল লগইন থাকলে সেগুলো সচল থাকবে)
+function tp_clear_portal_session(): void
+{
+    foreach (['teacher_logged', 'teacher_id', 'teacher_employee_id', 'teacher_name', 'teacher_photo', 't_login_attempts', 't_login_locked_until'] as $tk) {
+        unset($_SESSION[$tk]);
+    }
+    if (!empty($_SESSION['admin_logged']) || !empty($_SESSION['student_logged'])) {
+        session_regenerate_id(true);
+    } else {
+        $_SESSION = [];
+        session_destroy();
+    }
+}
 if (isset($_GET['logout'])) {
-    $_SESSION = [];
-    session_destroy();
+    tp_clear_portal_session();
     header('Location: login.php');
     exit();
 }
 
 // আবার প্রতিটা রিকোয়েস্টে নিজের সবশেষ তথ্য DB থেকে রিফ্রেশ (নাম/ছবি বদলে থাকলে)
-$stmt = $pdo->prepare('SELECT * FROM employees WHERE id = ? LIMIT 1');
+$stmt = $pdo->prepare("SELECT * FROM employees WHERE id = ? AND type = 'Teachers' LIMIT 1");
 $stmt->execute([$_SESSION['teacher_id']]);
 $teacher = $stmt->fetch();
 if (!$teacher || $teacher['status'] !== 'Active') {
     // এমপ্লয়ি ডিলিট/ইনঅ্যাক্টিভ হয়ে গেলে সাথে সাথে লগআউট
-    $_SESSION = [];
-    session_destroy();
+    tp_clear_portal_session();
     header('Location: login.php');
     exit();
 }
@@ -48,6 +59,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             $hashed = password_hash($new_pass, PASSWORD_DEFAULT);
             $pdo->prepare('UPDATE employees SET password = ?, must_change_password = 0 WHERE id = ?')
                 ->execute([$hashed, $teacher['id']]);
+            session_regenerate_id(true);
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
             $teacher['must_change_password'] = 0;
             $pass_msg = 'Password changed successfully!';
         }
@@ -62,7 +75,7 @@ $page_map = [
     'routine_view'                => __DIR__ . '/routine_view.php', // টিচারের নিজের রুটিন (admin এর ক্লাস-ভিত্তিক ভিউ না)
     'hr_view_info'                => __DIR__ . '/hr_view_info.php',
     'hr_update_info'              => __DIR__ . '/hr_update_info.php',
-    'result_exam_routine'         => __DIR__ . '/../admin/result_exam_routine.php',
+    'result_exam_routine'         => __DIR__ . '/exam_routine.php',
     'result_marks_entry_subject'  => __DIR__ . '/../admin/result_marks_entry_subject.php',
     'result_formative_entry'      => __DIR__ . '/../admin/result_formative_entry.php',
     'result_formative_report'     => __DIR__ . '/../admin/result_formative_report.php',
@@ -93,6 +106,10 @@ $breadcrumb_labels = [
 
 $target_file = $page_map[$page] ?? __DIR__ . '/dashboard.php';
 if (!isset($page_map[$page])) { $page = 'dashboard'; }
+$tp_policy_blocked = ($page !== 'dashboard' && !sp_page_enabled($page));
+if ($tp_policy_blocked) {
+    http_response_code(403);
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -260,7 +277,27 @@ if (!isset($page_map[$page])) { $page = 'dashboard'; }
             <?php if ($pass_msg): ?><div class="alert alert-success py-2"><?php echo tp_e($pass_msg); ?></div><?php endif; ?>
             <?php if ($pass_err): ?><div class="alert alert-danger py-2"><?php echo tp_e($pass_err); ?></div><?php endif; ?>
 
-            <?php include $target_file; ?>
+            <?php
+            if (!empty($tp_policy_blocked)) {
+                echo '<div class="card-custom"><div class="alert alert-warning mb-0">'
+                    . '<i class="fa-solid fa-ban me-2"></i><b>Module Disabled:</b> এই মডিউলটি আপনার স্কুলের জন্য সক্রিয় নেই।'
+                    . '</div></div>';
+            } else {
+                try {
+                    include $target_file;
+                } catch (\Throwable $e_page) {
+                    error_log('[teacher-portal] ' . $page . ': ' . $e_page->getMessage());
+                    echo '<div class="alert alert-warning m-3"><b>এই পেজটি লোড করতে সমস্যা হয়েছে।</b>';
+                    if (erp_env('APP_ENV', 'production') === 'local') {
+                        echo '<br><code style="white-space:pre-wrap">' . htmlspecialchars($e_page->getMessage()) . '</code><br>'
+                            . '<small class="text-muted">' . htmlspecialchars(basename($e_page->getFile()) . ':' . $e_page->getLine()) . '</small>';
+                    } else {
+                        echo '<br><small class="text-muted">অনুগ্রহ করে পুনরায় চেষ্টা করুন অথবা Administrator-কে জানান।</small>';
+                    }
+                    echo '</div>';
+                }
+            }
+            ?>
         </div>
     </div>
 
@@ -303,6 +340,29 @@ if (!isset($page_map[$page])) { $page = 'dashboard'; }
             document.getElementById('sidebar').classList.toggle('collapsed');
             document.getElementById('mainWrapper').classList.toggle('expanded');
         });
+        var tpSearch = document.querySelector('.sidebar-search .search-input');
+        if (tpSearch) {
+            tpSearch.addEventListener('input', function () {
+                var q = this.value.trim().toLowerCase();
+                document.querySelectorAll('#sidebar .sidebar-menu > li').forEach(function (li) {
+                    var subs = li.querySelectorAll('.submenu li');
+                    if (subs.length === 0) {
+                        li.style.display = !q || li.textContent.toLowerCase().includes(q) ? '' : 'none';
+                        return;
+                    }
+                    var anyMatch = false;
+                    subs.forEach(function (sub) {
+                        var ok = !q || sub.textContent.toLowerCase().includes(q);
+                        sub.style.display = ok ? '' : 'none';
+                        if (ok) anyMatch = true;
+                    });
+                    var topMatch = li.querySelector('> a') && li.querySelector('> a').textContent.toLowerCase().includes(q);
+                    li.style.display = (!q || anyMatch || topMatch) ? '' : 'none';
+                    var col = li.querySelector('.submenu');
+                    if (col && q && anyMatch) col.classList.add('show');
+                });
+            });
+        }
     </script>
     <script>
         // Mouse Scroll করলে ফোকাসড <input type="number"> এর ভ্যালু যেন ভুলবশত বদলে না যায় —
@@ -315,6 +375,7 @@ if (!isset($page_map[$page])) { $page = 'dashboard'; }
             }
         }, { passive: true });
     </script>
+<?php if (isset($pdo)) { include __DIR__ . '/../config/class_scope_filter.php'; } // Class অনুযায়ী Shift/Section ও সিঙ্গেল-অপশন অটো-সিলেক্ট ?>
 <?php require_once __DIR__ . '/../config/searchable_select.php'; echo searchable_select_assets(); // বড় ড্রপডাউনে টাইপ করে সার্চ ?>
 <?php require_once __DIR__ . '/../config/table_print.php'; echo tprint_assets($pdo, $page ?? 'dashboard', 'teacher'); ?>
 </body>

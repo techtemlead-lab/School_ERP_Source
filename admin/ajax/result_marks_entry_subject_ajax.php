@@ -78,8 +78,11 @@ if ($action === 'sections') {
 
     $sections = [];
     if ($class_id > 0 && $shift_id > 0) {
-        $stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE class_id=? AND shift_id=? AND status='Active' ORDER BY section_name ASC");
-        $stmt->execute([$class_id, $shift_id]);
+        $sw = ['class_id=?', 'shift_id=?', "status='Active'"];
+        $sp = [$class_id, $shift_id];
+        branch_apply_filter($sw, $sp);
+        $stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE " . implode(' AND ', $sw) . " ORDER BY section_name ASC");
+        $stmt->execute($sp);
         $sections = $stmt->fetchAll();
     }
 
@@ -241,6 +244,19 @@ if ($action === 'table') {
     $mg_groups   = $sel_class > 0 ? ee_groups_of_class($pdo, $sel_class) : [];
     if ($mg_groups && !isset($mg_groups[$sel_group])) $sel_group = 0;
 
+    if ($is_teacher_ctx && $sel_class > 0 && $sel_subject > 0) {
+        $t_allowed = false;
+        foreach (teacher_allowed_class_subjects($pdo, $me_teacher_id) as $a) {
+            if ((int) $a['class_id'] === $sel_class && (int) $a['subject_id'] === $sel_subject) {
+                $t_allowed = true;
+                break;
+            }
+        }
+        if (!$t_allowed) {
+            echo '<div class="alert alert-danger py-3 mb-0">এই Class/Subject আপনাকে এসাইন করা হয়নি।</div>';
+            exit();
+        }
+    }
     $all_selected = ($sel_class > 0 && $sel_shift > 0 && $sel_section > 0 && $sel_term > 0 && $sel_part > 0 && $sel_subject > 0);
     $need_group = ($all_selected && $mg_groups && $sel_group <= 0);
     if ($need_group) $all_selected = false;
@@ -258,7 +274,7 @@ if ($action === 'table') {
             $assign_missing = true;
         }
 
-        $mes_where = ['s.class_id=?', 's.shift_id=?', 's.section_id=?', "s.status='Active'"];
+        $mes_where = ['s.class_id=?', 's.shift_id=?', 's.section_id=?', "s.status='Active'", 's.is_current=1'];
         $mes_params = [$sel_term, $sel_part, $sel_subject, $sel_term, $sel_part, $sel_subject, $sel_class, $sel_shift, $sel_section];
         if ($mg_groups) { $mes_where[] = 's.group_id=?'; $mes_params[] = $sel_group; }
         branch_apply_filter($mes_where, $mes_params, 's.branch_id');

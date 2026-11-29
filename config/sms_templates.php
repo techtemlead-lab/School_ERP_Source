@@ -164,9 +164,9 @@ function sms_template_registry(): array
 /** sms_templates টেবিল না থাকলে বানানো (নতুন ইভেন্টগুলোর টেমপ্লেট + On/Off এখানে থাকে) */
 function sms_templates_ensure(PDO $pdo): void
 {
-    static $done = false;
-    if ($done) { return; }
-    $done = true;
+    if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'sms_templates_tbl')) {
+        return;
+    }
     try {
         $pdo->exec(
             "CREATE TABLE IF NOT EXISTS sms_templates (
@@ -182,8 +182,19 @@ function sms_templates_ensure(PDO $pdo): void
 }
 
 /** সবগুলোর বর্তমান ভ্যালু একবারে: key => ['content' => string, 'enabled' => bool, 'is_default' => bool] */
+function sms_templates_cache_store(?PDO $resetPdo = null): SplObjectStorage
+{
+    static $store = null;
+    if ($store === null) { $store = new SplObjectStorage(); }
+    if ($resetPdo !== null && $store->offsetExists($resetPdo)) { $store->offsetUnset($resetPdo); }
+    return $store;
+}
+
 function sms_templates_load_all(PDO $pdo): array
 {
+    $store = sms_templates_cache_store();
+    if ($store->offsetExists($pdo)) { return $store[$pdo]; }
+
     sms_templates_ensure($pdo);
     $reg = sms_template_registry();
 
@@ -210,6 +221,7 @@ function sms_templates_load_all(PDO $pdo): array
             'is_default' => $content === '',
         ];
     }
+    $store[$pdo] = $out;
     return $out;
 }
 
@@ -234,10 +246,9 @@ function sms_template_enabled(PDO $pdo, string $key): bool
 /** পোর্টালের লগইন লিংক (SMS-এর {LOGIN_URL} এর জন্য)। CLI/হোস্ট না থাকলে ফাঁকা। $portal = 'student' | 'teacher' */
 function sms_portal_login_url(string $portal): string
 {
-    $host = $_SERVER['HTTP_HOST'] ?? '';
-    if ($host === '') { return ''; }
-    $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-    return $scheme . '://' . $host . '/' . ($portal === 'teacher' ? 'teacher' : 'student') . '/login.php';
+    if (PHP_SAPI === 'cli' || empty($_SERVER['HTTP_HOST'])) { return ''; }
+    require_once __DIR__ . '/http_security.php';
+    return erp_canonical_base_url(($portal === 'teacher' ? 'teacher' : 'student') . '/login.php');
 }
 
 /** টেমপ্লেট নিয়ে {PLACEHOLDER} গুলো $data দিয়ে বদলে মেসেজ বানানো */
@@ -258,6 +269,7 @@ function sms_template_save_new(PDO $pdo, string $key, string $content, bool $ena
          ON DUPLICATE KEY UPDATE content = VALUES(content), is_enabled = VALUES(is_enabled)"
     );
     $st->execute([$key, trim($content), $enabled ? 1 : 0]);
+    sms_templates_cache_store($pdo);
 }
 
 }

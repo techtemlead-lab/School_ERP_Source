@@ -2,8 +2,10 @@
 // admin/sms_settings.php - Settings (Global Settings > Settings)
 require_once __DIR__ . '/../config/sms.php';
 require_once __DIR__ . '/../config/home_messages.php';
+require_once __DIR__ . '/../config/website_settings.php';
 sms_ensure_schema($pdo);
 hm_ensure_schema($pdo);
+ws_ensure_schema($pdo);
 
 $sms_msg = $_SESSION['sms_msg'] ?? '';
 $sms_err = $_SESSION['sms_err'] ?? '';
@@ -43,10 +45,22 @@ function save_sms_section(PDO $pdo, array $toggle_fields, array $text_fields, bo
         $params[] = isset($_POST[$f]) ? 1 : 0;
     }
     foreach ($text_fields as $f) {
-        $set_parts[] = "$f = ?";
         $val = trim($_POST[$f] ?? '');
         // টোকেন/URL-এ কোনো ফাঁকা স্পেস বা নতুন লাইন থাকে না (কপি-পেস্টে ঢুকে গেলে গেটওয়ে টোকেন চিনতে পারে না)
         if (in_array($f, ['api_token', 'api_url', 'balance_api_url'], true)) { $val = preg_replace('/\s+/', '', $val); }
+        if ($f === 'api_token') {
+            if ($val === '') { continue; } // খালি রাখলে আগের টোকেন বহাল থাকবে
+            $val = (string) erp_secret_encrypt($val);
+        }
+        if (in_array($f, ['api_url', 'balance_api_url'], true) && $val !== '') {
+            $probeUrl = strtr($val, ['{token}' => 'tok', '{user}' => 'usr', '{sender_id}' => 'sid', '{phone}' => '8801700000000', '{to}' => '8801700000000', '{message}' => 'msg', '{sms}' => 'msg']);
+            $chkUrl = erp_validate_outbound_url($probeUrl);
+            if (!$chkUrl['ok']) {
+                $_SESSION['sms_err'] = 'অবৈধ বা অনিরাপদ Gateway URL (' . $f . '): ' . $chkUrl['error'];
+                return;
+            }
+        }
+        $set_parts[] = "$f = ?";
         $params[] = $val;
     }
     if ($has_api_enabled) {
@@ -94,8 +108,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // ডাটাবেজে ভুল/খালি ভ্যালু সেভ না হয়ে যায় — নাহলে সাইটে অ্যাসাম্পশন ভেঙে যাবে
         $_POST['breaking_news_position'] = ($_POST['breaking_news_position'] ?? '') === 'below_hero' ? 'below_hero' : 'above_hero';
         save_sms_section($pdo, $home_toggle_fields, ['breaking_news_position'], false, 'Home Page Settings');
-        // বাণী (Message Corner) — কোন পদবির বাণী দেখাবে + কোনটা আগে (CSRF ঠিক থাকলেই সেভ)
         if (csrf_verify($_POST['csrf_token'] ?? null)) {
+            ws_sync_from_sms($pdo, $_POST);
             hm_save_role_settings(
                 $pdo,
                 is_array($_POST['role_show'] ?? null) ? $_POST['role_show'] : [],
@@ -278,7 +292,7 @@ function render_toggle(string $name, string $label, $checked): void
                             </div>
                         </td>
                         <td><label for="role_show_<?php echo $rk; ?>" class="mb-0"><?php echo htmlspecialchars(hm_role_text($rdef)); ?></label>
-                            <?php if (!empty($rdef['custom'])): ?>
+                            <?php if (!empty($rdef['custom']) && perm_can_delete($pdo, 'sms_settings')): ?>
                                 <button type="button" class="btn btn-sm btn-outline-danger float-end py-0 px-2 hm-del-role" data-key="<?php echo htmlspecialchars($rk); ?>" title="মুছুন"><i class="fa-solid fa-trash"></i></button>
                             <?php endif; ?></td>
                         <td><input type="number" min="1" max="999" name="role_order[<?php echo $rk; ?>]" class="form-control form-control-sm text-center" value="<?php echo (int) $rs['sort_order']; ?>"></td>
@@ -287,10 +301,12 @@ function render_toggle(string $name, string $label, $checked): void
                 </tbody>
             </table>
         </div>
+        <?php if (perm_can_edit($pdo, 'sms_settings')): ?>
         <div class="d-flex gap-2 mb-3" style="max-width:640px;">
             <input type="text" id="hmNewRole" class="form-control" maxlength="100" placeholder="নতুন পদবি যোগ করুন — যেমনঃ সভাপতি, সম্পাদক">
             <button type="button" id="hmAddRole" class="btn btn-success text-nowrap"><i class="fa-solid fa-plus"></i> Add New</button>
         </div>
+        <?php endif; ?>
         <div id="hmRoleMsg" class="small mb-3" style="max-width:640px;display:none;"></div>
         <script>
         // পদবি যোগ/মোছা — পেজ রিলোড ছাড়া। অন্য সারিতে যা বদলানো হয়েছে (On/Off, Order) সেগুলো হারায় না;
@@ -351,9 +367,11 @@ function render_toggle(string $name, string $label, $checked): void
             });
         })();
         </script>
+        <?php if (perm_can_edit($pdo, 'sms_settings')): ?>
         <div class="text-end">
             <button type="submit" name="save_home_settings" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;">Update</button>
         </div>
+        <?php endif; ?>
     </form>
 </div>
 <?php endif; ?>
@@ -384,9 +402,11 @@ function render_toggle(string $name, string $label, $checked): void
                 ?>
             </div>
         </div>
+        <?php if (perm_can_edit($pdo, 'sms_settings')): ?>
         <div class="text-end">
             <button type="submit" name="save_sms_toggle_settings" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;">Update</button>
         </div>
+        <?php endif; ?>
     </form>
 </div>
 <?php endif; ?>
@@ -448,9 +468,11 @@ foreach (sms_template_registry() as $tk => $tdef) { $tpl_groups[$tdef['group']][
             <code>{RECEIPT_LINK}</code> (Fee Collection) টেমপ্লেটে না বসালেও মেসেজের শেষে অটো যোগ হয়ে যায় — অভিভাবক ক্লিক করলে লগইন ছাড়াই Money Receipt দেখতে পান।
             Promo/Bulk SMS ও Students/Employees SMS পেজে মেসেজ ওই পেজেই লেখা হয়, তাই এখানে আলাদা টেমপ্লেট নেই।
         </small>
+        <?php if (perm_can_edit($pdo, 'sms_settings')): ?>
         <div class="text-end">
             <button type="submit" name="save_sms_content_settings" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;">Update</button>
         </div>
+        <?php endif; ?>
     </form>
 </div>
 <script>
@@ -523,7 +545,7 @@ foreach (sms_template_registry() as $tk => $tdef) { $tpl_groups[$tdef['group']][
             </div>
             <div class="col-md-3 mb-3">
                 <label class="fw-bold small mb-1">Token / API Key</label>
-                <input type="text" name="api_token" class="form-control" value="<?php echo sv($settings['api_token'] ?? ''); ?>">
+                <input type="password" name="api_token" class="form-control" autocomplete="new-password" placeholder="<?php echo !empty($settings['api_token']) ? '••••••• (বদলাতে না চাইলে খালি রাখুন)' : 'API Token'; ?>">
             </div>
             <div class="col-md-3 mb-3">
                 <label class="fw-bold small mb-1">User <span class="text-muted fw-normal">(লাগলে)</span></label>
@@ -547,9 +569,11 @@ foreach (sms_template_registry() as $tk => $tdef) { $tpl_groups[$tdef['group']][
             <b>BulkSMSBD</b> — <code>http://bulksmsbd.net/api/smsapi?api_key={token}&type=text&number={phone}&senderid={sender_id}&message={message}</code><br>
             পরে অন্য গেটওয়েতে সুইচ করলে শুধু এই URL ফিল্ডটা বদলালেই হবে, কোনো কোড টাচ করা লাগবে না।
         </div>
+        <?php if (perm_can_edit($pdo, 'sms_settings')): ?>
         <div class="text-end">
             <button type="submit" name="save_sms_api_settings" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;">Update</button>
         </div>
+        <?php endif; ?>
     </form>
 
     <!-- Balance Check -->
@@ -564,13 +588,16 @@ foreach (sms_template_registry() as $tk => $tdef) { $tpl_groups[$tdef['group']][
                 <?php echo !empty($settings['balance_checked_at']) ? htmlspecialchars($settings['balance_checked_at']) : 'এখনো চেক করা হয়নি'; ?>
             </div>
         </div>
+        <?php if (perm_can_edit($pdo, 'sms_settings')): ?>
         <form method="POST" action="index.php?page=sms_settings&tab=api">
             <?php echo csrf_field(); ?>
             <button type="submit" name="check_sms_balance" class="btn btn-outline-primary fw-bold"><i class="fa-solid fa-rotate"></i> Check Balance Now</button>
         </form>
+        <?php endif; ?>
     </div>
 
     <!-- Test SMS -->
+    <?php if (perm_can_edit($pdo, 'sms_settings')): ?>
     <hr class="my-4">
     <h6 class="fw-bold text-primary mb-3"><i class="fa-solid fa-vial"></i> Test SMS পাঠান</h6>
     <form method="POST" action="index.php?page=sms_settings&tab=api" class="row g-2 align-items-center">
@@ -582,6 +609,7 @@ foreach (sms_template_registry() as $tk => $tdef) { $tpl_groups[$tdef['group']][
             <button type="submit" name="send_test_sms" class="btn btn-outline-primary fw-bold w-100">Send Test SMS</button>
         </div>
     </form>
+    <?php endif; ?>
 </div>
 <?php endif; ?>
 

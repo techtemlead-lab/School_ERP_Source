@@ -1,14 +1,52 @@
 <?php
 // student/index.php - School ERP Student/Guardian Portal (Dashboard শেল + রাউটার)
 require_once __DIR__ . '/_bootstrap.php';
+require_once __DIR__ . '/../config/school_policy.php';
+if (!function_exists('sp_student_portal_page_enabled')) {
+    function sp_student_portal_page_enabled(string $page): bool
+    {
+        static $mod_map = [
+            'academic_calendar' => 'academic',
+            'my_syllabus'       => 'academic',
+            'live_class'        => 'elearning',
+            'recorded_class'    => 'elearning',
+            'home_work'         => 'elearning',
+            'assignment'        => 'elearning',
+            'lesson_plan'       => 'elearning',
+            'my_attendance'     => 'attendance',
+            'class_routine'     => 'routine',
+            'exam_routine'      => 'result',
+            'seat_plan'         => 'result',
+            'admit_card'        => 'result',
+            'report_card'       => 'result',
+            'my_dues'           => 'finance',
+            'scholarship_apply' => 'scholarship',
+        ];
+        if (isset($mod_map[$page])) {
+            return sp_module_enabled($mod_map[$page]);
+        }
+        return sp_page_enabled($page);
+    }
+}
 ob_start(); // admin/index.php এর মতোই — include হওয়া পেজ থেকে header('Location: ...') redirect
             // করলে যাতে "headers already sent" warning না আসে
 sp_require_login();
 
-// Logout
+// Logout (শুধু Student পোর্টাল লগআউট — অন্য পোর্টাল লগইন থাকলে সেগুলো সচল থাকবে)
+function sp_clear_portal_session(): void
+{
+    foreach (['student_logged', 'student_pk', 'student_code', 'student_name', 's_login_attempts', 's_login_locked_until'] as $sk) {
+        unset($_SESSION[$sk]);
+    }
+    if (!empty($_SESSION['admin_logged']) || !empty($_SESSION['teacher_logged'])) {
+        session_regenerate_id(true);
+    } else {
+        $_SESSION = [];
+        session_destroy();
+    }
+}
 if (isset($_GET['logout'])) {
-    $_SESSION = [];
-    session_destroy();
+    sp_clear_portal_session();
     header('Location: login.php');
     exit();
 }
@@ -18,8 +56,7 @@ $stmt = $pdo->prepare('SELECT * FROM students WHERE id = ? LIMIT 1');
 $stmt->execute([$_SESSION['student_pk']]);
 $student = $stmt->fetch();
 if (!$student || $student['status'] !== 'Active') {
-    $_SESSION = [];
-    session_destroy();
+    sp_clear_portal_session();
     header('Location: login.php');
     exit();
 }
@@ -45,6 +82,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             $hashed = password_hash($new_pass, PASSWORD_DEFAULT);
             $pdo->prepare('UPDATE students SET password = ?, must_change_password = 0 WHERE id = ?')
                 ->execute([$hashed, $student['id']]);
+            session_regenerate_id(true);
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
             $student['must_change_password'] = 0;
             $pass_msg = 'Password changed successfully!';
         }
@@ -100,6 +139,10 @@ $breadcrumb_labels = [
 
 $target_file = $page_map[$page] ?? __DIR__ . '/dashboard.php';
 if (!isset($page_map[$page])) { $page = 'dashboard'; }
+$sp_policy_blocked = ($page !== 'dashboard' && !sp_student_portal_page_enabled($page));
+if ($sp_policy_blocked) {
+    http_response_code(403);
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -240,7 +283,27 @@ if (!isset($page_map[$page])) { $page = 'dashboard'; }
             <?php if ($pass_msg): ?><div class="alert alert-success py-2"><?php echo sp_e($pass_msg); ?></div><?php endif; ?>
             <?php if ($pass_err): ?><div class="alert alert-danger py-2"><?php echo sp_e($pass_err); ?></div><?php endif; ?>
 
-            <?php include $target_file; ?>
+            <?php
+            if (!empty($sp_policy_blocked)) {
+                echo '<div class="card-custom"><div class="alert alert-warning mb-0">'
+                    . '<i class="fa-solid fa-ban me-2"></i><b>Module Disabled:</b> এই মডিউলটি আপনার স্কুলের জন্য সক্রিয় নেই।'
+                    . '</div></div>';
+            } else {
+                try {
+                    include $target_file;
+                } catch (\Throwable $e_page) {
+                    error_log('[student-portal] ' . $page . ': ' . $e_page->getMessage());
+                    echo '<div class="alert alert-warning m-3"><b>এই পেজটি লোড করতে সমস্যা হয়েছে।</b>';
+                    if (erp_env('APP_ENV', 'production') === 'local') {
+                        echo '<br><code style="white-space:pre-wrap">' . htmlspecialchars($e_page->getMessage()) . '</code><br>'
+                            . '<small class="text-muted">' . htmlspecialchars(basename($e_page->getFile()) . ':' . $e_page->getLine()) . '</small>';
+                    } else {
+                        echo '<br><small class="text-muted">অনুগ্রহ করে পুনরায় চেষ্টা করুন অথবা Administrator-কে জানান।</small>';
+                    }
+                    echo '</div>';
+                }
+            }
+            ?>
         </div>
     </div>
 

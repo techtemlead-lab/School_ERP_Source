@@ -27,10 +27,14 @@ $settings = lc_get_settings($pdo);
 $connected = yt_is_connected($settings);
 
 $school_code = $GLOBALS['tenant']['school_code'] ?? '';
-$connect_url = $school_code ? yt_oauth_consent_url(yt_oauth_make_state($school_code)) : null;
+$connect_url = null;
+if ($school_code && yt_oauth_is_configured()) {
+    $pending_nonce = bin2hex(random_bytes(16));
+    $pdo->prepare("UPDATE elearning_live_settings SET youtube_oauth_pending = ? WHERE id = 1")->execute([$pending_nonce]);
+    $connect_url = yt_oauth_consent_url(yt_oauth_make_state($school_code, $pending_nonce));
+}
 
-$webhook_url = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' ? 'https://' : 'http://')
-    . ($_SERVER['HTTP_HOST'] ?? '') . '/100ms-webhook.php?token=' . lc_ensure_webhook_secret($pdo);
+$webhook_url = erp_canonical_base_url('/100ms-webhook.php?token=' . urlencode(lc_ensure_webhook_secret($pdo)));
 ?>
 
 <?php if ($ytc_msg): ?><div class="alert alert-success py-2"><?php echo ytc_e($ytc_msg); ?></div><?php endif; ?>

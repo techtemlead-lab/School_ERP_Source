@@ -159,7 +159,9 @@ $purchases = $cp2_stmt->fetchAll();
                     </div>
                 </div>
 
+                <?php if (canteen_can_action('add')): ?>
                 <button type="submit" name="purchase_submit" class="btn btn-primary fw-bold">Confirm Purchase</button>
+                <?php endif; ?>
             </form>
         </div>
 

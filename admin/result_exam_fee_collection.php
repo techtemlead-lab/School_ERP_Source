@@ -22,34 +22,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['claim_action'])) {
         $claim_id = (int) ($_POST['claim_id'] ?? 0);
         $admin_name = $_SESSION['admin_user'] ?? 'Admin';
 
-        $c_stmt = $pdo->prepare("SELECT * FROM exam_fee_online_claims WHERE id = ? AND status = 'Pending' LIMIT 1");
-        $c_stmt->execute([$claim_id]);
-        $claim = $c_stmt->fetch();
-        if ($claim && !branch_student_ok($pdo, (int) $claim['student_id'])) { $claim = false; }
+        $pdo->beginTransaction();
+        try {
+            $c_stmt = $pdo->prepare("SELECT * FROM exam_fee_online_claims WHERE id = ? AND status = 'Pending' LIMIT 1 FOR UPDATE");
+            $c_stmt->execute([$claim_id]);
+            $claim = $c_stmt->fetch();
+            if ($claim && !branch_student_ok($pdo, (int) $claim['student_id'])) { $claim = false; }
 
-        if (!$claim) {
-            $_SESSION['efc_err'] = 'এই সাবমিশন আর Pending নেই।';
-        } elseif ($_POST['claim_action'] === 'approve') {
-            // ১) Finance Module এর আসল টেবিলে Paid এন্ট্রি বসানো হচ্ছে —
-            //    যাতে Finance এর Dues/Ledger/Collection রিপোর্টে এটা স্বাভাবিকভাবেই হিসাবে আসে
-            $ins = $pdo->prepare(
-                "INSERT INTO finance_fee_collections (student_id, session_id, period_type, month, ac_head_id, amount, payment_method, trx_id, collected_by, status)
-                 VALUES (?, ?, 'Monthly', ?, ?, ?, ?, ?, ?, 'Paid')"
-            );
-            $ins->execute([
-                $claim['student_id'], $claim['session_id'], $claim['month'], $claim['ac_head_id'],
-                $claim['amount'], $claim['method'], $claim['trx_id'], $admin_name,
-            ]);
-            // ২) Claim টা Approved হিসেবে মার্ক
-            $pdo->prepare("UPDATE exam_fee_online_claims SET status = 'Approved', verified_by = ?, verified_at = NOW() WHERE id = ?")
-                ->execute([$admin_name, $claim_id]);
-            sec_log_activity($pdo, 'Result', 'Update', "Exam Fee Online Payment Approve করা হয়েছে: Student ID {$claim['student_id']}, Trx ID {$claim['trx_id']}");
-            $_SESSION['efc_msg'] = 'Payment Approve করা হয়েছে — Finance-এ Paid এন্ট্রি যোগ হয়েছে, Student এখন Admit Card/Seat Plan দেখতে পারবে।';
-        } elseif ($_POST['claim_action'] === 'reject') {
-            $pdo->prepare("UPDATE exam_fee_online_claims SET status = 'Rejected', verified_by = ?, verified_at = NOW() WHERE id = ?")
-                ->execute([$admin_name, $claim_id]);
-            sec_log_activity($pdo, 'Result', 'Update', "Exam Fee Online Payment Reject করা হয়েছে: Student ID {$claim['student_id']}, Trx ID {$claim['trx_id']}");
-            $_SESSION['efc_msg'] = 'Payment Reject করা হয়েছে।';
+            if (!$claim) {
+                $pdo->rollBack();
+                $_SESSION['efc_err'] = 'এই সাবমিশন আর Pending নেই।';
+            } elseif ($_POST['claim_action'] === 'approve') {
+                // ১) Finance Module এর আসল টেবিলে Paid এন্ট্রি বসানো হচ্ছে — ef_post_to_finance()
+                //    idempotency, branch_id, folio_no ও receipt_no সব নিশ্চিত করে।
+                $fc_id = ef_post_to_finance($pdo, $claim, $claim['method'] ?: $admin_name);
+                // ২) Claim টা Approved হিসেবে মার্ক
+                $upd = $pdo->prepare("UPDATE exam_fee_online_claims SET status = 'Approved', verified_by = ?, verified_at = NOW(), finance_collection_id = ? WHERE id = ? AND status = 'Pending'");
+                $upd->execute([$admin_name, $fc_id ?: null, $claim_id]);
+                $pdo->commit();
+                sec_log_activity($pdo, 'Result', 'Update', "Exam Fee Online Payment Approve করা হয়েছে: Student ID {$claim['student_id']}, Trx ID {$claim['trx_id']}");
+                $_SESSION['efc_msg'] = 'Payment Approve করা হয়েছে — Finance-এ Paid এন্ট্রি যোগ হয়েছে, Student এখন Admit Card/Seat Plan দেখতে পারবে।';
+            } elseif ($_POST['claim_action'] === 'reject') {
+                $pdo->prepare("UPDATE exam_fee_online_claims SET status = 'Rejected', verified_by = ?, verified_at = NOW() WHERE id = ? AND status = 'Pending'")
+                    ->execute([$admin_name, $claim_id]);
+                $pdo->commit();
+                sec_log_activity($pdo, 'Result', 'Update', "Exam Fee Online Payment Reject করা হয়েছে: Student ID {$claim['student_id']}, Trx ID {$claim['trx_id']}");
+                $_SESSION['efc_msg'] = 'Payment Reject করা হয়েছে।';
+            } else {
+                $pdo->rollBack();
+            }
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            error_log('Exam fee claim action error: ' . $e->getMessage());
+            $_SESSION['efc_err'] = 'প্রসেস করা যায়নি, আবার চেষ্টা করুন।';
         }
     }
     header('Location: index.php?page=result_exam_fee_collection');

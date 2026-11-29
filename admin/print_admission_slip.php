@@ -1,4 +1,8 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_page_allowed') || !perm_page_allowed($pdo, 'print_admission_slip')) {
+    http_response_code(403);
+    exit('Access denied.');
+}
 // admin/print_admission_slip.php - Admission Module > Applied Student List > Print Admission Slip
 // Applicant List থেকে "Print Admission Slip" বাটনে ক্লিক করলে এই পেজ ওপেন হয় — public admission_slip.php-এর
 // মতোই লেআউট, কিন্তু এটা admin session দিয়ে সরাসরি id ধরে প্রিন্ট করার জন্য (token লাগে না)।

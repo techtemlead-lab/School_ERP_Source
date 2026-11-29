@@ -6,7 +6,7 @@ function result_scope_students(PDO $pdo, array $ids, int $class, int $shift, int
 {
     $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn($id) => $id > 0)));
     if (!$ids) { return []; }
-    $where = ['class_id=?', 'shift_id=?', 'section_id=?', "status='Active'"];
+    $where = ['class_id=?', 'shift_id=?', 'section_id=?', "status='Active'", 'is_current=1'];
     $params = [$class, $shift, $section];
     $branch = branch_current_id();
     if (defined('PORTAL_BRANCH_ID')) {

@@ -1,6 +1,19 @@
 <?php
 // admin/student_admission.php - Student Admission Form (স্ক্রিনশট অনুযায়ী)
 require_once __DIR__ . '/../config/admission_fee_helpers.php';
+require_once __DIR__ . '/../config/school_policy.php';
+if (!sp_page_enabled('student_admission')) {
+    echo '<div class="alert alert-warning">Admission/Student মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
+    return;
+}
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, 'student_admission');
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'student_admission')) {
+    include __DIR__ . '/access_denied.php';
+    return;
+}
+$sa_can_add  = function_exists('perm_can_add') ? perm_can_add($pdo, 'student_admission') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'student_admission', 'add'));
+$sa_can_edit = function_exists('perm_can_edit') ? perm_can_edit($pdo, 'student_admission') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'student_admission', 'edit'));
 // ভর্তির সময়েই যদি কোনো ছাত্র/ছাত্রী স্কলারশিপ/উপবৃত্তির জন্য চিহ্নিত হয় (মার্ক করে দেওয়া হয়),
 // সেটা সরাসরি scholarship_awards-এ একটা Pending Award হিসেবে বসে যায় — ফলে আর আলাদা করে
 // Assign Scholarship পেজে গিয়ে এন্ট্রি করতে হয় না, এবং Scholarship Report/Disbursement সহ
@@ -58,6 +71,13 @@ $stu_grp_col = $pdo->query(
 )->fetchColumn();
 if (!$stu_grp_col) {
     $pdo->exec("ALTER TABLE students ADD COLUMN group_id INT NULL AFTER section_id");
+}
+
+$stu_opt_col = $pdo->query(
+    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = 'optional_subject_id'"
+)->fetchColumn();
+if (!$stu_opt_col) {
+    $pdo->exec("ALTER TABLE students ADD COLUMN optional_subject_id INT NULL AFTER group_id");
 }
 
 // Status "Transfer" সিলেক্ট হলে স্টুডেন্টকে Archive Student List-এ পাঠানোর জন্য
@@ -134,6 +154,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
     }
 
     $id = (int) ($_POST['id'] ?? 0);
+    if ($id > 0 && !$sa_can_edit) {
+        $_SESSION['stu_err'] = 'আপনার শিক্ষার্থী তথ্য এডিট করার অনুমতি নেই।';
+        header('Location: index.php?page=student_admission&view=edit&id=' . $id);
+        exit();
+    }
+    if ($id <= 0 && !$sa_can_add) {
+        $_SESSION['stu_err'] = 'আপনার নতুন শিক্ষার্থী ভর্তি করার অনুমতি নেই।';
+        header('Location: index.php?page=student_admission');
+        exit();
+    }
+    if ($id > 0 && !branch_student_ok($pdo, $id)) {
+        $_SESSION['stu_err'] = 'শিক্ষার্থী আপনার Branch-এ পাওয়া যায়নি।';
+        header('Location: index.php?page=current_student_list');
+        exit();
+    }
     $admission_id = (int) ($_POST['admission_id'] ?? 0);
     // Applicant List (admission_applicants.php) থেকে Edit-এ এলে "from=applicants" থাকে —
     // Validation error হলেও যেন সেই সূত্র হারিয়ে না যায়, তাই আলাদা করে রাখা হচ্ছে
@@ -155,11 +190,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
         exit();
     }
 
-    $session_id     = $i('session_id');
-    $shift_id       = $i('shift_id');
-    $class_id       = $i('class_id');
-    $section_id     = $i('section_id');
-    $group_id       = $i('group_id');
+    $session_id          = $i('session_id');
+    $shift_id            = $i('shift_id');
+    $class_id            = $i('class_id');
+    $section_id          = $i('section_id');
+    $group_id            = $i('group_id');
+    $optional_subject_id = $i('optional_subject_id');
     $device_serial  = $f('device_serial', '1');
     $student_id     = $f('student_id');
     $tracking_id    = $f('tracking_id');
@@ -332,15 +368,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
         }
     }
 
-    // Class-টার জন্য Group (Science/Arts/Commerce ইত্যাদি) তৈরি করা থাকলে সেটা বেছে নেওয়া বাধ্যতামূলক
-    // (সব ক্লাসে Group থাকে না — যেমন Six/Seven — তাই যে ক্লাসের Group নেই, সেখানে এই চেক প্রযোজ্য না)
+    // Class-টার জন্য has_group == 1 ও Group তৈরি করা থাকলে সেটা বেছে নেওয়া বাধ্যতামূলক;
+    // has_group == 0 হলে group_id জোর করে NULL রাখা হয়
     $class_has_groups = false;
     if ($class_id) {
-        $gchk = $pdo->prepare("SELECT COUNT(*) FROM academic_groups WHERE class_id = ? AND status = 'Active'");
-        $gchk->execute([$class_id]);
-        $class_has_groups = ((int) $gchk->fetchColumn()) > 0;
+        $hg_st = $pdo->prepare("SELECT has_group FROM academic_classes WHERE id = ? LIMIT 1");
+        $hg_st->execute([$class_id]);
+        $class_has_group_flag = ((int) $hg_st->fetchColumn()) === 1;
+        if ($class_has_group_flag) {
+            $gchk = $pdo->prepare("SELECT COUNT(*) FROM academic_groups WHERE class_id = ? AND status = 'Active'");
+            $gchk->execute([$class_id]);
+            $class_has_groups = ((int) $gchk->fetchColumn()) > 0;
+        }
+    }
+    if (!$class_has_groups) {
+        $group_id = null;
+    } elseif ($group_id) {
+        $gval = $pdo->prepare("SELECT id FROM academic_groups WHERE id = ? AND class_id = ? AND status = 'Active' LIMIT 1");
+        $gval->execute([$group_id, $class_id]);
+        if (!$gval->fetchColumn()) { $group_id = null; }
     }
     $req($class_has_groups && !$group_id, 'group_id', 'Group');
+
+    // Optional (4th) subject validation: must match class_id & optional type (and group_id if subject is group-specific)
+    if ($optional_subject_id && $class_id) {
+        $os_chk = $pdo->prepare("SELECT id, group_id FROM academic_subjects WHERE id = ? AND class_id = ? AND subject_type = 'Optional' AND status = 'Active' LIMIT 1");
+        $os_chk->execute([$optional_subject_id, $class_id]);
+        $os_row = $os_chk->fetch();
+        if (!$os_row || ($os_row['group_id'] !== null && (int) $os_row['group_id'] !== (int) $group_id)) {
+            $optional_subject_id = null;
+        }
+    } else {
+        $optional_subject_id = null;
+    }
 
     if ($errors) {
         stu_fail($stu_redirect_url, 'এই ফিল্ডগুলো আবশ্যক: ' . implode(', ', $errors), $field_errors);
@@ -380,7 +440,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
 
     $columns = [
         'session_id' => $session_id, 'shift_id' => $shift_id, 'class_id' => $class_id, 'section_id' => $section_id,
-        'group_id' => $group_id, 'device_serial' => $device_serial ?: null, 'student_id' => $student_id, 'tracking_id' => $tracking_id ?: null,
+        'group_id' => $group_id, 'optional_subject_id' => $optional_subject_id, 'device_serial' => $device_serial ?: null, 'student_id' => $student_id, 'tracking_id' => $tracking_id ?: null,
         'rfid_card_no' => $rfid_card_no ?: null, 'roll_no' => $roll_no, 'attendance_sms' => $attendance_sms,
         'name_en' => $name_en, 'name_bn' => $name_bn ?: null, 'dob' => $dob, 'birth_reg_no' => $birth_reg_no ?: null,
         'gender' => $gender, 'orphan' => $orphan ?: null, 'disability_status' => $disability_status ?: null,
@@ -476,24 +536,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
 $view = $_GET['view'] ?? 'add'; // এই পেজে ডিফল্ট ভিউই "Add"
 
 $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions WHERE status = 'Active' ORDER BY id DESC")->fetchAll();
-$shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
-$classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
-$sections = $pdo->query("SELECT id, section_name, class_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
+$sa_shw = ["status = 'Active'"]; $sa_shp = []; branch_apply_filter($sa_shw, $sa_shp);
+$sa_shst = $pdo->prepare("SELECT id, shift_name FROM academic_shifts WHERE " . implode(' AND ', $sa_shw) . " ORDER BY shift_name ASC");
+$sa_shst->execute($sa_shp);
+$shifts   = $sa_shst->fetchAll();
+
+$classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
+
+$sa_secw = ["status = 'Active'"]; $sa_secp = []; branch_apply_filter($sa_secw, $sa_secp);
+$sa_secst = $pdo->prepare("SELECT id, section_name, class_id FROM academic_sections WHERE " . implode(' AND ', $sa_secw) . " ORDER BY section_name ASC");
+$sa_secst->execute($sa_secp);
+$sections = $sa_secst->fetchAll();
+
 $groups   = $pdo->query("SELECT id, group_name, class_id FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
+$optional_subjects = $pdo->query("SELECT id, class_id, group_id, subject_name, subject_code FROM academic_subjects WHERE status = 'Active' AND subject_type = 'Optional' ORDER BY subject_name ASC")->fetchAll();
 
 $current_session = $pdo->query("SELECT session_name FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
 
 $edit_row = null;
 if ($view === 'edit' || $view === 'view') {
     $edit_id = (int) ($_GET['id'] ?? 0);
-    $stmt = $pdo->prepare("SELECT * FROM students WHERE id = ?");
-    $stmt->execute([$edit_id]);
-    $edit_row = $stmt->fetch();
+    if ($edit_id > 0 && branch_student_ok($pdo, $edit_id)) {
+        $stmt = $pdo->prepare("SELECT * FROM students WHERE id = ?");
+        $stmt->execute([$edit_id]);
+        $edit_row = $stmt->fetch();
+    }
 }
 $is_view_only = ($view === 'view');
 
 $blank = [
-    'id' => 0, 'session_id' => '', 'shift_id' => '', 'class_id' => '', 'section_id' => '', 'group_id' => '', 'device_serial' => '1',
+    'id' => 0, 'session_id' => '', 'shift_id' => '', 'class_id' => '', 'section_id' => '', 'group_id' => '', 'optional_subject_id' => '', 'device_serial' => '1',
     'student_id' => '', 'tracking_id' => '', 'rfid_card_no' => '', 'roll_no' => '', 'attendance_sms' => 1,
     'name_en' => '', 'name_bn' => '', 'dob' => '', 'birth_reg_no' => '', 'gender' => '', 'orphan' => '',
     'disability_status' => '', 'blood_group' => '', 'religion' => '', 'nationality' => 'Bangladeshi', 'working_student' => '',
@@ -564,7 +636,7 @@ $vw = null;
 if ($is_view_only && $edit_row) {
     $vw_stmt = $pdo->prepare(
         "SELECT st.*, ses.session_name, med.medium_name, sh.shift_name, cl.class_name,
-                sec.section_name, grp.group_name, pcl.class_name AS prev_class_name
+                sec.section_name, grp.group_name, opt_sub.subject_name AS optional_subject_name, pcl.class_name AS prev_class_name
          FROM students st
          LEFT JOIN academic_sessions ses ON ses.id = st.session_id
          LEFT JOIN academic_classes cl ON cl.id = st.class_id
@@ -572,6 +644,7 @@ if ($is_view_only && $edit_row) {
          LEFT JOIN academic_shifts sh ON sh.id = st.shift_id
          LEFT JOIN academic_sections sec ON sec.id = st.section_id
          LEFT JOIN academic_groups grp ON grp.id = st.group_id
+         LEFT JOIN academic_subjects opt_sub ON opt_sub.id = st.optional_subject_id
          LEFT JOIN academic_classes pcl ON pcl.id = st.prev_class_id
          WHERE st.id = ?"
     );
@@ -658,8 +731,12 @@ function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' :
 
     <div class="vprofile-toolbar">
         <div class="d-flex gap-2">
-            <a href="index.php?page=student_admission&view=add" class="btn btn-success btn-sm" title="Add New"><i class="fa-solid fa-plus"></i></a>
-            <a href="index.php?page=student_admission&view=edit&id=<?php echo (int) $vw['id']; ?>" class="btn btn-primary btn-sm" title="Edit"><i class="fa-solid fa-pen"></i></a>
+            <?php if ($sa_can_add): ?>
+                <a href="index.php?page=student_admission&view=add" class="btn btn-success btn-sm" title="Add New"><i class="fa-solid fa-plus"></i></a>
+            <?php endif; ?>
+            <?php if ($sa_can_edit): ?>
+                <a href="index.php?page=student_admission&view=edit&id=<?php echo (int) $vw['id']; ?>" class="btn btn-primary btn-sm" title="Edit"><i class="fa-solid fa-pen"></i></a>
+            <?php endif; ?>
             <a href="index.php?page=current_student_list" class="btn btn-warning btn-sm" title="Back to List"><i class="fa-solid fa-list"></i></a>
         </div>
         <div class="d-flex gap-2">
@@ -691,7 +768,7 @@ function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' :
         <table class="vprofile-table">
             <tr><td class="vp-label">Medium</td><td class="vp-value"><?php echo vv_or($vw['medium_name']); ?></td><td class="vp-label">Shift</td><td class="vp-value"><?php echo vv_or($vw['shift_name']); ?></td></tr>
             <tr><td class="vp-label">Class</td><td class="vp-value"><?php echo vv_or($vw['class_name']); ?></td><td class="vp-label">Section</td><td class="vp-value"><?php echo vv_or($vw['section_name']); ?></td></tr>
-            <tr><td class="vp-label">Group</td><td class="vp-value"><?php echo vv_or($vw['group_name']); ?></td><td class="vp-label"></td><td class="vp-value"></td></tr>
+            <tr><td class="vp-label">Group</td><td class="vp-value"><?php echo vv_or($vw['group_name']); ?></td><td class="vp-label">Optional (4th) Subject</td><td class="vp-value"><?php echo vv_or($vw['optional_subject_name']); ?></td></tr>
             <tr><td class="vp-label">Roll</td><td class="vp-value"><?php echo vv_or($vw['roll_no']); ?></td><td class="vp-label">Device ID</td><td class="vp-value"><?php echo vv_or($vw['device_serial']); ?></td></tr>
             <tr><td class="vp-label">Finger ID</td><td class="vp-value"><?php echo vv_or($vw['tracking_id']); ?></td><td class="vp-label">Card No</td><td class="vp-value"><?php echo vv_or($vw['rfid_card_no']); ?></td></tr>
         </table>
@@ -815,10 +892,10 @@ function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' :
                 <div class="row mb-3 align-items-center">
                     <label class="col-sm-4 col-form-label fw-bold text-end">Class <span class="text-danger">*</span></label>
                     <div class="col-sm-8">
-                        <select name="class_id" id="classSelect" class="form-select<?php echo fecls($stu_field_errors, 'class_id'); ?>" required onchange="filterSections(); filterGroups(); stuAutoGenerateId();">
+                        <select name="class_id" id="classSelect" class="form-select<?php echo fecls($stu_field_errors, 'class_id'); ?>" required onchange="filterSections(); filterGroups(); filterOptionalSubjects(); stuAutoGenerateId();">
                             <option value="">Select Class</option>
                             <?php foreach ($classes as $c): ?>
-                                <option value="<?php echo (int) $c['id']; ?>" <?php echo sel($d['class_id'], $c['id']); ?>><?php echo stv($c['class_name']); ?></option>
+                                <option value="<?php echo (int) $c['id']; ?>" data-has-group="<?php echo (int) ($c['has_group'] ?? 0); ?>" <?php echo sel($d['class_id'], $c['id']); ?>><?php echo stv($c['class_name']); ?></option>
                             <?php endforeach; ?>
                         </select>
                         <?php echo fe($stu_field_errors, 'class_id'); ?>
@@ -873,7 +950,7 @@ function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' :
                 <div class="row mb-3 align-items-center" id="groupFieldRow" style="display:none;">
                     <label class="col-sm-4 col-form-label fw-bold text-end" id="groupFieldLabel">Group <span class="text-danger">*</span></label>
                     <div class="col-sm-8">
-                        <select name="group_id" id="groupSelect" class="form-select<?php echo fecls($stu_field_errors, 'group_id'); ?>">
+                        <select name="group_id" id="groupSelect" class="form-select<?php echo fecls($stu_field_errors, 'group_id'); ?>" onchange="filterOptionalSubjects()">
                             <option value="">Select Group</option>
                             <?php foreach ($groups as $g): ?>
                                 <option value="<?php echo (int) $g['id']; ?>" data-class="<?php echo (int) $g['class_id']; ?>" <?php echo sel($d['group_id'], $g['id']); ?>><?php echo stv($g['group_name']); ?></option>
@@ -881,6 +958,18 @@ function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' :
                         </select>
                         <?php echo fe($stu_field_errors, 'group_id'); ?>
                         <small class="text-muted">Nine/Ten এর মতো যে Class-এ Science/Arts/Commerce Group করা আছে, শুধু সেখানেই এই ফিল্ড দেখাবে।</small>
+                    </div>
+                </div>
+                <div class="row mb-3 align-items-center" id="optionalSubjectRow" style="display:none;">
+                    <label class="col-sm-4 col-form-label fw-bold text-end">4th / Optional Subject</label>
+                    <div class="col-sm-8">
+                        <select name="optional_subject_id" id="optionalSubjectSelect" class="form-select">
+                            <option value="">-- Optional Subject (ঐচ্ছিক) --</option>
+                            <?php foreach ($optional_subjects as $os): ?>
+                                <option value="<?php echo (int) $os['id']; ?>" data-class="<?php echo (int) $os['class_id']; ?>" data-group="<?php echo (int) ($os['group_id'] ?? 0); ?>" <?php echo sel($d['optional_subject_id'] ?? '', $os['id']); ?>><?php echo stv($os['subject_name']); ?><?php echo !empty($os['subject_code']) ? ' (' . stv($os['subject_code']) . ')' : ''; ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <small class="text-muted">নির্বাচিত Class ও Group অনুযায়ী ৪র্থ বিষয়।</small>
                     </div>
                 </div>
                 <div class="row mb-3 align-items-center">
@@ -1364,7 +1453,9 @@ function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' :
 
         <hr>
         <div class="text-center">
-            <button type="submit" name="save_student" class="btn btn-primary px-5 fw-bold" style="background-color:#1e3a8a;">Save</button>
+            <?php if (($d['id'] > 0 && $sa_can_edit) || ($d['id'] <= 0 && $sa_can_add)): ?>
+                <button type="submit" name="save_student" class="btn btn-primary px-5 fw-bold" style="background-color:#1e3a8a;">Save</button>
+            <?php endif; ?>
         </div>
     </form>
 </div>
@@ -1672,17 +1763,18 @@ function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' :
     }
     filterSections();
 
-    // "Group" ফিল্ড — শুধু সেই Class-এ দেখাবে যেখানে Group তৈরি করা আছে (যেমনঃ Nine/Ten এ
-    // Science/Arts/Commerce); বাকি Class (Six/Seven ইত্যাদি) এ ফিল্ডটা লুকানো ও optional থাকে।
+    // "Group" ফিল্ড — শুধু সেই Class-এ দেখাবে যেখানে has_group=1 ও Group তৈরি করা আছে।
     function filterGroups() {
-        const classId = document.getElementById('classSelect').value;
+        const clsSel = document.getElementById('classSelect');
+        const classId = clsSel.value;
+        const hasGroupFlag = clsSel.options[clsSel.selectedIndex]?.dataset.hasGroup === '1';
         const select = document.getElementById('groupSelect');
         const row = document.getElementById('groupFieldRow');
         let hasGroupForClass = false;
 
         Array.from(select.options).forEach(opt => {
             if (!opt.value) { opt.hidden = false; return; }
-            const matches = classId && opt.dataset.class === classId;
+            const matches = hasGroupFlag && classId && opt.dataset.class === classId;
             opt.hidden = !matches;
             if (matches) hasGroupForClass = true;
         });
@@ -1698,6 +1790,37 @@ function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' :
         }
     }
     filterGroups();
+
+    // 4th / Optional Subject ফিল্ড — Class + Group অনুযায়ী ক্যাসকেড
+    function filterOptionalSubjects() {
+        const clsSel = document.getElementById('classSelect');
+        const classId = clsSel ? clsSel.value : '';
+        const grpSel = document.getElementById('groupSelect');
+        const groupId = (grpSel && document.getElementById('groupFieldRow')?.style.display !== 'none') ? grpSel.value : '';
+        const optRow = document.getElementById('optionalSubjectRow');
+        const optSel = document.getElementById('optionalSubjectSelect');
+        if (!optRow || !optSel) return;
+
+        let anyOpt = false;
+        Array.from(optSel.options).forEach(opt => {
+            if (!opt.value) { opt.hidden = false; return; }
+            const okClass = !!classId && opt.dataset.class === classId;
+            const sg = opt.dataset.group || '0';
+            const okGroup = (sg === '0' || !groupId || sg === groupId);
+            const matches = okClass && okGroup;
+            opt.hidden = !matches;
+            if (matches) anyOpt = true;
+        });
+
+        if (anyOpt) {
+            optRow.style.display = '';
+            if (optSel.value && optSel.selectedOptions[0] && optSel.selectedOptions[0].hidden) optSel.value = '';
+        } else {
+            optRow.style.display = 'none';
+            optSel.value = '';
+        }
+    }
+    filterOptionalSubjects();
 
     // "Same as Present Address" — চেক করলে Permanent Address অটো-ফিল হয়
     function copyPresentAddress() {

@@ -15,15 +15,15 @@ if (!function_exists('src_to_embed_url')) {
                 || preg_match('~youtube\.com/embed/([A-Za-z0-9_-]+)~', $url, $m)) {
                 return 'https://www.youtube.com/embed/' . $m[1];
             }
-            return $url;
+            return '';
         }
         if ($type === 'vimeo') {
             if (preg_match('~vimeo\.com/(?:video/)?(\d+)~', $url, $m)) {
                 return 'https://player.vimeo.com/video/' . $m[1];
             }
-            return $url;
+            return '';
         }
-        return $url;
+        return '';
     }
 }
 
@@ -45,16 +45,20 @@ $pdo->exec(
 );
 
 $src_watch_id = (int) ($_GET['watch'] ?? 0);
+require_once __DIR__ . '/../config/branch_scope.php';
+branch_ensure_column($pdo, 'elearning_recorded_classes');
 
+$src_w = ["r.status = 'Active'", 'r.class_id = ?', '(r.section_id IS NULL OR r.section_id = ?)'];
+$src_p = [$student['class_id'], $student['section_id']];
+branch_apply_filter($src_w, $src_p, 'r.branch_id');
 $stmt = $pdo->prepare(
     "SELECT r.*, sub.subject_name
      FROM elearning_recorded_classes r
      LEFT JOIN academic_subjects sub ON sub.id = r.subject_id
-     WHERE r.status = 'Active' AND r.class_id = ?
-       AND (r.section_id IS NULL OR r.section_id = ?)
+     WHERE " . implode(' AND ', $src_w) . "
      ORDER BY r.created_at DESC"
 );
-$stmt->execute([$student['class_id'], $student['section_id']]);
+$stmt->execute($src_p);
 $src_list = $stmt->fetchAll();
 
 $src_watch = null;
@@ -71,11 +75,17 @@ if ($src_watch_id) {
             <strong><?php echo src_e($src_watch['title']); ?></strong>
             <a href="index.php?page=recorded_class" class="btn btn-sm btn-secondary">লিস্টে ফিরুন</a>
         </div>
+        <?php $embedUrl = src_to_embed_url($src_watch['video_url'], $src_watch['video_type']); ?>
+        <?php if ($embedUrl !== ''): ?>
         <div class="ratio ratio-16x9">
-            <iframe src="<?php echo src_e(src_to_embed_url($src_watch['video_url'], $src_watch['video_type'])); ?>"
+            <iframe src="<?php echo src_e($embedUrl); ?>"
+                    sandbox="allow-scripts allow-same-origin allow-presentation"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowfullscreen></iframe>
         </div>
+        <?php else: ?>
+            <div class="alert alert-warning m-3 mb-0">অবৈধ ভিডিও লিংক।</div>
+        <?php endif; ?>
         <?php if ($src_watch['description']): ?>
             <div class="p-3 small"><?php echo nl2br(src_e($src_watch['description'])); ?></div>
         <?php endif; ?>

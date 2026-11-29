@@ -275,7 +275,9 @@ if ($edit_id > 0) {
             <input type="file" name="photo" class="form-control form-control-sm" accept=".jpg,.jpeg,.png,.webp">
             <?php if (!empty($edit_item['photo_path'])): ?><small class="text-muted">বর্তমান: <a href="../<?php echo cv($edit_item['photo_path']); ?>" target="_blank">দেখুন</a></small><?php endif; ?>
         </div>
+        <?php if (canteen_can_action('edit')): ?>
         <div class="col-12"><button type="submit" name="save_item" class="btn btn-success btn-sm px-4">Update Item</button></div>
+        <?php endif; ?>
     </form>
 
     <hr class="mb-4">
@@ -295,7 +297,9 @@ if ($edit_id > 0) {
             <label class="form-label small fw-bold">প্রয়োজনীয় পরিমাণ</label>
             <input type="number" step="0.001" min="0.001" name="qty_required" class="form-control" required>
         </div>
+        <?php if (canteen_can_action('add') || canteen_can_action('edit')): ?>
         <div class="col-md-3"><button type="submit" name="add_recipe_line" class="btn btn-outline-primary">+ Recipe-তে যোগ করো</button></div>
+        <?php endif; ?>
     </form>
 
     <div class="table-responsive">
@@ -308,12 +312,14 @@ if ($edit_id > 0) {
                     <td><?php echo number_format((float) $rl['qty_required'], 3); ?></td>
                     <td><?php echo cv($rl['unit_name'] ?: '-'); ?></td>
                     <td class="text-end">
+                        <?php if (canteen_can_action('delete')): ?>
                         <form method="POST" action="index.php?page=canteen_menu" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                             <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                             <input type="hidden" name="line_id" value="<?php echo (int) $rl['id']; ?>">
                             <input type="hidden" name="menu_item_id" value="<?php echo (int) $edit_item['id']; ?>">
                             <button type="submit" name="delete_recipe_line" class="btn btn-outline-danger btn-sm">Remove</button>
                         </form>
+                        <?php endif; ?>
                     </td>
                 </tr>
             <?php endforeach; else: ?>
@@ -367,7 +373,9 @@ if ($edit_id > 0) {
                 <div class="col-md-4"><input type="number" step="0.01" min="0.01" name="price" class="form-control form-control-sm" placeholder="Price" required></div>
                 <div class="col-md-4"><input type="text" name="description" class="form-control form-control-sm" placeholder="Description (optional)"></div>
                 <div class="col-md-4"><input type="file" name="photo" class="form-control form-control-sm" accept=".jpg,.jpeg,.png,.webp"></div>
+                <?php if (canteen_can_action('add')): ?>
                 <div class="col-md-4"><button type="submit" name="save_item" class="btn btn-success btn-sm w-100">Add Item</button></div>
+                <?php endif; ?>
             </form>
         </div>
 
@@ -376,7 +384,9 @@ if ($edit_id > 0) {
             <form method="POST" action="index.php?page=canteen_menu" class="row g-2 mb-3">
                 <?php echo csrf_field(); ?>
                 <div class="col-md-8"><input type="text" name="category_name" class="form-control form-control-sm" placeholder="যেমন: Snacks, Drinks" required></div>
+                <?php if (canteen_can_action('add')): ?>
                 <div class="col-md-4"><button type="submit" name="add_category" class="btn btn-primary btn-sm w-100">Add Category</button></div>
+                <?php endif; ?>
             </form>
             <table class="table table-sm table-bordered mb-0">
                 <thead class="table-light"><tr><th>#</th><th>Category</th></tr></thead>
@@ -401,7 +411,9 @@ if ($edit_id > 0) {
                     </select>
                 </div>
                 <div class="col-md-4"><input type="text" name="subcategory_name" class="form-control form-control-sm" placeholder="Sub Category Name" required></div>
+                <?php if (canteen_can_action('add')): ?>
                 <div class="col-md-4"><button type="submit" name="add_subcategory" class="btn btn-primary btn-sm w-100">Add Sub Category</button></div>
+                <?php endif; ?>
             </form>
             <table class="table table-sm table-bordered mb-0">
                 <thead class="table-light"><tr><th>#</th><th>Sub Category</th><th>Parent Category</th></tr></thead>
@@ -420,7 +432,9 @@ if ($edit_id > 0) {
             <form method="POST" action="index.php?page=canteen_menu" class="row g-2 mb-3">
                 <?php echo csrf_field(); ?>
                 <div class="col-md-8"><input type="text" name="unit_name" class="form-control form-control-sm" placeholder="যেমন: Plate, Cup, Pcs" required></div>
+                <?php if (canteen_can_action('add')): ?>
                 <div class="col-md-4"><button type="submit" name="add_unit" class="btn btn-primary btn-sm w-100">Add Unit</button></div>
+                <?php endif; ?>
             </form>
             <table class="table table-sm table-bordered mb-0">
                 <thead class="table-light"><tr><th>#</th><th>Unit</th></tr></thead>
@@ -459,12 +473,16 @@ if ($edit_id > 0) {
                             <td><?php echo $recipe_count > 0 ? "<span class=\"badge bg-info\">{$recipe_count} items</span>" : '<span class="badge bg-secondary">সেট করা হয়নি</span>'; ?></td>
                             <td><?php echo $it['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                             <td class="text-nowrap">
+                                <?php if (canteen_can_action('edit')): ?>
                                 <a href="index.php?page=canteen_menu&edit=<?php echo (int) $it['id']; ?>" class="btn btn-outline-primary btn-sm">Edit / Recipe</a>
+                                <?php endif; ?>
+                                <?php if (canteen_can_action('delete')): ?>
                                 <form method="POST" action="index.php?page=canteen_menu" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                     <input type="hidden" name="id" value="<?php echo (int) $it['id']; ?>">
                                     <button type="submit" name="delete_item" class="btn btn-danger btn-sm">Delete</button>
                                 </form>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; else: ?>

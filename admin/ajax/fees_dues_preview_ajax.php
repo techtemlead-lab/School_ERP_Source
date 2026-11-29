@@ -13,8 +13,11 @@ if (!isset($_SESSION['admin_logged'])) {
 }
 
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../config/portal_access.php';
 require_once __DIR__ . '/../../config/branch_scope.php';
 require_once __DIR__ . '/../../config/fees_period_resolver.php';
+
+erp_portal_require_role($pdo, 'admin', ['finance_fees_collection', 'finance_quick_collection']);
 
 $MONTHS = [
     1 => 'January', 2 => 'February', 3 => 'March', 4 => 'April', 5 => 'May', 6 => 'June',

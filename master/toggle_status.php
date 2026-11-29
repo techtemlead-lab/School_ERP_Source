@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/_guard.php';
 require_once __DIR__ . '/_features.php';
+ensureTenantTrashColumns($pdo_master);
 ensureTenantBlockedStatus($pdo_master);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -11,14 +12,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $new_status = $_POST['new_status'] ?? '';
 
         if (in_array($new_status, ['Active', 'Suspended', 'Blocked', 'Cancelled'], true) && $tenant_id) {
-            $stmt = $pdo_master->prepare('UPDATE tenants SET status = ? WHERE id = ?');
+            $stmt = $pdo_master->prepare('UPDATE tenants SET status = ? WHERE id = ? AND deleted_at IS NULL');
             $stmt->execute([$new_status, $tenant_id]);
-            $t = $pdo_master->prepare('SELECT school_name FROM tenants WHERE id=?');
-            $t->execute([$tenant_id]);
-            logActivity($pdo_master, $tenant_id, 'status_changed', ($t->fetchColumn() ?: '') . ' → ' . $new_status);
-            $_SESSION['dash_msg'] = "স্ট্যাটাস বদলে {$new_status} করা হয়েছে।";
+            if ($stmt->rowCount() > 0) {
+                $t = $pdo_master->prepare('SELECT school_name FROM tenants WHERE id=?');
+                $t->execute([$tenant_id]);
+                logActivity($pdo_master, $tenant_id, 'status_changed', ($t->fetchColumn() ?: '') . ' → ' . $new_status);
+                $_SESSION['dash_msg'] = "স্ট্যাটাস বদলে {$new_status} করা হয়েছে।";
+            }
         }
     }
 }
-header('Location: dashboard.php');
+header('Location: client_list.php');
 exit();

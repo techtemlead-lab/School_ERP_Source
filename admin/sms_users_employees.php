@@ -6,7 +6,7 @@
 
 require_once __DIR__ . '/../config/sms.php'; // send_sms()
 
-$is_super_admin = $_SESSION['is_super_admin'] ?? true;
+$is_super_admin = !empty($_SESSION['is_super_admin']);
 $is_admin_type  = ($_SESSION['user_role'] ?? '') === 'Admin';
 if (!$is_super_admin && !$is_admin_type) {
     echo '<div class="card-custom"><div class="alert alert-danger mb-0"><i class="fa-solid fa-lock me-2"></i>শুধুমাত্র <b>Super Admin</b> অথবা <b>Admin</b> এই পেজ অ্যাক্সেস করতে পারবেন।</div></div>';
@@ -16,6 +16,9 @@ if (!$is_super_admin && !$is_admin_type) {
 // employees.password / must_change_password কলাম না থাকলে নিরাপদে যোগ করা হচ্ছে
 function sse_ensure_column(PDO $pdo, string $table, string $column, string $definition): void
 {
+    if (!preg_match('/^[a-zA-Z0-9_]+$/', $table) || !preg_match('/^[a-zA-Z0-9_]+$/', $column)) {
+        return;
+    }
     $chk = $pdo->prepare(
         "SELECT COLUMN_NAME FROM information_schema.COLUMNS
          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?"
@@ -25,8 +28,10 @@ function sse_ensure_column(PDO $pdo, string $table, string $column, string $defi
         $pdo->exec("ALTER TABLE `$table` ADD COLUMN `$column` $definition");
     }
 }
-sse_ensure_column($pdo, 'employees', 'password', 'VARCHAR(255) NULL');
-sse_ensure_column($pdo, 'employees', 'must_change_password', 'TINYINT(1) NOT NULL DEFAULT 1');
+if (erp_once_per_pdo($pdo, 'sse_emp_cols')) {
+    sse_ensure_column($pdo, 'employees', 'password', 'VARCHAR(255) NULL');
+    sse_ensure_column($pdo, 'employees', 'must_change_password', 'TINYINT(1) NOT NULL DEFAULT 1');
+}
 
 function sev($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -46,18 +51,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isset($_POST['reset_password'])) {
         $id = (int) ($_POST['id'] ?? 0);
-        $reset_emp_name = $pdo->prepare("SELECT name, employee_id, mobile FROM employees WHERE id = ?");
-        $reset_emp_name->execute([$id]);
+        [$bf_sql, $bf_params] = branch_sql_and('branch_id');
+        $reset_emp_name = $pdo->prepare("SELECT name, employee_id, mobile FROM employees WHERE id = ?" . $bf_sql . " LIMIT 1");
+        $reset_emp_name->execute(array_merge([$id], $bf_params));
         $reset_emp = $reset_emp_name->fetch() ?: [];
+        if (!$reset_emp) {
+            $_SESSION['se_err'] = 'এমপ্লয়ি খুঁজে পাওয়া যায়নি বা আপনার ব্রাঞ্চের আওতাভুক্ত নয়।';
+            header('Location: index.php?page=sms_users_employees');
+            exit();
+        }
         $reset_emp_name_val = $reset_emp['name'] ?? '';
         require_once __DIR__ . '/../config/default_password.php';
-        $pdo->prepare("UPDATE employees SET password = NULL, must_change_password = 1 WHERE id = ?")->execute([$id]);
-        $_SESSION['se_msg'] = 'পাসওয়ার্ড ডিফল্টে (' . erp_default_password() . ') রিসেট করা হয়েছে। এখন এই পাসওয়ার্ড দিয়ে লগইন করা যাবে; লগইনের পর পাসওয়ার্ড বদলাতে হবে।';
+        $temp_pw = erp_generate_temp_password();
+        $temp_hash = password_hash($temp_pw, PASSWORD_DEFAULT);
+        $pdo->prepare("UPDATE employees SET password = ?, must_change_password = 1 WHERE id = ?")->execute([$temp_hash, $id]);
+        $_SESSION['se_msg'] = 'নতুন অস্থায়ী পাসওয়ার্ড (' . $temp_pw . ') সেট করা হয়েছে। প্রথমবার লগইনের পর পাসওয়ার্ড বদলাতে হবে।';
         // Password Reset SMS (SMS Template Settings-এ "Employee / Teacher Password Reset SMS" চালু থাকলে কর্মচারীর নিজের নম্বরে)
-        if ($reset_emp && !empty($reset_emp['mobile']) && sms_template_enabled($pdo, 'employee_password_reset')) {
+        if (!empty($reset_emp['mobile']) && sms_template_enabled($pdo, 'employee_password_reset')) {
             $rs_inst = $pdo->query("SELECT institute_name FROM institute_settings WHERE id = 1")->fetch();
             $rs_msg = sms_template_render($pdo, 'employee_password_reset', [
-                'NAME' => $reset_emp['name'], 'EMPLOYEE_ID' => $reset_emp['employee_id'], 'PASSWORD' => erp_default_password(),
+                'NAME' => $reset_emp['name'], 'EMPLOYEE_ID' => $reset_emp['employee_id'], 'PASSWORD' => $temp_pw,
                 'SCHOOL_NAME' => $rs_inst['institute_name'] ?? ($GLOBALS['tenant']['school_name'] ?? 'School'), 'LOGIN_URL' => sms_portal_login_url('teacher'),
             ]);
             $rs_res = send_sms($pdo, $reset_emp['mobile'], $rs_msg);
@@ -94,8 +107,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $inst_name = $inst['institute_name'] ?? ($GLOBALS['tenant']['school_name'] ?? 'School');
 
             $in = implode(',', array_fill(0, count($ids), '?'));
-            $stmt = $pdo->prepare("SELECT id, employee_id, name, mobile, password, must_change_password FROM employees WHERE id IN ($in)");
-            $stmt->execute($ids);
+            $w_sel = ["id IN ($in)"];
+            $p_sel = $ids;
+            branch_apply_filter($w_sel, $p_sel);
+            $stmt = $pdo->prepare("SELECT id, employee_id, name, mobile, password, must_change_password FROM employees WHERE " . implode(' AND ', $w_sel));
+            $stmt->execute($p_sel);
             $employees = $stmt->fetchAll();
 
             require_once __DIR__ . '/../config/default_password.php';
@@ -103,13 +119,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // SMS Template Settings-এ "Employee / Teacher Login Info SMS" বন্ধ করা থাকলে কিছু পাঠানো/পাসওয়ার্ড বদলানো হবে না
             $li_off = !sms_template_enabled($pdo, 'employee_login_info');
             if ($li_off) { $employees = []; }
+            $upd_pw = $pdo->prepare("UPDATE employees SET password = ?, must_change_password = 1 WHERE id = ?");
             foreach ($employees as $e) {
                 if (empty($e['mobile'])) { $failed++; continue; }
                 // যে ইউজার নিজে পাসওয়ার্ড বদলে ফেলেছে তার পাসওয়ার্ড বদলানো হবে না (Reset বাটন ব্যবহার করুন)
                 if (!empty($e['password']) && empty($e['must_change_password'])) { $skipped++; continue; }
-                // নিজের পাসওয়ার্ড সেট না করা ইউজার (বা আগে অস্থায়ী পাসওয়ার্ড পাওয়া) → ডিফল্টে ফিরিয়ে SMS
-                $pdo->prepare("UPDATE employees SET password = NULL, must_change_password = 1 WHERE id = ?")->execute([(int) $e['id']]);
-                $temp_pw = erp_default_password();
+                // নিজের পাসওয়ার্ড সেট না করা ইউজার → নতুন অস্থায়ী পাসওয়ার্ড তৈরি করে SMS
+                $temp_pw = erp_generate_temp_password();
+                $upd_pw->execute([password_hash($temp_pw, PASSWORD_DEFAULT), (int) $e['id']]);
                 // SMS Template Settings > "Employee / Teacher Login Info SMS" থেকে
                 $message = sms_template_render($pdo, 'employee_login_info', [
                     'NAME' => $e['name'], 'EMPLOYEE_ID' => $e['employee_id'], 'PASSWORD' => $temp_pw,
@@ -272,7 +289,7 @@ $site_url = (isset($_SERVER['HTTPS']) ? 'https://' : 'http://') . ($_SERVER['HTT
                             <td><?php echo sev($row['name']); ?></td>
                             <td><?php echo sev($row['designation_title'] ?? '-'); ?></td>
                             <td class="text-nowrap">
-                                <button type="button" class="btn btn-sm btn-outline-primary" onclick="return seRowAction('index.php?page=sms_users_employees', {id: <?php echo (int) $row['id']; ?>, reset_password: '1'}, <?php echo htmlspecialchars(json_encode($row['name'] . '-এর পাসওয়ার্ড ডিফল্টে (123456) রিসেট হবে, নিশ্চিত?'), ENT_QUOTES, 'UTF-8'); ?>);">Change Password</button>
+                                <button type="button" class="btn btn-sm btn-outline-primary" onclick="return seRowAction('index.php?page=sms_users_employees', {id: <?php echo (int) $row['id']; ?>, reset_password: '1'}, <?php echo htmlspecialchars(json_encode($row['name'] . '-এর জন্য নতুন অস্থায়ী পাসওয়ার্ড তৈরি হবে, নিশ্চিত?'), ENT_QUOTES, 'UTF-8'); ?>);">Change Password</button>
                                 <button type="button" class="btn btn-sm btn-success" onclick="return seRowAction('index.php?page=sms_users_employees', {'ids[]': <?php echo (int) $row['id']; ?>, send_sms: '1'}, null);">Send SMS</button>
                             </td>
                         </tr>

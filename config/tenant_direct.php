@@ -14,7 +14,7 @@ require_once __DIR__ . '/master_db.php'; // $pdo_master
 if (!function_exists('connect_tenant_db')) {
     function connect_tenant_db(array $tenant_row): PDO
     {
-        return new PDO(
+        $pdo = new PDO(
             "mysql:host={$tenant_row['db_host']};dbname={$tenant_row['db_name']};charset=utf8mb4",
             $tenant_row['db_user'],
             $tenant_row['db_pass'],
@@ -24,12 +24,14 @@ if (!function_exists('connect_tenant_db')) {
                 PDO::ATTR_EMULATE_PREPARES   => false,
             ]
         );
+        $pdo->exec("SET time_zone = '+06:00'");
+        return $pdo;
     }
 }
 if (!function_exists('get_tenant_by_code')) {
     function get_tenant_by_code(PDO $pdo_master, string $school_code): ?array
     {
-        $stmt = $pdo_master->prepare('SELECT * FROM tenants WHERE school_code = ? LIMIT 1');
+        $stmt = $pdo_master->prepare('SELECT * FROM tenants WHERE school_code = ? AND deleted_at IS NULL LIMIT 1');
         $stmt->execute([$school_code]);
         return $stmt->fetch() ?: null;
     }
@@ -37,6 +39,6 @@ if (!function_exists('get_tenant_by_code')) {
 if (!function_exists('get_all_active_tenants')) {
     function get_all_active_tenants(PDO $pdo_master): array
     {
-        return $pdo_master->query("SELECT * FROM tenants WHERE status = 'Active'")->fetchAll();
+        return $pdo_master->query("SELECT * FROM tenants WHERE status = 'Active' AND deleted_at IS NULL")->fetchAll();
     }
 }

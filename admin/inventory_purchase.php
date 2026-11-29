@@ -155,7 +155,9 @@ $suppliers = $pdo->query("SELECT * FROM inv_suppliers ORDER BY name")->fetchAll(
                 <button type="button" class="btn btn-outline-primary btn-sm mb-3" onclick="invAddPurchaseRow()">+ Item যোগ করুন</button>
                 <div class="fw-bold mb-3">Total: ৳<span id="purchaseGrandTotal">0.00</span></div>
 
+                <?php if (perm_action_allowed($pdo, 'inventory_purchase', 'add')): ?>
                 <button type="submit" name="purchase_submit" class="btn btn-success">Purchase সম্পন্ন করুন</button>
+                <?php endif; ?>
             </form>
         </div>
 
@@ -166,7 +168,9 @@ $suppliers = $pdo->query("SELECT * FROM inv_suppliers ORDER BY name")->fetchAll(
                 <div class="col-md-4"><input type="text" name="supplier_new_name" class="form-control form-control-sm" placeholder="Supplier Name" required></div>
                 <div class="col-md-3"><input type="tel" name="supplier_phone" class="form-control form-control-sm phone-11" inputmode="numeric" maxlength="11" pattern="[0-9]{11}" title="১১ ডিজিটের মোবাইল নম্বর দিন" placeholder="Phone (optional)"></div>
                 <div class="col-md-3"><input type="text" name="supplier_address" class="form-control form-control-sm" placeholder="Address (optional)"></div>
+                <?php if (perm_action_allowed($pdo, 'inventory_purchase', 'add')): ?>
                 <div class="col-md-2"><button type="submit" name="add_supplier" class="btn btn-primary btn-sm w-100">Add Supplier</button></div>
+                <?php endif; ?>
             </form>
             <table class="table table-sm table-bordered mb-0">
                 <thead class="table-light"><tr><th>#</th><th>Name</th><th>Phone</th><th>Address</th></tr></thead>

@@ -184,7 +184,13 @@ if (!function_exists('ac_asset_url')) {
         if ($p === '') {
             return '';
         }
-        if (preg_match('#^(https?://|data:|\.\./)#i', $p)) {
+        if (preg_match('#^https?://#i', $p) || preg_match('#^data:image/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/=]+$#i', $p)) {
+            return $p;
+        }
+        if (preg_match('/^[a-z][a-z0-9+\-.]*:/i', $p) || str_starts_with($p, '//')) {
+            return '';
+        }
+        if (str_starts_with($p, '../')) {
             return $p;
         }
         return '../' . ltrim($p, '/');
@@ -679,6 +685,7 @@ if (!function_exists('ac_default_instructions')) {
 if (!function_exists('ac_ensure_instructions_table')) {
     function ac_ensure_instructions_table(PDO $pdo): void
     {
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'ac_instructions_table')) { return; }
         $pdo->exec(
             "CREATE TABLE IF NOT EXISTS admit_card_instructions (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -901,6 +908,7 @@ if (!function_exists('ac_default_settings')) {
 if (!function_exists('ac_ensure_settings_table')) {
     function ac_ensure_settings_table(PDO $pdo): void
     {
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'ac_settings_table')) { return; }
         $pdo->exec(
             "CREATE TABLE IF NOT EXISTS admit_card_settings (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1333,7 +1341,7 @@ if (!function_exists('ac_css')) {
     background: linear-gradient(135deg, #0f3d3e 0%, #0f766e 100%);
 }
 .admitcard2 .ad-logo {
-    width: 48px; height: 48px; flex: 0 0 48px; border-radius: 50%; background: #fff; padding: 3px;
+    min-width: 48px; max-width: 96px; height: 48px; flex: 0 0 auto; border-radius: 8px; background: #fff; padding: 3px 5px;
     display: flex; align-items: center; justify-content: center; overflow: hidden;
 }
 .admitcard2 .ad-logo img { max-width: 100%; max-height: 100%; object-fit: contain; }

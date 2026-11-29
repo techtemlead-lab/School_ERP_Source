@@ -12,8 +12,19 @@
  * (php এর সঠিক পাথ ExonHost সাপোর্ট থেকে জেনে নিও, সাধারণত `which php` দিয়ে বের করা যায়)
  */
 
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit('CLI only');
+}
+
 require_once __DIR__ . '/../config/master_db.php'; // $pdo_master
 
+if ((int) $pdo_master->query("SELECT GET_LOCK('school_erp_sub_check', 0)")->fetchColumn() !== 1) {
+    fwrite(STDERR, "Subscription check already running.\n");
+    exit(0);
+}
+
+try {
 $today = date('Y-m-d');
 
 // Trial শেষ হয়ে grace period ও পার হয়ে গেছে এমন স্কুল
@@ -21,6 +32,7 @@ $stmt = $pdo_master->prepare("
     SELECT id, school_name, school_code, trial_ends_at, grace_days
     FROM tenants
     WHERE status = 'Active'
+      AND deleted_at IS NULL
       AND plan = 'Trial'
       AND trial_ends_at IS NOT NULL
       AND DATE_ADD(trial_ends_at, INTERVAL grace_days DAY) < ?
@@ -33,6 +45,7 @@ $stmt2 = $pdo_master->prepare("
     SELECT id, school_name, school_code, subscription_ends_at, grace_days
     FROM tenants
     WHERE status = 'Active'
+      AND deleted_at IS NULL
       AND plan != 'Trial'
       AND subscription_ends_at IS NOT NULL
       AND DATE_ADD(subscription_ends_at, INTERVAL grace_days DAY) < ?
@@ -51,3 +64,6 @@ foreach ($to_suspend as $t) {
 }
 
 echo "\n--- সম্পন্ন। {$suspended_count} টা স্কুল Suspended করা হয়েছে। তারিখ: {$today} ---\n";
+} finally {
+    $pdo_master->query("SELECT RELEASE_LOCK('school_erp_sub_check')");
+}

@@ -1,4 +1,5 @@
 <?php
+if (!defined('ERP_LANDING_ENTRY')) { http_response_code(404); exit; }
 require_once __DIR__.'/layout.php';
 landing_header('One connected school. A simpler working day.','Manage admissions, students, attendance, fees and results with School ERP. Explore our Bangladesh school demo or request a dedicated walkthrough.');
 ?>

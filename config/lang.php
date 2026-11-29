@@ -43,10 +43,16 @@ function current_lang(): string
  */
 function lang_switch_url(string $lang): string
 {
-    $params = $_GET;
+    $params = [];
+    foreach ($_GET as $k => $v) {
+        if (is_string($k) && is_scalar($v)) {
+            $params[$k] = (string) $v;
+        }
+    }
     $params['lang'] = $lang;
-    $path = strtok($_SERVER['REQUEST_URI'] ?? 'index.php', '?');
-    return htmlspecialchars($path . '?' . http_build_query($params));
+    $path = str_replace(["\r", "\n"], '', (string) strtok((string) ($_SERVER['REQUEST_URI'] ?? 'index.php'), '?'));
+    if ($path === '' || str_starts_with($path, '//')) { $path = 'index.php'; }
+    return htmlspecialchars($path . '?' . http_build_query($params), ENT_QUOTES, 'UTF-8');
 }
 
 /**
@@ -207,7 +213,7 @@ function site_i18n_dictionary(): array
         // ---------- VIDEO SAMPLES ----------
         'class_play_kg'         => ['bn' => 'প্লে - কেজি (Play - KG)', 'en' => 'Play - KG'],
         'class_1_5'             => ['bn' => '১ম - ৫ম শ্রেণি', 'en' => 'Class 1 - 5'],
-        'class_6_8'             => ['bn' => '৬ষ্ঠ - ৮TM শ্রেণি', 'en' => 'Class 6 - 8'],
+        'class_6_8'             => ['bn' => '৬ষ্ঠ - ৮ম শ্রেণি', 'en' => 'Class 6 - 8'],
         'class_9_10'            => ['bn' => '৯ম - ১০ম শ্রেণি', 'en' => 'Class 9 - 10'],
         'class_11_12'           => ['bn' => 'একাদশ - দ্বাদশ শ্রেণি', 'en' => 'Class 11 - 12'],
         'video1_title'          => ['bn' => 'মজার ছড়ায় বাংলা বর্ণমালা শিক্ষা', 'en' => 'Learning the Bangla Alphabet with Fun Rhymes'],
@@ -399,6 +405,98 @@ function site_i18n_dictionary(): array
         'rs_pass_rate'          => ['bn' => 'পাস রেট', 'en' => 'Pass Rate'],
         'rs_grade_distribution' => ['bn' => 'গ্রেড অনুযায়ী বিতরণ (জিপিএ)', 'en' => 'Grade-wise Distribution (GPA)'],
         'rs_no_result_found'    => ['bn' => 'এই ফিল্টারে কোনো স্টুডেন্টের ফলাফল পাওয়া যায়নি (সাবজেক্ট বরাদ্দ করা নেই অথবা কোনো স্টুডেন্ট নেই)।', 'en' => 'No student results found for this filter (either no subjects are assigned or there are no students).'],
+
+        // ---------- MULTI-PAGE NAVIGATION & INSTITUTIONAL PAGES ----------
+        'nav_academics'         => ['bn' => 'একাডেমিক', 'en' => 'Academics'],
+        'nav_curriculum'        => ['bn' => 'শিক্ষাক্রম ও সুবিধাসমূহ', 'en' => 'Programs & Facilities'],
+        'nav_syllabus_downloads'=> ['bn' => 'সিলেবাস ও ডাউনলোড', 'en' => 'Syllabus & Downloads'],
+        'nav_events'            => ['bn' => 'ইভেন্ট ও ক্যালেন্ডার', 'en' => 'Events & Calendar'],
+        'nav_news_label'        => ['bn' => 'সংবাদ ও মিডিয়া', 'en' => 'News & Media'],
+        'nav_why_choose'        => ['bn' => 'কেন আমাদের প্রতিষ্ঠান', 'en' => 'Why Choose Us'],
+        'nav_messages'          => ['bn' => 'নেতৃত্বের বাণী', 'en' => 'Messages'],
+        'nav_branches'          => ['bn' => 'সকল শাখা', 'en' => 'All Branches'],
+        'nav_facilities'        => ['bn' => 'সুযোগ-সুবিধা', 'en' => 'Facilities'],
+        'page_about_sub'        => ['bn' => 'আমাদের ইতিহাস, লক্ষ্য, উদ্দেশ্য এবং প্রতিষ্ঠানের অবকাঠামোগত তথ্যাবলী', 'en' => 'Our history, mission, vision, and institutional overview'],
+        'page_academics_title'  => ['bn' => 'একাডেমিক ও ডাউনলোড কর্নার', 'en' => 'Academics & Downloads'],
+        'page_academics_sub'    => ['bn' => 'শ্রেণিভিত্তিক শিক্ষাক্রম, সিলেবাস, একাডেমিক ক্যালেন্ডার, রুটিন ও ফরম ডাউনলোড করুন', 'en' => 'Explore classes, curriculum, syllabi, academic calendars, routines, and downloadable forms'],
+        'page_videos_title'     => ['bn' => 'ভিডিও ক্লাস লাইব্রেরি', 'en' => 'Video Class Library'],
+        'page_videos_sub'       => ['bn' => 'আমাদের শিক্ষকমণ্ডলীর রেকর্ডকৃত বিষয়ভিত্তিক অনলাইন ক্লাসসমূহ দেখুন', 'en' => 'Watch recorded subject lessons prepared by our faculty members'],
+        'page_events_title'     => ['bn' => 'ইভেন্ট ও কার্যক্রম', 'en' => 'Events & Activities'],
+        'page_events_sub'       => ['bn' => 'প্রতিষ্ঠানের আসন্ন ও বিগত সাংস্কৃতিক, ক্রীড়া ও সহশিক্ষা কার্যক্রমসমূহ', 'en' => 'Upcoming and past cultural, sports, and co-curricular institutional events'],
+        'page_news_title'       => ['bn' => 'সংবাদ ও অর্জন', 'en' => 'News & Achievements'],
+        'page_news_sub'         => ['bn' => 'প্রতিষ্ঠানের সাম্প্রতিক সংবাদ, সাফল্য ও গুরুত্বপূর্ণ আপডেটসমূহ', 'en' => 'Latest institutional news, achievements, and official updates'],
+        'page_careers_title'    => ['bn' => 'ক্যারিয়ার ও নিয়োগ বিজ্ঞপ্তি', 'en' => 'Careers & Recruitment'],
+        'page_careers_sub'      => ['bn' => 'যোগ্য ও নিবেদিতপ্রাণ শিক্ষক-কর্মকর্তা হিসেবে আমাদের দলে যোগ দিন', 'en' => 'Explore open teaching and administrative career opportunities'],
+        'page_contact_title'    => ['bn' => 'যোগাযোগ ও অনুসন্ধান', 'en' => 'Contact & Inquiries'],
+        'page_contact_sub'      => ['bn' => 'যেকোনো প্রশ্ন, ভর্তি তথ্য বা পরামর্শের জন্য আমাদের সাথে সরাসরি যোগাযোগ করুন', 'en' => 'Reach out for admissions, general inquiries, or campus visits'],
+        'page_teachers_title'   => ['bn' => 'শিক্ষকমণ্ডলী ও কর্মকর্তা', 'en' => 'Faculty & Staff'],
+        'page_teachers_sub'     => ['bn' => 'আমাদের অভিজ্ঞ শিক্ষকমণ্ডলী, প্রশাসনিক কর্মকর্তা ও পরিচালনা পর্ষদ', 'en' => 'Meet our experienced faculty, administrative staff, and governing bodies'],
+        'page_gallery_title'    => ['bn' => 'ফটো গ্যালারি', 'en' => 'Photo Gallery'],
+        'page_gallery_sub'      => ['bn' => 'ক্যাম্পাসের স্মরণীয় মুহূর্ত, অনুষ্ঠান এবং সহশিক্ষা কার্যক্রমের স্থিরচিত্র', 'en' => 'Highlights of campus life, ceremonies, and student activities'],
+        'page_branches_title'   => ['bn' => 'আমাদের শাখাসমূহ', 'en' => 'Our Campuses & Branches'],
+        'page_branches_sub'     => ['bn' => 'প্রতিষ্ঠানের প্রতিটি শাখার ঠিকানা, হেল্পলাইন ও লোকেশন ম্যাপ', 'en' => 'Addresses, helplines, and location maps for all campus branches'],
+        'downloads_heading'     => ['bn' => 'সিলেবাস, রুটিন ও ফরম ডাউনলোড', 'en' => 'Syllabus, Routines & Forms Download'],
+        'upcoming_events'       => ['bn' => 'আসন্ন ইভেন্ট', 'en' => 'Upcoming Events'],
+        'past_events'           => ['bn' => 'বিগত ইভেন্ট', 'en' => 'Past Events'],
+        'open_positions'        => ['bn' => 'চলমান নিয়োগ বিজ্ঞপ্তি', 'en' => 'Open Positions'],
+        'send_message_btn'      => ['bn' => 'বার্তা পাঠান', 'en' => 'Send Message'],
+        'your_name'             => ['bn' => 'আপনার নাম', 'en' => 'Your Name'],
+        'your_phone'            => ['bn' => 'মোবাইল নম্বর', 'en' => 'Phone Number'],
+        'your_email'            => ['bn' => 'ইমেইল (ঐচ্ছিক)', 'en' => 'Email (Optional)'],
+        'subject_lbl'           => ['bn' => 'বিষয়', 'en' => 'Subject'],
+        'your_message'          => ['bn' => 'আপনার বার্তা', 'en' => 'Your Message'],
+        'select_branch_opt'     => ['bn' => 'শাখা নির্বাচন করুন (ঐচ্ছিক)', 'en' => 'Select Branch (Optional)'],
+        'contact_sent_ok'       => ['bn' => 'আপনার বার্তাটি সফলভাবে পাঠানো হয়েছে। কর্তৃপক্ষ শীঘ্রই যোগাযোগ করবে।', 'en' => 'Your message has been sent successfully. Our office will respond soon.'],
+        'contact_err_required'  => ['bn' => 'অনুগ্রহ করে আপনার নাম এবং বার্তা লিখুন।', 'en' => 'Please enter your name and message.'],
+        'contact_err_rate'      => ['bn' => 'কিছুক্ষণ পর আবার চেষ্টা করুন।', 'en' => 'Please wait a moment before sending another message.'],
+        'no_videos_found'       => ['bn' => 'কোনো ভিডিও ক্লাস পাওয়া যায়নি।', 'en' => 'No video classes found.'],
+        'no_events_found'       => ['bn' => 'কোনো ইভেন্ট পাওয়া যায়নি।', 'en' => 'No events found.'],
+        'no_careers_found'      => ['bn' => 'বর্তমানে কোনো নিয়োগ বিজ্ঞপ্তি নেই।', 'en' => 'No active job openings at the moment.'],
+        'no_downloads_found'    => ['bn' => 'কোনো ডাউনলোডযোগ্য ফাইল পাওয়া যায়নি।', 'en' => 'No downloadable documents found.'],
+        'all_categories'        => ['bn' => 'সব ক্যাটাগরি', 'en' => 'All Categories'],
+        'quick_links'           => ['bn' => 'দ্রুত লিংক', 'en' => 'Quick Links'],
+        'portals_label'         => ['bn' => 'পোর্টাল ও ফলাফল', 'en' => 'Portals & Results'],
+        'read_full_story'       => ['bn' => 'সম্পূর্ণ পড়ুন', 'en' => 'Read Full Story'],
+        'back_to_news'          => ['bn' => 'সকল সংবাদে ফিরে যান', 'en' => 'Back to All News'],
+        'video_lessons'         => ['bn' => 'ভিডিও ক্লাস', 'en' => 'Video Classes'],
+        'open_branches_lbl'     => ['bn' => 'শাখাসমূহ', 'en' => 'Campuses'],
+        'upcoming_events_heading'=> ['bn' => 'সাম্প্রতিক ও আসন্ন ইভেন্ট', 'en' => 'Recent & Upcoming Events'],
+        'latest_notices_heading'=> ['bn' => 'সাম্প্রতিক নোটিশ', 'en' => 'Latest Notices'],
+        'view_all'              => ['bn' => 'সবগুলো দেখুন', 'en' => 'View All'],
+        'all_albums_opt'        => ['bn' => 'সকল অ্যালবাম', 'en' => 'All Albums'],
+
+        // ---------- MULTI-TEMPLATE HOMEPAGE KEYS ----------
+        'founded_lbl'               => ['bn' => 'প্রতিষ্ঠিত', 'en' => 'Founded'],
+        'academic_wings_heading'    => ['bn' => 'একাডেমিক কার্যক্রম ও সুবিধাসমূহ', 'en' => 'Academic Programs & Wings'],
+        'academic_wings_sub'        => ['bn' => 'মানসম্মত শিক্ষা, আধুনিক বিজ্ঞানাগার ও সহশিক্ষা কার্যক্রম', 'en' => 'Structured curriculum, modern labs, and holistic student growth'],
+        'campus_gallery_heading'    => ['bn' => 'ক্যাম্পাস গ্যালারি', 'en' => 'Campus Gallery'],
+        'important_links_downloads' => ['bn' => 'গুরুত্বপূর্ণ ডাউনলোড ও লিংক', 'en' => 'Important Downloads & Links'],
+        'vision_mission_label'      => ['bn' => 'লক্ষ্য ও উদ্দেশ্য', 'en' => 'Vision & Mission'],
+        'vision_default_text'       => ['bn' => 'নৈতিক মূল্যবোধ, সৃজনশীলতা এবং বৈশ্বিক দক্ষতায় সমৃদ্ধ আগামী প্রজন্ম গড়ে তোলা।', 'en' => 'Nurturing curious, ethical, and globally minded learners prepared to lead with purpose.'],
+        'mission_default_text'      => ['bn' => 'নিরাপদ ও অন্তর্ভুক্তিমূলক পরিবেশে আধুনিক শিক্ষাদান, গবেষণা ও সহশিক্ষা কার্যক্রমের সমন্বয় ঘটানো।', 'en' => 'Delivering rigorous academics, inquiry-led learning, and compassionate mentorship in an inclusive campus.'],
+        'our_pillars_heading'       => ['bn' => 'শিক্ষার মূল স্তম্ভসমূহ', 'en' => 'Pillars of Academic Excellence'],
+        'featured_story_heading'    => ['bn' => 'ক্যাম্পাস ভিডিও ও অধ্যক্ষের বাণী', 'en' => 'Campus Story & Leadership'],
+        'admissions_open_badge'     => ['bn' => 'ভর্তি কার্যক্রম চলমান', 'en' => 'Admissions Open'],
+        'admissions_cta_title'      => ['bn' => 'আপনার সন্তানের উজ্জ্বল ভবিষ্যতের যাত্রা শুরু করুন', 'en' => "Begin Your Child's Journey With Us"],
+        'admissions_cta_desc'       => ['bn' => 'অনলাইনে ভর্তি আবেদন করুন অথবা একাডেমিক প্রসপেক্টাস ও সিলেবাস ডাউনলোড করুন।', 'en' => 'Submit an online admission application or download our academic prospectus, calendar, and forms.'],
+        'download_prospectus_btn'   => ['bn' => 'সিলেবাস ও ফরম ডাউনলোড', 'en' => 'Downloads & Forms'],
+        'live_dock_title'           => ['bn' => 'লাইভ নোটিশ ও ডাউনলোড ডক', 'en' => 'Live Notice & Action Dock'],
+        'quick_portals_title'       => ['bn' => 'দ্রুত পোর্টাল এক্সেস', 'en' => 'Quick Portals'],
+        'board_results_heading'     => ['bn' => 'বোর্ড পরীক্ষার ফলাফল ও অর্জন', 'en' => 'Board Results & Achievements'],
+        'tab_notices'               => ['bn' => 'নোটিশ', 'en' => 'Notices'],
+        'tab_downloads'             => ['bn' => 'ডাউনলোড', 'en' => 'Downloads'],
+        'tab_news'                  => ['bn' => 'সংবাদ', 'en' => 'News'],
+        'tab_events'                => ['bn' => 'ইভেন্ট', 'en' => 'Events'],
+        'inquiry_cta_title'         => ['bn' => 'ভর্তি বা ক্যাম্পাস সম্পর্কে কোনো প্রশ্ন আছে?', 'en' => 'Have Questions About Admissions or Campus Life?'],
+        'inquiry_cta_desc'          => ['bn' => 'সরাসরি আমাদের অফিসে বার্তা পাঠান — আমাদের ভর্তি ও একাডেমিক দল শীঘ্রই যোগাযোগ করবে।', 'en' => 'Send a direct inquiry to our admissions and academic office and our team will respond promptly.'],
+        'contact_office_btn'        => ['bn' => 'যোগাযোগ পেজে যান', 'en' => 'Visit Contact Page'],
+        'campus_tour_btn'           => ['bn' => 'শাখা ও ম্যাপ দেখুন', 'en' => 'Campuses & Map'],
+        'exam_results_btn'          => ['bn' => 'পরীক্ষার ফলাফল', 'en' => 'Exam Results'],
+        'notice_archive_btn'        => ['bn' => 'নোটিশ আর্কাইভ', 'en' => 'Notice Archive'],
+        'faculty_spotlight_title'   => ['bn' => 'অভিজ্ঞ শিক্ষকমণ্ডলী', 'en' => 'Distinguished Faculty'],
+        'no_board_results'          => ['bn' => 'বোর্ড ফলাফলের লিংক শীঘ্রই যুক্ত হবে।', 'en' => 'Board result links will be published soon.'],
+        'watch_video_btn'           => ['bn' => 'ভিডিও দেখুন', 'en' => 'Watch Video'],
+        'explore_academics_btn'     => ['bn' => 'একাডেমিক তথ্য', 'en' => 'Explore Academics'],
     ];
 }
 

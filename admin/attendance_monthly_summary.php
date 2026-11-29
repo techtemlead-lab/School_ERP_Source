@@ -47,8 +47,26 @@ $submitted = isset($_GET['submit']);
 $sessions_list = $pdo->query("SELECT id, session_name FROM academic_sessions WHERE status = 'Active' ORDER BY id DESC")->fetchAll();
 $classes_list  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
 $shifts_list   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
-$sections_list = $pdo->query("SELECT id, section_name, class_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
+$dms_sec_w = ["status = 'Active'"]; $dms_sec_p = [];
+branch_apply_filter($dms_sec_w, $dms_sec_p);
+$dms_sec_st = $pdo->prepare("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE " . implode(' AND ', $dms_sec_w) . " ORDER BY section_name ASC");
+$dms_sec_st->execute($dms_sec_p);
+$sections_list = $dms_sec_st->fetchAll();
 $years_range   = range((int) date('Y') + 1, 2023);
+
+if ($f_shift > 0) {
+    $valid_shifts = array_flip(array_map('intval', array_column($shifts_list, 'id')));
+    if (!isset($valid_shifts[$f_shift])) { $f_shift = 0; }
+}
+if ($f_section > 0) {
+    $valid_sec = false;
+    foreach ($sections_list as $sec) {
+        if ((int) $sec['id'] === $f_section && (!$f_class || (int) $sec['class_id'] === $f_class) && (!$f_shift || empty($sec['shift_id']) || (int) $sec['shift_id'] === $f_shift)) {
+            $valid_sec = true; break;
+        }
+    }
+    if (!$valid_sec) { $f_section = 0; }
+}
 
 // -----------------------------------------------------------
 // Report — সিলেক্ট করা মাসে ফিল্টার অনুযায়ী সব স্টুডেন্টের অ্যাগ্রিগেট কাউন্ট
@@ -211,8 +229,8 @@ $display_month_year = ($months[$f_month] ?? '') . ' ' . $f_year;
                 <label class="form-label fw-bold small">Section</label>
                 <select name="f_section" class="form-select">
                     <option value="0">-- Select Section --</option>
-                    <?php foreach ($sections_list as $sec): if ($f_class && (int) $sec['class_id'] !== $f_class) continue; ?>
-                        <option value="<?php echo (int) $sec['id']; ?>" <?php echo $f_section === (int) $sec['id'] ? 'selected' : ''; ?>><?php echo dms_esc($sec['section_name']); ?></option>
+                    <?php foreach ($sections_list as $sec): $sec_hidden = ($f_class && (int) $sec['class_id'] !== $f_class) || ($f_shift && !empty($sec['shift_id']) && (int) $sec['shift_id'] !== $f_shift); ?>
+                        <option value="<?php echo (int) $sec['id']; ?>" data-class="<?php echo (int) $sec['class_id']; ?>" data-shift="<?php echo (int) ($sec['shift_id'] ?? 0); ?>" <?php echo $f_section === (int) $sec['id'] ? 'selected' : ''; ?> <?php echo $sec_hidden ? 'hidden disabled' : ''; ?>><?php echo dms_esc($sec['section_name']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>

@@ -65,6 +65,10 @@ function login_ui_logo_url(?PDO $pdo, string $prefix = '../'): string
 {
     if (!$pdo) { return ''; }
     try {
+        require_once __DIR__ . '/website_settings.php';
+        $GLOBALS['__lgu_ws'] = ws_get($pdo);
+    } catch (\Throwable $e) { /* স্কিপ */ }
+    try {
         $p = (string) $pdo->query("SELECT logo_path FROM institute_settings WHERE id = 1")->fetchColumn();
         if ($p !== '' && is_file(__DIR__ . '/../' . ltrim($p, '/'))) { return $prefix . ltrim($p, '/'); }
     } catch (\Throwable $e) { /* টেবিল/কলাম নাই */ }
@@ -75,11 +79,15 @@ function login_ui_logo_url(?PDO $pdo, string $prefix = '../'): string
 function login_ui_aside(string $role, string $inst_name, string $logo_url = ''): string
 {
     $t = login_ui_theme($role);
+    $ws = $GLOBALS['__lgu_ws'] ?? [];
+    $shape = in_array($ws['logo_shape'] ?? '', ['auto', 'rounded', 'square', 'circle'], true) ? $ws['logo_shape'] : 'auto';
+    $bg = in_array($ws['logo_bg'] ?? '', ['transparent', 'white', 'soft'], true) ? $ws['logo_bg'] : 'transparent';
+    $logoCls = "lg-logo lg-logo--{$shape} lg-logo-bg--{$bg}";
     ob_start(); ?>
     <aside class="lg-aside">
         <div class="lg-brand">
             <?php if ($logo_url !== ''): ?>
-                <img src="<?php echo lgu_e($logo_url); ?>" alt="" class="lg-logo">
+                <img src="<?php echo lgu_e($logo_url); ?>" alt="" class="<?php echo $logoCls; ?>">
             <?php else: ?>
                 <span class="lg-mono"><?php echo lgu_e(login_ui_monogram($inst_name)); ?></span>
             <?php endif; ?>
@@ -143,7 +151,9 @@ document.getElementById('captchaRefreshBtn')?.addEventListener('click', function
     var btn = this, icon = btn.querySelector('i');
     icon.classList.add('fa-spin');
     fetch('captcha_refresh.php').then(function (r) { return r.json(); }).then(function (data) {
-        document.getElementById('captchaBox').querySelector('svg').outerHTML = data.svg;
+        var box = document.getElementById('captchaBox');
+        var cur = box ? box.querySelector('svg, img') : null;
+        if (cur && data && data.svg) { cur.outerHTML = data.svg; }
     }).finally(function () { icon.classList.remove('fa-spin'); });
 });
 document.querySelectorAll('.lg-eye').forEach(function (b) {
@@ -178,7 +188,14 @@ body.lg { margin: 0; background: #f6f5f1; color: #1f2937;
 .lg-aside::after { content: ""; position: absolute; right: -140px; bottom: -140px; width: 420px; height: 420px; border-radius: 50%;
                    border: 56px solid rgba(255,255,255,.06); pointer-events: none; }
 .lg-brand { display: flex; align-items: center; gap: 14px; position: relative; z-index: 1; }
-.lg-logo { width: 54px; height: 54px; object-fit: contain; background: #fff; border-radius: 14px; padding: 5px; }
+.lg-logo { height: 56px; width: auto; max-width: 185px; object-fit: contain; padding: 0; border-radius: 0; flex-shrink: 0; }
+.lg-logo--auto { height: 56px; width: auto; max-width: 185px; object-fit: contain; border-radius: 0; }
+.lg-logo--rounded { height: 56px; width: auto; max-width: 185px; object-fit: contain; border-radius: 10px; }
+.lg-logo--square { width: 56px; height: 56px; object-fit: contain; border-radius: 6px; }
+.lg-logo--circle { width: 56px; height: 56px; object-fit: cover; border-radius: 50%; }
+.lg-logo-bg--transparent { background: transparent; padding: 0; }
+.lg-logo-bg--white { background: #fff; padding: 5px; }
+.lg-logo-bg--soft { background: #f8fafc; padding: 5px; }
 .lg-mono { width: 54px; height: 54px; border-radius: 14px; background: var(--accent); color: #fff; font-weight: 800; font-size: 20px; letter-spacing: .5px;
            display: flex; align-items: center; justify-content: center; }
 .lg-brand-name { font-size: 18px; font-weight: 700; line-height: 1.3; }
@@ -209,7 +226,7 @@ body.lg { margin: 0; background: #f6f5f1; color: #1f2937;
 .lg-eye { border: 0; background: transparent; color: #9ca3af; padding: 6px; cursor: pointer; }
 .lg-eye:hover { color: var(--accent); }
 .lg-captcha { margin-bottom: 20px; position: relative; background: #fff; border: 1.5px dashed #d6d3c8; border-radius: 12px; padding: 10px 10px 16px; text-align: center; }
-.lg-captcha svg { display: block; width: 100%; max-width: 260px; height: auto; margin: 0 auto; }
+.lg-captcha svg, .lg-captcha img { display: block; width: 100%; max-width: 260px; height: auto; margin: 0 auto; }
 .lg-captcha button { position: absolute; right: 12px; bottom: -13px; width: 32px; height: 32px; border-radius: 50%; border: 3px solid #f6f5f1;
                      background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 12px; }
 .lg-btn { width: 100%; border: 0; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 700; font-size: 16px; padding: 14px 18px;

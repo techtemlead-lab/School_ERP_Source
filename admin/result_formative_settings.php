@@ -179,6 +179,10 @@ if ($class_id > 0) {
     $sq = $pdo->prepare("SELECT id, subject_name FROM academic_subjects WHERE class_id=? AND status='Active' ORDER BY sort_order ASC, id ASC");
     $sq->execute([$class_id]); $subjects = $sq->fetchAll();
 }
+if ($subject_id > 0 && !in_array($subject_id, array_map(fn($r) => (int) $r['id'], $subjects), true)) {
+    $subject_id = 0;
+    $back = 'index.php?page=result_formative_settings&class_id=' . $class_id . '&subject_id=0';
+}
 $subj_names = array_column($subjects, 'subject_name', 'id');
 
 $settings = $components = $tests = [];
@@ -207,7 +211,7 @@ if (!empty($_GET['edit_test'])) { foreach ($tests as $t) { if ((int) $t['id'] ==
     <form method="GET" action="index.php" class="row g-2 align-items-end mb-3">
         <input type="hidden" name="page" value="result_formative_settings">
         <div class="col-md-4"><label class="form-label fw-semibold">Class</label>
-            <select name="class_id" class="form-select" onchange="this.form.submit()">
+            <select name="class_id" class="form-select" onchange="this.form.subject_id.value='0';this.form.submit()">
                 <option value="0">— Class সিলেক্ট করুন —</option>
                 <?php foreach ($classes as $c): ?><option value="<?php echo (int) $c['id']; ?>" <?php echo $class_id === (int) $c['id'] ? 'selected' : ''; ?>><?php echo fsv($c['class_name']); ?></option><?php endforeach; ?>
             </select></div>

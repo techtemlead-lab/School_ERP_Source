@@ -73,26 +73,32 @@ $pg_title = $menu ? (!empty($menu['title_key']) ? t($menu['title_key']) : $menu[
 </head>
 <body>
     <?php $current_page = $menu ? 'page_' . (int) $menu['id'] : 'page'; require __DIR__ . '/site_header.php'; ?>
-    <div class="pg-banner">
-        <?php echo htmlspecialchars($pg_title); ?>
-        <?php if ($parent): ?>
-        <div class="pg-crumb"><a href="<?php echo htmlspecialchars(wm_url($parent)); ?>"><?php echo htmlspecialchars(!empty($parent['title_key']) ? t($parent['title_key']) : $parent['title']); ?></a> &rsaquo; <?php echo htmlspecialchars($pg_title); ?></div>
-        <?php endif; ?>
-    </div>
+    <section class="pub-page-hero">
+        <div class="pub-hero-inner">
+            <div class="pub-breadcrumb">
+                <a href="index.php"><?php echo t('nav_home'); ?></a>
+                <?php if ($parent): ?>
+                    <span>/</span> <a href="<?php echo htmlspecialchars(wm_url($parent)); ?>"><?php echo htmlspecialchars(!empty($parent['title_key']) ? t($parent['title_key']) : $parent['title']); ?></a>
+                <?php endif; ?>
+                <span>/</span> <span><?php echo htmlspecialchars($pg_title); ?></span>
+            </div>
+            <h1><?php echo htmlspecialchars($pg_title); ?></h1>
+        </div>
+    </section>
 
-    <div class="pg-wrap">
+    <div class="pub-container" style="max-width:940px;">
         <?php if (!$menu): ?>
-            <div class="pg-card"><div class="pg-empty"><i class="fa-regular fa-file-lines" style="font-size:34px;"></i><p>পেজটি পাওয়া যায়নি।</p></div></div>
+            <div class="pub-card"><div class="pg-empty"><i class="fa-regular fa-file-lines" style="font-size:34px;"></i><p>পেজটি পাওয়া যায়নি।</p></div></div>
         <?php else: ?>
             <?php foreach ($contents as $c): ?>
-            <div class="pg-card">
-                <h2><?php echo htmlspecialchars($c['title']); ?></h2>
+            <div class="pub-card" style="margin-bottom:20px;">
+                <h2 style="font-size:20px;color:var(--pub-primary);margin:0 0 10px;"><?php echo htmlspecialchars($c['title']); ?></h2>
                 <div class="pg-body"><?php echo nl2br(htmlspecialchars($c['content'])); ?></div>
             </div>
             <?php endforeach; ?>
 
             <?php if ($children): ?>
-            <div class="pg-card">
+            <div class="pub-card" style="margin-bottom:20px;">
                 <div class="pg-sub">
                     <?php foreach ($children as $ch): ?>
                     <a href="<?php echo htmlspecialchars(wm_url($ch)); ?>"<?php echo !empty($ch['open_new_tab']) ? ' target="_blank" rel="noopener"' : ''; ?>><i class="fa-solid fa-angle-right"></i> <?php echo htmlspecialchars($ch['title']); ?></a>
@@ -102,15 +108,12 @@ $pg_title = $menu ? (!empty($menu['title_key']) ? t($menu['title_key']) : $menu[
             <?php endif; ?>
 
             <?php if (!$contents && !$children): ?>
-            <div class="pg-card"><div class="pg-empty"><i class="fa-regular fa-file-lines" style="font-size:34px;"></i><p>এই পেজে এখনো কোনো কন্টেন্ট যোগ করা হয়নি।</p></div></div>
+            <div class="pub-card"><div class="pg-empty"><i class="fa-regular fa-file-lines" style="font-size:34px;"></i><p>এই পেজে এখনো কোনো কন্টেন্ট যোগ করা হয়নি।</p></div></div>
             <?php endif; ?>
         <?php endif; ?>
         <a href="index.php" class="pg-back">&larr; <?php echo t('back_to_home'); ?></a>
     </div>
 
-    <footer class="site-footer">
-        <div>&copy; <?php echo date('Y'); ?> <?php echo pg_val($inst['institute_name'], 'Your School Name'); ?> — <?php echo t('all_rights_reserved'); ?></div>
-        <div style="margin-top:6px;"><a href="index.php"><?php echo t('home_label'); ?></a></div>
-    </footer>
+    <?php require __DIR__ . '/site_footer.php'; ?>
 </body>
 </html>

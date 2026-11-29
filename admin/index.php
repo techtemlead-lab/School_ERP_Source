@@ -8,7 +8,7 @@ ob_start(); // পুরো পেজ output buffer করা হচ্ছে, �
             // sent" এরর ছাড়াই)
 require_once __DIR__ . '/../config/db.php';   // $pdo (PDO) এখানে সেট হয়
 require_once __DIR__.'/../config/auth_rate_limit.php';
-if(isset($_POST['login']))erp_login_limit($pdo,'school-admin');
+if(isset($_POST['login']))erp_login_limit($pdo,'school-admin',(string)($_POST['username']??''));
 require_once __DIR__ . '/../config/csrf.php'; // csrf_token() / csrf_field() / csrf_verify()
 require_once __DIR__ . '/../config/captcha.php'; // captcha_new() / captcha_verify() / captcha_svg_markup()
 require_once __DIR__ . '/../config/branch_scope.php'; // branch_current_id() / branch_apply_filter() ইত্যাদি (Branch-wise ডাটা আলাদা করার হেল্পার)
@@ -89,17 +89,24 @@ $pdo->exec(
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
 
-// ইউজারের আসল IP বের করা (শেয়ার্ড হোস্টিং/প্রক্সির পেছনে থাকলেও চেষ্টা করে)
+// ইউজারের আসল IP বের করা (শুধু trusted proxy হলে forwarding header পড়া হয়)
 function ix_client_ip(): string
 {
-    foreach (['HTTP_CF_CONNECTING_IP', 'HTTP_X_FORWARDED_FOR', 'HTTP_CLIENT_IP', 'REMOTE_ADDR'] as $key) {
-        if (!empty($_SERVER[$key])) {
-            $val = $_SERVER[$key];
-            if ($key === 'HTTP_X_FORWARDED_FOR') { $val = trim(explode(',', $val)[0]); }
-            if (filter_var($val, FILTER_VALIDATE_IP)) { return $val; }
+    $remote = (string) ($_SERVER['REMOTE_ADDR'] ?? 'Unknown');
+    $isTrustedProxy = filter_var($remote, FILTER_VALIDATE_IP) !== false
+        && filter_var($remote, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
+    if ($isTrustedProxy) {
+        if (!empty($_SERVER['HTTP_X_REAL_IP']) && filter_var((string) $_SERVER['HTTP_X_REAL_IP'], FILTER_VALIDATE_IP)) {
+            return (string) $_SERVER['HTTP_X_REAL_IP'];
+        }
+        if (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
+            $first = trim(explode(',', (string) $_SERVER['HTTP_X_FORWARDED_FOR'])[0]);
+            if (filter_var($first, FILTER_VALIDATE_IP)) {
+                return $first;
+            }
         }
     }
-    return $_SERVER['REMOTE_ADDR'] ?? 'Unknown';
+    return $remote;
 }
 
 // User-Agent স্ট্রিং থেকে সহজ Device/Browser/OS বের করা (কোনো এক্সটার্নাল লাইব্রেরি ছাড়াই)
@@ -145,8 +152,9 @@ if (empty($_SESSION['login_locked_until'])) { $_SESSION['login_locked_until'] = 
 // অন্তত একটা Branch তৈরি করা থাকলেই লগইন ফর্মে Branch সিলেক্ট দেখানো হবে (এক branch হলেও, যাতে
 // শুরু থেকেই স্পষ্ট থাকে — Super Admin ছাড়া বাকি সবার জন্য সিলেকশন করা বাধ্যতামূলক, যদি না তার
 // Username-এ User Management থেকে আগে থেকেই একটা নির্দিষ্ট Branch অ্যাসাইন করা থাকে)
-$branch_login_list  = branch_list_active($pdo);
+$branch_login_list   = branch_list_active($pdo);
 $branch_login_needed = !empty($branch_login_list);
+$single_branch_id    = (count($branch_login_list) === 1) ? (int) $branch_login_list[0]['id'] : 0;
 
 // Check Login
 if (!isset($_SESSION['admin_logged'])) {
@@ -195,7 +203,10 @@ if (!isset($_SESSION['admin_logged'])) {
                 $sa_active_branch_id = null;
                 if ($branch_login_needed) {
                     $sa_posted_branch_id = (int) ($_POST['branch_id'] ?? 0);
-                    $sa_valid_branch_ids = array_column($branch_login_list, 'id');
+                    if ($sa_posted_branch_id <= 0 && $single_branch_id > 0) {
+                        $sa_posted_branch_id = $single_branch_id;
+                    }
+                    $sa_valid_branch_ids = array_map('intval', array_column($branch_login_list, 'id'));
                     if ($sa_posted_branch_id <= 0 || !in_array($sa_posted_branch_id, $sa_valid_branch_ids, true)) {
                         $sa_branch_error = 'অনুগ্রহ করে আপনার Branch সিলেক্ট করুন।';
                     } else {
@@ -208,6 +219,7 @@ if (!isset($_SESSION['admin_logged'])) {
                     $login_error = $sa_branch_error;
                 } else {
                     session_regenerate_id(true); // session fixation প্রতিরোধ
+                    $_SESSION['csrf_token']      = bin2hex(random_bytes(32));
                     $_SESSION['admin_logged']    = true;
                     $_SESSION['admin_user']      = $row['username'];
                     $_SESSION['is_super_admin']  = true;
@@ -246,11 +258,13 @@ if (!isset($_SESSION['admin_logged'])) {
                     $branch_login_error = '';
                     $resolved_branch_id = null;
                     if ($branch_login_needed) {
-                        // এখন থেকে Branch সিলেক্ট করা বাধ্যতামূলক — user-এর একটা assigned
-                        // branch_id থাকলেও লগইন ফর্মে সেই branch-ই সিলেক্ট করতে হবে, খালি রেখে
-                        // বা অন্য branch সিলেক্ট করে লগইন করা যাবে না।
+                        // একটাই active branch থাকলে ফর্মে/পোস্টে সেটা অটো-সিলেক্ট হবে; ২ বা ততোধিক
+                        // branch থাকলে ম্যানুয়ালি সিলেক্ট করা বাধ্যতামূলক (এবং assigned branch থাকলে মিলতে হবে)।
                         $posted_branch_id = (int) ($_POST['branch_id'] ?? 0);
-                        $valid_branch_ids = array_column($branch_login_list, 'id');
+                        if ($posted_branch_id <= 0 && $single_branch_id > 0) {
+                            $posted_branch_id = $single_branch_id;
+                        }
+                        $valid_branch_ids = array_map('intval', array_column($branch_login_list, 'id'));
                         if ($posted_branch_id <= 0 || !in_array($posted_branch_id, $valid_branch_ids, true)) {
                             $branch_login_error = 'অনুগ্রহ করে আপনার Branch সিলেক্ট করুন।';
                         } elseif (!empty($su_row['branch_id']) && (int) $su_row['branch_id'] !== $posted_branch_id) {
@@ -267,6 +281,7 @@ if (!isset($_SESSION['admin_logged'])) {
                         $login_error = $branch_login_error;
                     } else {
                         session_regenerate_id(true); // session fixation প্রতিরোধ
+                        $_SESSION['csrf_token']      = bin2hex(random_bytes(32));
                         $_SESSION['admin_logged']    = true;
                         $_SESSION['admin_user']      = $su_row['username'];
                         $_SESSION['is_super_admin']  = false;
@@ -337,14 +352,18 @@ if (!isset($_SESSION['admin_logged'])) {
 
                 <form method="POST" autocomplete="on">
                     <?php echo csrf_field(); ?>
-                    <?php if ($branch_login_needed): ?>
+                    <?php if ($branch_login_needed):
+                        $selected_branch_val = $_POST['branch_id'] ?? ($single_branch_id > 0 ? (string) $single_branch_id : '');
+                    ?>
                     <div class="lg-field">
                         <label class="lg-label">Branch</label>
                         <div class="lg-input"><i class="fa-solid fa-building-columns"></i>
                             <select name="branch_id" required>
-                                <option value="">-- Branch সিলেক্ট করুন --</option>
+                                <?php if ($single_branch_id <= 0): ?>
+                                    <option value="">-- Branch সিলেক্ট করুন --</option>
+                                <?php endif; ?>
                                 <?php foreach ($branch_login_list as $bl): ?>
-                                    <option value="<?php echo (int) $bl['id']; ?>" <?php echo (isset($_POST['branch_id']) && (string) $_POST['branch_id'] === (string) $bl['id']) ? 'selected' : ''; ?>><?php echo htmlspecialchars($bl['branch_name']); ?></option>
+                                    <option value="<?php echo (int) $bl['id']; ?>" <?php echo ((string) $selected_branch_val === (string) $bl['id']) ? 'selected' : ''; ?>><?php echo htmlspecialchars($bl['branch_name']); ?></option>
                                 <?php endforeach; ?>
                             </select></div>
                     </div>
@@ -378,13 +397,47 @@ if (!isset($_SESSION['admin_logged'])) {
     exit();
 }
 
+// শুধু Admin পোর্টাল লগআউট — Teacher/Student পোর্টাল সেশন থাকলে অক্ষুণ্ণ রাখা হয়
+function ix_clear_admin_session(): void
+{
+    foreach ([
+        'admin_logged', 'admin_user', 'is_super_admin', 'user_role', 'system_user_id',
+        'branch_id', 'active_branch_id', 'institute_branch', 'login_attempts',
+        'login_locked_until', 'sec_registered_hash',
+    ] as $ak) {
+        unset($_SESSION[$ak]);
+    }
+    if (!empty($_SESSION['teacher_logged']) || !empty($_SESSION['student_logged'])) {
+        session_regenerate_id(true);
+    } else {
+        $_SESSION = [];
+        session_destroy();
+    }
+}
+
 // Logout Handler
 if (isset($_GET['logout'])) {
     sec_end_session($pdo);
-    $_SESSION = [];
-    session_destroy();
+    ix_clear_admin_session();
     header("Location: index.php");
     exit();
+}
+
+// প্রতিটা অথেন্টিকেটেড রিকোয়েস্টে non-Super-Admin ইউজার এখনো Active ও non-expired কিনা যাচাই করা
+if (!empty($_SESSION['admin_logged']) && empty($_SESSION['is_super_admin'])) {
+    $su_chk = $pdo->prepare("SELECT status, expires_at FROM system_users WHERE id = ? AND username = ? LIMIT 1");
+    $su_chk->execute([(int) ($_SESSION['system_user_id'] ?? 0), (string) ($_SESSION['admin_user'] ?? '')]);
+    $su_active_row = $su_chk->fetch();
+    $su_expired = !$su_active_row || $su_active_row['status'] !== 'Active'
+        || (!empty($su_active_row['expires_at']) && strtotime((string) $su_active_row['expires_at']) < time());
+    if ($su_expired) {
+        sec_end_session($pdo);
+        ix_clear_admin_session();
+        erp_session_start();
+        $_SESSION['login_kick_msg'] = 'আপনার অ্যাকাউন্টটি নিষ্ক্রিয় বা মেয়াদোত্তীর্ণ হয়েছে — আবার লগইন করুন।';
+        header('Location: index.php');
+        exit();
+    }
 }
 
 // -----------------------------------------------------------
@@ -405,10 +458,9 @@ if (!empty($_SESSION['admin_logged'])) {
                 $sec_kicked_user . ' - কারণ: ' . ($sec_kick_reason === 'timeout' ? 'Session Timeout (নিষ্ক্রিয়তা)' : 'Force Logout (Administrator)')
             );
         }
-        $_SESSION = [];
-        session_destroy();
+        ix_clear_admin_session();
         require_once __DIR__ . '/../config/runtime.php';
-erp_session_start();
+        erp_session_start();
         $_SESSION['login_kick_msg'] = $sec_kick_reason === 'timeout'
             ? 'আপনার সেশনের মেয়াদ শেষ হয়ে গেছে (নিষ্ক্রিয়তার কারণে) — আবার লগইন করুন।'
             : 'একজন Administrator আপনাকে জোরপূর্বক লগআউট করে দিয়েছেন — আবার লগইন করুন।';
@@ -443,22 +495,23 @@ if ($idx_students_exists) {
 }
 
 // Change Password Handler
-$pass_msg = '';
-$pass_err = '';
+$pass_msg = $_SESSION['adm_pass_msg'] ?? '';
+$pass_err = $_SESSION['adm_pass_err'] ?? '';
+unset($_SESSION['adm_pass_msg'], $_SESSION['adm_pass_err']);
 if (!erp_is_demo() && isset($_POST['change_password'])) {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
-        $pass_err = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+        $_SESSION['adm_pass_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
     } else {
         $current_pass = $_POST['current_password'] ?? '';
         $new_pass = $_POST['new_password'] ?? '';
         $confirm_pass = $_POST['confirm_password'] ?? '';
         $username = $_SESSION['admin_user'];
 
-        if (strlen($new_pass) < 6) {
-            $pass_err = 'নতুন পাসওয়ার্ড কমপক্ষে ৬ ক্যারেক্টার হতে হবে!';
+        if (strlen($new_pass) < 12) {
+            $_SESSION['adm_pass_err'] = 'নতুন পাসওয়ার্ড কমপক্ষে ১২ ক্যারেক্টার হতে হবে!';
         } elseif ($new_pass !== $confirm_pass) {
-            $pass_err = 'New password and confirm password do not match!';
-        } elseif ($_SESSION['is_super_admin'] ?? true) {
+            $_SESSION['adm_pass_err'] = 'New password and confirm password do not match!';
+        } elseif (!empty($_SESSION['is_super_admin'])) {
             $stmt = $pdo->prepare('SELECT * FROM admin WHERE username = ? LIMIT 1');
             $stmt->execute([$username]);
             $row = $stmt->fetch();
@@ -467,9 +520,15 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 $hashed_new_pass = password_hash($new_pass, PASSWORD_DEFAULT);
                 $update = $pdo->prepare('UPDATE admin SET password = ? WHERE username = ?');
                 $update->execute([$hashed_new_pass, $username]);
-                $pass_msg = 'Password changed successfully!';
+                session_regenerate_id(true);
+                $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+                if (function_exists('sec_start_session')) {
+                    $pdo->prepare("UPDATE active_sessions SET session_key = ? WHERE username = ? AND user_type = 'Super Admin' AND status = 'Active'")->execute([sec_session_key(), $username]);
+                    $_SESSION['sec_registered_hash'] = sec_session_key();
+                }
+                $_SESSION['adm_pass_msg'] = 'Password changed successfully!';
             } else {
-                $pass_err = 'Current password is incorrect!';
+                $_SESSION['adm_pass_err'] = 'Current password is incorrect!';
             }
         } else {
             // system_users ভিত্তিক লগইন (Admin/Teacher/Student/Accountant/HR/Data Entry Operator)
@@ -481,12 +540,21 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 $hashed_new_pass = password_hash($new_pass, PASSWORD_DEFAULT);
                 $update = $pdo->prepare('UPDATE system_users SET password = ? WHERE username = ?');
                 $update->execute([$hashed_new_pass, $username]);
-                $pass_msg = 'Password changed successfully!';
+                session_regenerate_id(true);
+                $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+                if (function_exists('sec_start_session')) {
+                    $pdo->prepare("UPDATE active_sessions SET session_key = ? WHERE username = ? AND user_type = ? AND status = 'Active'")->execute([sec_session_key(), $username, $row['user_type']]);
+                    $_SESSION['sec_registered_hash'] = sec_session_key();
+                }
+                $_SESSION['adm_pass_msg'] = 'Password changed successfully!';
             } else {
-                $pass_err = 'Current password is incorrect!';
+                $_SESSION['adm_pass_err'] = 'Current password is incorrect!';
             }
         }
     }
+    $cp_page = isset($_GET['page']) && is_string($_GET['page']) && preg_match('/^[a-zA-Z0-9_]+$/', $_GET['page']) ? '?page=' . urlencode($_GET['page']) : '';
+    header('Location: index.php' . $cp_page);
+    exit();
 }
 ?>
 
@@ -632,9 +700,15 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             <div class="top-navbar">
                 <div class="d-flex align-items-center gap-4">
                     <div class="nav-icons d-none d-md-flex" style="gap: 14px;">
-                        <a href="#" title="Users"><i class="fa-solid fa-user-plus"></i></a>
-                        <a href="#" title="Transactions"><i class="fa-solid fa-coins"></i></a>
-                        <a href="#" title="Staffs"><i class="fa-solid fa-user-tie"></i></a>
+                        <?php if ((!empty($_SESSION['is_super_admin']) || ($_SESSION['user_role'] ?? '') === 'Admin') && sp_page_enabled('users_list') && perm_page_allowed($pdo, 'users_list')): ?>
+                        <a href="index.php?page=users_list" title="Users"><i class="fa-solid fa-user-plus"></i></a>
+                        <?php endif; ?>
+                        <?php if (sp_page_enabled('finance_vouchers_list') && perm_page_allowed($pdo, 'finance_vouchers_list')): ?>
+                        <a href="index.php?page=finance_vouchers_list" title="Transactions"><i class="fa-solid fa-coins"></i></a>
+                        <?php endif; ?>
+                        <?php if (sp_page_enabled('hr_employee_list') && perm_page_allowed($pdo, 'hr_employee_list')): ?>
+                        <a href="index.php?page=hr_employee_list" title="Staffs"><i class="fa-solid fa-user-tie"></i></a>
+                        <?php endif; ?>
                     </div>
                 </div>
 
@@ -794,8 +868,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Human Resource > HR Module > ' . (($_GET['id'] ?? 0) ? 'Edit Employee' : 'Add Employee');
                     } elseif ($page == 'hr_employee_view') {
                         echo 'Human Resource > Employees > View Employee';
-                    } elseif ($page == 'hr_employee_list') {
-                        echo (($_GET['tab'] ?? '') === 'transport') ? 'Transport Module > Driver & Helper' : 'Human Resource > Employees > Manage Employees';
+                    } elseif ($page == 'hr_employee_list' || $page == 'transport_drivers') {
+                        echo ($page === 'transport_drivers' || ($_GET['tab'] ?? '') === 'transport') ? 'Transport Module > Driver & Helper' : 'Human Resource > Employees > Manage Employees';
                     } elseif ($page == 'hr_employee_search') {
                         echo 'Human Resource > Employee Search';
                     } elseif ($page == 'hr_employee_id_card') {
@@ -1044,6 +1118,10 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Website Module > Useful Links';
                     } elseif ($page == 'website_social') {
                         echo 'Website Module > Social Media';
+                    } elseif ($page == 'website_downloads') {
+                        echo 'Website Module > Downloads & Syllabus';
+                    } elseif ($page == 'website_inquiries') {
+                        echo 'Website Module > Contact Inquiries';
                     } elseif ($page == 'website_govt_apa') {
                         echo 'Website Module > Govt Theme Settings > এপিএ (APA)';
                     } elseif ($page == 'website_govt_suddhachar') {
@@ -1089,13 +1167,13 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             <?php if($pass_msg): ?>
                 <div class="alert alert-success alert-dismissible fade show" role="alert">
                     <i class="fa-solid fa-check-circle me-2"></i> <?php echo htmlspecialchars($pass_msg); ?>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                 </div>
             <?php endif; ?>
             <?php if($pass_err): ?>
                 <div class="alert alert-danger alert-dismissible fade show" role="alert">
                     <i class="fa-solid fa-triangle-exclamation me-2"></i> <?php echo htmlspecialchars($pass_err); ?>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                 </div>
             <?php endif; ?>
 
@@ -1163,7 +1241,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'student_switch'             => 'student_switch.php',
                 'student_branch_transfer'    => 'student_branch_transfer.php',
                 'print_student_id_card'      => 'print_student_id_card.php',
-                'student_biometric_export'   => 'coming_soon.php',
+                'student_biometric_export'   => 'student_biometric_export.php',
                 'student_migration'          => 'student_migration.php',
                 'print_student_testimonial'  => 'print_student_testimonial.php',
                 'print_transfer_certificate' => 'print_transfer_certificate.php',
@@ -1182,6 +1260,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'library_reports'    => 'library_reports.php',
                 'library_settings'   => 'library_settings.php',
                 'transport_vehicles'        => 'transport_vehicles.php',
+                'transport_drivers'         => 'hr_employee_list.php',
                 'transport_routes'          => 'transport_routes.php',
                 'transport_stops'           => 'transport_stops.php',
                 'transport_assign_student'  => 'transport_assign_student.php',
@@ -1189,6 +1268,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'transport_fees'            => 'transport_fees.php',
                 'transport_gps_settings'    => 'transport_gps_settings.php',
                 'transport_live_map'        => 'transport_live_map.php',
+                'website_settings' => 'website_settings.php',
                 'website_notice'  => 'website.php',
                 'website_slider'  => 'website.php',
                 'website_message' => 'website_message.php',
@@ -1205,6 +1285,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'website_board_result'  => 'website_misc.php',
                 'website_useful_links'  => 'website_misc.php',
                 'website_social'        => 'website_misc.php',
+                'website_downloads'     => 'website_misc.php',
+                'website_inquiries'     => 'website_misc.php',
                 'website_govt_apa'         => 'website_govt_theme.php',
                 'website_govt_suddhachar'  => 'website_govt_theme.php',
                 'student_import'  => 'student_import.php',
@@ -1223,7 +1305,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'hr_employee_list'            => 'hr_employee_list.php',
                 'hr_employee_search'          => 'hr_employee_search.php',
                 'hr_employee_id_card'         => 'hr_employee_id_card.php',
-                'hr_employee_export'          => 'coming_soon.php',
+                'hr_employee_export'          => 'hr_employee_export.php',
                 'leave_types'                 => 'leave_types.php',
                 'leave_entry'                 => 'leave_entry.php',
                 'leave_manage'                => 'leave_manage.php',
@@ -1344,18 +1426,21 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             ];
 
             $target_file = $page_map[$page] ?? 'dashboard.php';
+            $policy_blocked_page = ($page !== 'dashboard' && !sp_page_enabled($page));
 
             // User Permission চেক — Super Admin সবসময় পাস, আর যে user_type-এর জন্য
             // কোনো restriction সেট করা হয়নি সেও পাস (backward compatible)। শুধু
             // Super Admin যাকে specifically restrict করেছে, তাকেই অনুমতি ছাড়া পেজে
             // ঢুকতে না দেওয়া — URL সরাসরি টাইপ করলেও কাজ করবে, শুধু sidebar hide না।
-            if ($page !== 'dashboard' && !perm_page_allowed($pdo, $page)) {
+            if ($policy_blocked_page) {
+                http_response_code(403);
+            } elseif ($page !== 'dashboard' && !perm_page_allowed($pdo, $page)) {
                 $target_file = 'access_denied.php';
             }
 
             // Add/Edit/Delete লেভেল — পেজে ঢোকার অনুমতি থাকলেও কাজের (সেভ/এডিট/ডিলিট) অনুমতি না থাকলে ব্লক
             $perm_denied_kind = null;
-            if ($target_file !== 'access_denied.php' && $page !== 'dashboard') {
+            if (!$policy_blocked_page && $target_file !== 'access_denied.php' && $page !== 'dashboard') {
                 $perm_kind_now = perm_classify_request();
                 if ($perm_kind_now !== null && !perm_action_allowed($pdo, $page, $perm_kind_now)) {
                     $perm_denied_kind = $perm_kind_now;
@@ -1365,13 +1450,25 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
 
             // কোনো পেজ ফাইলে (যেমন পুরনো ডাটাবেসের স্কিমা-মিসম্যাচ) Exception/Fatal হলে আগে কনটেন্ট এরিয়া ফাঁকা সাদা
             // থাকত — এখন এরর মেসেজটা পেজেই দেখাবে, যাতে কারণ সাথে সাথে ধরা যায়
-            try {
-                include $target_file;
-            } catch (Throwable $page_ex) {
-                error_log('[School ERP page error] ' . $page . ': ' . $page_ex->getMessage());
-                echo '<div class="alert alert-danger m-3"><b>পেজটি লোড করতে সমস্যা হয়েছে।</b><br>'
-                    . '<code style="white-space:pre-wrap">' . htmlspecialchars($page_ex->getMessage()) . '</code><br>'
-                    . '<small class="text-muted">' . htmlspecialchars(basename($page_ex->getFile()) . ':' . $page_ex->getLine()) . '</small></div>';
+            if ($policy_blocked_page) {
+                echo '<div class="card-custom"><div class="alert alert-warning mb-0">'
+                    . '<i class="fa-solid fa-ban me-2"></i><b>Module Disabled for this School:</b> '
+                    . 'এই মডিউলটি আপনার স্কুলের প্যাকেজে সক্রিয় নয়। চালু করতে চাইলে প্ল্যাটফর্ম সাপোর্টের সাথে যোগাযোগ করুন।'
+                    . '</div></div>';
+            } else {
+                try {
+                    include $target_file;
+                } catch (Throwable $page_ex) {
+                    error_log('[School ERP page error] ' . $page . ': ' . $page_ex->getMessage() . ' in ' . $page_ex->getFile() . ':' . $page_ex->getLine());
+                    echo '<div class="alert alert-danger m-3"><b>পেজটি লোড করতে সমস্যা হয়েছে।</b>';
+                    if (erp_env('APP_ENV', 'production') === 'local') {
+                        echo '<br><code style="white-space:pre-wrap">' . htmlspecialchars($page_ex->getMessage()) . '</code><br>'
+                            . '<small class="text-muted">' . htmlspecialchars(basename($page_ex->getFile()) . ':' . $page_ex->getLine()) . '</small>';
+                    } else {
+                        echo '<br><small class="text-muted">অনুগ্রহ করে পুনরায় চেষ্টা করুন অথবা Administrator-কে জানান।</small>';
+                    }
+                    echo '</div>';
+                }
             }
             include __DIR__ . '/inc/perm_ui.php'; // Restrict ইউজারের sidebar/বোতাম পরিষ্কার
             ?>

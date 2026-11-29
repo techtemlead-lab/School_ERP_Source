@@ -51,12 +51,42 @@ $week_days = ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'
 
 $classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
-$sections = $pdo->query("SELECT id, section_name, class_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
-$teachers = $pdo->query("SELECT id, name FROM employees WHERE type = 'Teachers' AND status = 'Active' ORDER BY name ASC")->fetchAll();
+$ag_sec_w = ["status = 'Active'"];
+$ag_sec_p = [];
+branch_apply_filter($ag_sec_w, $ag_sec_p);
+$ag_sec_st = $pdo->prepare("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE " . implode(' AND ', $ag_sec_w) . " ORDER BY section_name ASC");
+$ag_sec_st->execute($ag_sec_p);
+$sections = $ag_sec_st->fetchAll();
+$ag_tch_w = ["type = 'Teachers'", "status = 'Active'"];
+$ag_tch_p = [];
+branch_apply_filter($ag_tch_w, $ag_tch_p);
+$ag_tch_st = $pdo->prepare("SELECT id, name FROM employees WHERE " . implode(' AND ', $ag_tch_w) . " ORDER BY name ASC");
+$ag_tch_st->execute($ag_tch_p);
+$teachers = $ag_tch_st->fetchAll();
 
 $sel_class   = (int) ($_GET['class_id'] ?? $_POST['class_id'] ?? 0);
 $sel_shift   = (int) ($_GET['shift_id'] ?? $_POST['shift_id'] ?? 0);
 $sel_section = (int) ($_GET['section_id'] ?? $_POST['section_id'] ?? 0);
+
+// Validate shift & section against selected class / branch
+$valid_shift_ids = array_flip(array_map('intval', array_column($shifts, 'id')));
+if ($sel_shift > 0 && !isset($valid_shift_ids[$sel_shift])) {
+    $sel_shift = 0;
+}
+if ($sel_class <= 0) {
+    $sel_section = 0;
+} elseif ($sel_section > 0) {
+    $valid_sec = false;
+    foreach ($sections as $sec) {
+        if ((int) $sec['id'] === $sel_section && (int) $sec['class_id'] === $sel_class && (!$sel_shift || empty($sec['shift_id']) || (int) $sec['shift_id'] === $sel_shift)) {
+            $valid_sec = true;
+            break;
+        }
+    }
+    if (!$valid_sec) {
+        $sel_section = 0;
+    }
+}
 
 $subjects = [];
 if ($sel_class) {

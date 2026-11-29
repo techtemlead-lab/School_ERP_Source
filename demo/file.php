@@ -1,6 +1,8 @@
 <?php
+require_once __DIR__ . '/../config/runtime.php';
+if (!erp_is_demo() || !preg_match('/^[a-f0-9]{64}$/', (string) ($_COOKIE['erp_demo_visitor'] ?? ''))) erp_stop(404,'File not found.');
+$GLOBALS['demo_skip_code_refresh'] = true;
 require_once __DIR__ . '/../config/db.php';
-if (!erp_is_demo()) erp_stop(404,'Not found.');
 $path=(string)($_GET['path'] ?? '');
 $prefix='uploads/demo/'.$GLOBALS['demo_sandbox']['db_name'].'/';
 if (!str_starts_with($path,$prefix) || str_contains($path,'..') || str_contains($path,'\\') || str_contains($path,"\0")) erp_stop(404,'File not found.');

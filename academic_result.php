@@ -1,148 +1,58 @@
 <?php
-// academic_result.php - পাবলিক পেজ: মেনুবার "ফলাফল > একাডেমিক ফলাফল"
-// Branch/Session/Class/Shift/Section/Term/Part সিলেক্ট করে Search করলে:
-//   - Roll No / Student ID দেওয়া থাকলে বা লিস্ট থেকে "View Result" ক্লিক করলে -> সরাসরি ঐ স্টুডেন্টের ট্রান্সক্রিপ্ট
-//   - না দিলে -> ঐ ক্লাস/শিফট/সেকশনের সব স্টুডেন্টের মেরিট লিস্ট (Pass/Fail, GPA)
-// শুধুমাত্র যে Exam Term-এর "Website Result Publish" টগল অন করা আছে (Result Module >
-// Exam Settings > Term Publish Settings পেজ থেকে), সেই টার্মের ফলাফলই এখানে দেখানো হবে।
+// academic_result.php - পাবলিক পেজ: "ফলাফল > Academic Result"
+// Roll No / Student ID দিলে সরাসরি ঐ শিক্ষার্থীর মার্কশিট; ফাঁকা রাখলে ঐ ক্লাসের পূর্ণ মেরিট/রেজাল্ট তালিকা।
 require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
-require_once __DIR__ . '/config/subject_rank.php'; subject_rank_ensure($pdo);
+require_once __DIR__ . '/config/public_result_helpers.php';
+require_once __DIR__ . '/config/website_settings.php';
 require_once __DIR__ . '/config/lang.php';
 
-// রেজাল্ট মডিউলের টেবিলগুলো (exam_terms, exam_parts ইত্যাদি) শুধু তখনই তৈরি হয় যখন
-// অ্যাডমিন প্যানেলে সংশ্লিষ্ট পেজ (Result Module > Exam Settings) অন্তত একবার ওপেন করা হয়েছে।
-// এখনো না করা থাকলে যেন পাবলিক পেজ ৫০০ এরর না দিয়ে বন্ধুত্বপূর্ণ মেসেজ দেখায়।
-$setup_incomplete = false;
-try {
-    $inst = $pdo->query("SELECT institute_name, logo_path, phone_number, eiin_no FROM institute_settings WHERE id = 1")->fetch();
-    if (!$inst) { $inst = ['institute_name' => 'Your School Name', 'logo_path' => '', 'phone_number' => '', 'eiin_no' => '']; }
-    $branches = $pdo->query("SELECT id, branch_name, address, city, zip_code, phone FROM branches WHERE status = 'Active' ORDER BY branch_name ASC")->fetchAll();
+pr_ensure_result_tables($pdo);
+$ws = ws_get($pdo);
 
-    $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY session_name DESC")->fetchAll();
-    $classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
-    $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
-    $sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
-    // পাবলিক পেজে শুধু Publish করা টার্ম দেখানো হবে
-    $terms = $pdo->query("SELECT id, term_name, session_id FROM exam_terms WHERE status = 'Active' AND website_result_publish = 1 ORDER BY rank ASC")->fetchAll();
-    $parts = $pdo->query("SELECT id, part_name, session_id FROM exam_parts WHERE status = 'Active' ORDER BY rank ASC")->fetchAll();
-} catch (PDOException $e) {
+$setup_incomplete = false;
+$inst = ['institute_name' => 'Your School Name', 'logo_path' => '', 'phone_number' => '', 'eiin_no' => '', 'favicon_path' => ''];
+$branches = $sessions = $classes = $shifts = $sections = $terms = $parts = [];
+try {
+    $instRow = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
+    if ($instRow) {
+        $inst = $instRow + $inst;
+    }
+    $branches = $pdo->query("SELECT id, branch_name, address, city, zip_code, phone FROM branches WHERE status = 'Active' ORDER BY branch_name ASC")->fetchAll(PDO::FETCH_ASSOC);
+    $sessions = $pdo->query("SELECT id, session_name, is_current_session FROM academic_sessions ORDER BY is_current_session DESC, session_name DESC")->fetchAll(PDO::FETCH_ASSOC);
+    $classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll(PDO::FETCH_ASSOC);
+    $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll(PDO::FETCH_ASSOC);
+    $sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll(PDO::FETCH_ASSOC);
+    $terms    = $pdo->query("SELECT id, term_name, session_id FROM exam_terms WHERE status = 'Active' AND website_result_publish = 1 ORDER BY rank ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+    $parts    = $pdo->query("SELECT id, part_name, session_id FROM exam_parts WHERE status = 'Active' ORDER BY rank ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {
     error_log('academic_result.php setup check failed: ' . $e->getMessage());
     $setup_incomplete = true;
-    $inst = ['institute_name' => 'Your School Name', 'logo_path' => '', 'phone_number' => '', 'eiin_no' => ''];
-    $branches = $sessions = $classes = $shifts = $sections = $terms = $parts = [];
 }
 
 function arv($v): string { return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8'); }
 
-// -----------------------------------------------------------
-// একজন স্টুডেন্টের সাবজেক্ট-ওয়াইজ মার্কস থেকে GPA/Grade/Pass-Fail বের করা
-// (admin/result_students_report_card.php এর লজিক অনুসরণ করে বানানো)
-// -----------------------------------------------------------
-function calc_student_result(PDO $pdo, array $student, int $term_id, int $part_id, int $session_id): array
-{
-    $subj_stmt = $pdo->prepare(
-        "SELECT eas.subject_id, eas.full_mark_exam, eas.pass_mark_exam, eas.pass_individual, eas.fail_on_absent, asub.subject_name
-         FROM exam_assign_subjects eas
-         LEFT JOIN academic_subjects asub ON asub.id = eas.subject_id
-         WHERE eas.class_id = ? AND eas.term_id = ? AND eas.part_id = ? AND eas.status = 'Active'
-         ORDER BY asub.sort_order ASC, asub.id ASC"
-    );
-    $subj_stmt->execute([(int) $student['class_id'], $term_id, $part_id]);
-    $subject_cols = $subj_stmt->fetchAll();
-    // ধর্মভিত্তিক Subject (ইসলাম/হিন্দু ধর্ম শিক্ষা ইত্যাদি): ভিন্ন ধর্মের শিক্ষার্থীর জন্য বাদ — GPA ভাগও সেই অনুযায়ী
-    require_once __DIR__ . '/config/subject_religion.php';
-    if ($subject_cols) {
-        $sr_map = sr_subject_map($pdo, array_column($subject_cols, 'subject_id'));
-        $stu_r = (string) ($student['religion'] ?? '');
-        $subject_cols = array_values(array_filter($subject_cols, function ($c) use ($sr_map, $stu_r) {
-            return sr_applicable($sr_map[(int) $c['subject_id']] ?? '', $stu_r);
-        }));
-    }
-
-    $grade_stmt = $pdo->prepare("SELECT grade_letter, gpa, mark_from, mark_to FROM exam_grade_points WHERE session_id = ? ORDER BY mark_from DESC");
-    $grade_stmt->execute([$session_id]);
-    $grade_bands = $grade_stmt->fetchAll();
-    $bands_by_gpa = $grade_bands;
-    usort($bands_by_gpa, fn($a, $b) => (float) $b['gpa'] <=> (float) $a['gpa']);
-
-    $result = ['gpa' => 0.00, 'gl' => 'F', 'fail' => true, 'subject_rows' => [], 'grade_bands' => $grade_bands, 'has_subjects' => (bool) $subject_cols];
-    if (!$subject_cols) return $result;
-
-    $subject_ids = array_column($subject_cols, 'subject_id');
-    $in_subj = implode(',', array_fill(0, count($subject_ids), '?'));
-
-    $mk = $pdo->prepare("SELECT subject_id, marks_obtained FROM exam_marks WHERE term_id = ? AND part_id = ? AND subject_id IN ($in_subj) AND student_id = ?");
-    $mk->execute(array_merge([$term_id, $part_id], $subject_ids, [$student['id']]));
-    $marks_map = [];
-    foreach ($mk->fetchAll() as $r) { $marks_map[$r['subject_id']] = $r['marks_obtained']; }
-
-    $at = $pdo->prepare("SELECT subject_id, status FROM exam_attendance_subject WHERE term_id = ? AND part_id = ? AND subject_id IN ($in_subj) AND student_id = ?");
-    $at->execute(array_merge([$term_id, $part_id], $subject_ids, [$student['id']]));
-    $att_map = [];
-    foreach ($at->fetchAll() as $r) { $att_map[$r['subject_id']] = $r['status']; }
-
-    $any_fail = false;
-    $gp_sum = 0.0;
-    $srl = 1;
-    foreach ($subject_cols as $sc) {
-        $subj_id = $sc['subject_id'];
-        $mark = $marks_map[$subj_id] ?? null;
-        $att_status = $att_map[$subj_id] ?? 'Present';
-        $absent = ($att_status === 'Absent');
-
-        $subj_fail = false;
-        if ($absent && (int) $sc['fail_on_absent'] === 1) {
-            $subj_fail = true;
-        } elseif ($mark === null) {
-            $subj_fail = true;
-        } elseif ((int) $sc['pass_individual'] === 1 && (float) $mark < (float) $sc['pass_mark_exam']) {
-            $subj_fail = true;
-        }
-
-        $mark_val = $absent ? 0 : ($mark !== null ? (float) $mark : 0);
-        $subj_percentage = ((float) $sc['full_mark_exam']) > 0 ? ($mark_val / (float) $sc['full_mark_exam']) * 100 : 0;
-        $subj_gl = 'F'; $subj_gp = 0.00;
-        if (!$subj_fail) {
-            foreach ($grade_bands as $band) {
-                if ($subj_percentage >= (float) $band['mark_from'] && $subj_percentage <= (float) $band['mark_to']) {
-                    $subj_gl = $band['grade_letter']; $subj_gp = (float) $band['gpa']; break;
-                }
-            }
-            if ($subj_gl === 'F') { $subj_fail = true; }
-        }
-        if ($subj_fail) { $any_fail = true; }
-        $gp_sum += $subj_gp;
-
-        $result['subject_rows'][] = ['sl' => $srl++, 'name' => $sc['subject_name'], 'gl' => $subj_gl, 'gp' => $subj_gp, 'fail' => $subj_fail, 'mark' => $mark_val];
-    }
-
-    $count = count($subject_cols);
-    $overall_gpa = ($count > 0 && !$any_fail) ? round($gp_sum / $count, 2) : 0.00;
-    $overall_gl = 'F';
-    if (!$any_fail) {
-        foreach ($bands_by_gpa as $band) {
-            if ($overall_gpa >= (float) $band['gpa']) { $overall_gl = $band['grade_letter']; break; }
-        }
-    }
-    $result['gpa'] = $overall_gpa;
-    $result['gl']  = $any_fail ? 'F' : $overall_gl;
-    $result['fail'] = $any_fail;
-    return $result;
-}
-
-// -----------------------------------------------------------
-// GET ফিল্টার + Search
-// -----------------------------------------------------------
 $f_branch     = (int) ($_GET['branch_id'] ?? 0);
+if ($f_branch <= 0 && count($branches) === 1) {
+    $f_branch = (int) $branches[0]['id'];
+}
 $f_session    = (int) ($_GET['session_id'] ?? 0);
+if ($f_session <= 0 && count($sessions) === 1) {
+    $f_session = (int) $sessions[0]['id'];
+}
 $f_class      = (int) ($_GET['class_id'] ?? 0);
+if ($f_class <= 0 && count($classes) === 1) {
+    $f_class = (int) $classes[0]['id'];
+}
 $f_shift      = (int) ($_GET['shift_id'] ?? 0);
 $f_section    = (int) ($_GET['section_id'] ?? 0);
 $f_term       = (int) ($_GET['term_id'] ?? 0);
+if ($f_term <= 0 && count($terms) === 1) {
+    $f_term = (int) $terms[0]['id'];
+}
 $f_part       = (int) ($_GET['part_id'] ?? 0);
-$f_roll       = trim($_GET['roll_no'] ?? '');
+$f_roll       = trim((string) ($_GET['roll_no'] ?? ''));
 $f_student_id = (int) ($_GET['student_id'] ?? 0);
 $searched     = isset($_GET['search_result']);
 
@@ -152,65 +62,139 @@ $transcript = null;
 
 if ($searched && !$setup_incomplete) {
     try {
-    if ($f_branch <= 0)  $errors['branch']  = 'Branch can not be blank';
-    if ($f_session <= 0) $errors['session'] = 'Session can not be blank';
-    if ($f_class <= 0)   $errors['class']   = 'Class can not be blank';
-    if ($f_term <= 0)    $errors['term']    = 'Term can not be blank';
+        if (count($branches) > 1 && $f_branch <= 0) {
+            $errors['branch'] = t('ar_err_branch') !== 'ar_err_branch' ? t('ar_err_branch') : 'Branch is required';
+        }
+        if ($f_session <= 0) {
+            $errors['session'] = t('ar_err_session') !== 'ar_err_session' ? t('ar_err_session') : 'Session is required';
+        }
+        if ($f_class <= 0) {
+            $errors['class'] = t('ar_err_class') !== 'ar_err_class' ? t('ar_err_class') : 'Class is required';
+        }
+        if ($f_term <= 0) {
+            $errors['term'] = t('ar_err_term') !== 'ar_err_term' ? t('ar_err_term') : 'Term is required';
+        }
 
-    if (!$errors) {
-        $term_check = $pdo->prepare("SELECT id FROM exam_terms WHERE id = ? AND session_id = ? AND website_result_publish = 1 AND status = 'Active'");
-        $term_check->execute([$f_term, $f_session]);
-        if (!$term_check->fetch()) {
-            $errors['term'] = t('ar_term_not_published');
-        } else {
-            if ($f_student_id > 0) {
-                // মেরিট লিস্ট থেকে "View Result" ক্লিক করলে সরাসরি এই স্টুডেন্ট
-                $stu_stmt = $pdo->prepare("SELECT * FROM students WHERE id = ? AND class_id = ? AND status = 'Active' LIMIT 1");
-                $stu_stmt->execute([$f_student_id, $f_class]);
-                $stu = $stu_stmt->fetch();
-                if ($stu) {
-                    $transcript = ['student' => $stu, 'calc' => calc_student_result($pdo, $stu, $f_term, $f_part, $f_session)];
-                } else {
-                    $errors['general'] = t('ar_student_not_found');
-                }
+        if (!$errors) {
+            $term_check = $pdo->prepare("SELECT id FROM exam_terms WHERE id = ? AND session_id = ? AND website_result_publish = 1 AND status = 'Active'");
+            $term_check->execute([$f_term, $f_session]);
+            if (!$term_check->fetch()) {
+                $errors['term'] = t('ar_term_not_published');
             } else {
-                $where = ["class_id = ?", "status = 'Active'"];
-                $params = [$f_class];
-                if ($f_shift > 0)   { $where[] = "shift_id = ?";   $params[] = $f_shift; }
-                if ($f_section > 0) { $where[] = "section_id = ?"; $params[] = $f_section; }
-                if ($f_roll !== '') { $where[] = "(roll_no = ? OR student_id = ?)"; $params[] = $f_roll; $params[] = $f_roll; }
+                $grade_stmt = $pdo->prepare("SELECT grade_letter, gpa, mark_from, mark_to, remarks FROM exam_grade_points WHERE session_id = ? ORDER BY mark_from DESC");
+                $grade_stmt->execute([$f_session]);
+                $grade_bands = $grade_stmt->fetchAll(PDO::FETCH_ASSOC);
 
-                $stu_stmt = $pdo->prepare("SELECT * FROM students WHERE " . implode(' AND ', $where) . " ORDER BY (roll_no + 0) ASC, roll_no ASC");
-                $stu_stmt->execute($params);
-                $students = $stu_stmt->fetchAll();
+                $branchSql = $f_branch > 0 ? " AND (s.branch_id = ? OR s.branch_id IS NULL)" : "";
 
-                if (!$students) {
-                    $errors['general'] = t('ar_no_student_found');
-                } elseif ($f_roll !== '' && count($students) === 1) {
-                    // Roll No / Student ID দিয়ে সরাসরি একজনের ট্রান্সক্রিপ্ট
-                    $stu = $students[0];
-                    $transcript = ['student' => $stu, 'calc' => calc_student_result($pdo, $stu, $f_term, $f_part, $f_session)];
+                if ($f_student_id > 0) {
+                    $stu_sql = "SELECT s.* FROM students s WHERE s.id = ?{$branchSql}
+                                AND ((s.session_id = ? AND s.class_id = ? AND s.status = 'Active')
+                                     OR EXISTS (SELECT 1 FROM exam_marks em WHERE em.student_id = s.id AND em.term_id = ? AND em.session_id = ? AND em.class_id = ?))
+                                LIMIT 1";
+                    $stu_p = [$f_student_id];
+                    if ($f_branch > 0) $stu_p[] = $f_branch;
+                    array_push($stu_p, $f_session, $f_class, $f_term, $f_session, $f_class);
+                    $stu_stmt = $pdo->prepare($stu_sql);
+                    $stu_stmt->execute($stu_p);
+                    $stu = $stu_stmt->fetch(PDO::FETCH_ASSOC);
+                    if ($stu) {
+                        $stu['class_id'] = $f_class;
+                        $transcript = [
+                            'student' => $stu,
+                            'calc'    => pr_compute_student_transcript($pdo, $stu, $f_session, $f_term, $f_part, $grade_bands),
+                        ];
+                    } else {
+                        $errors['general'] = t('ar_student_not_found');
+                    }
                 } else {
-                    foreach ($students as $stu) {
-                        $results_list[] = ['student' => $stu, 'calc' => calc_student_result($pdo, $stu, $f_term, $f_part, $f_session)];
+                    $where = [
+                        "((s.session_id = ? AND s.class_id = ? AND s.status = 'Active')
+                          OR EXISTS (SELECT 1 FROM exam_marks em WHERE em.student_id = s.id AND em.term_id = ? AND em.session_id = ? AND em.class_id = ?))"
+                    ];
+                    $params = [$f_session, $f_class, $f_term, $f_session, $f_class];
+                    if ($f_branch > 0) {
+                        $where[] = "(s.branch_id = ? OR s.branch_id IS NULL)";
+                        $params[] = $f_branch;
+                    }
+                    if ($f_shift > 0) {
+                        $where[] = "s.shift_id = ?";
+                        $params[] = $f_shift;
+                    }
+                    if ($f_section > 0) {
+                        $where[] = "s.section_id = ?";
+                        $params[] = $f_section;
+                    }
+                    if ($f_roll !== '') {
+                        $where[] = "(s.roll_no = ? OR s.student_id = ?)";
+                        $params[] = $f_roll;
+                        $params[] = $f_roll;
+                    }
+
+                    $stu_stmt = $pdo->prepare(
+                        "SELECT s.* FROM students s WHERE " . implode(' AND ', $where) . " ORDER BY (s.roll_no + 0) ASC, s.roll_no ASC, s.id ASC"
+                    );
+                    $stu_stmt->execute($params);
+                    $students = $stu_stmt->fetchAll(PDO::FETCH_ASSOC);
+
+                    if (!$students) {
+                        $errors['general'] = t('ar_no_student_found');
+                    } elseif ($f_roll !== '' && count($students) === 1) {
+                        $stu = $students[0];
+                        $stu['class_id'] = $f_class;
+                        $transcript = [
+                            'student' => $stu,
+                            'calc'    => pr_compute_student_transcript($pdo, $stu, $f_session, $f_term, $f_part, $grade_bands),
+                        ];
+                    } else {
+                        foreach ($students as $stu) {
+                            $stu['class_id'] = $f_class;
+                            $calc = pr_compute_student_transcript($pdo, $stu, $f_session, $f_term, $f_part, $grade_bands);
+                            if (empty($calc['has_subjects'])) {
+                                continue;
+                            }
+                            $results_list[] = ['student' => $stu, 'calc' => $calc];
+                        }
+                        if (!$results_list) {
+                            $errors['general'] = t('ar_no_subjects');
+                        } else {
+                            // মেরিট অনুসারে সাজানো: Pass আগে -> GPA DESC -> Obtained DESC -> Roll ASC
+                            usort($results_list, function ($a, $b) {
+                                if ($a['calc']['fail'] !== $b['calc']['fail']) {
+                                    return $a['calc']['fail'] ? 1 : -1;
+                                }
+                                if ((float) $b['calc']['gpa'] !== (float) $a['calc']['gpa']) {
+                                    return (float) $b['calc']['gpa'] <=> (float) $a['calc']['gpa'];
+                                }
+                                if ((float) $b['calc']['obtained_total'] !== (float) $a['calc']['obtained_total']) {
+                                    return (float) $b['calc']['obtained_total'] <=> (float) $a['calc']['obtained_total'];
+                                }
+                                return ((int) ($a['student']['roll_no'] ?? 0)) <=> ((int) ($b['student']['roll_no'] ?? 0));
+                            });
+                        }
                     }
                 }
             }
         }
-    }
-    } catch (PDOException $e) {
+    } catch (Throwable $e) {
         error_log('academic_result.php search failed: ' . $e->getMessage());
         $errors['general'] = t('ar_load_error');
     }
 } elseif ($searched && $setup_incomplete) {
-    $errors['general'] = t('ar_setup_incomplete');
+    $errors['general'] = t('ar_setup_msg');
 }
 
-$sel_branch = $branches[0]['id'] ?? 0;
 $qs_base = [
-    'branch_id' => $f_branch ?: $sel_branch, 'session_id' => $f_session, 'class_id' => $f_class,
-    'shift_id' => $f_shift, 'section_id' => $f_section, 'term_id' => $f_term, 'part_id' => $f_part,
+    'branch_id'  => $f_branch,
+    'session_id' => $f_session,
+    'class_id'   => $f_class,
+    'shift_id'   => $f_shift,
+    'section_id' => $f_section,
+    'term_id'    => $f_term,
+    'part_id'    => $f_part,
 ];
+$rcLogoMaxH = max(44, min(80, (int) ($ws['logo_height'] ?? 64)));
+$rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo_shape'] ?? 'auto') === 'rounded' ? '10px' : '0');
 ?>
 <!DOCTYPE html>
 <html lang="<?php echo current_lang(); ?>">
@@ -218,54 +202,59 @@ $qs_base = [
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title><?php echo t('academic_result_title'); ?> - <?php echo arv($inst['institute_name']); ?></title>
+<?php if (!empty($inst['favicon_path'])): ?><link rel="icon" href="<?php echo arv($inst['favicon_path']); ?>"><?php endif; ?>
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
 <style>
-    :root { --accent: #10b981; --navy: #1e3a8a; }
+    :root { --accent: #0d9488; --navy: #0f2942; }
     * { box-sizing: border-box; }
-    body { font-family: 'Segoe UI', Arial, sans-serif; margin: 0; background: #f4f6f9; color: #1f2937; }
-    .ar-banner { background: #5b6478; color: #fff; text-align: center; padding: 28px 10px; font-size: 24px; font-weight: 700; letter-spacing: 1px; }
-    .ar-wrap { max-width: 1100px; margin: -20px auto 40px; padding: 0 15px; }
-    .ar-card { background: #fff; border-radius: 8px; box-shadow: 0 4px 18px rgba(0,0,0,0.08); overflow: hidden; }
-    .ar-card-head { background: #eef1f6; padding: 14px 20px; font-weight: 700; border-bottom: 1px solid #e2e6ee; }
+    body { font-family: 'Hind Siliguri', 'Segoe UI', Arial, sans-serif; margin: 0; background: #f4f6f9; color: #1f2937; }
+    .ar-banner { background: linear-gradient(135deg, #0f2942, #1e3a5f); color: #fff; text-align: center; padding: 32px 16px 42px; font-size: 26px; font-weight: 700; letter-spacing: .5px; }
+    .ar-wrap { max-width: 1120px; margin: -24px auto 48px; padding: 0 16px; }
+    .ar-card { background: #fff; border-radius: 12px; box-shadow: 0 6px 24px rgba(15,41,66,0.08); overflow: hidden; border: 1px solid #e2e8f0; }
+    .ar-card-head { background: #f8fafc; padding: 15px 22px; font-weight: 700; border-bottom: 1px solid #e2e8f0; color: var(--navy); }
     .ar-card-body { padding: 24px; }
-    .ar-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px 24px; }
-    @media (max-width: 700px) { .ar-grid { grid-template-columns: 1fr; } }
-    .ar-field label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+    .ar-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px 22px; }
+    @media (max-width: 768px) { .ar-grid { grid-template-columns: 1fr; } }
+    .ar-field label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; color: #334155; }
     .ar-field label .req { color: #dc2626; }
-    .ar-field select, .ar-field input { width: 100%; padding: 9px 10px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 14px; }
+    .ar-field select, .ar-field input { width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 14px; background: #fff; }
+    .ar-field select:focus, .ar-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(13,148,136,.15); }
     .ar-field .err { color: #dc2626; font-size: 12.5px; margin-top: 5px; }
-    .ar-search-btn-row { text-align: center; margin-top: 26px; }
-    .btn-ar-search { background: #14b8c4; color: #fff; border: none; padding: 12px 40px; border-radius: 6px; font-weight: 700; font-size: 15px; cursor: pointer; }
-    .btn-ar-search:hover { opacity: 0.92; }
-    .ar-alert { padding: 12px 16px; border-radius: 6px; margin-bottom: 18px; font-size: 14px; }
+    .ar-search-btn-row { text-align: center; margin-top: 26px; display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
+    .btn-ar-search { background: linear-gradient(135deg, #0d9488, #0f766e); color: #fff; border: none; padding: 12px 38px; border-radius: 8px; font-weight: 700; font-size: 15px; cursor: pointer; box-shadow: 0 4px 12px rgba(13,148,136,.25); }
+    .btn-ar-search:hover { filter: brightness(1.05); }
+    .ar-alert { padding: 13px 16px; border-radius: 8px; margin-bottom: 18px; font-size: 14px; }
     .ar-alert-danger { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
-    table.ar-list { width: 100%; border-collapse: collapse; margin-top: 10px; }
-    table.ar-list th, table.ar-list td { padding: 10px 12px; border-bottom: 1px solid #e5e7eb; text-align: left; font-size: 14px; }
-    table.ar-list th { background: #f8fafc; font-weight: 700; }
+    .ar-alert-info { background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; }
+    table.ar-list { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    table.ar-list th, table.ar-list td { padding: 11px 12px; border-bottom: 1px solid #e5e7eb; text-align: left; font-size: 14px; }
+    table.ar-list th { background: #f8fafc; font-weight: 700; color: var(--navy); }
     .badge-pass { color: #15803d; font-weight: 700; }
     .badge-fail { color: #dc2626; font-weight: 700; }
-    .btn-view { background: var(--navy); color: #fff; padding: 6px 14px; border-radius: 5px; text-decoration: none; font-size: 13px; font-weight: 600; }
+    .btn-view { background: var(--navy); color: #fff; padding: 6px 14px; border-radius: 6px; text-decoration: none; font-size: 13px; font-weight: 600; display: inline-block; }
     .ar-back { display: inline-block; margin-top: 18px; color: var(--navy); text-decoration: none; font-weight: 600; font-size: 14px; }
-    /* Transcript */
-    .rc-wrap { border: 1px solid #ccc; padding: 20px; background: #fff; }
-    .rc-top { display: flex; gap: 20px; align-items: flex-start; border-bottom: 2px solid #333; padding-bottom: 14px; margin-bottom: 14px; }
-    .rc-center { flex: 1; text-align: center; }
-    .rc-center h4 { margin: 4px 0; }
-    .rc-center p { margin: 2px 0; font-size: 13px; }
-    .rc-badge { display: inline-block; margin-top: 6px; background: var(--navy); color: #fff; padding: 4px 14px; border-radius: 4px; font-size: 13px; font-weight: 700; }
+    .rc-wrap { border: 1px solid #cbd5e1; padding: 24px; background: #fff; border-radius: 8px; }
+    .rc-top { display: flex; gap: 20px; align-items: flex-start; border-bottom: 2px solid #0f2942; padding-bottom: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+    .rc-center { flex: 1; text-align: center; min-width: 240px; }
+    .rc-logo-img { height: <?php echo $rcLogoMaxH; ?>px; width: <?php echo ($ws['logo_shape'] ?? 'auto') === 'circle' ? $rcLogoMaxH . 'px' : 'auto'; ?>; max-width: 220px; object-fit: <?php echo ($ws['logo_shape'] ?? 'auto') === 'circle' ? 'cover' : 'contain'; ?>; border-radius: <?php echo $rcLogoRadius; ?>; margin-bottom: 6px; }
+    .rc-center h4 { margin: 4px 0; font-size: 20px; color: var(--navy); }
+    .rc-badge { display: inline-block; margin-top: 6px; background: var(--navy); color: #fff; padding: 4px 14px; border-radius: 999px; font-size: 13px; font-weight: 700; }
     .rc-scale table { border-collapse: collapse; font-size: 11.5px; }
-    .rc-scale th, .rc-scale td { border: 1px solid #999; padding: 3px 7px; text-align: center; }
-    .rc-info { margin-bottom: 14px; }
-    .rc-info .row-line { display: flex; gap: 6px; font-size: 14px; padding: 3px 0; }
-    .rc-info .lbl { width: 150px; font-weight: 600; }
-    table.rc-subj-table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
-    table.rc-subj-table th, table.rc-subj-table td { border: 1px solid #ccc; padding: 8px; font-size: 13.5px; text-align: center; }
-    table.rc-subj-table td:nth-child(2) { text-align: left; }
+    .rc-scale th, .rc-scale td { border: 1px solid #cbd5e1; padding: 4px 8px; text-align: center; }
+    .rc-scale th { background: #f8fafc; }
+    .rc-info { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 24px; margin-bottom: 16px; background: #f8fafc; padding: 14px 16px; border-radius: 8px; border: 1px solid #e2e8f0; }
+    @media (max-width: 640px) { .rc-info { grid-template-columns: 1fr; } }
+    .rc-info .row-line { display: flex; gap: 6px; font-size: 14px; }
+    .rc-info .lbl { min-width: 135px; font-weight: 600; color: #475569; }
+    table.rc-subj-table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+    table.rc-subj-table th, table.rc-subj-table td { border: 1px solid #cbd5e1; padding: 9px 10px; font-size: 13.5px; text-align: center; }
+    table.rc-subj-table th { background: #f1f5f9; color: var(--navy); }
+    table.rc-subj-table td:nth-child(2) { text-align: left; font-weight: 500; }
     .rc-subj-fail { color: #dc2626; font-weight: 700; }
     .rc-subj-pass { color: #15803d; font-weight: 700; }
-    .rc-overall { text-align: center; font-size: 16px; font-weight: 700; margin: 16px 0; }
-    .no-print button { margin-top: 16px; background: var(--navy); color: #fff; border: none; padding: 10px 26px; border-radius: 6px; font-weight: 700; cursor: pointer; }
-    @media print { .top-bar, .header-brand, .navbar, .ar-banner, .no-print, .ar-back { display: none !important; } .ar-wrap { margin: 0; max-width: 100%; } }
+    .rc-overall { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; font-size: 16px; font-weight: 700; margin: 18px 0 4px; padding: 14px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0; }
+    .no-print button { margin-bottom: 14px; background: var(--navy); color: #fff; border: none; padding: 9px 22px; border-radius: 6px; font-weight: 700; cursor: pointer; }
+    @media print { .top-bar, .header-brand, .navbar, .breaking-news-bar, .hdr-quick-actions, .ar-banner, .no-print, .ar-back, footer, .ps-footer { display: none !important; } .ar-wrap { margin: 0; max-width: 100%; padding: 0; } .ar-card { box-shadow: none; border: none; } }
 </style>
 </head>
 <body>
@@ -274,7 +263,7 @@ $qs_base = [
 
     <div class="ar-wrap">
         <?php if ($transcript): $stu = $transcript['student']; $calc = $transcript['calc'];
-            $cls = $pdo->prepare("SELECT class_name FROM academic_classes WHERE id = ?"); $cls->execute([$stu['class_id']]); $class_name = $cls->fetchColumn();
+            $cls = $pdo->prepare("SELECT class_name FROM academic_classes WHERE id = ?"); $cls->execute([$f_class]); $class_name = $cls->fetchColumn();
             $shf = $pdo->prepare("SELECT shift_name FROM academic_shifts WHERE id = ?"); $shf->execute([$stu['shift_id']]); $shift_name = $shf->fetchColumn();
             $sec = $pdo->prepare("SELECT section_name FROM academic_sections WHERE id = ?"); $sec->execute([$stu['section_id']]); $section_name = $sec->fetchColumn();
             $trm = $pdo->prepare("SELECT term_name FROM exam_terms WHERE id = ?"); $trm->execute([$f_term]); $term_name = $trm->fetchColumn();
@@ -282,14 +271,19 @@ $qs_base = [
         ?>
         <div class="ar-card">
             <div class="ar-card-body">
-                <div class="no-print" style="text-align:right;"><button onclick="window.print()"><i class="fa-solid fa-print"></i> <?php echo t('ar_print_btn'); ?></button></div>
+                <div class="no-print" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+                    <a class="ar-back" style="margin:0;" href="academic_result.php?<?php echo http_build_query(array_merge($qs_base, ['search_result' => 1])); ?>">← <?php echo t('ar_search_again'); ?></a>
+                    <button onclick="window.print()" style="margin:0;"><i class="fa-solid fa-print"></i> <?php echo t('ar_print_btn'); ?></button>
+                </div>
                 <div class="rc-wrap">
                     <div class="rc-top">
                         <div class="rc-center">
-                            <?php if (!empty($inst['logo_path'])): ?><img src="<?php echo arv($inst['logo_path']); ?>" style="max-height:55px;"><br><?php endif; ?>
+                            <?php if (!empty($inst['logo_path'])): ?><img src="<?php echo arv($inst['logo_path']); ?>" alt="Logo" class="rc-logo-img"><br><?php endif; ?>
                             <h4><?php echo arv($inst['institute_name']); ?></h4>
+                            <?php if (!empty($inst['eiin_no'])): ?><p style="margin:2px 0;font-size:12.5px;color:#64748b;">EIIN: <?php echo arv($inst['eiin_no']); ?></p><?php endif; ?>
                             <div class="rc-badge"><?php echo t('ar_result_badge'); ?> : <?php echo arv($term_name); ?> — <?php echo arv($session_name); ?></div>
                         </div>
+                        <?php if (!empty($calc['grade_bands'])): ?>
                         <div class="rc-scale">
                             <table>
                                 <thead><tr><th><?php echo t('ar_grade_th'); ?></th><th>%</th><th><?php echo t('ar_gp_th'); ?></th></tr></thead>
@@ -300,31 +294,44 @@ $qs_base = [
                                 </tbody>
                             </table>
                         </div>
+                        <?php endif; ?>
                     </div>
                     <div class="rc-info">
-                        <div class="row-line"><div class="lbl"><?php echo t('ar_name_lbl'); ?></div>:&nbsp;<?php echo arv($stu['name_en']); ?></div>
+                        <div class="row-line"><div class="lbl"><?php echo t('ar_name_lbl'); ?></div>:&nbsp;<strong><?php echo arv($stu['name_en']); ?></strong></div>
+                        <div class="row-line"><div class="lbl"><?php echo t('ar_roll_id_lbl'); ?></div>:&nbsp;<strong><?php echo arv($stu['roll_no']); ?></strong> / <?php echo arv($stu['student_id']); ?></div>
                         <div class="row-line"><div class="lbl"><?php echo t('ar_father_name_lbl'); ?></div>:&nbsp;<?php echo arv($stu['father_name']); ?></div>
-                        <div class="row-line"><div class="lbl"><?php echo t('ar_class_lbl'); ?></div>:&nbsp;<?php echo arv($class_name); ?> (<?php echo arv($section_name); ?> — <?php echo arv($shift_name); ?> <?php echo t('ar_shift_word'); ?>)</div>
-                        <div class="row-line"><div class="lbl"><?php echo t('ar_roll_id_lbl'); ?></div>:&nbsp;<?php echo arv($stu['roll_no']); ?> / <?php echo arv($stu['student_id']); ?></div>
+                        <div class="row-line"><div class="lbl"><?php echo t('ar_class_lbl'); ?></div>:&nbsp;<?php echo arv($class_name); ?><?php echo $section_name ? ' (' . arv($section_name) . ($shift_name ? ' — ' . arv($shift_name) : '') . ')' : ''; ?></div>
                     </div>
                     <?php if ($calc['has_subjects']): ?>
                     <table class="rc-subj-table">
-                        <thead><tr><th><?php echo t('ar_sl_th'); ?></th><th><?php echo t('ar_subject_th'); ?></th><th><?php echo t('ar_grade_th'); ?></th><th><?php echo t('ar_gp_th'); ?></th></tr></thead>
+                        <thead>
+                            <tr>
+                                <th><?php echo t('ar_sl_th'); ?></th>
+                                <th><?php echo t('ar_subject_th'); ?></th>
+                                <th>Full Marks</th>
+                                <th>Obtained Marks</th>
+                                <th><?php echo t('ar_grade_th'); ?></th>
+                                <th><?php echo t('ar_gp_th'); ?></th>
+                            </tr>
+                        </thead>
                         <tbody>
                         <?php foreach ($calc['subject_rows'] as $sr): ?>
                             <tr>
                                 <td><?php echo (int) $sr['sl']; ?></td>
-                                <td><?php echo arv($sr['name']); ?></td>
-                                <td class="<?php echo $sr['fail'] ? 'rc-subj-fail' : 'rc-subj-pass'; ?>"><?php echo $sr['fail'] ? 'F' : arv($sr['gl']); ?></td>
-                                <td><?php echo number_format($sr['gp'], 2); ?></td>
+                                <td><?php echo arv($sr['name']); ?><?php echo !empty($sr['optional']) ? ' <small style="color:#64748b;">(4th)</small>' : ''; ?></td>
+                                <td><?php echo !empty($sr['not_taken']) ? '-' : number_format((float) ($sr['full'] ?? 0), 2); ?></td>
+                                <td><?php echo !empty($sr['not_taken']) ? '-' : number_format((float) ($sr['obtained'] ?? 0), 2); ?></td>
+                                <td class="<?php echo !empty($sr['fail']) ? 'rc-subj-fail' : 'rc-subj-pass'; ?>"><?php echo !empty($sr['not_taken']) ? '-' : (!empty($sr['fail']) ? 'F' : arv($sr['gl'])); ?></td>
+                                <td><?php echo !empty($sr['not_taken']) ? '-' : number_format((float) ($sr['gp'] ?? 0), 2); ?></td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>
                     </table>
                     <div class="rc-overall">
-                        <?php echo t('ar_result_lbl'); ?>: <span class="<?php echo $calc['fail'] ? 'badge-fail' : 'badge-pass'; ?>"><?php echo $calc['fail'] ? t('ar_fail') : t('ar_pass'); ?></span>
-                        &nbsp;&nbsp; GPA: <?php echo $calc['fail'] ? '0.00' : number_format($calc['gpa'], 2); ?>
-                        &nbsp;&nbsp; <?php echo t('ar_grade_th'); ?>: <?php echo arv($calc['gl']); ?>
+                        <span><?php echo t('ar_result_lbl'); ?>: <span class="<?php echo $calc['fail'] ? 'badge-fail' : 'badge-pass'; ?>"><?php echo $calc['fail'] ? t('ar_fail') : t('ar_pass'); ?></span></span>
+                        <span>Total: <?php echo number_format((float) $calc['obtained_total'], 2); ?> / <?php echo number_format((float) $calc['full_total'], 2); ?></span>
+                        <span>GPA: <?php echo $calc['fail'] ? '0.00' : number_format((float) $calc['gpa'], 2); ?></span>
+                        <span><?php echo t('ar_grade_th'); ?>: <?php echo arv($calc['gl']); ?></span>
                     </div>
                     <?php else: ?>
                         <p style="text-align:center;color:#b91c1c;"><?php echo t('ar_no_subjects'); ?></p>
@@ -347,23 +354,33 @@ $qs_base = [
         <div class="ar-card">
             <div class="ar-card-head"><i class="fa-solid fa-magnifying-glass"></i> <?php echo t('ar_search_for_result'); ?></div>
             <div class="ar-card-body">
+                <?php if (!$terms): ?>
+                    <div class="ar-alert ar-alert-info">
+                        <i class="fa-solid fa-circle-info"></i>
+                        <?php echo current_lang() === 'en'
+                            ? 'No exam term has been published to the website yet. Admin can publish terms from Result Module > Exam Settings > Exam Terms.'
+                            : 'এখনো কোনো পরীক্ষার ফলাফল ওয়েবসাইটে প্রকাশ (Website Result Publish) করা হয়নি। অ্যাডমিন প্যানেলের Result Module > Exam Terms থেকে প্রকাশ করুন।'; ?>
+                    </div>
+                <?php endif; ?>
                 <?php if (!empty($errors['general'])): ?><div class="ar-alert ar-alert-danger"><?php echo arv($errors['general']); ?></div><?php endif; ?>
                 <form method="GET" action="academic_result.php" id="arForm">
                     <input type="hidden" name="search_result" value="1">
                     <div class="ar-grid">
+                        <?php if ($branches): ?>
                         <div class="ar-field">
                             <label><?php echo t('af_branch'); ?> <span class="req">*</span></label>
-                            <select name="branch_id">
-                                <option value=""><?php echo t('af_select_branch'); ?></option>
+                            <select name="branch_id" <?php echo count($branches) > 1 ? 'required' : ''; ?>>
+                                <?php if (count($branches) > 1): ?><option value=""><?php echo t('af_select_branch'); ?></option><?php endif; ?>
                                 <?php foreach ($branches as $b): ?>
                                     <option value="<?php echo (int) $b['id']; ?>" <?php echo $f_branch === (int) $b['id'] ? 'selected' : ''; ?>><?php echo arv($b['branch_name']); ?></option>
                                 <?php endforeach; ?>
                             </select>
                             <?php if (!empty($errors['branch'])): ?><div class="err"><?php echo arv($errors['branch']); ?></div><?php endif; ?>
                         </div>
+                        <?php endif; ?>
                         <div class="ar-field">
                             <label><?php echo t('af_session'); ?> <span class="req">*</span></label>
-                            <select name="session_id" id="arSession" onchange="filterArDependents()">
+                            <select name="session_id" id="arSession" onchange="filterArDependents()" required>
                                 <option value=""><?php echo t('af_select_session'); ?></option>
                                 <?php foreach ($sessions as $s): ?>
                                     <option value="<?php echo (int) $s['id']; ?>" <?php echo $f_session === (int) $s['id'] ? 'selected' : ''; ?>><?php echo arv($s['session_name']); ?></option>
@@ -373,7 +390,7 @@ $qs_base = [
                         </div>
                         <div class="ar-field">
                             <label><?php echo t('af_class'); ?> <span class="req">*</span></label>
-                            <select name="class_id">
+                            <select name="class_id" required>
                                 <option value=""><?php echo t('af_select_class'); ?></option>
                                 <?php foreach ($classes as $c): ?>
                                     <option value="<?php echo (int) $c['id']; ?>" <?php echo $f_class === (int) $c['id'] ? 'selected' : ''; ?>><?php echo arv($c['class_name']); ?></option>
@@ -383,7 +400,7 @@ $qs_base = [
                         </div>
                         <div class="ar-field">
                             <label><?php echo t('af_shift'); ?></label>
-                            <select name="shift_id">
+                            <select name="shift_id" data-auto-select="off">
                                 <option value=""><?php echo t('af_select_shift'); ?></option>
                                 <?php foreach ($shifts as $sh): ?>
                                     <option value="<?php echo (int) $sh['id']; ?>" <?php echo $f_shift === (int) $sh['id'] ? 'selected' : ''; ?>><?php echo arv($sh['shift_name']); ?></option>
@@ -392,7 +409,7 @@ $qs_base = [
                         </div>
                         <div class="ar-field">
                             <label><?php echo t('af_section'); ?></label>
-                            <select name="section_id">
+                            <select name="section_id" data-auto-select="off">
                                 <option value=""><?php echo t('af_select_section'); ?></option>
                                 <?php foreach ($sections as $sc): ?>
                                     <option value="<?php echo (int) $sc['id']; ?>" data-class="<?php echo (int) $sc['class_id']; ?>" <?php echo $f_section === (int) $sc['id'] ? 'selected' : ''; ?>><?php echo arv($sc['section_name']); ?></option>
@@ -401,7 +418,7 @@ $qs_base = [
                         </div>
                         <div class="ar-field">
                             <label><?php echo t('ar_term_lbl'); ?> <span class="req">*</span></label>
-                            <select name="term_id" id="arTerm">
+                            <select name="term_id" id="arTerm" required>
                                 <option value=""><?php echo t('ar_select_exam_term'); ?></option>
                                 <?php foreach ($terms as $t): ?>
                                     <option value="<?php echo (int) $t['id']; ?>" data-session="<?php echo (int) $t['session_id']; ?>" <?php echo $f_term === (int) $t['id'] ? 'selected' : ''; ?>><?php echo arv($t['term_name']); ?></option>
@@ -411,7 +428,7 @@ $qs_base = [
                         </div>
                         <div class="ar-field">
                             <label><?php echo t('ar_part_lbl'); ?></label>
-                            <select name="part_id" id="arPart">
+                            <select name="part_id" id="arPart" data-auto-select="off">
                                 <option value=""><?php echo t('ar_select_exam_part'); ?></option>
                                 <?php foreach ($parts as $p): ?>
                                     <option value="<?php echo (int) $p['id']; ?>" data-session="<?php echo (int) $p['session_id']; ?>" <?php echo $f_part === (int) $p['id'] ? 'selected' : ''; ?>><?php echo arv($p['part_name']); ?></option>
@@ -419,8 +436,9 @@ $qs_base = [
                             </select>
                         </div>
                         <div class="ar-field">
-                            <label><?php echo t('ar_roll_id_lbl'); ?> <span style="font-weight:400;color:#888;">(<?php echo t('ar_roll_id_hint'); ?>)</span></label>
+                            <label><?php echo t('ar_roll_id_lbl'); ?> <span style="font-weight:400;color:#64748b;">(<?php echo t('ar_roll_id_hint'); ?>)</span></label>
                             <input type="text" name="roll_no" value="<?php echo arv($f_roll); ?>" placeholder="<?php echo t('ar_roll_id_ph'); ?>">
+                            <?php if (!empty($errors['roll'])): ?><div class="err"><?php echo arv($errors['roll']); ?></div><?php endif; ?>
                         </div>
                     </div>
                     <div class="ar-search-btn-row">
@@ -435,13 +453,29 @@ $qs_base = [
             <div class="ar-card-head"><?php echo t('ar_result_list_title'); ?> (<?php echo count($results_list); ?> <?php echo t('ar_students_word'); ?>)</div>
             <div class="ar-card-body" style="overflow-x:auto;">
                 <table class="ar-list">
-                    <thead><tr><th><?php echo t('ar_roll_no_th'); ?></th><th><?php echo t('ar_name_lbl'); ?></th><th>GPA</th><th><?php echo t('ar_result_lbl'); ?></th><th><?php echo t('ar_action_th'); ?></th></tr></thead>
-                    <tbody>
-                    <?php foreach ($results_list as $row): $s = $row['student']; $c = $row['calc']; ?>
+                    <thead>
                         <tr>
+                            <th>Merit</th>
+                            <th><?php echo t('ar_roll_no_th'); ?></th>
+                            <th>Student ID</th>
+                            <th><?php echo t('ar_name_lbl'); ?></th>
+                            <th>Total Marks</th>
+                            <th>GPA</th>
+                            <th>Grade</th>
+                            <th><?php echo t('ar_result_lbl'); ?></th>
+                            <th><?php echo t('ar_action_th'); ?></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    <?php $pos = 1; foreach ($results_list as $row): $s = $row['student']; $c = $row['calc']; ?>
+                        <tr>
+                            <td><?php echo $c['fail'] ? '-' : $pos++; ?></td>
                             <td><?php echo arv($s['roll_no']); ?></td>
+                            <td><?php echo arv($s['student_id']); ?></td>
                             <td><?php echo arv($s['name_en']); ?></td>
-                            <td><?php echo $c['fail'] ? '0.00' : number_format($c['gpa'], 2); ?></td>
+                            <td><?php echo number_format((float) $c['obtained_total'], 2); ?> / <?php echo number_format((float) $c['full_total'], 2); ?></td>
+                            <td><?php echo $c['fail'] ? '0.00' : number_format((float) $c['gpa'], 2); ?></td>
+                            <td><?php echo arv($c['gl']); ?></td>
                             <td><span class="<?php echo $c['fail'] ? 'badge-fail' : 'badge-pass'; ?>"><?php echo $c['fail'] ? t('ar_fail') : t('ar_pass'); ?></span></td>
                             <td><a class="btn-view" href="academic_result.php?<?php echo http_build_query(array_merge($qs_base, ['student_id' => (int) $s['id'], 'search_result' => 1])); ?>"><?php echo t('ar_view_result_btn'); ?></a></td>
                         </tr>
@@ -459,16 +493,22 @@ $qs_base = [
 
     <script>
         function filterArDependents() {
-            const sid = document.getElementById('arSession').value;
+            const sid = document.getElementById('arSession')?.value || '';
             [document.getElementById('arTerm'), document.getElementById('arPart')].forEach(sel => {
+                if (!sel) return;
                 Array.from(sel.options).forEach(opt => {
-                    if (!opt.value) { opt.hidden = false; return; }
-                    opt.hidden = sid && opt.dataset.session !== sid;
+                    if (!opt.value) { opt.hidden = false; opt.disabled = false; return; }
+                    const hide = Boolean(sid && opt.dataset.session !== sid);
+                    opt.hidden = hide;
+                    opt.disabled = hide;
+                    if (hide && opt.selected) { sel.value = ''; }
                 });
             });
         }
         filterArDependents();
     </script>
-<?php if (isset($pdo)) { include __DIR__ . '/config/class_scope_filter.php'; } // Class সিলেক্ট করলে শুধু ওই Class-এর Shift/Section ?>
+<?php if (isset($pdo)) { include __DIR__ . '/config/class_scope_filter.php'; } ?>
+<?php require_once __DIR__ . '/config/searchable_select.php'; echo searchable_select_assets(); ?>
+<?php if (is_file(__DIR__ . '/site_footer.php')) { require __DIR__ . '/site_footer.php'; } ?>
 </body>
 </html>

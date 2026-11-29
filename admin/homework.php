@@ -63,10 +63,12 @@ $pdo->exec(
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
 
-// -----------------------------------------------------------------
-// Context: Admin নাকি Teacher পোর্টাল থেকে এসেছি
-// -----------------------------------------------------------------
-$is_teacher_ctx = !empty($_SESSION['teacher_logged']);
+require_once __DIR__ . '/../config/portal_access.php';
+require_once __DIR__ . '/../config/branch_scope.php';
+branch_ensure_column($pdo, 'elearning_homework');
+$hw_role = erp_portal_controller_role(['admin', 'teacher']);
+erp_portal_require_role($pdo, $hw_role, 'homework');
+$is_teacher_ctx = ($hw_role === 'teacher');
 $me_teacher_id  = $is_teacher_ctx ? (int) ($_SESSION['teacher_id'] ?? 0) : 0;
 
 // টিচারের নিজের Assign করা Class -> Subject[] লিস্ট (teacher_subject_assignments থেকে, যেটা
@@ -125,6 +127,18 @@ function hw_handle_upload(array $file): array
     if (!in_array($ext, $allowed, true)) {
         return ['ok' => false, 'path' => null, 'error' => 'এই ধরনের ফাইল সাপোর্টেড না। (pdf/doc/ppt/xls/jpg/png/zip)'];
     }
+    $fi = finfo_open(FILEINFO_MIME_TYPE);
+    $mime = $fi ? (string) finfo_file($fi, $file['tmp_name']) : '';
+    if ($fi) { finfo_close($fi); }
+    $mimeOk = [
+        'application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'image/jpeg', 'image/png', 'application/zip', 'application/x-zip-compressed', 'application/octet-stream',
+    ];
+    if ($mime === '' || !in_array($mime, $mimeOk, true)) {
+        return ['ok' => false, 'path' => null, 'error' => 'ফাইলের আসল ফরম্যাট অনুমোদিত নয়।'];
+    }
 
     $upload_dir = tenant_upload_abs(__DIR__ . '/..', 'homework');
     if (!is_dir($upload_dir)) {
@@ -140,6 +154,39 @@ function hw_handle_upload(array $file): array
 $hw_err = $_SESSION['hw_err'] ?? '';
 $hw_msg = $_SESSION['hw_msg'] ?? '';
 unset($_SESSION['hw_err'], $_SESSION['hw_msg']);
+
+if (isset($_GET['download_hw']) || isset($_GET['download_sub'])) {
+    $dl_path = '';
+    if (isset($_GET['download_hw'])) {
+        $dw = ['id = ?']; $dp = [(int) $_GET['download_hw']];
+        if ($is_teacher_ctx) {
+            $dw[] = '(' . 'teacher_id = ?' . ($hw_allowed_class_ids ? ' OR (teacher_id IS NULL AND class_id IN (' . implode(',', array_map('intval', $hw_allowed_class_ids)) . '))' : '') . ')';
+            $dp[] = $me_teacher_id;
+        }
+        branch_apply_filter($dw, $dp);
+        $q = $pdo->prepare("SELECT attachment_path FROM elearning_homework WHERE " . implode(' AND ', $dw) . " LIMIT 1");
+        $q->execute($dp);
+        $dl_path = (string) ($q->fetchColumn() ?: '');
+    } else {
+        $dw = ['s.id = ?']; $dp = [(int) $_GET['download_sub']];
+        if ($is_teacher_ctx) { $dw[] = hw_teacher_scope_sql($me_teacher_id, $hw_allowed_class_ids, $dp); }
+        branch_apply_filter($dw, $dp, 'h.branch_id');
+        $q = $pdo->prepare("SELECT s.attachment_path FROM elearning_homework_submissions s INNER JOIN elearning_homework h ON h.id = s.homework_id WHERE " . implode(' AND ', $dw) . " LIMIT 1");
+        $q->execute($dp);
+        $dl_path = (string) ($q->fetchColumn() ?: '');
+    }
+    $up_root = realpath(__DIR__ . '/../uploads');
+    $abs = $dl_path !== '' ? realpath(__DIR__ . '/../' . $dl_path) : false;
+    if ($up_root && $abs && str_starts_with($abs, $up_root . DIRECTORY_SEPARATOR) && is_file($abs)) {
+        while (ob_get_level() > 0) { ob_end_clean(); }
+        header('Content-Type: application/octet-stream');
+        header('Content-Disposition: attachment; filename="' . basename($abs) . '"');
+        header('Content-Length: ' . filesize($abs));
+        readfile($abs);
+        exit();
+    }
+    erp_stop(404, 'Attachment not found.');
+}
 
 // -----------------------------------------------------------------
 // POST হ্যান্ডলার
@@ -191,20 +238,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $sql .= ", attachment_path=?";
                         $params[] = $upload['path'];
                     }
-                    $sql .= " WHERE id=?";
+                    $upd_w = ['id=?'];
                     $params[] = $hw_id;
-                    if ($is_teacher_ctx) {
-                        $sql .= " AND teacher_id=?";
-                        $params[] = $me_teacher_id;
-                    }
+                    if ($is_teacher_ctx) { $upd_w[] = 'teacher_id=?'; $params[] = $me_teacher_id; }
+                    branch_apply_filter($upd_w, $params);
+                    $sql .= " WHERE " . implode(' AND ', $upd_w);
                     $pdo->prepare($sql)->execute($params);
                     $_SESSION['hw_msg'] = 'হোমওয়ার্ক আপডেট হয়েছে।';
                     sec_log_activity($pdo, 'Homework', 'Update', "হোমওয়ার্ক আপডেট করা হয়েছে: {$title}");
                 } else {
                     $pdo->prepare(
-                        "INSERT INTO elearning_homework (class_id, section_id, subject_id, teacher_id, title, description, attachment_path, deadline)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-                    )->execute([$class_id, $section_id, $subject_id, $teacher_id_to_save, $title, $description, $upload['path'], $deadline]);
+                        "INSERT INTO elearning_homework (class_id, section_id, subject_id, teacher_id, title, description, attachment_path, deadline, branch_id)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    )->execute([$class_id, $section_id, $subject_id, $teacher_id_to_save, $title, $description, $upload['path'], $deadline, branch_id_for_insert()]);
                     $_SESSION['hw_msg'] = 'হোমওয়ার্ক তৈরি হয়েছে।';
                     sec_log_activity($pdo, 'Homework', 'Create', "নতুন হোমওয়ার্ক তৈরি করা হয়েছে: {$title}");
                 }
@@ -217,16 +263,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // --- হোমওয়ার্ক ডিলিট ---
     if (isset($_POST['delete_homework'])) {
         $hw_id = (int) ($_POST['hw_id'] ?? 0);
-        $del_hw_title_row = $pdo->prepare("SELECT title FROM elearning_homework WHERE id = ?");
-        $del_hw_title_row->execute([$hw_id]);
-        $del_hw_title = $del_hw_title_row->fetchColumn();
-        $sql = "DELETE FROM elearning_homework WHERE id=?";
-        $params = [$hw_id];
-        if ($is_teacher_ctx) { $sql .= " AND teacher_id=?"; $params[] = $me_teacher_id; }
-        $pdo->prepare($sql)->execute($params);
-        $pdo->prepare("DELETE FROM elearning_homework_submissions WHERE homework_id=?")->execute([$hw_id]);
-        $_SESSION['hw_msg'] = 'হোমওয়ার্ক মুছে ফেলা হয়েছে।';
-        sec_log_activity($pdo, 'Homework', 'Delete', "হোমওয়ার্ক মুছে ফেলা হয়েছে: " . ($del_hw_title ?: "#$hw_id"));
+        $pdo->beginTransaction();
+        try {
+            $dw = ['id=?']; $dp = [$hw_id];
+            if ($is_teacher_ctx) { $dw[] = 'teacher_id=?'; $dp[] = $me_teacher_id; }
+            branch_apply_filter($dw, $dp);
+            $title_q = $pdo->prepare("SELECT title FROM elearning_homework WHERE " . implode(' AND ', $dw) . " FOR UPDATE");
+            $title_q->execute($dp);
+            $del_hw_title = $title_q->fetchColumn();
+            if ($del_hw_title !== false) {
+                $delStmt = $pdo->prepare("DELETE FROM elearning_homework WHERE " . implode(' AND ', $dw));
+                $delStmt->execute($dp);
+                if ($delStmt->rowCount() === 1) {
+                    $pdo->prepare("DELETE FROM elearning_homework_submissions WHERE homework_id=?")->execute([$hw_id]);
+                    $_SESSION['hw_msg'] = 'হোমওয়ার্ক মুছে ফেলা হয়েছে।';
+                    sec_log_activity($pdo, 'Homework', 'Delete', "হোমওয়ার্ক মুছে ফেলা হয়েছে: " . ($del_hw_title ?: "#$hw_id"));
+                }
+            } else {
+                $_SESSION['hw_err'] = 'এই হোমওয়ার্ক ডিলিট করার অনুমতি আপনার নেই।';
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            $_SESSION['hw_err'] = 'হোমওয়ার্ক ডিলিট করা যায়নি।';
+        }
         header('Location: index.php?page=homework');
         exit();
     }
@@ -237,10 +297,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $hw_id    = (int) ($_POST['hw_id'] ?? 0);
         $marks    = ($_POST['marks'] ?? '') !== '' ? (float) $_POST['marks'] : null;
         $feedback = trim($_POST['feedback'] ?? '');
-        $pdo->prepare(
-            "UPDATE elearning_homework_submissions SET marks=?, feedback=?, status='Checked' WHERE id=?"
-        )->execute([$marks, $feedback, $sub_id]);
-        $_SESSION['hw_msg'] = 'মূল্যায়ন সেভ হয়েছে।';
+
+        $rw = ['s.id = ?', 's.homework_id = ?'];
+        $rp = [$sub_id, $hw_id];
+        if ($is_teacher_ctx) { $rw[] = hw_teacher_scope_sql($me_teacher_id, $hw_allowed_class_ids, $rp); }
+        branch_apply_filter($rw, $rp, 'h.branch_id');
+        $own = $pdo->prepare("SELECT s.id FROM elearning_homework_submissions s INNER JOIN elearning_homework h ON h.id = s.homework_id WHERE " . implode(' AND ', $rw) . " LIMIT 1");
+        $own->execute($rp);
+        if (!$own->fetchColumn()) {
+            $_SESSION['hw_err'] = 'এই সাবমিশন মূল্যায়ন করার অনুমতি আপনার নেই।';
+        } else {
+            $pdo->prepare(
+                "UPDATE elearning_homework_submissions SET marks=?, feedback=?, status='Checked' WHERE id=? AND homework_id=?"
+            )->execute([$marks, $feedback, $sub_id, $hw_id]);
+            $_SESSION['hw_msg'] = 'মূল্যায়ন সেভ হয়েছে।';
+        }
         header('Location: index.php?page=homework&action=view&id=' . $hw_id);
         exit();
     }
@@ -281,6 +352,9 @@ if ($hw_action === 'view' && $hw_view_id) {
     if ($is_teacher_ctx) {
         $sql .= ' AND ' . hw_teacher_scope_sql($me_teacher_id, $hw_allowed_class_ids, $params);
     }
+    $vbw = [];
+    branch_apply_filter($vbw, $params, 'h.branch_id');
+    if ($vbw) { $sql .= ' AND ' . implode(' AND ', $vbw); }
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
     $hw_item = $stmt->fetch();
@@ -351,7 +425,7 @@ if ($hw_action === 'view' && $hw_view_id) {
                             </td>
                             <td>
                                 <?php if ($s['attachment_path']): ?>
-                                    <a href="../<?php echo hw_e($s['attachment_path']); ?>" target="_blank">ফাইল দেখুন</a>
+                                    <a href="index.php?page=homework&download_sub=<?php echo (int) $s['submission_id']; ?>">ফাইল ডাউনলোড</a>
                                 <?php elseif ($s['submission_text']): ?>
                                     <span class="small text-muted"><?php echo hw_e(mb_substr($s['submission_text'], 0, 40)); ?>…</span>
                                 <?php else: ?>—<?php endif; ?>
@@ -388,9 +462,10 @@ if ($hw_action === 'view' && $hw_view_id) {
 $hw_edit_id = (int) ($_GET['edit'] ?? 0);
 $hw_edit = null;
 if ($hw_edit_id) {
-    $sql = "SELECT * FROM elearning_homework WHERE id = ?";
-    $params = [$hw_edit_id];
-    if ($is_teacher_ctx) { $sql .= " AND teacher_id = ?"; $params[] = $me_teacher_id; }
+    $ew = ['id = ?']; $params = [$hw_edit_id];
+    if ($is_teacher_ctx) { $ew[] = 'teacher_id = ?'; $params[] = $me_teacher_id; }
+    branch_apply_filter($ew, $params);
+    $sql = "SELECT * FROM elearning_homework WHERE " . implode(' AND ', $ew);
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
     $hw_edit = $stmt->fetch();
@@ -406,9 +481,10 @@ $list_sql = "SELECT h.*, c.class_name, s.section_name, sub.subject_name,
              LEFT JOIN academic_sections s ON s.id = h.section_id
              LEFT JOIN academic_subjects sub ON sub.id = h.subject_id";
 $list_params = [branch_current_id(), branch_current_id()];
-if ($is_teacher_ctx) {
-    $list_sql .= ' WHERE ' . hw_teacher_scope_sql($me_teacher_id, $hw_allowed_class_ids, $list_params);
-}
+$lw = [];
+if ($is_teacher_ctx) { $lw[] = hw_teacher_scope_sql($me_teacher_id, $hw_allowed_class_ids, $list_params); }
+branch_apply_filter($lw, $list_params, 'h.branch_id');
+if ($lw) { $list_sql .= ' WHERE ' . implode(' AND ', $lw); }
 $list_sql .= " ORDER BY h.created_at DESC";
 $stmt = $pdo->prepare($list_sql);
 $stmt->execute($list_params);
@@ -518,7 +594,7 @@ $hw_list = $stmt->fetchAll();
                     <label class="form-label small fw-bold">ফাইল অ্যাটাচমেন্ট (ঐচ্ছিক)</label>
                     <input type="file" name="attachment" class="form-control form-control-sm">
                     <?php if (!empty($hw_edit['attachment_path'])): ?>
-                        <div class="small text-muted mt-1">বর্তমান ফাইল: <a href="../<?php echo hw_e($hw_edit['attachment_path']); ?>" target="_blank">দেখুন</a> (নতুন দিলে পাল্টে যাবে)</div>
+                        <div class="small text-muted mt-1">বর্তমান ফাইল: <a href="index.php?page=homework&download_hw=<?php echo (int) $hw_edit['id']; ?>">ডাউনলোড</a> (নতুন দিলে পাল্টে যাবে)</div>
                     <?php endif; ?>
                 </div>
 

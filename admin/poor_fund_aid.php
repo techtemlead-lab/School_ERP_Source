@@ -118,13 +118,15 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
          LEFT JOIN finance_vouchers v ON v.id = pf.voucher_id
          ORDER BY pf.id DESC"
     )->fetchAll();
+    require_once __DIR__ . '/../config/html_security.php';
+    while (ob_get_level() > 0) { ob_end_clean(); }
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="poor_fund_aid_' . date('Ymd_His') . '.csv"');
     $out = fopen('php://output', 'w');
     fputs($out, "\xEF\xBB\xBF");
     fputcsv($out, ['Student ID', 'Name', 'Roll', 'Gender', 'Class', 'Session', 'Amount', 'Reason', 'Payment Type', 'Voucher No', 'Receipt No', 'Given At']);
     foreach ($rows as $r) {
-        fputcsv($out, [$r['student_code'], $r['name_en'], $r['roll_no'], $r['gender'], $r['class_name'], $r['session_name'], $r['amount'], $r['reason'], $r['payment_type'], $r['voucher_no'], $r['receipt_no'], $r['given_at']]);
+        fputcsv($out, erp_csv_safe_row([$r['student_code'], $r['name_en'], $r['roll_no'], $r['gender'], $r['class_name'], $r['session_name'], $r['amount'], $r['reason'], $r['payment_type'], $r['voucher_no'], $r['receipt_no'], $r['given_at']]));
     }
     fclose($out);
     exit();

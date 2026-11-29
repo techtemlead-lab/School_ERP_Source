@@ -113,6 +113,9 @@ function rc_calc_subject_totals(array $parts_def, array $marks_by_part, array $a
         $mark = $marks_by_part[$pid] ?? null;
         $att_status = $att_by_part[$pid] ?? 'Present';
         $absent = ($att_status === 'Absent');
+        if (!empty($att_by_part['__ind_fail_' . $pid])) {
+            $fail = true;
+        }
         if ($absent && (int) $pinfo['fail_on_absent'] === 1) {
             $fail = true;
         } elseif ($mark === null) {
@@ -161,7 +164,17 @@ if (!function_exists('rc_excluded_subjects')) {
  */
 function rc_excluded_subjects(PDO $pdo, array $defs, int $term_id, int $student_id): array
 {
-    $stu_group = []; $sub_group = []; $elig = [];
+    static $pdo_cache = null;
+    if (!$pdo_cache) { $pdo_cache = new SplObjectStorage(); }
+    if (!isset($pdo_cache[$pdo])) {
+        $pdo_cache[$pdo] = ['stu_group' => [], 'sub_group' => [], 'elig' => []];
+    }
+    $bag = $pdo_cache[$pdo];
+    $stu_group = &$bag['stu_group'];
+    $sub_group = &$bag['sub_group'];
+    $elig = &$bag['elig'];
+    $pdo_cache[$pdo] = $bag;
+
     $ex = [];
     if (!$defs || $student_id <= 0) { return $ex; }
 
@@ -206,7 +219,26 @@ function rc_excluded_subjects(PDO $pdo, array $defs, int $term_id, int $student_
         if (!sr_applicable($sub_rel[$sid] ?? '', $stu_rel)) { $ex[$sid] = true; continue; }
         if (!empty($elig[$ek][$sid])) { $ex[$sid] = true; }
     }
+    $pdo_cache[$pdo] = ['stu_group' => $stu_group, 'sub_group' => $sub_group, 'elig' => $elig];
     return $ex;
+}
+}
+
+if (!function_exists('rc_match_grade_band')) {
+function rc_match_grade_band(float $pct, array $grade_bands): ?array
+{
+    foreach ($grade_bands as $band) {
+        if ($pct >= (float) $band['mark_from'] && $pct <= (float) $band['mark_to']) {
+            return $band;
+        }
+    }
+    $rounded = (float) round($pct);
+    foreach ($grade_bands as $band) {
+        if ($rounded >= (float) $band['mark_from'] && $rounded <= (float) $band['mark_to']) {
+            return $band;
+        }
+    }
+    return null;
 }
 }
 
@@ -247,10 +279,9 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
         $subj_percentage = $sfull > 0 ? ($sobt / $sfull) * 100 : 0;
         $subj_gl = 'F'; $subj_gp = 0.00;
         if (!$sfail) {
-            foreach ($grade_bands as $band) {
-                if ($subj_percentage >= (float) $band['mark_from'] && $subj_percentage <= (float) $band['mark_to']) {
-                    $subj_gl = $band['grade_letter']; $subj_gp = (float) $band['gpa']; break;
-                }
+            $matched = rc_match_grade_band($subj_percentage, $grade_bands);
+            if ($matched) {
+                $subj_gl = $matched['grade_letter']; $subj_gp = (float) $matched['gpa'];
             }
             if ($subj_gl === 'F') { $sfail = true; }
         }
@@ -278,12 +309,10 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
     $percentage = $full_total > 0 ? ($obtained_total / $full_total) * 100 : 0;
     $opt_gpa_add = ($comp_count > 0) ? ($opt_gp_sum / $comp_count) : 0.0; // মূল GPA-তে আসলে যত যোগ হবে
     if (!$overall_fail) {
-        foreach ($grade_bands as $band) {
-            if ($percentage >= (float) $band['mark_from'] && $percentage <= (float) $band['mark_to']) {
-                $overall_gl = $band['grade_letter']; $overall_gpa = (float) $band['gpa'];
-                $overall_remarks = trim((string) ($band['remarks'] ?? ''));
-                break;
-            }
+        $matched = rc_match_grade_band($percentage, $grade_bands);
+        if ($matched) {
+            $overall_gl = $matched['grade_letter']; $overall_gpa = (float) $matched['gpa'];
+            $overall_remarks = trim((string) ($matched['remarks'] ?? ''));
         }
         if ($overall_gl === 'F') { $overall_fail = true; }
     }
@@ -492,16 +521,24 @@ function rc_compose_term(PDO $pdo, array $comp, int $class_id, array $defs, arra
                 $out[-(1000 + $s['id'])] = round($o / $sub_full[$sid][$s['id']] * $s['weight'], 2);
             }
             if ($t_parts && $own_w > 0) {
-                $o = 0.0; $f = 0.0; $null = false; $abs = false;
+                $o = 0.0; $f = 0.0; $null = false; $abs = false; $ind_fail = false;
                 foreach ($t_parts as $pid => $p) {
-                    $f += (float) $p['full_mark_exam'];
+                    $p_full = (float) $p['full_mark_exam'];
+                    if ($p_full <= 0) { continue; }
+                    $f += $p_full;
                     $isabs = (($aa[$pid] ?? 'Present') === 'Absent');
-                    if ($isabs) { if ((int) $p['fail_on_absent'] === 1) { $abs = true; } continue; }
                     $v = $mm[$pid] ?? null;
+                    if ((int) $p['pass_individual'] === 1) {
+                        if ($isabs || $v === null || (float) $v < (float) $p['pass_mark_exam']) {
+                            $ind_fail = true;
+                        }
+                    }
+                    if ($isabs) { if ((int) $p['fail_on_absent'] === 1) { $abs = true; } continue; }
                     if ($v === null) { $null = true; } else { $o += (float) $v; }
                 }
-                $out[-1] = $null ? null : round($o / $f * $own_w, 2);
+                $out[-1] = ($null || $f <= 0) ? null : round($o / $f * $own_w, 2);
                 $oat[-1] = $abs ? 'Absent' : 'Present';
+                if ($ind_fail) { $oat['__ind_fail_-1'] = true; }
             }
             if ($has_f && $comp['formative_w'] > 0) {
                 $o = 0.0; $f = 0.0; $null = false;
@@ -650,7 +687,7 @@ function rc_students_fully_tied(array $a, array $b, array $criteria, array $atte
             $bv = (float) ($attendance_map[$b['id']] ?? -1);
             if ($av !== $bv) { return false; }
         } elseif ($c['criterion_type'] === 'age') {
-            $ad = $dob_map[$a['id']] ?? null; $bd = $dob_map[$b['id']] ?? null;
+            $ad = ($dob_map[$a['id']] ?? null) ?: null; $bd = ($dob_map[$b['id']] ?? null) ?: null;
             if ($ad !== $bd) { return false; }
         }
     }
@@ -699,9 +736,11 @@ function rc_build_merit_map(PDO $pdo, array $students, int $session_id, int $cla
                 $bv = (float) ($attendance_map[$b['id']] ?? -1);
                 if ($av !== $bv) { return $bv <=> $av; }
             } elseif ($c['criterion_type'] === 'age') {
-                $ad = $dob_map[$a['id']] ?? null; $bd = $dob_map[$b['id']] ?? null;
-                // বয়স কম = জন্মতারিখ পরে (বেশি recent) = আগে বসবে
-                if ($ad && $bd && $ad !== $bd) { return strtotime($bd) <=> strtotime($ad); }
+                $ad = ($dob_map[$a['id']] ?? null) ?: null; $bd = ($dob_map[$b['id']] ?? null) ?: null;
+                $at = ($ad && ($tsA = strtotime($ad)) !== false) ? $tsA : PHP_INT_MIN;
+                $bt = ($bd && ($tsB = strtotime($bd)) !== false) ? $tsB : PHP_INT_MIN;
+                // বয়স কম = জন্মতারিখ পরে (বেশি recent) = আগে বসবে; null সবসময় নিচে থাকবে
+                if ($at !== $bt) { return $bt <=> $at; }
             }
         }
         return 0;
@@ -852,10 +891,10 @@ function rc_aggregate_terms_result(PDO $pdo, int $student_id, array $term_ids, i
 
     $final_gl = 'F'; $final_gpa = 0.00; $final_fail = $any_term_fail;
     if (!$final_fail) {
-        foreach ($grade_bands as $band) {
-            if ($final_percentage >= (float) $band['mark_from'] && $final_percentage <= (float) $band['mark_to']) {
-                $final_gl = $band['grade_letter']; $final_gpa = (float) $band['gpa']; break;
-            }
+        $mb = rc_match_grade_band($final_percentage, $grade_bands);
+        if ($mb) {
+            $final_gl = $mb['grade_letter'];
+            $final_gpa = (float) $mb['gpa'];
         }
         if ($final_gl === 'F') { $final_fail = true; }
     }
@@ -1286,10 +1325,9 @@ function rc_aggregate_pct_model(PDO $pdo, int $student_id, array $term_ids, int 
 
     // ফেল = ফাইনাল %-এর Grade Point সেটিংসে পাস গ্রেড না পড়লে (মাসিক/ক্লাস টেস্টে আলাদা ফেল ধরা হয় না)
     $final_gl = 'F'; $final_gpa = 0.00; $final_fail = false;
-    foreach ($grade_bands as $band) {
-        if ($final_percentage >= (float) $band['mark_from'] && $final_percentage <= (float) $band['mark_to']) {
-            $final_gl = $band['grade_letter']; $final_gpa = (float) $band['gpa']; break;
-        }
+    $matched = rc_match_grade_band($final_percentage, $grade_bands);
+    if ($matched) {
+        $final_gl = $matched['grade_letter']; $final_gpa = (float) $matched['gpa'];
     }
     if ($final_gl === 'F') { $final_fail = true; }
     if (!$final_fail) {
@@ -1314,31 +1352,38 @@ function rc_aggregate_pct_model(PDO $pdo, int $student_id, array $term_ids, int 
 }
 }
 
-// =========================================================================
-// Result Lock/Unlock System — একটা Class+Term-এর রেজাল্ট একবার Publish হয়ে
-// গেলে Admin "Lock" করে দিতে পারেন, যাতে Teacher/Admin কেউই আর ভুলবশত মার্ক
-// এডিট করে দিতে না পারে। Lock/Unlock করলেই result_lock_audit-এ কে, কখন,
-// কী করলো তার ইতিহাস থেকে যায়।
-// =========================================================================
+if (!function_exists('rc_lock_branch_id')) {
+function rc_lock_branch_id(): int
+{
+    require_once __DIR__ . '/branch_scope.php';
+    return function_exists('branch_current_id') ? (int) (branch_current_id() ?? 0) : 0;
+}
+}
 
 if (!function_exists('rc_lock_ensure_tables')) {
 function rc_lock_ensure_tables(PDO $pdo): void
 {
+    if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'rc_lock_tables')) {
+        return;
+    }
     $pdo->exec(
         "CREATE TABLE IF NOT EXISTS result_locks (
             id INT AUTO_INCREMENT PRIMARY KEY,
             session_id INT NOT NULL,
+            branch_id INT NOT NULL DEFAULT 0,
             class_id INT NOT NULL,
             term_id INT NOT NULL,
             status VARCHAR(20) NOT NULL DEFAULT 'Unlocked',
+            auto_lock_date DATE NULL,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            UNIQUE KEY uniq_lock (session_id, class_id, term_id)
+            UNIQUE KEY uniq_lock (session_id, branch_id, class_id, term_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
     $pdo->exec(
         "CREATE TABLE IF NOT EXISTS result_lock_audit (
             id INT AUTO_INCREMENT PRIMARY KEY,
             session_id INT NOT NULL,
+            branch_id INT NOT NULL DEFAULT 0,
             class_id INT NOT NULL,
             term_id INT NOT NULL,
             action VARCHAR(20) NOT NULL,
@@ -1347,94 +1392,104 @@ function rc_lock_ensure_tables(PDO $pdo): void
             KEY idx_lookup (session_id, class_id, term_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
-    // অটো-লক তারিখ: এই তারিখ পার হয়ে গেলে (পরের দিন থেকে) Class+Term অটো Lock হয়ে যায়। পুরনো ইনস্টলেশনে কলাম না থাকলে যোগ হবে
-    static $col_checked = false;
-    if (!$col_checked) {
-        $col_checked = true;
-        if (!$pdo->query("SHOW COLUMNS FROM result_locks LIKE 'auto_lock_date'")->fetch()) {
-            $pdo->exec("ALTER TABLE result_locks ADD COLUMN auto_lock_date DATE NULL AFTER status");
-        }
+    if (!$pdo->query("SHOW COLUMNS FROM result_locks LIKE 'auto_lock_date'")->fetch()) {
+        $pdo->exec("ALTER TABLE result_locks ADD COLUMN auto_lock_date DATE NULL AFTER status");
     }
+    if (!$pdo->query("SHOW COLUMNS FROM result_locks LIKE 'branch_id'")->fetch()) {
+        $pdo->exec("ALTER TABLE result_locks ADD COLUMN branch_id INT NOT NULL DEFAULT 0 AFTER session_id");
+    }
+    if (!$pdo->query("SHOW COLUMNS FROM result_lock_audit LIKE 'branch_id'")->fetch()) {
+        $pdo->exec("ALTER TABLE result_lock_audit ADD COLUMN branch_id INT NOT NULL DEFAULT 0 AFTER session_id");
+    }
+    try {
+        $old_idx = $pdo->query("SHOW INDEX FROM result_locks WHERE Key_name = 'uniq_lock'")->fetchAll();
+        if ($old_idx && !in_array('branch_id', array_column($old_idx, 'Column_name'), true)) {
+            $pdo->exec("ALTER TABLE result_locks DROP INDEX uniq_lock, ADD UNIQUE KEY uniq_lock (session_id, branch_id, class_id, term_id)");
+        }
+    } catch (Throwable $e) {}
 }
 }
 
-// অটো-লক: auto_lock_date পার হয়ে গেছে (আজ > তারিখ) অথচ এখনো Locked না — এমন সব Class+Term (এই session-এর, বা $session_id = 0 হলে সব)
-// এখন Lock করে দেয় এবং Audit-এ "Auto Locked" (by system) লেখে। কেউ ম্যানুয়ালি Unlock করলে তারিখটা মুছে যায় (rc_set_result_lock),
-// তাই Unlock করার পর আর নিজে নিজে আবার Lock হয় না — নতুন তারিখ দিলে তবেই।
 if (!function_exists('rc_apply_auto_locks')) {
 function rc_apply_auto_locks(PDO $pdo, int $session_id = 0, int $class_id = 0, int $term_id = 0): void
 {
     rc_lock_ensure_tables($pdo);
-    $sql = "SELECT id, session_id, class_id, term_id FROM result_locks
+    $bid = rc_lock_branch_id();
+    $sql = "SELECT id, session_id, branch_id, class_id, term_id FROM result_locks
             WHERE status <> 'Locked' AND auto_lock_date IS NOT NULL AND auto_lock_date < ?";
-    // আজকের তারিখ PHP থেকে (config/db.php-তে Asia/Dhaka সেট করা) — MySQL-এর CURDATE() সার্ভারের টাইমজোনের উপর নির্ভর করে, মিলতে নাও পারে
     $params = [date('Y-m-d')];
     if ($session_id > 0) { $sql .= " AND session_id = ?"; $params[] = $session_id; }
     if ($class_id > 0)   { $sql .= " AND class_id = ?";   $params[] = $class_id; }
     if ($term_id > 0)    { $sql .= " AND term_id = ?";    $params[] = $term_id; }
+    if ($bid > 0) {
+        $sql .= " AND (branch_id = ? OR branch_id = 0)";
+        $params[] = $bid;
+    } else {
+        $sql .= " AND branch_id = 0";
+    }
     $q = $pdo->prepare($sql);
     $q->execute($params);
     $due = $q->fetchAll();
     if (!$due) { return; }
     $up  = $pdo->prepare("UPDATE result_locks SET status = 'Locked' WHERE id = ? AND status <> 'Locked'");
-    $log = $pdo->prepare("INSERT INTO result_lock_audit (session_id, class_id, term_id, action, acted_by) VALUES (?, ?, ?, 'Auto Locked', 'system')");
+    $log = $pdo->prepare("INSERT INTO result_lock_audit (session_id, branch_id, class_id, term_id, action, acted_by) VALUES (?, ?, ?, ?, 'Auto Locked', 'system')");
     foreach ($due as $r) {
         $up->execute([$r['id']]);
-        if ($up->rowCount() > 0) { $log->execute([$r['session_id'], $r['class_id'], $r['term_id']]); }
+        if ($up->rowCount() > 0) { $log->execute([$r['session_id'], (int) ($r['branch_id'] ?? 0), $r['class_id'], $r['term_id']]); }
     }
 }
 }
 
-// একটা নির্দিষ্ট Class+Term (একই Session-এর) বর্তমানে Locked কিনা — মার্ক এন্ট্রি সেভ
-// করার আগে এটা চেক করে ব্লক করা হয় (Locked থাকলে Teacher/Admin কেউই সেভ করতে পারবে না)
 if (!function_exists('rc_is_result_locked')) {
 function rc_is_result_locked(PDO $pdo, int $session_id, int $class_id, int $term_id): bool
 {
     rc_lock_ensure_tables($pdo);
-    rc_apply_auto_locks($pdo, $session_id, $class_id, $term_id); // তারিখ পার হয়ে থাকলে আগে অটো-লক প্রয়োগ
-    $stmt = $pdo->prepare("SELECT status FROM result_locks WHERE session_id = ? AND class_id = ? AND term_id = ?");
-    $stmt->execute([$session_id, $class_id, $term_id]);
+    rc_apply_auto_locks($pdo, $session_id, $class_id, $term_id);
+    $bid = rc_lock_branch_id();
+    if ($bid > 0) {
+        $stmt = $pdo->prepare("SELECT status FROM result_locks WHERE session_id = ? AND class_id = ? AND term_id = ? AND branch_id IN (?, 0) ORDER BY (status = 'Locked') DESC LIMIT 1");
+        $stmt->execute([$session_id, $class_id, $term_id, $bid]);
+    } else {
+        $stmt = $pdo->prepare("SELECT status FROM result_locks WHERE session_id = ? AND branch_id = 0 AND class_id = ? AND term_id = ? LIMIT 1");
+        $stmt->execute([$session_id, $class_id, $term_id]);
+    }
     $status = $stmt->fetchColumn();
     return $status === 'Locked';
 }
 }
 
-// অটো-লক তারিখ সেট/মুছা (এক বা একাধিক Class-এর একটা Term-এর জন্য)। $date = null/'' হলে তারিখ মুছে যায়।
-// এই তারিখের পরের দিন থেকে (আজ > তারিখ) ঐ Class+Term অটো Lock হয়; Locked/Unlocked স্ট্যাটাস এখানে বদলায় না।
 if (!function_exists('rc_set_result_auto_lock_date')) {
 function rc_set_result_auto_lock_date(PDO $pdo, int $session_id, array $class_ids, int $term_id, ?string $date): void
 {
     rc_lock_ensure_tables($pdo);
+    $bid = rc_lock_branch_id();
     $date = ($date !== null && $date !== '') ? $date : null;
     $stmt = $pdo->prepare(
-        "INSERT INTO result_locks (session_id, class_id, term_id, status, auto_lock_date) VALUES (?, ?, ?, 'Unlocked', ?)
+        "INSERT INTO result_locks (session_id, branch_id, class_id, term_id, status, auto_lock_date) VALUES (?, ?, ?, ?, 'Unlocked', ?)
          ON DUPLICATE KEY UPDATE auto_lock_date = VALUES(auto_lock_date)"
     );
     foreach ($class_ids as $cid) {
         $cid = (int) $cid;
-        if ($cid > 0) { $stmt->execute([$session_id, $cid, $term_id, $date]); }
+        if ($cid > 0) { $stmt->execute([$session_id, $bid, $cid, $term_id, $date]); }
     }
 }
 }
 
-// Lock/Unlock করা এবং সাথে সাথে Audit লগ লেখা (upsert — প্রথমবার Lock করলে রো তৈরি হয়,
-// পরেরবার Toggle করলে আপডেট হয়)
 if (!function_exists('rc_set_result_lock')) {
 function rc_set_result_lock(PDO $pdo, int $session_id, int $class_id, int $term_id, bool $lock, string $actor): void
 {
     rc_lock_ensure_tables($pdo);
+    $bid = rc_lock_branch_id();
     $status = $lock ? 'Locked' : 'Unlocked';
-    // Unlock করলে অটো-লক তারিখও মুছে যায় — নাহলে তারিখ পার হওয়া Class আনলক করার সাথে সাথে আবার অটো Lock হয়ে যেত।
-    // (Unlock সবসময় ম্যানুয়ালি করা যায়; চাইলে নতুন তারিখ দেওয়া যায়।) Lock করলে তারিখ যেমন ছিল তেমনই থাকে।
     $stmt = $pdo->prepare(
-        "INSERT INTO result_locks (session_id, class_id, term_id, status, auto_lock_date) VALUES (?, ?, ?, ?, NULL)
+        "INSERT INTO result_locks (session_id, branch_id, class_id, term_id, status, auto_lock_date) VALUES (?, ?, ?, ?, ?, NULL)
          ON DUPLICATE KEY UPDATE status = VALUES(status)" . ($lock ? '' : ", auto_lock_date = NULL")
     );
-    $stmt->execute([$session_id, $class_id, $term_id, $status]);
+    $stmt->execute([$session_id, $bid, $class_id, $term_id, $status]);
 
     $log = $pdo->prepare(
-        "INSERT INTO result_lock_audit (session_id, class_id, term_id, action, acted_by) VALUES (?, ?, ?, ?, ?)"
+        "INSERT INTO result_lock_audit (session_id, branch_id, class_id, term_id, action, acted_by) VALUES (?, ?, ?, ?, ?, ?)"
     );
-    $log->execute([$session_id, $class_id, $term_id, $lock ? 'Locked' : 'Unlocked', $actor]);
+    $log->execute([$session_id, $bid, $class_id, $term_id, $lock ? 'Locked' : 'Unlocked', $actor]);
 }
 }

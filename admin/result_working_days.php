@@ -51,7 +51,7 @@ $pdo->exec(
 // এখানে শুধু READ করা হয় - ক্যালকুলেশনের জন্য।
 // (টেবিলটা যদি Academic Calendar পেজ আগে থেকে ভিজিট না করা থাকে সেক্ষেত্রেও এখানে অটো তৈরি হবে)
 require_once __DIR__ . '/../config/academic_calendar_helpers.php';
-ac_ensure_tables($pdo);
+acal_ensure_tables($pdo);
 $pdo->exec(
     "CREATE TABLE IF NOT EXISTS academic_holidays (
         id INT AUTO_INCREMENT PRIMARY KEY,

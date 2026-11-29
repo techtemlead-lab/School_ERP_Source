@@ -67,10 +67,12 @@ $settings = $pdo->query("SELECT * FROM library_settings WHERE id=1")->fetch();
         </div>
 
         <hr>
+        <?php if (perm_action_allowed($pdo, 'library_settings', 'edit')): ?>
         <div class="row">
             <div class="col-sm-5 offset-sm-5">
                 <button type="submit" name="save_settings" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;">Save Settings</button>
             </div>
         </div>
+        <?php endif; ?>
     </form>
 </div>

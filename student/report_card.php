@@ -1,4 +1,187 @@
 <?php
-// student/report_card.php - এই পেজটা _placeholder.php ব্যবহার করে (এডমিন-সাইড ব্যাকএন্ড তৈরি হলে
-// এখানে আসল ডাটা কুয়েরি বসিয়ে দেওয়া যাবে; $student, $pdo সবই index.php থেকে available)
-require __DIR__ . '/_placeholder.php';
+// student/report_card.php - My Report Card (Student Portal)
+if (!isset($pdo, $student) || empty($_SESSION['student_logged'])) {
+    require_once __DIR__ . '/../config/runtime.php';
+    erp_stop(403, 'Open this page from the Student Portal.');
+}
+require_once __DIR__ . '/../config/report_card_helpers.php';
+require_once __DIR__ . '/../config/public_result_helpers.php';
+require_once __DIR__ . '/../config/subject_religion.php';
+require_once __DIR__ . '/../config/exam_fee_helpers.php';
+pr_ensure_result_tables($pdo);
+
+function src_rc_e($v): string { return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8'); }
+
+$session_id = (int) ($student['session_id'] ?? 0);
+$class_id   = (int) ($student['class_id'] ?? 0);
+$terms = [];
+$parts = [];
+$table_ready = true;
+try {
+    $t_stmt = $pdo->prepare(
+        "SELECT id, term_name, website_result_publish
+         FROM exam_terms
+         WHERE session_id = ? AND status = 'Active' AND website_result_publish = 1
+         ORDER BY rank ASC, id ASC"
+    );
+    $t_stmt->execute([$session_id]);
+    $terms = $t_stmt->fetchAll();
+
+    $p_stmt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
+    $p_stmt->execute([$session_id]);
+    $parts = $p_stmt->fetchAll();
+} catch (Throwable $e) {
+    $table_ready = false;
+}
+
+$valid_term_ids = array_map(fn($t) => (int) $t['id'], $terms);
+$sel_term = (int) ($_GET['term_id'] ?? ($valid_term_ids[0] ?? 0));
+if (!in_array($sel_term, $valid_term_ids, true)) {
+    $sel_term = $valid_term_ids[0] ?? 0;
+}
+
+$valid_part_ids = array_map(fn($p) => (int) $p['id'], $parts);
+$sel_part = (int) ($_GET['part_id'] ?? 0);
+if ($sel_part !== 0 && !in_array($sel_part, $valid_part_ids, true)) {
+    $sel_part = 0;
+}
+
+$eligibility = ['eligible' => true, 'amount' => 0, 'claim' => null];
+if ($sel_term > 0) {
+    try {
+        ef_ensure_columns($pdo);
+        $eligibility = ef_is_eligible($pdo, $session_id, $sel_term, $class_id, (int) $student['id']);
+    } catch (Throwable $e) {
+        $eligibility = ['eligible' => false, 'amount' => 0, 'claim' => null];
+    }
+} elseif ($sel_term === 0) {
+    $eligibility = ['eligible' => false, 'amount' => 0, 'claim' => null];
+}
+
+$subject_rows = [];
+$overall_gpa = 0.00;
+$overall_gl = 'F';
+$any_fail = false;
+$total_obtained = 0.0;
+$total_full = 0.0;
+
+if ($table_ready && $sel_term > 0 && !empty($eligibility['eligible'])) {
+    try {
+        $group_id = (int) ($student['group_id'] ?? 0);
+        $defs = rc_get_subject_defs($pdo, $class_id, $sel_term, $sel_part, $group_id);
+        $sr_map = sr_subject_map($pdo, array_unique(array_map(fn($d) => (int) $d['subject_id'], $defs)));
+        $defs = array_values(array_filter($defs, function ($d) use ($sr_map, $student) {
+            return sr_applicable($sr_map[(int) $d['subject_id']] ?? '', $student['religion'] ?? '');
+        }));
+
+        $g_st = $pdo->prepare("SELECT grade_letter, gpa, mark_from, mark_to FROM exam_grade_points WHERE session_id = ? ORDER BY mark_from DESC");
+        $g_st->execute([$session_id]);
+        $grade_bands = $g_st->fetchAll();
+
+        $mk_sql = "SELECT subject_id, part_id, marks_obtained FROM exam_marks WHERE term_id = ? AND student_id = ?";
+        $mk_p = [$sel_term, (int) $student['id']];
+        if ($sel_part > 0) { $mk_sql .= " AND part_id = ?"; $mk_p[] = $sel_part; }
+        $mk_st = $pdo->prepare($mk_sql);
+        $mk_st->execute($mk_p);
+        $marks_map = [];
+        foreach ($mk_st->fetchAll() as $r) {
+            $marks_map[(int) $r['subject_id']][(int) $r['part_id']] = $r['marks_obtained'];
+        }
+
+        $at_sql = "SELECT subject_id, part_id, status FROM exam_attendance_subject WHERE term_id = ? AND student_id = ?";
+        $at_st = $pdo->prepare($at_sql . ($sel_part > 0 ? " AND part_id = ?" : ''));
+        $at_st->execute($mk_p);
+        $att_map = [];
+        foreach ($at_st->fetchAll() as $r) {
+            $att_map[(int) $r['subject_id']][(int) $r['part_id']] = $r['status'];
+        }
+
+        $excl = rc_excluded_subjects($pdo, $defs, $sel_term, (int) $student['id']);
+        $computed = rc_student_result($defs, $marks_map, $att_map, $grade_bands, $excl);
+        $subject_rows   = $computed['subject_rows'] ?? [];
+        $overall_gpa    = (float) ($computed['overall_gpa'] ?? 0.00);
+        $overall_gl     = (string) ($computed['overall_gl'] ?? 'F');
+        $any_fail       = !empty($computed['overall_fail']);
+        $total_obtained = (float) ($computed['obtained_total'] ?? 0.0);
+        $total_full     = (float) ($computed['full_total'] ?? 0.0);
+    } catch (Throwable $e) {
+        $subject_rows = [];
+    }
+}
+?>
+<div class="card-custom">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2 no-print">
+        <h6 class="fw-bold mb-0" style="color:#0f766e;"><i class="fa-solid fa-file-lines me-2"></i>My Report Card</h6>
+        <?php if ($subject_rows): ?>
+            <button type="button" onclick="window.print()" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-print me-1"></i>Print</button>
+        <?php endif; ?>
+    </div>
+
+    <?php if (!$table_ready || !$terms): ?>
+        <div class="text-center py-4 text-muted">
+            <i class="fa-solid fa-file-circle-question mb-2" style="font-size:40px;color:#14b8a6;"></i>
+            <p class="mb-0">আপনার শ্রেণির প্রকাশিত পরীক্ষার ফলাফল এখনো পাওয়া যায়নি।</p>
+        </div>
+    <?php else: ?>
+        <form method="GET" class="row g-2 mb-3 no-print align-items-end">
+            <input type="hidden" name="page" value="report_card">
+            <div class="col-md-4">
+                <label class="form-label small fw-bold mb-1">Exam Term</label>
+                <select name="term_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                    <?php foreach ($terms as $t): ?>
+                        <option value="<?php echo (int) $t['id']; ?>" <?php echo $sel_term === (int) $t['id'] ? 'selected' : ''; ?>><?php echo src_rc_e($t['term_name']); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <?php if ($parts): ?>
+            <div class="col-md-4">
+                <label class="form-label small fw-bold mb-1">Exam Part</label>
+                <select name="part_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                    <option value="0">-- All Parts (Combined) --</option>
+                    <?php foreach ($parts as $p): ?>
+                        <option value="<?php echo (int) $p['id']; ?>" <?php echo $sel_part === (int) $p['id'] ? 'selected' : ''; ?>><?php echo src_rc_e($p['part_name']); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <?php endif; ?>
+        </form>
+
+        <?php if (empty($eligibility['eligible'])): ?>
+            <div class="alert alert-warning mb-0">
+                এই পরীক্ষার রিপোর্ট কার্ড দেখতে হলে নির্ধারিত Exam Fee পরিশোধ থাকতে হবে।
+                <a href="index.php?page=admit_card&term_id=<?php echo (int) $sel_term; ?>" class="fw-bold ms-1">Admit Card / পেমেন্ট পেজে যান</a>
+            </div>
+        <?php elseif (!$subject_rows): ?>
+            <div class="text-center py-4 text-muted">এই পরীক্ষার মার্কস এখনো এন্ট্রি করা হয়নি।</div>
+        <?php else: ?>
+            <div class="row g-2 mb-3">
+                <div class="col-md-3"><div class="p-2 border rounded bg-light"><small class="text-muted d-block">Total Marks</small><strong><?php echo number_format($total_obtained, 2); ?> / <?php echo number_format($total_full, 2); ?></strong></div></div>
+                <div class="col-md-3"><div class="p-2 border rounded bg-light"><small class="text-muted d-block">GPA</small><strong><?php echo number_format($overall_gpa, 2); ?></strong></div></div>
+                <div class="col-md-3"><div class="p-2 border rounded bg-light"><small class="text-muted d-block">Grade</small><span class="badge bg-<?php echo $any_fail ? 'danger' : 'success'; ?>"><?php echo src_rc_e($overall_gl); ?></span></div></div>
+                <div class="col-md-3"><div class="p-2 border rounded bg-light"><small class="text-muted d-block">Status</small><span class="badge bg-<?php echo $any_fail ? 'danger' : 'success'; ?>"><?php echo $any_fail ? 'Failed' : 'Passed'; ?></span></div></div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm table-bordered align-middle">
+                    <thead class="table-light">
+                        <tr><th>#</th><th>Subject</th><th>Full Marks</th><th>Obtained</th><th>Grade</th><th>GP</th></tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($subject_rows as $i => $sr): ?>
+                        <tr>
+                            <td><?php echo $i + 1; ?></td>
+                            <td>
+                                <?php echo src_rc_e($sr['name'] ?? ''); ?>
+                                <?php if (!empty($sr['optional'])): ?><span class="badge bg-info text-dark ms-1">4th</span><?php endif; ?>
+                            </td>
+                            <td><?php echo number_format((float) ($sr['full'] ?? 0), 2); ?></td>
+                            <td><?php echo number_format((float) ($sr['obtained'] ?? 0), 2); ?></td>
+                            <td><span class="badge bg-<?php echo !empty($sr['fail']) ? 'danger' : 'primary'; ?>"><?php echo src_rc_e($sr['gl'] ?? 'F'); ?></span></td>
+                            <td><?php echo number_format((float) ($sr['gp'] ?? 0), 2); ?></td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php endif; ?>
+    <?php endif; ?>
+</div>

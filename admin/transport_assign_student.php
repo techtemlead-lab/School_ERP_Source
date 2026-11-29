@@ -227,12 +227,14 @@ $track_base_url = $scheme . '://' . $host . $base_path . '/track.php?token=';
                 </div>
                 <?php endif; ?>
 
+                <?php if (perm_action_allowed($pdo, 'transport_assign_student', 'delete') || perm_action_allowed($pdo, 'transport_assign_student', 'edit')): ?>
                 <form method="POST" action="index.php?page=transport_assign_student" onsubmit="return confirm('এই শিক্ষার্থীকে রুট থেকে সরিয়ে নেবেন?');">
                     <?php echo csrf_field(); ?>
                     <input type="hidden" name="id" value="<?php echo (int) $active_assign['id']; ?>">
                     <input type="hidden" name="student_pk" value="<?php echo (int) $selected_student['id']; ?>">
                     <button type="submit" name="unassign_student" class="btn btn-outline-danger w-100"><i class="fa-solid fa-xmark"></i> Unassign from Route</button>
                 </form>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
     </div>
@@ -279,7 +281,9 @@ $track_base_url = $scheme . '://' . $host . $base_path . '/track.php?token=';
                         <input type="text" name="remarks" class="form-control">
                     </div>
 
+                    <?php if (perm_action_allowed($pdo, 'transport_assign_student', 'add')): ?>
                     <button type="submit" name="assign_student" class="btn btn-success px-4 fw-bold"><i class="fa-solid fa-check"></i> Assign to Route</button>
+                    <?php endif; ?>
                 </form>
             <?php endif; ?>
         </div>

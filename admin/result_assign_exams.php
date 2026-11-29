@@ -402,7 +402,7 @@ $parts = $parts_stmt->fetchAll();
             </div>
             <div class="col-md-3 col-sm-6">
                 <label class="form-label small fw-bold mb-1">Exam Part</label>
-                <select name="f_part" class="form-select form-select-sm">
+                <select name="f_part" class="form-select form-select-sm" data-assigned-only="1">
                     <option value="0">All</option>
                     <?php foreach ($parts as $p): ?>
                         <option value="<?php echo (int) $p['id']; ?>" <?php echo $f_part === (int) $p['id'] ? 'selected' : ''; ?>><?php echo aev($p['part_name']); ?></option>
