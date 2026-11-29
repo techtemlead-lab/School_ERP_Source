@@ -2,8 +2,7 @@
 /**
  * config/demo_sync.php
  * -----------------------------------------------------------
- * The one-click demo school (school_code = demo) stays aligned with the
- * current codebase:
+ * Each public-demo visitor sandbox stays aligned with the current codebase:
  *
  *   1. Every table definition in application PHP and sql/*.sql (except the
  *      frozen golden snapshot) is applied when the table is missing.
@@ -13,9 +12,9 @@
  *   4. Dummy rows are inserted only where a table is still empty, so a code
  *      change fills new features without wiping a demo someone is using.
  *
- * A full sandbox reset (cron/reset_demo_db.php) still restores the golden
- * snapshot first, then runs this sync. The next demo request after a code
- * change runs the sync again because the source fingerprint no longer matches.
+ * New sandboxes run this sync when they are created. An existing sandbox runs
+ * it again on the next request after application PHP or SQL changes, because
+ * the fingerprint stored in that database no longer matches the source tree.
  */
 
 function demo_root(): string
@@ -28,20 +27,30 @@ function demo_fingerprint_path(): string
     return demo_root() . '/cron/demo_code_fingerprint.txt';
 }
 
+function demo_source_iterator(): RecursiveIteratorIterator
+{
+    $filter = new RecursiveCallbackFilterIterator(
+        new RecursiveDirectoryIterator(demo_root(), FilesystemIterator::SKIP_DOTS),
+        static function (SplFileInfo $current): bool {
+            if ($current->isDir()) {
+                return !in_array($current->getFilename(), ['.git', 'pdf_lib', 'uploads', 'logs', 'node_modules'], true);
+            }
+            return true;
+        }
+    );
+    return new RecursiveIteratorIterator($filter);
+}
+
 function demo_source_fingerprint(): string
 {
     $root = demo_root();
     $lines = [];
-    $iterator = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)
-    );
-    foreach ($iterator as $file) {
+    foreach (demo_source_iterator() as $file) {
         /** @var SplFileInfo $file */
         if (!$file->isFile()) {
             continue;
         }
-        $path = $file->getPathname();
-        $rel = substr($path, strlen($root) + 1);
+        $rel = substr($file->getPathname(), strlen($root) + 1);
         if (!demo_source_is_tracked($rel)) {
             continue;
         }
@@ -127,10 +136,7 @@ function demo_iter_source_files(): array
 {
     $root = demo_root();
     $files = [];
-    $iterator = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)
-    );
-    foreach ($iterator as $file) {
+    foreach (demo_source_iterator() as $file) {
         if (!$file->isFile()) {
             continue;
         }
@@ -347,6 +353,38 @@ function demo_apply_ensure_column_calls(PDO $pdo): void
         }
     }
 
+    $alter = '/ALTER\s+TABLE\s+[`"]?([A-Za-z0-9_]+)[`"]?\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"]?([A-Za-z0-9_]+)[`"]?\s+((?:[^;\'"]|\'[^\']*\'|"[^"]*")+)/i';
+    $modify = '/ALTER\s+TABLE\s+[`"]?([A-Za-z0-9_]+)[`"]?\s+MODIFY\s+COLUMN\s+[`"]?([A-Za-z0-9_]+)[`"]?\s+((?:[^;\'"]|\'[^\']*\'|"[^"]*")+)/i';
+    foreach (demo_iter_source_files() as $path) {
+        $text = @file_get_contents($path);
+        if ($text === false) {
+            continue;
+        }
+        $upper = strtoupper($text);
+        if (str_contains($upper, 'ADD COLUMN') && preg_match_all($alter, $text, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $call) {
+                $definition = trim($call[3]);
+                if ($definition === '' || str_contains($definition, '$')) {
+                    continue;
+                }
+                demo_add_column($pdo, $call[1], $call[2], $definition);
+            }
+        }
+        if (str_contains($upper, 'MODIFY COLUMN') && preg_match_all($modify, $text, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $call) {
+                $definition = trim($call[3]);
+                if ($definition === '' || str_contains($definition, '$') || !demo_table_exists($pdo, $call[1])) {
+                    continue;
+                }
+                try {
+                    $pdo->exec('ALTER TABLE `' . $call[1] . '` MODIFY COLUMN `' . $call[2] . '` ' . $definition);
+                } catch (Throwable $e) {
+                    error_log('Demo modify ' . $call[1] . '.' . $call[2] . ' skipped: ' . $e->getMessage());
+                }
+            }
+        }
+    }
+
     $branchCalls = [];
     foreach (demo_iter_source_files() as $path) {
         $text = @file_get_contents($path);
@@ -462,7 +500,7 @@ function demo_sync_schema(PDO $pdo): void
     $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
 }
 
-function demo_insert(PDO $pdo, string $table, array $data, array $match = []): int
+function demo_sync_insert(PDO $pdo, string $table, array $data, array $match = []): int
 {
     if (!demo_table_exists($pdo, $table)) {
         return 0;
@@ -542,11 +580,15 @@ function demo_dummy_value(array $meta)
     return 'Demo';
 }
 
-function demo_seed(PDO $pdo): void
+function demo_sync_fill(PDO $pdo): void
 {
-    demo_seed_passwords($pdo);
-    demo_seed_features($pdo);
-    demo_seed_empty_tables($pdo);
+    foreach (['demo_seed_passwords', 'demo_seed_features', 'demo_seed_empty_tables', 'demo_sync_assign_branch', 'demo_sync_device_punches', 'demo_sync_admission_fixtures', 'demo_sync_repair_visibility'] as $fn) {
+        try {
+            $fn($pdo);
+        } catch (Throwable $e) {
+            error_log('Demo fill ' . $fn . ' skipped: ' . $e->getMessage());
+        }
+    }
 }
 
 function demo_seed_passwords(PDO $pdo): void
@@ -620,7 +662,7 @@ function demo_seed_features(PDO $pdo): void
         $have = (int) $pdo->query('SELECT COUNT(*) FROM academic_subjects WHERE class_id = ' . (int) $classId)->fetchColumn();
         if ($have === 0) {
             foreach ($subjects as [$name, $code, $type]) {
-                demo_insert($pdo, 'academic_subjects', [
+                demo_sync_insert($pdo, 'academic_subjects', [
                     'class_id' => $classId,
                     'subject_name' => $name,
                     'subject_code' => $code . '-' . $classId,
@@ -642,7 +684,7 @@ function demo_seed_features(PDO $pdo): void
         $haveGroups = (int) $pdo->query('SELECT COUNT(*) FROM academic_groups WHERE class_id = ' . (int) $groupClassId)->fetchColumn();
         if ($haveGroups === 0) {
             foreach (['Science', 'Humanities', 'Business Studies'] as $group) {
-                demo_insert($pdo, 'academic_groups', [
+                demo_sync_insert($pdo, 'academic_groups', [
                     'class_id' => $groupClassId,
                     'group_name' => $group,
                     'status' => 'Active',
@@ -651,24 +693,24 @@ function demo_seed_features(PDO $pdo): void
         }
     }
 
-    $typeId = demo_insert($pdo, 'employee_types', [
+    $typeId = demo_sync_insert($pdo, 'employee_types', [
         'type' => 'Full-time',
         'name' => 'Full-time Teacher',
         'status' => 'Active',
     ], ['name' => 'Full-time Teacher']);
-    $designationId = demo_insert($pdo, 'designations', [
+    $designationId = demo_sync_insert($pdo, 'designations', [
         'type' => 'Teachers',
         'title' => 'Senior Teacher',
         'status' => 'Active',
     ], ['title' => 'Senior Teacher']);
-    demo_insert($pdo, 'employee_shifts', [
+    demo_sync_insert($pdo, 'employee_shifts', [
         'name' => 'Morning',
         'start_time' => '08:00:00',
         'end_time' => '14:00:00',
         'status' => 'Active',
     ], ['name' => 'Morning']);
     if ($employeeId) {
-        demo_insert($pdo, 'employee_educations', [
+        demo_sync_insert($pdo, 'employee_educations', [
             'employee_id' => $employeeId,
             'degree' => 'B.Ed',
             'institute' => 'Demo Teachers College',
@@ -691,21 +733,21 @@ function demo_seed_features(PDO $pdo): void
     }
 
     if ($employeeId && $classId) {
-        demo_insert($pdo, 'class_teachers', [
+        demo_sync_insert($pdo, 'class_teachers', [
             'employee_id' => $employeeId,
             'class_id' => $classId,
             'section_id' => $sectionId,
         ], ['class_id' => $classId, 'section_id' => $sectionId]);
     }
     if ($employeeId && $classId && $subjectId) {
-        demo_insert($pdo, 'teacher_subject_assignments', [
+        demo_sync_insert($pdo, 'teacher_subject_assignments', [
             'employee_id' => $employeeId,
             'class_id' => $classId,
             'subject_id' => $subjectId,
         ], ['employee_id' => $employeeId, 'class_id' => $classId, 'subject_id' => $subjectId]);
     }
 
-    $admissionHead = demo_insert($pdo, 'finance_account_heads', [
+    $admissionHead = demo_sync_insert($pdo, 'finance_account_heads', [
         'ac_type' => 'Academic',
         'ac_category' => 'Receipts',
         'parent_id' => 0,
@@ -715,7 +757,7 @@ function demo_seed_features(PDO $pdo): void
         'has_child' => 'No',
         'status' => 'Active',
     ], ['ac_code' => 'ADM-FEE']);
-    $tuitionHead = demo_insert($pdo, 'finance_account_heads', [
+    $tuitionHead = demo_sync_insert($pdo, 'finance_account_heads', [
         'ac_type' => 'Academic',
         'ac_category' => 'Receipts',
         'parent_id' => 0,
@@ -725,7 +767,7 @@ function demo_seed_features(PDO $pdo): void
         'has_child' => 'No',
         'status' => 'Active',
     ], ['ac_code' => 'TUI-FEE']);
-    demo_insert($pdo, 'finance_account_heads', [
+    demo_sync_insert($pdo, 'finance_account_heads', [
         'ac_type' => 'Academic',
         'ac_category' => 'Receipts',
         'parent_id' => 0,
@@ -737,7 +779,7 @@ function demo_seed_features(PDO $pdo): void
     ], ['ac_code' => 'EXM-FEE']);
 
     if ($sessionId && $classId && $admissionHead && demo_count($pdo, 'finance_admission_fee_settings') === 0) {
-        $settingId = demo_insert($pdo, 'finance_admission_fee_settings', [
+        $settingId = demo_sync_insert($pdo, 'finance_admission_fee_settings', [
             'session_id' => $sessionId,
             'class_id' => $classId,
             'shift_id' => 0,
@@ -747,7 +789,7 @@ function demo_seed_features(PDO $pdo): void
             'status' => 'Active',
         ]);
         if ($settingId) {
-            demo_insert($pdo, 'finance_admission_fee_items', [
+            demo_sync_insert($pdo, 'finance_admission_fee_items', [
                 'setting_id' => $settingId,
                 'ac_head_id' => $admissionHead,
                 'amount' => 5000,
@@ -755,7 +797,7 @@ function demo_seed_features(PDO $pdo): void
         }
     }
     if ($sessionId && $classId && $tuitionHead && demo_count($pdo, 'finance_monthly_fee_settings') === 0) {
-        $settingId = demo_insert($pdo, 'finance_monthly_fee_settings', [
+        $settingId = demo_sync_insert($pdo, 'finance_monthly_fee_settings', [
             'session_id' => $sessionId,
             'class_id' => $classId,
             'shift_id' => 0,
@@ -765,7 +807,7 @@ function demo_seed_features(PDO $pdo): void
             'status' => 'Active',
         ]);
         if ($settingId) {
-            demo_insert($pdo, 'finance_monthly_fee_items', [
+            demo_sync_insert($pdo, 'finance_monthly_fee_items', [
                 'setting_id' => $settingId,
                 'ac_head_id' => $tuitionHead,
                 'amount' => 1500,
@@ -784,7 +826,7 @@ function demo_seed_features(PDO $pdo): void
             ['F', 0.00, 0, 32, 'Fail'],
         ];
         foreach ($grades as [$letter, $gpa, $from, $to, $remarks]) {
-            demo_insert($pdo, 'exam_grade_points', [
+            demo_sync_insert($pdo, 'exam_grade_points', [
                 'session_id' => $sessionId,
                 'grade_letter' => $letter,
                 'gpa' => $gpa,
@@ -796,7 +838,7 @@ function demo_seed_features(PDO $pdo): void
     }
     $termId = 0;
     if ($sessionId) {
-        $termId = demo_insert($pdo, 'exam_terms', [
+        $termId = demo_sync_insert($pdo, 'exam_terms', [
             'session_id' => $sessionId,
             'term_name' => 'First Term',
             'rank' => 1,
@@ -806,7 +848,7 @@ function demo_seed_features(PDO $pdo): void
     }
     $partId = 0;
     if ($sessionId) {
-        $partId = demo_insert($pdo, 'exam_parts', [
+        $partId = demo_sync_insert($pdo, 'exam_parts', [
             'session_id' => $sessionId,
             'part_name' => 'Written',
             'part_short_name' => 'WR',
@@ -815,7 +857,7 @@ function demo_seed_features(PDO $pdo): void
         ], ['session_id' => $sessionId, 'part_short_name' => 'WR']);
     }
     if ($sessionId && $classId && $termId && $partId && $subjectId) {
-        demo_insert($pdo, 'exam_assign_subjects', [
+        demo_sync_insert($pdo, 'exam_assign_subjects', [
             'session_id' => $sessionId,
             'class_id' => $classId,
             'term_id' => $termId,
@@ -833,7 +875,7 @@ function demo_seed_features(PDO $pdo): void
         )->fetchAll(PDO::FETCH_ASSOC);
         $marks = [88, 76, 91, 64, 55, 82, 47, 73];
         foreach ($students as $i => $student) {
-            demo_insert($pdo, 'exam_marks', [
+            demo_sync_insert($pdo, 'exam_marks', [
                 'session_id' => $sessionId,
                 'term_id' => $termId,
                 'part_id' => $partId,
@@ -851,7 +893,7 @@ function demo_seed_features(PDO $pdo): void
         $days = ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday'];
         foreach ($days as $i => $day) {
             $hour = 9 + $i;
-            demo_insert($pdo, 'routines', [
+            demo_sync_insert($pdo, 'routines', [
                 'class_id' => $classId,
                 'shift_id' => $shiftId,
                 'section_id' => $sectionId,
@@ -871,7 +913,7 @@ function demo_seed_features(PDO $pdo): void
             "SELECT id, class_id, section_id, shift_id FROM students WHERE status = 'Active' ORDER BY id ASC LIMIT 10"
         )->fetchAll(PDO::FETCH_ASSOC);
         foreach ($students as $i => $student) {
-            demo_insert($pdo, 'student_daily_attendance', [
+            demo_sync_insert($pdo, 'student_daily_attendance', [
                 'student_id' => $student['id'],
                 'class_id' => $student['class_id'],
                 'section_id' => $student['section_id'],
@@ -883,7 +925,7 @@ function demo_seed_features(PDO $pdo): void
         }
     }
     if ($employeeId && demo_count($pdo, 'employee_daily_attendance') === 0) {
-        demo_insert($pdo, 'employee_daily_attendance', [
+        demo_sync_insert($pdo, 'employee_daily_attendance', [
             'employee_id' => $employeeId,
             'attendance_date' => date('Y-m-d'),
             'status' => 'Present',
@@ -891,7 +933,7 @@ function demo_seed_features(PDO $pdo): void
     }
 
     if (demo_count($pdo, 'admissions') === 0) {
-        demo_insert($pdo, 'admissions', [
+        demo_sync_insert($pdo, 'admissions', [
             'student_name_bn' => 'ডেমো আবেদনকারী',
             'student_name_en' => 'Demo Applicant',
             'apply_class' => 'CLASS ONE',
@@ -908,7 +950,7 @@ function demo_seed_features(PDO $pdo): void
     }
 
     if ($classId && $subjectId && demo_count($pdo, 'elearning_homework') === 0) {
-        demo_insert($pdo, 'elearning_homework', [
+        demo_sync_insert($pdo, 'elearning_homework', [
             'class_id' => $classId,
             'section_id' => $sectionId,
             'subject_id' => $subjectId,
@@ -920,7 +962,7 @@ function demo_seed_features(PDO $pdo): void
         ], ['title' => 'Chapter 1 practice']);
     }
     if ($classId && $subjectId && demo_count($pdo, 'elearning_live_classes') === 0) {
-        demo_insert($pdo, 'elearning_live_classes', [
+        demo_sync_insert($pdo, 'elearning_live_classes', [
             'class_id' => $classId,
             'section_id' => $sectionId,
             'subject_id' => $subjectId,
@@ -932,7 +974,7 @@ function demo_seed_features(PDO $pdo): void
         ], ['title' => 'Live Bangla class']);
     }
     if ($classId && $subjectId && demo_count($pdo, 'elearning_recorded_classes') === 0) {
-        demo_insert($pdo, 'elearning_recorded_classes', [
+        demo_sync_insert($pdo, 'elearning_recorded_classes', [
             'class_id' => $classId,
             'subject_id' => $subjectId,
             'teacher_id' => $employeeId,
@@ -943,7 +985,7 @@ function demo_seed_features(PDO $pdo): void
         ], ['title' => 'Recorded science lesson']);
     }
 
-    $vehicleId = demo_insert($pdo, 'transport_vehicles', [
+    $vehicleId = demo_sync_insert($pdo, 'transport_vehicles', [
         'vehicle_no' => 'DM-11-2026',
         'bus_no' => '01',
         'vehicle_name' => 'Demo Bus',
@@ -951,7 +993,7 @@ function demo_seed_features(PDO $pdo): void
         'capacity' => 40,
         'status' => 'Active',
     ], ['vehicle_no' => 'DM-11-2026']);
-    $routeId = demo_insert($pdo, 'transport_routes', [
+    $routeId = demo_sync_insert($pdo, 'transport_routes', [
         'route_no' => 'R-1',
         'route_name' => 'Mirpur Demo Route',
         'route_category' => 'Student',
@@ -960,7 +1002,7 @@ function demo_seed_features(PDO $pdo): void
         'status' => 'Active',
     ], ['route_name' => 'Mirpur Demo Route']);
     if ($routeId) {
-        demo_insert($pdo, 'transport_stops', [
+        demo_sync_insert($pdo, 'transport_stops', [
             'route_id' => $routeId,
             'stop_name' => 'Mirpur 10',
             'stop_order' => 1,
@@ -970,7 +1012,7 @@ function demo_seed_features(PDO $pdo): void
         $studentPk = (int) $pdo->query("SELECT id FROM students ORDER BY id ASC LIMIT 1")->fetchColumn();
         if ($studentPk) {
             $stopId = (int) $pdo->query('SELECT id FROM transport_stops WHERE route_id = ' . (int) $routeId . ' ORDER BY id ASC LIMIT 1')->fetchColumn();
-            demo_insert($pdo, 'transport_student_assign', [
+            demo_sync_insert($pdo, 'transport_student_assign', [
                 'student_id' => $studentPk,
                 'route_id' => $routeId,
                 'stop_id' => $stopId,
@@ -980,17 +1022,17 @@ function demo_seed_features(PDO $pdo): void
         }
     }
 
-    demo_insert($pdo, 'inventory_items', [
+    demo_sync_insert($pdo, 'inventory_items', [
         'name' => 'Exercise Book',
         'stock_qty' => 120,
     ], ['name' => 'Exercise Book']);
 
-    $categoryId = demo_insert($pdo, 'library_categories', [
+    $categoryId = demo_sync_insert($pdo, 'library_categories', [
         'category_name' => 'Text Books',
         'name' => 'Text Books',
         'status' => 'Active',
     ], ['category_name' => 'Text Books', 'name' => 'Text Books']);
-    $bookId = demo_insert($pdo, 'library_books', [
+    $bookId = demo_sync_insert($pdo, 'library_books', [
         'book_code' => 'DEMO-001',
         'title' => 'Demo Bangla Grammar',
         'author' => 'School ERP',
@@ -1002,7 +1044,7 @@ function demo_seed_features(PDO $pdo): void
     if ($bookId && demo_table_exists($pdo, 'students')) {
         $studentPk = (int) $pdo->query("SELECT id FROM students ORDER BY id ASC LIMIT 1")->fetchColumn();
         if ($studentPk && demo_count($pdo, 'library_issues') === 0) {
-            demo_insert($pdo, 'library_issues', [
+            demo_sync_insert($pdo, 'library_issues', [
                 'book_id' => $bookId,
                 'student_id' => $studentPk,
                 'issue_date' => date('Y-m-d'),
@@ -1012,14 +1054,14 @@ function demo_seed_features(PDO $pdo): void
         }
     }
 
-    $scholarshipId = demo_insert($pdo, 'scholarship_types', [
+    $scholarshipId = demo_sync_insert($pdo, 'scholarship_types', [
         'name' => 'Merit Scholarship',
         'status' => 'Active',
     ], ['name' => 'Merit Scholarship']);
     if ($scholarshipId && demo_table_exists($pdo, 'students') && demo_count($pdo, 'scholarship_awards') === 0) {
         $studentPk = (int) $pdo->query("SELECT id FROM students ORDER BY id ASC LIMIT 1")->fetchColumn();
         if ($studentPk) {
-            demo_insert($pdo, 'scholarship_awards', [
+            demo_sync_insert($pdo, 'scholarship_awards', [
                 'scholarship_type_id' => $scholarshipId,
                 'student_id' => $studentPk,
                 'session_id' => $sessionId,
@@ -1031,14 +1073,14 @@ function demo_seed_features(PDO $pdo): void
     }
 
     if (demo_count($pdo, 'website_contents') === 0) {
-        demo_insert($pdo, 'website_contents', [
+        demo_sync_insert($pdo, 'website_contents', [
             'title' => 'About the Demo School',
             'content' => 'Smart Model Academy is the sample school used by the one-click demo.',
             'status' => 'Active',
         ], ['title' => 'About the Demo School']);
     }
     if (demo_count($pdo, 'website_news') === 0) {
-        demo_insert($pdo, 'website_news', [
+        demo_sync_insert($pdo, 'website_news', [
             'title' => 'Annual sports day',
             'short_desc' => 'The demo sports day is scheduled for next month.',
             'news_date' => date('Y-m-d'),
@@ -1046,7 +1088,7 @@ function demo_seed_features(PDO $pdo): void
         ], ['title' => 'Annual sports day']);
     }
     if (demo_count($pdo, 'website_events') === 0) {
-        demo_insert($pdo, 'website_events', [
+        demo_sync_insert($pdo, 'website_events', [
             'title' => 'Science fair',
             'event_date' => date('Y-m-d', strtotime('+20 days')),
             'location' => 'School field',
@@ -1055,20 +1097,20 @@ function demo_seed_features(PDO $pdo): void
         ], ['title' => 'Science fair']);
     }
     if (demo_count($pdo, 'website_facilities') === 0) {
-        demo_insert($pdo, 'website_facilities', [
+        demo_sync_insert($pdo, 'website_facilities', [
             'title' => 'Science Lab',
             'description' => 'A sample laboratory shown on the public website.',
             'is_active' => 1,
         ], ['title' => 'Science Lab']);
     }
     if (demo_count($pdo, 'website_breaking_news') === 0) {
-        demo_insert($pdo, 'website_breaking_news', [
+        demo_sync_insert($pdo, 'website_breaking_news', [
             'news_text' => 'Admission for the demo session is open.',
             'is_active' => 1,
         ], ['news_text' => 'Admission for the demo session is open.']);
     }
     if (demo_count($pdo, 'message_corner') === 0) {
-        demo_insert($pdo, 'message_corner', [
+        demo_sync_insert($pdo, 'message_corner', [
             'role_key' => 'principal',
             'name' => 'Dr. Mohammad Rafiqul Islam',
             'designation' => 'Principal',
@@ -1077,7 +1119,7 @@ function demo_seed_features(PDO $pdo): void
         ], ['role_key' => 'principal']);
     }
     if (demo_count($pdo, 'gallery_items') === 0) {
-        demo_insert($pdo, 'gallery_items', [
+        demo_sync_insert($pdo, 'gallery_items', [
             'caption' => 'Campus',
             'image_path' => 'logo.png',
             'is_active' => 1,
@@ -1085,14 +1127,14 @@ function demo_seed_features(PDO $pdo): void
     }
 
     if (demo_table_exists($pdo, 'sms_settings') && demo_count($pdo, 'sms_settings') === 0) {
-        demo_insert($pdo, 'sms_settings', [
+        demo_sync_insert($pdo, 'sms_settings', [
             'id' => 1,
             'api_enabled' => 0,
             'content_admission' => 'Welcome to {SCHOOL_NAME}. ID: {STUDENT_ID}',
         ], ['id' => 1]);
     }
 
-    $headId = demo_insert($pdo, 'payroll_heads', [
+    $headId = demo_sync_insert($pdo, 'payroll_heads', [
         'category' => 'Addition',
         'ac_code' => 'BASIC',
         'ac_head' => 'Basic Salary',
@@ -1105,9 +1147,9 @@ function demo_seed_features(PDO $pdo): void
             ? (int) $pdo->query('SELECT id FROM payscale_grades ORDER BY id ASC LIMIT 1')->fetchColumn()
             : 0;
         if (!$gradeId) {
-            $gradeId = demo_insert($pdo, 'payscale_grades', ['name' => 'Grade-1', 'status' => 'Active'], ['name' => 'Grade-1']);
+            $gradeId = demo_sync_insert($pdo, 'payscale_grades', ['name' => 'Grade-1', 'status' => 'Active'], ['name' => 'Grade-1']);
         }
-        $payscaleId = demo_insert($pdo, 'payroll_payscales', [
+        $payscaleId = demo_sync_insert($pdo, 'payroll_payscales', [
             'title' => 'Teacher Scale A',
             'employee_type_id' => $typeId,
             'grade_id' => $gradeId,
@@ -1115,13 +1157,13 @@ function demo_seed_features(PDO $pdo): void
             'status' => 'Active',
         ], ['title' => 'Teacher Scale A']);
         if ($payscaleId) {
-            demo_insert($pdo, 'payroll_payscale_items', [
+            demo_sync_insert($pdo, 'payroll_payscale_items', [
                 'payscale_id' => $payscaleId,
                 'payroll_head_id' => $headId,
                 'amount' => 5000,
             ], ['payscale_id' => $payscaleId, 'payroll_head_id' => $headId]);
             if ($employeeId && demo_count($pdo, 'payroll_salary_sheets') === 0) {
-                $sheetId = demo_insert($pdo, 'payroll_salary_sheets', [
+                $sheetId = demo_sync_insert($pdo, 'payroll_salary_sheets', [
                     'payscale_id' => $payscaleId,
                     'month' => (int) date('n'),
                     'year' => (int) date('Y'),
@@ -1129,7 +1171,7 @@ function demo_seed_features(PDO $pdo): void
                     'status' => 'Finalized',
                 ], ['payscale_id' => $payscaleId, 'month' => (int) date('n'), 'year' => (int) date('Y')]);
                 if ($sheetId) {
-                    demo_insert($pdo, 'payroll_salary_sheet_items', [
+                    demo_sync_insert($pdo, 'payroll_salary_sheet_items', [
                         'sheet_id' => $sheetId,
                         'employee_id' => $employeeId,
                         'absent_days' => 0,
@@ -1145,14 +1187,14 @@ function demo_seed_features(PDO $pdo): void
     }
 
     if (demo_count($pdo, 'accounts_chart') === 0) {
-        $cashId = demo_insert($pdo, 'accounts_chart', [
+        $cashId = demo_sync_insert($pdo, 'accounts_chart', [
             'code' => '1000',
             'name' => 'Cash',
             'account_type' => 'Asset',
             'is_system' => 1,
             'status' => 'Active',
         ], ['code' => '1000']);
-        $incomeId = demo_insert($pdo, 'accounts_chart', [
+        $incomeId = demo_sync_insert($pdo, 'accounts_chart', [
             'code' => '4000',
             'name' => 'Fee Income',
             'account_type' => 'Income',
@@ -1160,7 +1202,7 @@ function demo_seed_features(PDO $pdo): void
             'status' => 'Active',
         ], ['code' => '4000']);
         if ($cashId && $incomeId && demo_count($pdo, 'accounts_journals') === 0) {
-            $journalId = demo_insert($pdo, 'accounts_journals', [
+            $journalId = demo_sync_insert($pdo, 'accounts_journals', [
                 'journal_no' => 'JV-DEMO-1',
                 'journal_type' => 'Receipt',
                 'journal_date' => date('Y-m-d'),
@@ -1168,13 +1210,13 @@ function demo_seed_features(PDO $pdo): void
                 'created_by' => 'demo_admin',
             ], ['journal_no' => 'JV-DEMO-1']);
             if ($journalId) {
-                demo_insert($pdo, 'accounts_journal_lines', [
+                demo_sync_insert($pdo, 'accounts_journal_lines', [
                     'journal_id' => $journalId,
                     'account_id' => $cashId,
                     'debit' => 1500,
                     'credit' => 0,
                 ], ['journal_id' => $journalId, 'account_id' => $cashId]);
-                demo_insert($pdo, 'accounts_journal_lines', [
+                demo_sync_insert($pdo, 'accounts_journal_lines', [
                     'journal_id' => $journalId,
                     'account_id' => $incomeId,
                     'debit' => 0,
@@ -1184,12 +1226,12 @@ function demo_seed_features(PDO $pdo): void
         }
     }
 
-    $groupId = demo_insert($pdo, 'promo_groups', [
+    $groupId = demo_sync_insert($pdo, 'promo_groups', [
         'group_name' => 'Demo Parents',
         'status' => 'Active',
     ], ['group_name' => 'Demo Parents']);
     if ($groupId) {
-        demo_insert($pdo, 'promo_contacts', [
+        demo_sync_insert($pdo, 'promo_contacts', [
             'group_id' => $groupId,
             'mobile' => '01710000001',
             'status' => 'Active',
@@ -1197,9 +1239,9 @@ function demo_seed_features(PDO $pdo): void
     }
 
     if (demo_count($pdo, 'canteen_categories') === 0) {
-        $catId = demo_insert($pdo, 'canteen_categories', ['name' => 'Snacks'], ['name' => 'Snacks']);
+        $catId = demo_sync_insert($pdo, 'canteen_categories', ['name' => 'Snacks'], ['name' => 'Snacks']);
         if ($catId && demo_count($pdo, 'canteen_menu_items') === 0) {
-            demo_insert($pdo, 'canteen_menu_items', [
+            demo_sync_insert($pdo, 'canteen_menu_items', [
                 'category_id' => $catId,
                 'name' => 'Chicken Bun',
                 'price' => 40,
@@ -1214,7 +1256,6 @@ function demo_seed_empty_tables(PDO $pdo): void
     $skip = [
         'active_sessions' => true,
         'activity_logs' => true,
-        'login_logs' => true,
         'user_menu_permissions' => true,
         'result_lock_audit' => true,
         'device_attendance_logs' => true,
@@ -1251,15 +1292,227 @@ function demo_seed_empty_tables(PDO $pdo): void
             }
             continue;
         }
-        demo_insert($pdo, $table, $data);
+        demo_sync_insert($pdo, $table, $data);
     }
     $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
 }
 
-function demo_write_fingerprint(): void
+function demo_sync_state_ready(PDO $pdo): void
 {
-    $path = demo_fingerprint_path();
-    @file_put_contents($path, demo_source_fingerprint());
+    $pdo->exec('CREATE TABLE IF NOT EXISTS demo_code_sync (id TINYINT PRIMARY KEY, fingerprint CHAR(64) NOT NULL) ENGINE=InnoDB');
+}
+
+function demo_saved_fingerprint(PDO $pdo): string
+{
+    demo_sync_state_ready($pdo);
+    $saved = $pdo->query('SELECT fingerprint FROM demo_code_sync WHERE id = 1')->fetchColumn();
+    return is_string($saved) ? $saved : '';
+}
+
+function demo_store_fingerprint(PDO $pdo, string $fingerprint): void
+{
+    demo_sync_state_ready($pdo);
+    $stmt = $pdo->prepare('INSERT INTO demo_code_sync (id, fingerprint) VALUES (1, ?) ON DUPLICATE KEY UPDATE fingerprint = VALUES(fingerprint)');
+    $stmt->execute([$fingerprint]);
+}
+
+function demo_sync_assign_branch(PDO $pdo): void
+{
+    $branchId = 1;
+    if (demo_table_exists($pdo, 'branches')) {
+        $found = (int) $pdo->query('SELECT id FROM branches ORDER BY id ASC LIMIT 1')->fetchColumn();
+        if ($found > 0) {
+            $branchId = $found;
+        }
+    }
+    $tables = $pdo->query(
+        "SELECT TABLE_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_NAME = 'branch_id'"
+    )->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($tables as $table) {
+        if (!preg_match('/^[A-Za-z0-9_]+$/', (string) $table)) {
+            continue;
+        }
+        try {
+            $pdo->exec('UPDATE `' . $table . '` SET branch_id = ' . (int) $branchId . ' WHERE branch_id IS NULL OR branch_id = 0');
+        } catch (Throwable $e) {
+            error_log('Demo branch backfill ' . $table . ' skipped: ' . $e->getMessage());
+        }
+    }
+}
+
+function demo_sync_device_punches(PDO $pdo): void
+{
+    if (!demo_table_exists($pdo, 'device_attendance_logs') || !demo_table_exists($pdo, 'students')) {
+        return;
+    }
+    $today = date('Y-m-d');
+    $already = (int) $pdo->query("SELECT COUNT(*) FROM device_attendance_logs WHERE punch_time >= " . $pdo->quote($today . ' 00:00:00'))->fetchColumn();
+    if ($already > 0) {
+        return;
+    }
+    $deviceId = null;
+    if (demo_table_exists($pdo, 'attendance_devices')) {
+        $deviceId = (int) $pdo->query('SELECT id FROM attendance_devices ORDER BY id ASC LIMIT 1')->fetchColumn();
+        if ($deviceId <= 0) {
+            $deviceId = demo_sync_insert($pdo, 'attendance_devices', [
+                'device_name' => 'Main Gate',
+                'brand' => 'ZKTeco',
+                'device_for' => 'both',
+                'branch_id' => 1,
+                'status' => 'Active',
+            ]);
+        }
+    }
+    $insert = $pdo->prepare('INSERT INTO device_attendance_logs (device_id, person_type, person_uid, punch_type, punch_time) VALUES (?, ?, ?, ?, ?)');
+    $students = $pdo->query("SELECT student_id FROM students WHERE status = 'Active' AND student_id <> '' ORDER BY id ASC LIMIT 24")->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($students as $i => $uid) {
+        $minute = str_pad((string) ($i % 10), 2, '0', STR_PAD_LEFT);
+        $insert->execute([$deviceId ?: null, 'student', $uid, 'in', $today . ' 08:' . $minute . ':00']);
+        if ($i % 5 !== 4) {
+            $insert->execute([$deviceId ?: null, 'student', $uid, 'out', $today . ' 13:' . $minute . ':00']);
+        }
+    }
+    if (demo_table_exists($pdo, 'employees')) {
+        $employees = $pdo->query("SELECT employee_id FROM employees WHERE employee_id <> '' ORDER BY id ASC LIMIT 8")->fetchAll(PDO::FETCH_COLUMN);
+        foreach ($employees as $i => $uid) {
+            $insert->execute([$deviceId ?: null, 'employee', $uid, 'in', $today . ' 07:4' . $i . ':00']);
+            $insert->execute([$deviceId ?: null, 'employee', $uid, 'out', $today . ' 14:0' . $i . ':00']);
+        }
+    }
+}
+
+function demo_sync_admission_fixtures(PDO $pdo): void
+{
+    if (!demo_table_exists($pdo, 'institute_settings') || !demo_table_exists($pdo, 'students')) {
+        return;
+    }
+    try {
+        $pdo->exec("ALTER TABLE students MODIFY COLUMN status VARCHAR(20) NOT NULL DEFAULT 'Active'");
+    } catch (Throwable $e) {
+        error_log('Demo student status widen skipped: ' . $e->getMessage());
+    }
+    $cols = demo_columns($pdo, 'institute_settings');
+    if (!isset($cols['admission_type'])) {
+        demo_add_column($pdo, 'institute_settings', 'admission_type', "VARCHAR(20) NOT NULL DEFAULT 'General'");
+    }
+    $pdo->exec("UPDATE institute_settings SET admission_type = 'Admission Test' WHERE id = 1");
+    $pending = (int) $pdo->query("SELECT COUNT(*) FROM students WHERE status = 'Pending'")->fetchColumn();
+    if ($pending > 0) {
+        return;
+    }
+    $sessionId = (int) $pdo->query('SELECT id FROM academic_sessions WHERE is_current_session = 1 ORDER BY id ASC LIMIT 1')->fetchColumn();
+    $classId = (int) $pdo->query("SELECT id FROM academic_classes WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetchColumn();
+    if ($sessionId <= 0 || $classId <= 0) {
+        return;
+    }
+    $hash = password_hash('Student@2026', PASSWORD_DEFAULT);
+    for ($i = 1; $i <= 4; $i++) {
+        demo_sync_insert($pdo, 'students', [
+            'session_id' => $sessionId,
+            'shift_id' => 1,
+            'class_id' => $classId,
+            'section_id' => $classId,
+            'student_id' => sprintf('DEMO-P%03d', $i),
+            'roll_no' => (string) (900 + $i),
+            'name_en' => 'Pending applicant ' . $i,
+            'name_bn' => 'আবেদনকারী ' . $i,
+            'gender' => $i % 2 ? 'Female' : 'Male',
+            'blood_group' => 'O+',
+            'religion' => 'Islam',
+            'present_address' => 'Fictional demo address, Rangpur',
+            'permanent_address' => 'Fictional demo address, Bangladesh',
+            'status' => 'Pending',
+            'branch_id' => 1,
+            'test_marks' => 55 + ($i * 8),
+            'password' => $hash,
+            'must_change_password' => 0,
+        ], ['student_id' => sprintf('DEMO-P%03d', $i)]);
+    }
+    demo_sync_insert($pdo, 'admission_settings', [
+        'session_id' => $sessionId,
+        'class_id' => $classId,
+        'method' => 'Test',
+        'total_seats' => 30,
+        'full_marks' => 100,
+        'pass_marks' => 40,
+    ], ['session_id' => $sessionId, 'class_id' => $classId]);
+}
+
+function demo_sync_repair_visibility(PDO $pdo): void
+{
+    demo_add_column($pdo, 'student_daily_attendance', 'check_in_time', 'DATETIME NULL');
+    demo_add_column($pdo, 'student_daily_attendance', 'check_out_time', 'DATETIME NULL');
+    if (demo_table_exists($pdo, 'student_daily_attendance')) {
+        $pdo->exec("UPDATE student_daily_attendance SET check_in_time = CONCAT(attendance_date, ' 08:05:00') WHERE status = 'Present' AND check_in_time IS NULL");
+        $pdo->exec("UPDATE student_daily_attendance SET check_out_time = CONCAT(attendance_date, ' 13:10:00') WHERE status = 'Present' AND check_out_time IS NULL AND attendance_date <= CURDATE()");
+    }
+    if (demo_table_exists($pdo, 'finance_fee_collections')) {
+        $pdo->exec("UPDATE finance_fee_collections SET folio_no = CONCAT('DEMO-F', id) WHERE folio_no IS NULL OR folio_no = ''");
+    }
+    if (demo_table_exists($pdo, 'login_logs') && demo_count($pdo, 'login_logs') === 0) {
+        demo_sync_insert($pdo, 'login_logs', [
+            'username' => 'demo_admin',
+            'user_type' => 'Super Admin',
+            'login_status' => 'Success',
+            'ip_address' => '127.0.0.1',
+            'device_type' => 'Desktop',
+            'browser' => 'Demo',
+            'os' => 'Linux',
+        ]);
+    }
+    if (!demo_table_exists($pdo, 'exam_working_days') || !demo_table_exists($pdo, 'academic_sessions')) {
+        return;
+    }
+    $sessionId = (int) $pdo->query('SELECT id FROM academic_sessions WHERE is_current_session = 1 ORDER BY id ASC LIMIT 1')->fetchColumn();
+    $classId = demo_table_exists($pdo, 'academic_classes')
+        ? (int) $pdo->query("SELECT id FROM academic_classes WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetchColumn()
+        : 0;
+    $termId = demo_table_exists($pdo, 'exam_terms')
+        ? (int) $pdo->query('SELECT id FROM exam_terms ORDER BY id ASC LIMIT 1')->fetchColumn()
+        : 0;
+    if ($sessionId <= 0 || $classId <= 0 || $termId <= 0) {
+        return;
+    }
+    $have = (int) $pdo->query('SELECT COUNT(*) FROM exam_working_days WHERE session_id = ' . (int) $sessionId)->fetchColumn();
+    if ($have === 0) {
+        demo_sync_insert($pdo, 'exam_working_days', [
+            'session_id' => $sessionId,
+            'term_id' => $termId,
+            'class_id' => $classId,
+            'start_date' => date('Y-01-01'),
+            'end_date' => date('Y-06-30'),
+            'total_working_days' => 120,
+            'status' => 'Active',
+        ], ['session_id' => $sessionId, 'term_id' => $termId, 'class_id' => $classId]);
+    }
+    if (demo_table_exists($pdo, 'academic_holidays') && demo_count($pdo, 'academic_holidays') === 0) {
+        demo_sync_insert($pdo, 'academic_holidays', [
+            'holiday_name' => 'Demo independence observance',
+            'start_date' => date('Y-03-26'),
+            'end_date' => date('Y-03-26'),
+            'holiday_type' => 'National',
+            'status' => 'Active',
+        ], ['holiday_name' => 'Demo independence observance']);
+    }
+}
+
+function demo_sync_database(PDO $pdo): void
+{
+    $lock = (int) $pdo->query("SELECT GET_LOCK('school_erp_demo_code_sync', 60)")->fetchColumn();
+    if ($lock !== 1) {
+        return;
+    }
+    try {
+        $current = demo_source_fingerprint();
+        if (demo_saved_fingerprint($pdo) === $current) {
+            return;
+        }
+        demo_sync_schema($pdo);
+        demo_sync_fill($pdo);
+        demo_store_fingerprint($pdo, $current);
+    } finally {
+        $pdo->query("SELECT RELEASE_LOCK('school_erp_demo_code_sync')");
+    }
 }
 
 function demo_refresh_if_code_changed(PDO $pdo): void
@@ -1269,30 +1522,10 @@ function demo_refresh_if_code_changed(PDO $pdo): void
         return;
     }
     $done = true;
-
-    $current = demo_source_fingerprint();
-    $saved = is_file(demo_fingerprint_path()) ? trim((string) file_get_contents(demo_fingerprint_path())) : '';
-    if ($saved === $current) {
-        return;
-    }
-
-    demo_sync_schema($pdo);
-    demo_seed($pdo);
-    @file_put_contents(demo_fingerprint_path(), $current);
+    demo_sync_database($pdo);
 }
 
 function demo_after_snapshot(PDO $pdo): void
 {
-    demo_sync_schema($pdo);
-    foreach (['active_sessions', 'activity_logs', 'login_logs'] as $table) {
-        if (demo_table_exists($pdo, $table)) {
-            try {
-                $pdo->exec("DELETE FROM `$table`");
-            } catch (Throwable $e) {
-                error_log("Demo cleanup {$table} skipped: " . $e->getMessage());
-            }
-        }
-    }
-    demo_seed($pdo);
-    demo_write_fingerprint();
+    demo_sync_database($pdo);
 }

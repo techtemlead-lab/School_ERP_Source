@@ -158,6 +158,7 @@ return [
             ]],
             ['type'=>'group','key'=>'resultReportsSubmenu','label'=>'Result Reports','children'=>[
                 ['key'=>'result_download_admit_card','label'=>'Download Admit Card'],
+                ['key'=>'result_admit_card_customize','label'=>'Customize Admit Card'],
                 ['key'=>'result_attendance_blank_sheet','label'=>'Attendance Blank Sheet'],
                 ['key'=>'result_marks_entry_blank_sheet','label'=>'Marks Entry Blank Sheet'],
                 ['key'=>'result_tabulation_sheet','label'=>'Tabulation Sheet'],
@@ -203,6 +204,7 @@ return [
                 ['key'=>'finance_payable_receivable','label'=>'Payable / Receivable'],
             ]],
             ['type'=>'group','key'=>'scholarshipWelfareSubmenu','label'=>'Scholarship &amp; Welfare','children'=>[
+                ['key'=>'scholarship_applications','label'=>'Scholarship Applications'],
                 ['key'=>'scholarship_types','label'=>'Scholarship Types'],
                 ['key'=>'scholarship_award','label'=>'Assign Scholarship'],
                 ['key'=>'scholarship_disbursement','label'=>'Process Disbursement'],
@@ -217,6 +219,7 @@ return [
         'children' => [
             ['type'=>'leaf','key'=>'result_question_create','label'=>'Create Question'],
             ['type'=>'leaf','key'=>'result_question_list','label'=>'Question List'],
+            ['type'=>'leaf','key'=>'teacher_questions','label'=>'Teacher Questions'],
         ],
     ],
     'elearning' => [
@@ -224,6 +227,7 @@ return [
         'label' => 'E-Learning Module',
         'children' => [
             ['type'=>'leaf','key'=>'homework','label'=>'Homework'],
+            ['type'=>'leaf','key'=>'lesson_plan','label'=>'Lesson Plan'],
             ['type'=>'leaf','key'=>'live_class','label'=>'Live Class'],
             ['type'=>'leaf','key'=>'live_class_settings','label'=>'Live Class Setting'],
             ['type'=>'leaf','key'=>'recorded_class','label'=>'Recorded Class'],
@@ -339,6 +343,7 @@ return [
             ['type'=>'leaf','key'=>'canteen_menu','label'=>'Items'],
             ['type'=>'leaf','key'=>'canteen_raw_materials','label'=>'Raw Materials'],
             ['type'=>'leaf','key'=>'canteen_purchase','label'=>'Purchase'],
+            ['type'=>'leaf','key'=>'canteen_supplier','label'=>'Supplier Payment'],
             ['type'=>'leaf','key'=>'canteen_stock_adjustment','label'=>'Stock Adjustment'],
             ['type'=>'leaf','key'=>'canteen_reports','label'=>'Reports'],
             ['type'=>'leaf','key'=>'canteen_settings','label'=>'Settings'],

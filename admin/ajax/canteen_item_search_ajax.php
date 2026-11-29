@@ -1,6 +1,7 @@
 <?php
 // admin/ajax/canteen_item_search_ajax.php - Canteen POS-এ Menu Item লাইভ সার্চ (Autosuggest)
-session_start();
+require_once __DIR__ . '/../../config/runtime.php';
+erp_session_start();
 header('Content-Type: application/json; charset=utf-8');
 
 if (!isset($_SESSION['admin_logged'])) {
@@ -11,6 +12,11 @@ if (!isset($_SESSION['admin_logged'])) {
 
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../config/branch_scope.php';
+if (empty($_SESSION['is_super_admin']) && !in_array($_SESSION['user_role'] ?? '', ['Admin', 'Canteen Staff'], true)) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'অনুমতি নেই।']);
+    exit();
+}
 
 $action = $_GET['action'] ?? '';
 

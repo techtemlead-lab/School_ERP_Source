@@ -58,6 +58,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_routine'])) {
     if ($class_id <= 0 || $shift_id <= 0 || $section_id <= 0 || $term_id <= 0 || $part_id <= 0) {
         $_SESSION['er_err'] = 'Class, Shift, Section, Exam Term এবং Exam Part সবগুলো সিলেক্ট করুন।';
     } else {
+        // ছুটির দিনে (সাপ্তাহিক ছুটি বা Academic Calendar-এর ছুটি) নতুন/বদলানো তারিখ: নিশ্চিত না করলে সেভ হবে না
+        $er_block = [];
+        if (empty($_POST['force_holiday'])) {
+            try {
+                require_once __DIR__ . '/../config/academic_calendar_helpers.php';
+                $er_w = ac_weekly_holidays($pdo);
+                $er_h = ac_holiday_ranges($pdo, '2000-01-01', '2100-12-31');
+                $old_q = $pdo->prepare("SELECT subject_id, exam_date FROM exam_routines WHERE class_id=? AND shift_id=? AND section_id=? AND term_id=? AND part_id=?");
+                $old_q->execute([$class_id, $shift_id, $section_id, $term_id, $part_id]);
+                $old_dates = [];
+                foreach ($old_q->fetchAll() as $o) { $old_dates[(int) $o['subject_id']] = (string) $o['exam_date']; }
+                foreach ($subject_ids as $sid) {
+                    $sid = (int) $sid;
+                    $d = trim($_POST['exam_date'][$sid] ?? '');
+                    if ($d === '' || (($old_dates[$sid] ?? '') === $d)) { continue; }
+                    $reasons = [];
+                    $dn = date('l', strtotime($d));
+                    if (in_array($dn, $er_w, true)) { $reasons[] = 'সাপ্তাহিক ছুটি (' . $dn . ')'; }
+                    foreach ($er_h as $h) { if ($d >= $h['start_date'] && $d <= $h['end_date']) { $reasons[] = $h['holiday_name']; } }
+                    if ($reasons) { $er_block[] = $d . ' — ' . implode(', ', $reasons); }
+                }
+            } catch (Throwable $e) { /* টেবিল না থাকলে চেক বন্ধ */ }
+        }
+        if ($er_block) {
+            $_SESSION['er_err'] = 'এই তারিখগুলো ছুটির দিন: ' . implode(' | ', $er_block) . '। ছুটির দিনে পরীক্ষা রাখতে চাইলে Save দিয়ে নিশ্চিত করুন।';
+            header('Location: index.php?page=result_exam_routine&class_id=' . $class_id . '&shift_id=' . $shift_id . '&section_id=' . $section_id . '&term_id=' . $term_id . '&part_id=' . $part_id);
+            exit();
+        }
+
         $kept_ids = [];
         $stmt = $pdo->prepare(
             "INSERT INTO exam_routines
@@ -132,7 +161,7 @@ $all_selected = ($sel_class > 0 && $sel_shift > 0 && $sel_section > 0 && $sel_te
 $subjects = [];
 $existing = [];
 if ($all_selected) {
-    $sub_stmt = $pdo->prepare("SELECT id, subject_name, subject_code FROM academic_subjects WHERE class_id=? AND status='Active' ORDER BY subject_name ASC");
+    $sub_stmt = $pdo->prepare("SELECT id, subject_name, subject_code FROM academic_subjects WHERE class_id=? AND status='Active' ORDER BY sort_order ASC, id ASC");
     $sub_stmt->execute([$sel_class]);
     $subjects = $sub_stmt->fetchAll();
 
@@ -141,13 +170,32 @@ if ($all_selected) {
     foreach ($ex_stmt->fetchAll() as $er) { $existing[(int) $er['subject_id']] = $er; }
 }
 
-$institute = $pdo->query("SELECT institute_name FROM institute_settings WHERE id = 1")->fetch();
-$institute_name = $institute['institute_name'] ?? 'School Name';
+$institute = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch() ?: [];
+$er_bid = branch_current_id();
+if ($er_bid !== null) {
+    $er_bq = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
+    $er_bq->execute([$er_bid]);
+    $er_branch = $er_bq->fetch() ?: [];
+} else {
+    $er_branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch() ?: [];
+}
+$institute_name = ($er_branch['branch_name'] ?? '') ?: ($institute['institute_name'] ?? 'School Name');
+$er_logo    = trim((string) ($institute['logo_path'] ?? ''));
+$er_address = trim(implode(', ', array_filter([trim((string) ($er_branch['address'] ?? '')), trim((string) ($er_branch['city'] ?? ''))])) . (!empty($er_branch['zip_code']) ? '-' . $er_branch['zip_code'] : ''), ', ');
+$er_phone   = ($er_branch['phone'] ?? '') ?: ($institute['phone_number'] ?? '');
+$er_web     = trim((string) ($institute['website'] ?? ''));
+$er_sig     = trim((string) ($er_branch['signature_path'] ?? ''));
 
 $sel_class_name = '';
 foreach ($classes as $c) { if ((int) $c['id'] === $sel_class) { $sel_class_name = $c['class_name']; break; } }
 $sel_term_name = '';
 foreach ($terms as $t) { if ((int) $t['id'] === $sel_term) { $sel_term_name = $t['term_name']; break; } }
+$sel_shift_name = '';
+foreach ($shifts as $sh) { if ((int) $sh['id'] === $sel_shift) { $sel_shift_name = $sh['shift_name']; break; } }
+$sel_section_name = '';
+foreach ($sections as $sc) { if ((int) $sc['id'] === $sel_section) { $sel_section_name = $sc['section_name']; break; } }
+$sel_part_name = '';
+foreach ($parts as $pt) { if ((int) $pt['id'] === $sel_part) { $sel_part_name = $pt['part_name']; break; } }
 ?>
 
 <style>
@@ -155,10 +203,29 @@ foreach ($terms as $t) { if ((int) $t['id'] === $sel_term) { $sel_term_name = $t
     .no-print { display: none !important; }
     .card-custom { border: none !important; box-shadow: none !important; }
 }
-.er-print-head { display: none; }
+.er-print-head, .er-print-foot { display: none; }
 @media print {
-    .er-print-head { display: block; text-align: center; margin-bottom: 16px; }
+    .er-print-head { display: block; text-align: center; margin-bottom: 14px; }
+    .er-ph-top { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 6px; }
+    .er-ph-logo { width: 70px; height: 70px; object-fit: contain; }
+    .er-ph-inst h4 { margin: 0 0 3px; font-weight: 800; color: #1e3a8a; font-size: 20px; }
+    .er-ph-line { font-size: 12px; color: #333; line-height: 1.35; }
+    .er-ph-web { color: #2563eb; }
+    .er-ph-meta { font-size: 13px; margin-top: 4px; }
+    .er-ph-title { display: inline-block; margin-top: 8px; padding: 4px 18px; border: 1.5px solid #333; border-radius: 3px; font-weight: 700; font-size: 14px; }
+    .er-print-foot { display: flex !important; justify-content: space-between; gap: 30px; margin-top: 90px; page-break-inside: avoid; }
+    .er-sign { flex: 1; text-align: center; }
+    .er-sign-img { display: block; height: 50px; }
+    .er-sign-img img { max-height: 50px; max-width: 100%; }
+    .er-sign-line { border-top: 1px solid #333; padding-top: 4px; font-size: 13px; font-weight: 600; }
+    .er-title-row { display: none !important; }
+    @page { size: A4 portrait; margin: 10mm; }
+    #routineTable { width: 100% !important; font-size: 14px; }
+    #routineTable th, #routineTable td { padding: 6px 8px !important; }
+    #routineTable input.er-hide-print { display: none !important; }
+    .er-print-val { display: inline !important; font-weight: 600; }
 }
+.er-print-val { display: none; }
 </style>
 
 <div class="card-custom no-print">
@@ -233,16 +300,26 @@ foreach ($terms as $t) { if ((int) $t['id'] === $sel_term) { $sel_term_name = $t
 </div>
 
 <div class="card-custom mt-3">
-    <div class="d-flex align-items-center gap-2 mb-3">
+    <div class="d-flex align-items-center gap-2 mb-3 er-title-row">
         <i class="fa-solid fa-calendar-days text-primary"></i>
         <h6 class="mb-0">Exam Routine</h6>
     </div>
 
     <div id="err_result_wrap">
         <div class="er-print-head">
-            <h5 class="mb-0"><?php echo erv($institute_name); ?></h5>
-            <div><?php echo erv($sel_class_name); ?> - <?php echo erv($sel_term_name); ?> — Exam Routine</div>
-            <div class="small">Session : <?php echo erv($current_session_name); ?></div>
+            <div class="er-ph-top">
+                <?php if ($er_logo !== ''): ?><img class="er-ph-logo" src="../<?php echo erv(ltrim($er_logo, '/')); ?>" alt="Logo"><?php endif; ?>
+                <div class="er-ph-inst">
+                    <h4><?php echo erv($institute_name); ?></h4>
+                    <?php if ($er_address !== ''): ?><div class="er-ph-line">(<?php echo erv($er_address); ?>)</div><?php endif; ?>
+                    <?php if ($er_phone !== ''): ?><div class="er-ph-line">Phone: <?php echo erv($er_phone); ?></div><?php endif; ?>
+                    <?php if ($er_web !== ''): ?><div class="er-ph-line er-ph-web"><?php echo erv($er_web); ?></div><?php endif; ?>
+                </div>
+            </div>
+            <div class="er-ph-meta">
+                Class : <?php echo erv($sel_class_name); ?><?php echo $sel_shift_name !== '' ? ', Shift : ' . erv($sel_shift_name) : ''; ?><?php echo $sel_section_name !== '' ? ', Section : ' . erv($sel_section_name) : ''; ?>
+            </div>
+            <div class="er-ph-title">Exam Routine : <?php echo erv($sel_term_name); ?><?php echo $sel_part_name !== '' ? ' (' . erv($sel_part_name) . ')' : ''; ?> - <?php echo erv($current_session_name); ?></div>
         </div>
 
         <?php if (!$all_selected): ?>
@@ -300,6 +377,14 @@ foreach ($terms as $t) { if ((int) $t['id'] === $sel_term) { $sel_term_name = $t
                     <button type="submit" name="save_routine" class="btn btn-primary px-5 fw-bold" style="background-color:#1e3a8a;border-color:#1e3a8a;">Save Routine</button>
                 </div>
             </form>
+            <div class="er-print-foot">
+                <div class="er-sign"><span class="er-sign-img"></span><div class="er-sign-line">Class Teacher</div></div>
+                <div class="er-sign"><span class="er-sign-img"></span><div class="er-sign-line">Exam Controller</div></div>
+                <div class="er-sign">
+                    <span class="er-sign-img"><?php if ($er_sig !== ''): ?><img src="../<?php echo erv(ltrim($er_sig, '/')); ?>" alt=""><?php endif; ?></span>
+                    <div class="er-sign-line">Head of Institute</div>
+                </div>
+            </div>
         <?php endif; ?>
     </div>
 </div>
@@ -311,8 +396,10 @@ $er_holidays = [];
 try {
     $er_b = $pdo->query("SELECT weekly_holidays FROM branches WHERE status='Active' ORDER BY id ASC LIMIT 1")->fetch();
     $er_weekly = array_values(array_filter(array_map('trim', explode(',', $er_b['weekly_holidays'] ?? 'Friday'))));
-    $er_h = $pdo->query("SELECT holiday_name, start_date, end_date FROM academic_holidays WHERE status='Active'");
-    if ($er_h) { $er_holidays = $er_h->fetchAll(PDO::FETCH_ASSOC); }
+    // শুধু "ছুটি ধরা হবে" Category-র এন্ট্রি (Exam/Event Category বাদ)
+    require_once __DIR__ . '/../config/academic_calendar_helpers.php';
+    $er_weekly = ac_weekly_holidays($pdo);
+    $er_holidays = ac_holiday_ranges($pdo, '2000-01-01', '2100-12-31');
 } catch (Throwable $e) { /* টেবিল/কলাম না থাকলে শুধু চেক বন্ধ থাকবে */ }
 ?>
 <script>
@@ -346,6 +433,21 @@ document.addEventListener('change', function (e) {
     }
 });
 
+// Save-এর সময়: ছুটির দিনে তারিখ নিশ্চিত (Yes) করা থাকলে সার্ভারকে জানানো
+document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form.querySelector || !form.querySelector('#routineTable')) return;
+    var needForce = false;
+    form.querySelectorAll('input[type="date"][name^="exam_date"]').forEach(function (inp) {
+        if (inp.value && erHolidayReason(inp.value)) {
+            if (inp.dataset.okHoliday === inp.value) { needForce = true; }
+        }
+    });
+    var f = form.querySelector('input[name="force_holiday"]');
+    if (!f) { f = document.createElement('input'); f.type = 'hidden'; f.name = 'force_holiday'; form.appendChild(f); }
+    f.value = needForce ? '1' : '';
+}, true);
+
 function removeRoutineRow(btn) {
     var row = btn.closest('tr');
     var table = document.getElementById('routineTable');
@@ -370,7 +472,7 @@ function removeRoutineRow(btn) {
 
     function errAjaxUrl(action, extra) {
         var p = new URLSearchParams(extra || {});
-        return 'ajax/result_exam_routine_ajax.php?action=' + action + '&' + p.toString();
+        return '<?php echo !empty($_SESSION['teacher_logged']) ? '../admin/ajax/' : 'ajax/'; ?>result_exam_routine_ajax.php?action=' + action + '&' + p.toString();
     }
 
     function clearTable() {
@@ -431,5 +533,36 @@ function removeRoutineRow(btn) {
     elSection.addEventListener('change', loadTable);
     elTerm.addEventListener('change', loadTable);
     elPart.addEventListener('change', loadTable);
+})();
+</script>
+
+<script>
+// প্রিন্টে date/time ইনপুট বক্স না দেখিয়ে সুন্দর টেক্সট (তারিখ + বার, AM/PM) দেখানো
+(function () {
+    var DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+    function fmt(inp) {
+        var v = inp.value;
+        if (!v) { return ''; }
+        if (inp.type === 'date') {
+            var p = v.split('-'); var d = new Date(+p[0], +p[1] - 1, +p[2]);
+            return p[2] + '-' + p[1] + '-' + p[0] + ' (' + DAYS[d.getDay()] + ')';
+        }
+        if (inp.type === 'time') {
+            var t = v.split(':'); var h = +t[0]; var ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12;
+            return (h < 10 ? '0' : '') + h + ':' + t[1] + ' ' + ap;
+        }
+        return v;
+    }
+    window.addEventListener('beforeprint', function () {
+        document.querySelectorAll('#routineTable .er-print-val').forEach(function (n) { n.remove(); });
+        document.querySelectorAll('#routineTable input[type="date"], #routineTable input[type="time"]').forEach(function (inp) {
+            var sp = document.createElement('span'); sp.className = 'er-print-val'; sp.textContent = fmt(inp);
+            inp.classList.add('er-hide-print'); inp.parentNode.insertBefore(sp, inp);
+        });
+    });
+    window.addEventListener('afterprint', function () {
+        document.querySelectorAll('#routineTable .er-print-val').forEach(function (n) { n.remove(); });
+        document.querySelectorAll('#routineTable input.er-hide-print').forEach(function (n) { n.classList.remove('er-hide-print'); });
+    });
 })();
 </script>

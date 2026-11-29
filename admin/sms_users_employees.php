@@ -45,17 +45,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (isset($_POST['reset_password'])) {
-        if (($GLOBALS['tenant']['school_code'] ?? ($_SESSION['tenant_school_code'] ?? '')) === 'demo') {
-            $_SESSION['se_err'] = 'Demo Sandbox মোডে পাসওয়ার্ড রিসেট করা বন্ধ রাখা হয়েছে।';
-        } else {
-            $id = (int) ($_POST['id'] ?? 0);
-            $reset_emp_name = $pdo->prepare("SELECT name FROM employees WHERE id = ?");
-            $reset_emp_name->execute([$id]);
-            $reset_emp_name_val = $reset_emp_name->fetchColumn();
-            $pdo->prepare("UPDATE employees SET password = NULL, must_change_password = 1 WHERE id = ?")->execute([$id]);
-            $_SESSION['se_msg'] = 'পাসওয়ার্ড ডিফল্টে (Employee ID) রিসেট করা হয়েছে। এখন সংশ্লিষ্ট Employee ID দিয়েই প্রথমবার লগইন করা যাবে।';
-            sec_log_activity($pdo, 'SMS', 'Update', "Employee পাসওয়ার্ড রিসেট করা হয়েছে: " . ($reset_emp_name_val ?: "#$id"));
+        $id = (int) ($_POST['id'] ?? 0);
+        $reset_emp_name = $pdo->prepare("SELECT name, employee_id, mobile FROM employees WHERE id = ?");
+        $reset_emp_name->execute([$id]);
+        $reset_emp = $reset_emp_name->fetch() ?: [];
+        $reset_emp_name_val = $reset_emp['name'] ?? '';
+        require_once __DIR__ . '/../config/default_password.php';
+        $pdo->prepare("UPDATE employees SET password = NULL, must_change_password = 1 WHERE id = ?")->execute([$id]);
+        $_SESSION['se_msg'] = 'পাসওয়ার্ড ডিফল্টে (' . erp_default_password() . ') রিসেট করা হয়েছে। এখন এই পাসওয়ার্ড দিয়ে লগইন করা যাবে; লগইনের পর পাসওয়ার্ড বদলাতে হবে।';
+        // Password Reset SMS (SMS Template Settings-এ "Employee / Teacher Password Reset SMS" চালু থাকলে কর্মচারীর নিজের নম্বরে)
+        if ($reset_emp && !empty($reset_emp['mobile']) && sms_template_enabled($pdo, 'employee_password_reset')) {
+            $rs_inst = $pdo->query("SELECT institute_name FROM institute_settings WHERE id = 1")->fetch();
+            $rs_msg = sms_template_render($pdo, 'employee_password_reset', [
+                'NAME' => $reset_emp['name'], 'EMPLOYEE_ID' => $reset_emp['employee_id'], 'PASSWORD' => erp_default_password(),
+                'SCHOOL_NAME' => $rs_inst['institute_name'] ?? ($GLOBALS['tenant']['school_name'] ?? 'School'), 'LOGIN_URL' => sms_portal_login_url('teacher'),
+            ]);
+            $rs_res = send_sms($pdo, $reset_emp['mobile'], $rs_msg);
+            $_SESSION['se_msg'] .= $rs_res['success'] ? ' কর্মচারীর নম্বরে Password Reset SMS পাঠানো হয়েছে।' : ' (Password Reset SMS পাঠানো যায়নি — গেটওয়ে সমস্যা।)';
         }
+        sec_log_activity($pdo, 'SMS', 'Update', "Employee পাসওয়ার্ড রিসেট করা হয়েছে: " . ($reset_emp_name_val ?: "#$id"));
     } elseif (isset($_POST['send_sms']) || isset($_POST['send_sms_all'])) {
         if (isset($_POST['send_sms_all'])) {
             $f_type_p = trim($_POST['p_type'] ?? '');
@@ -86,18 +94,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $inst_name = $inst['institute_name'] ?? ($GLOBALS['tenant']['school_name'] ?? 'School');
 
             $in = implode(',', array_fill(0, count($ids), '?'));
-            $stmt = $pdo->prepare("SELECT id, employee_id, name, mobile FROM employees WHERE id IN ($in)");
+            $stmt = $pdo->prepare("SELECT id, employee_id, name, mobile, password, must_change_password FROM employees WHERE id IN ($in)");
             $stmt->execute($ids);
             $employees = $stmt->fetchAll();
 
-            $sent = 0; $failed = 0;
+            require_once __DIR__ . '/../config/default_password.php';
+            $sent = 0; $failed = 0; $skipped = 0;
+            // SMS Template Settings-এ "Employee / Teacher Login Info SMS" বন্ধ করা থাকলে কিছু পাঠানো/পাসওয়ার্ড বদলানো হবে না
+            $li_off = !sms_template_enabled($pdo, 'employee_login_info');
+            if ($li_off) { $employees = []; }
             foreach ($employees as $e) {
                 if (empty($e['mobile'])) { $failed++; continue; }
-                $message = "{$inst_name}: প্রিয় {$e['name']}, আপনার লগইন তথ্য — Employee ID: {$e['employee_id']}, Password: {$e['employee_id']}। প্রথমবার লগইন করে পাসওয়ার্ড বদলে নিন।";
+                // যে ইউজার নিজে পাসওয়ার্ড বদলে ফেলেছে তার পাসওয়ার্ড বদলানো হবে না (Reset বাটন ব্যবহার করুন)
+                if (!empty($e['password']) && empty($e['must_change_password'])) { $skipped++; continue; }
+                // নিজের পাসওয়ার্ড সেট না করা ইউজার (বা আগে অস্থায়ী পাসওয়ার্ড পাওয়া) → ডিফল্টে ফিরিয়ে SMS
+                $pdo->prepare("UPDATE employees SET password = NULL, must_change_password = 1 WHERE id = ?")->execute([(int) $e['id']]);
+                $temp_pw = erp_default_password();
+                // SMS Template Settings > "Employee / Teacher Login Info SMS" থেকে
+                $message = sms_template_render($pdo, 'employee_login_info', [
+                    'NAME' => $e['name'], 'EMPLOYEE_ID' => $e['employee_id'], 'PASSWORD' => $temp_pw,
+                    'SCHOOL_NAME' => $inst_name, 'LOGIN_URL' => sms_portal_login_url('teacher'),
+                ]);
                 $res = send_sms($pdo, $e['mobile'], $message);
                 if ($res['success']) { $sent++; } else { $failed++; }
             }
-            $_SESSION['se_msg'] = "{$sent} জনকে SMS পাঠানো হয়েছে।" . ($failed > 0 ? " {$failed} জনের ক্ষেত্রে ব্যর্থ হয়েছে (নম্বর নাই বা গেটওয়ে সমস্যা)।" : '');
+            $_SESSION['se_msg'] = "{$sent} জনকে SMS পাঠানো হয়েছে।" . ($failed > 0 ? " {$failed} জনের ক্ষেত্রে ব্যর্থ হয়েছে (নম্বর নাই বা গেটওয়ে সমস্যা)।" : '') . ($skipped > 0 ? " {$skipped} জন নিজের পাসওয়ার্ড সেট করে ফেলেছেন, তাই বাদ গেছে।" : '');
+            if ($li_off) { unset($_SESSION['se_msg']); $_SESSION['se_err'] = 'Employee Login Info SMS বন্ধ আছে — SMS Settings > SMS Template Settings থেকে চালু করুন।'; }
             sec_log_activity($pdo, 'SMS', 'Send', "{$sent} জন Employee কে Login SMS পাঠানো হয়েছে" . ($failed > 0 ? ", {$failed} জন ব্যর্থ" : ''));
         }
     }
@@ -250,7 +272,7 @@ $site_url = (isset($_SERVER['HTTPS']) ? 'https://' : 'http://') . ($_SERVER['HTT
                             <td><?php echo sev($row['name']); ?></td>
                             <td><?php echo sev($row['designation_title'] ?? '-'); ?></td>
                             <td class="text-nowrap">
-                                <button type="button" class="btn btn-sm btn-outline-primary" onclick="return seRowAction('index.php?page=sms_users_employees', {id: <?php echo (int) $row['id']; ?>, reset_password: '1'}, <?php echo htmlspecialchars(json_encode($row['name'] . '-এর পাসওয়ার্ড রিসেট হবে (ডিফল্ট = Employee ID), নিশ্চিত?'), ENT_QUOTES, 'UTF-8'); ?>);">Change Password</button>
+                                <button type="button" class="btn btn-sm btn-outline-primary" onclick="return seRowAction('index.php?page=sms_users_employees', {id: <?php echo (int) $row['id']; ?>, reset_password: '1'}, <?php echo htmlspecialchars(json_encode($row['name'] . '-এর পাসওয়ার্ড ডিফল্টে (123456) রিসেট হবে, নিশ্চিত?'), ENT_QUOTES, 'UTF-8'); ?>);">Change Password</button>
                                 <button type="button" class="btn btn-sm btn-success" onclick="return seRowAction('index.php?page=sms_users_employees', {'ids[]': <?php echo (int) $row['id']; ?>, send_sms: '1'}, null);">Send SMS</button>
                             </td>
                         </tr>

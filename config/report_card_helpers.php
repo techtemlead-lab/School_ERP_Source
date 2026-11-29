@@ -6,17 +6,77 @@
 // ব্যবহার হয়, যাতে দুই জায়গায় হিসাব কখনো আলাদা না হয়ে যায়।
 // -----------------------------------------------------------------
 
-if (!function_exists('rc_get_subject_defs')) {
-function rc_get_subject_defs(PDO $pdo, int $class_id, int $term_id, int $part_id): array
+// -----------------------------------------------------------------
+// শাখা (Group) ও আরবি ব্লক সাপোর্ট
+// - academic_subjects.group_id = NULL/0 → সব শাখার জন্য সাধারণ সাবজেক্ট; নির্দিষ্ট group_id → শুধু সেই শাখার
+// - academic_subjects.result_block = 'main' (ডিফল্ট) | 'arabic' (রিপোর্ট কার্ডে আলাদা "Arabic Result" ব্লক)
+// -----------------------------------------------------------------
+if (!function_exists('rc_ensure_result_block_column')) {
+function rc_ensure_result_block_column(PDO $pdo): void
 {
+    static $done = false;
+    if ($done) { return; }
+    $done = true;
+    try {
+        if (!$pdo->query("SHOW COLUMNS FROM academic_subjects LIKE 'result_block'")->fetch()) {
+            $pdo->exec("ALTER TABLE academic_subjects ADD COLUMN result_block VARCHAR(10) NOT NULL DEFAULT 'main'");
+        }
+    } catch (PDOException $e) { /* চেক ব্যর্থ হলে চুপচাপ এগোনো */ }
+}
+}
+
+if (!function_exists('rc_arabic_modes')) {
+// separate = আরবি আলাদা ব্লকে (মূল Total/GPA/Fail-এ ধরা হয় না) | merged = আরবি সহ একসাথে (আরবিতে ফেল করলে মূল রেজাল্টও ফেল)
+// exclude = আরবি ছাড়া (শুধু মূল রেজাল্ট, আরবি ব্লক দেখানো হয় না)
+function rc_arabic_modes(): array { return ['separate' => 'আরবি আলাদা ব্লকে', 'merged' => 'আরবি সহ (একসাথে)', 'exclude' => 'আরবি ছাড়া']; }
+}
+
+if (!function_exists('rc_filter_defs_by_group')) {
+function rc_filter_defs_by_group(array $defs, int $group_id): array
+{
+    if ($group_id <= 0) { return $defs; }
+    return array_filter($defs, function ($d) use ($group_id) {
+        $g = (int) ($d['group_id'] ?? 0);
+        return $g === 0 || $g === $group_id;
+    });
+}
+}
+
+if (!function_exists('rc_student_group_id')) {
+function rc_student_group_id(PDO $pdo, int $student_row_id): int
+{
+    $st = $pdo->prepare("SELECT group_id FROM students WHERE id = ?");
+    $st->execute([$student_row_id]);
+    return (int) $st->fetchColumn();
+}
+}
+
+if (!function_exists('rc_split_defs')) {
+// ফেরত: [main_defs, arabic_defs]
+function rc_split_defs(array $defs): array
+{
+    $main = []; $ar = [];
+    foreach ($defs as $sid => $d) {
+        if (($d['result_block'] ?? 'main') === 'arabic') { $ar[$sid] = $d; } else { $main[$sid] = $d; }
+    }
+    return [$main, $ar];
+}
+}
+
+if (!function_exists('rc_get_subject_defs')) {
+function rc_get_subject_defs(PDO $pdo, int $class_id, int $term_id, int $part_id, int $group_id = 0): array
+{
+    require_once __DIR__ . '/subject_rank.php'; subject_rank_ensure($pdo);
+    rc_ensure_result_block_column($pdo);
     $sql = "SELECT eas.part_id, eas.subject_id, eas.full_mark_exam, eas.pass_mark_exam, eas.pass_individual, eas.fail_on_absent,
-                   asub.subject_name, asub.subject_type, asub.optional_count
+                   asub.subject_name, asub.subject_type, asub.optional_count, asub.group_id AS subject_group_id, asub.result_block
             FROM exam_assign_subjects eas
-            LEFT JOIN academic_subjects asub ON asub.id = eas.subject_id
+            INNER JOIN academic_subjects asub ON asub.id = eas.subject_id
             WHERE eas.class_id = ? AND eas.term_id = ? AND eas.status = 'Active'";
+    // INNER JOIN: Subject মুছে ফেলার পরেও exam_assign_subjects-এ পড়ে থাকা "এতিম" রেকর্ড (নামহীন ব্ল্যাংক সাবজেক্ট) রিপোর্ট কার্ডে আসবে না
     $params = [$class_id, $term_id];
     if ($part_id) { $sql .= " AND eas.part_id = ?"; $params[] = $part_id; }
-    $sql .= " ORDER BY asub.subject_name ASC, eas.part_id ASC";
+    $sql .= " ORDER BY asub.sort_order ASC, asub.id ASC, eas.part_id ASC";
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
 
@@ -30,13 +90,15 @@ function rc_get_subject_defs(PDO $pdo, int $class_id, int $term_id, int $part_id
             $defs[$sid] = [
                 'subject_id' => $sid, 'name' => $r['subject_name'], 'parts' => [],
                 'subject_type' => $r['subject_type'] ?? 'Compulsory',
+                'group_id' => (int) ($r['subject_group_id'] ?? 0),
+                'result_block' => ($r['result_block'] ?? 'main') === 'arabic' ? 'arabic' : 'main',
                 // Optional subject-এ GP থেকে যত বাদ যাবে (ডিফল্ট ২ — বাংলাদেশের নিয়ম)
                 'optional_deduct' => $r['optional_count'] !== null ? (float) $r['optional_count'] : 2.0,
             ];
         }
         $defs[$sid]['parts'][(int) $r['part_id']] = $r;
     }
-    return $defs;
+    return rc_filter_defs_by_group($defs, $group_id);
 }
 }
 
@@ -46,6 +108,7 @@ function rc_calc_subject_totals(array $parts_def, array $marks_by_part, array $a
     $full = 0.0; $obtained = 0.0; $fail = false;
     foreach ($parts_def as $pid => $pinfo) {
         $pfull = (float) $pinfo['full_mark_exam'];
+        if ($pfull <= 0) { continue; } // Full Mark 0 মানে এই Part এই সাবজেক্টে নেই (যেমন MCQ 0) — Fail/Total এ ধরা হবে না
         $full += $pfull;
         $mark = $marks_by_part[$pid] ?? null;
         $att_status = $att_by_part[$pid] ?? 'Present';
@@ -88,8 +151,67 @@ function rc_apply_optional_bonus(float $base_gpa, float $base_gl_gpa_add, array 
 }
 }
 
+if (!function_exists('rc_excluded_subjects')) {
+/**
+ * এই শিক্ষার্থীর জন্য যেসব Subject রেজাল্টে ধরা হবে না তার তালিকা [subject_id => true]।
+ *  ১) Subject-এর Group শিক্ষার্থীর Group-এর সাথে না মিললে (যেমন Humanities-এর স্টুডেন্টের জন্য Science Group-এর Subject)
+ *     — Group-ছাড়া কমন/Class-wise Subject সবসময় থাকে।
+ *  ২) ধর্মভিত্তিক Subject (academic_subjects.religion) শিক্ষার্থীর ধর্মের সাথে না মিললে।
+ *  ৩) Exam Eligibility-তে এই Term-এ এই Subject-এ Eligible = No (is_eligible = 0) সেভ করা থাকলে।
+ */
+function rc_excluded_subjects(PDO $pdo, array $defs, int $term_id, int $student_id): array
+{
+    $stu_group = []; $sub_group = []; $elig = [];
+    $ex = [];
+    if (!$defs || $student_id <= 0) { return $ex; }
+
+    if (!array_key_exists($student_id, $stu_group)) {
+        try {
+            $q = $pdo->prepare("SELECT group_id FROM students WHERE id = ?");
+            $q->execute([$student_id]);
+            $stu_group[$student_id] = (int) $q->fetchColumn();
+        } catch (Throwable $e) { $stu_group[$student_id] = 0; }
+    }
+    $missing = [];
+    foreach (array_keys($defs) as $sid) { if (!array_key_exists((int) $sid, $sub_group)) { $missing[] = (int) $sid; } }
+    if ($missing) {
+        try {
+            $in = implode(',', $missing);
+            foreach ($pdo->query("SELECT id, group_id FROM academic_subjects WHERE id IN ($in)")->fetchAll() as $r) {
+                $sub_group[(int) $r['id']] = (int) $r['group_id'];
+            }
+        } catch (Throwable $e) {}
+        foreach ($missing as $m) { if (!array_key_exists($m, $sub_group)) { $sub_group[$m] = 0; } }
+    }
+    $ek = $term_id . '_' . $student_id;
+    if (!isset($elig[$ek])) {
+        $elig[$ek] = [];
+        try {
+            $q = $pdo->prepare("SELECT subject_id FROM exam_eligibility WHERE term_id = ? AND student_id = ? AND is_eligible = 0");
+            $q->execute([$term_id, $student_id]);
+            foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $x) { $elig[$ek][(int) $x] = true; }
+        } catch (Throwable $e) {}
+    }
+
+    // ৩) ধর্মভিত্তিক Subject: Subject-এর religion ফাঁকা না হলে শুধু ঐ ধর্মের শিক্ষার্থীর জন্য
+    require_once __DIR__ . '/subject_religion.php';
+    $sub_rel = sr_subject_map($pdo, array_keys($defs));
+    $stu_rel = sr_student_religion($pdo, [$student_id])[$student_id] ?? '';
+
+    $tg = $stu_group[$student_id];
+    foreach (array_keys($defs) as $sid) {
+        $sid = (int) $sid;
+        $sg = $sub_group[$sid] ?? 0;
+        if ($sg !== 0 && $tg !== 0 && $sg !== $tg) { $ex[$sid] = true; continue; }
+        if (!sr_applicable($sub_rel[$sid] ?? '', $stu_rel)) { $ex[$sid] = true; continue; }
+        if (!empty($elig[$ek][$sid])) { $ex[$sid] = true; }
+    }
+    return $ex;
+}
+}
+
 if (!function_exists('rc_student_result')) {
-function rc_student_result(array $defs, array $marks_map, array $att_map, array $grade_bands): array
+function rc_student_result(array $defs, array $marks_map, array $att_map, array $grade_bands, array $exclude = []): array
 {
     // Compulsory / Continuous Assessment subject-গুলোই Total, % ও মূল GPA নির্ধারণ করে।
     // Optional subject-এর মার্ক Total-এ যোগ হয় না — শুধু (Optional GP − deduct) মূল GPA-তে যোগ হয়,
@@ -101,6 +223,7 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
     $opt_full = 0.0; $opt_obt = 0.0;
 
     foreach ($defs as $sid => $def) {
+        if (!empty($exclude[$sid])) { continue; } // অন্য Group-এর / Not Eligible Subject রেজাল্টে আসবে না
         $is_opt = (($def['subject_type'] ?? 'Compulsory') === 'Optional');
 
         // Optional subject শিক্ষার্থী নেয়নি (কোনো Part-এ মার্কই এন্ট্রি নেই, Absent-ও না) — সারি থাকে কিন্তু হিসাবে ধরা হয় না
@@ -111,7 +234,7 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
             }
             if (!$taken) {
                 $subject_rows[] = [
-                    'sl' => $srl++, 'name' => $def['name'], 'gl' => '-', 'gp' => 0.00,
+                    'sl' => $srl++, 'subject_id' => (int) $sid, 'name' => $def['name'], 'gl' => '-', 'gp' => 0.00,
                     'fail' => false, 'absent' => false, 'obtained' => 0.0, 'full' => 0.0,
                     'optional' => true, 'not_taken' => true, 'opt_gp_add' => 0.0,
                 ];
@@ -145,7 +268,7 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
         }
 
         $subject_rows[] = [
-            'sl' => $srl++, 'name' => $def['name'], 'gl' => $subj_gl, 'gp' => $subj_gp,
+            'sl' => $srl++, 'subject_id' => (int) $sid, 'name' => $def['name'], 'gl' => $subj_gl, 'gp' => $subj_gp,
             'fail' => $sfail, 'absent' => false, 'obtained' => $sobt, 'full' => $sfull,
             'optional' => $is_opt, 'not_taken' => false, 'opt_gp_add' => $opt_add,
         ];
@@ -190,6 +313,209 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
         'optional_obtained' => $opt_obt,
         'optional_full' => $opt_full,
     ];
+}
+}
+
+if (!function_exists('rc_student_result_mode')) {
+/**
+ * শাখা-ভিত্তিক সাবজেক্ট ($defs আগে থেকেই rc_filter_defs_by_group দিয়ে ছাঁটা) ধরে রেজাল্ট বের করে।
+ * $mode: separate | merged | exclude (rc_arabic_modes() দেখুন)।
+ * ফেরত: rc_student_result()-এর মতোই অ্যারে + 'arabic' কী (separate মোডে আরবি থাকলে ব্লকের তথ্য, নাহলে null)।
+ * 'arabic' = [rows, full_total, obtained_total, fail, gl, gp, part_marks[part_id=>মার্ক], parts[part_id=>true]]
+ */
+function rc_student_result_mode(array $defs, array $marks_map, array $att_map, array $grade_bands, string $mode = 'separate', array $exclude = []): array
+{
+    // $exclude = rc_excluded_subjects() এর ফল (অন্য শাখার / Not Eligible সাবজেক্ট বাদ)
+    if ($exclude = array_filter($exclude)) { $defs = array_diff_key($defs, $exclude); }
+    if ($mode === 'merged') {
+        $res = rc_student_result($defs, $marks_map, $att_map, $grade_bands);
+        $res['arabic'] = null;
+        return $res;
+    }
+    [$main_defs, $ar_defs] = rc_split_defs($defs);
+    $res = rc_student_result($main_defs, $marks_map, $att_map, $grade_bands);
+    $res['arabic'] = null;
+    if ($mode === 'separate' && $ar_defs) {
+        $ar = rc_student_result($ar_defs, $marks_map, $att_map, $grade_bands);
+        $part_marks = []; $part_ids = [];
+        foreach ($ar_defs as $sid => $d) {
+            foreach ($d['parts'] as $pid => $pinfo) {
+                $part_ids[$pid] = true;
+                $m = $marks_map[$sid][$pid] ?? null;
+                if ($m !== null) { $part_marks[$pid] = ($part_marks[$pid] ?? 0.0) + (float) $m; }
+            }
+        }
+        $res['arabic'] = [
+            'rows' => $ar['subject_rows'], 'full_total' => $ar['full_total'], 'obtained_total' => $ar['obtained_total'],
+            'fail' => $ar['overall_fail'], 'gl' => $ar['overall_gl'], 'gp' => $ar['overall_gpa'],
+            'percentage' => $ar['percentage'], 'part_marks' => $part_marks, 'parts' => $part_ids,
+        ];
+    }
+    return $res;
+}
+}
+
+// =========================================================================
+// টার্ম-ভিত্তিক Monthly + Term + Formative ভাগ (যেমন Monthly 10 + Term 80 + Formative 10 = 100)
+// - Monthly = ঐ Main টার্মের Sub টার্ম (Exam Terms-এ দেওয়া ওয়েট %), একাধিক Monthly থাকলে সবগুলো মিলিয়ে তাদের ওয়েটের যোগফল
+// - Formative = Exam Terms-এ "Formative ওয়েট %", Formative Settings-এ যে Part-এ মার্ক সেভ হয় সেই Part
+// - Term = বাকি ওয়েট (১০০ − Monthly − Formative)
+// কোনো Monthly ওয়েট বা Formative ওয়েট না থাকলে আগের মতোই (এই ফাংশনগুলো null ফেরত দেয়)।
+// টার্ম একত্র করার নিয়ম (Percentage/Average Model) আগের মতোই মাস্টার সেটিং থেকে চলে — এখানে বদলায়নি।
+// =========================================================================
+if (!function_exists('rc_ensure_formative_weight_column')) {
+function rc_ensure_formative_weight_column(PDO $pdo): void
+{
+    static $done = false;
+    if ($done) { return; }
+    $done = true;
+    try {
+        rc_pct_ensure_term_columns($pdo);
+        $cols = $pdo->query("SHOW COLUMNS FROM exam_terms")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('formative_weight_pct', $cols, true)) {
+            $pdo->exec("ALTER TABLE exam_terms ADD COLUMN formative_weight_pct DECIMAL(6,2) NULL DEFAULT NULL");
+        }
+    } catch (Throwable $e) { $done = false; }
+}
+}
+
+if (!function_exists('rc_term_composition')) {
+/** ফেরত: null (ভাগ নেই) অথবা ['term_id','subs'=>[[id,name,weight]],'formative_w','own_w','fpart'=>[subject_id=>part_id, 0=>ডিফল্ট],'labels'=>[partKey=>নাম],'order'=>[partKey..]] */
+function rc_term_composition(PDO $pdo, int $term_id, int $class_id): ?array
+{
+    if ($term_id <= 0) { return null; }
+    rc_ensure_formative_weight_column($pdo);
+    try {
+        $q = $pdo->prepare("SELECT id, session_id, term_name, parent_term_id, formative_weight_pct FROM exam_terms WHERE id = ? AND status = 'Active'");
+        $q->execute([$term_id]);
+        $t = $q->fetch();
+        if (!$t || (int) ($t['parent_term_id'] ?? 0) > 0) { return null; } // Sub টার্মে ভাগ হয় না
+        $sq = $pdo->prepare("SELECT id, term_name, weight_pct FROM exam_terms WHERE parent_term_id = ? AND status = 'Active' AND weight_pct > 0 ORDER BY rank ASC, id ASC");
+        $sq->execute([$term_id]);
+        $subs = [];
+        foreach ($sq->fetchAll() as $s) { $subs[] = ['id' => (int) $s['id'], 'name' => $s['term_name'], 'weight' => (float) $s['weight_pct']]; }
+        $fw = (float) ($t['formative_weight_pct'] ?? 0);
+        if (!$subs && $fw <= 0) { return null; }
+        $sub_sum = array_sum(array_column($subs, 'weight'));
+        $own = round(100 - $sub_sum - $fw, 2);
+        if ($own < 0) { return null; } // ওয়েটের যোগফল ১০০-র বেশি — ভুল সেটিং, আগের মতো চলবে
+
+        // Formative যে Part-এ সেভ হয়: Subject+Term > Subject+সব Term > সব Subject+Term > সব Subject+সব Term
+        $fpart = [];
+        if ($fw > 0) {
+            $fs = $pdo->prepare("SELECT subject_id, term_id, part_id FROM formative_settings WHERE class_id = ? AND term_id IN (?, 0) AND part_id > 0 AND status = 'Active'");
+            $fs->execute([$class_id, $term_id]);
+            $rows = $fs->fetchAll();
+            foreach ($rows as $r) { // কম অগ্রাধিকার আগে বসাই, পরে বেশি অগ্রাধিকার ওভাররাইট করে
+                if ((int) $r['subject_id'] === 0 && (int) $r['term_id'] === 0) { $fpart[0] = (int) $r['part_id']; }
+            }
+            foreach ($rows as $r) { if ((int) $r['subject_id'] === 0 && (int) $r['term_id'] === $term_id) { $fpart[0] = (int) $r['part_id']; } }
+            foreach ($rows as $r) { if ((int) $r['subject_id'] > 0 && (int) $r['term_id'] === 0) { $fpart[(int) $r['subject_id']] = (int) $r['part_id']; } }
+            foreach ($rows as $r) { if ((int) $r['subject_id'] > 0 && (int) $r['term_id'] === $term_id) { $fpart[(int) $r['subject_id']] = (int) $r['part_id']; } }
+            if (!$fpart) { $fw = 0.0; $own = round(100 - $sub_sum, 2); if (!$subs) { return null; } }
+        }
+        $labels = []; $order = [];
+        foreach ($subs as $s) { $labels[-(1000 + $s['id'])] = $s['name']; $order[] = -(1000 + $s['id']); }
+        $labels[-1] = 'Term'; $order[] = -1;
+        if ($fw > 0) { $labels[-2] = 'Formative'; $order[] = -2; }
+        return ['term_id' => $term_id, 'subs' => $subs, 'formative_w' => $fw, 'own_w' => $own, 'fpart' => $fpart, 'labels' => $labels, 'order' => $order];
+    } catch (Throwable $e) { return null; }
+}
+}
+
+if (!function_exists('rc_compose_term')) {
+/**
+ * $defs/$marks_all[student][subject][part]/$att_all-কে Monthly+Term+Formative কৃত্রিম Part-এ (নেগেটিভ id) ভেঙে দেয়।
+ * ফেরত: [$defs, $marks_all, $att_all]। rc_student_result ও rc_calc_subject_totals এগুলো সরাসরি ব্যবহার করে — মোট ১০০ হয়ে যায়।
+ */
+function rc_compose_term(PDO $pdo, array $comp, int $class_id, array $defs, array $marks_all, array $att_all, array $student_ids): array
+{
+    // Monthly (Sub টার্ম): subject => sub => পূর্ণমান; student => subject => sub => প্রাপ্ত
+    $sub_full = []; $sub_obt = [];
+    foreach ($comp['subs'] as $s) {
+        foreach (rc_get_subject_defs($pdo, $class_id, $s['id'], 0, 0) as $sid => $d) {
+            $f = 0.0; foreach ($d['parts'] as $p) { $f += (float) $p['full_mark_exam']; }
+            if ($f > 0) { $sub_full[$sid][$s['id']] = $f; }
+        }
+    }
+    if ($comp['subs'] && $student_ids) {
+        $ti = implode(',', array_fill(0, count($comp['subs']), '?'));
+        $si = implode(',', array_fill(0, count($student_ids), '?'));
+        $st = $pdo->prepare("SELECT student_id, subject_id, term_id, SUM(marks_obtained) AS m FROM exam_marks WHERE term_id IN ($ti) AND student_id IN ($si) GROUP BY student_id, subject_id, term_id");
+        $st->execute(array_merge(array_column($comp['subs'], 'id'), $student_ids));
+        foreach ($st->fetchAll() as $r) { $sub_obt[$r['student_id']][$r['subject_id']][$r['term_id']] = (float) $r['m']; }
+    }
+
+    $new_defs = []; $new_marks = []; $new_att = [];
+    foreach ($defs as $sid => $def) {
+        $fpid = $comp['fpart'][$sid] ?? ($comp['fpart'][0] ?? 0);
+        $t_parts = []; $f_parts = [];
+        foreach ($def['parts'] as $pid => $p) {
+            if ((float) $p['full_mark_exam'] <= 0) { continue; }
+            if ($comp['formative_w'] > 0 && $fpid && (int) $pid === (int) $fpid) { $f_parts[$pid] = $p; } else { $t_parts[$pid] = $p; }
+        }
+        $missing_w = 0.0; $parts = [];
+        $month_keys = [];
+        foreach ($comp['subs'] as $s) {
+            if (isset($sub_full[$sid][$s['id']])) { $month_keys[] = $s; } else { $missing_w += $s['weight']; }
+        }
+        $has_f = (bool) $f_parts;
+        if (!$has_f) { $missing_w += $comp['formative_w']; }
+        $own_w = $comp['own_w'] + $missing_w;
+
+        $mk = function (array $row, float $full, float $pass, int $pass_ind, int $foa) {
+            return array_merge($row, ['full_mark_exam' => $full, 'pass_mark_exam' => $pass, 'pass_individual' => $pass_ind, 'fail_on_absent' => $foa]);
+        };
+        $base = $def['parts'] ? reset($def['parts']) : [];
+        foreach ($month_keys as $s) { $parts[-(1000 + $s['id'])] = $mk($base, $s['weight'], 0.0, 0, 0); }
+        if ($t_parts && $own_w > 0) {
+            $pf = 0.0; $pp = 0.0; $foa = 0; $pind = 0;
+            foreach ($t_parts as $p) {
+                $pf += (float) $p['full_mark_exam'];
+                if ((int) $p['pass_individual'] === 1) { $pind = 1; $pp += (float) $p['pass_mark_exam']; }
+                if ((int) $p['fail_on_absent'] === 1) { $foa = 1; }
+            }
+            $parts[-1] = $mk($base, $own_w, $pind && $pf > 0 ? $pp / $pf * $own_w : 0.0, $pind, $foa);
+        }
+        if ($has_f && $comp['formative_w'] > 0) {
+            $parts[-2] = $mk($base, $comp['formative_w'], 0.0, 0, 0);
+        }
+        $order = array_values(array_intersect($comp['order'], array_keys($parts)));
+        $sorted = []; foreach ($order as $k) { $sorted[$k] = $parts[$k]; }
+        $new_defs[$sid] = array_merge($def, ['parts' => $sorted]);
+
+        foreach ($student_ids as $stu) {
+            $mm = $marks_all[$stu][$sid] ?? []; $aa = $att_all[$stu][$sid] ?? [];
+            $out = []; $oat = [];
+            foreach ($month_keys as $s) {
+                $o = $sub_obt[$stu][$sid][$s['id']] ?? 0.0;
+                $out[-(1000 + $s['id'])] = round($o / $sub_full[$sid][$s['id']] * $s['weight'], 2);
+            }
+            if ($t_parts && $own_w > 0) {
+                $o = 0.0; $f = 0.0; $null = false; $abs = false;
+                foreach ($t_parts as $pid => $p) {
+                    $f += (float) $p['full_mark_exam'];
+                    $isabs = (($aa[$pid] ?? 'Present') === 'Absent');
+                    if ($isabs) { if ((int) $p['fail_on_absent'] === 1) { $abs = true; } continue; }
+                    $v = $mm[$pid] ?? null;
+                    if ($v === null) { $null = true; } else { $o += (float) $v; }
+                }
+                $out[-1] = $null ? null : round($o / $f * $own_w, 2);
+                $oat[-1] = $abs ? 'Absent' : 'Present';
+            }
+            if ($has_f && $comp['formative_w'] > 0) {
+                $o = 0.0; $f = 0.0; $null = false;
+                foreach ($f_parts as $pid => $p) {
+                    $f += (float) $p['full_mark_exam'];
+                    $v = $mm[$pid] ?? null;
+                    if ($v === null) { $null = true; } else { $o += (float) $v; }
+                }
+                $out[-2] = $null ? null : round($o / $f * $comp['formative_w'], 2);
+            }
+            $new_marks[$stu][$sid] = $out; $new_att[$stu][$sid] = $oat;
+        }
+    }
+    return [$new_defs, $new_marks, $new_att];
 }
 }
 
@@ -421,7 +747,8 @@ function rc_aggregate_terms_result(PDO $pdo, int $student_id, array $term_ids, i
     $subject_union = [];
 
     foreach ($term_ids as $term_id) {
-        $defs = rc_get_subject_defs($pdo, $class_id, $term_id, 0); // 0 = Combined (সব Part)
+        // শাখা অনুযায়ী সাবজেক্ট; আরবি সাবজেক্ট মূল Total/GPA-তে ধরা হয় না (আলাদা ব্লকে দেখানো হয়)
+        $defs = rc_split_defs(rc_get_subject_defs($pdo, $class_id, $term_id, 0, rc_student_group_id($pdo, $student_id)))[0];
         if (!$defs) { continue; }
         $subject_ids = array_keys($defs);
         $in_subj = implode(',', array_fill(0, count($subject_ids), '?'));
@@ -436,7 +763,7 @@ function rc_aggregate_terms_result(PDO $pdo, int $student_id, array $term_ids, i
         $att_map = [];
         foreach ($at->fetchAll() as $r) { $att_map[$r['subject_id']][$r['part_id']] = $r['status']; }
 
-        $res = rc_student_result($defs, $marks_map, $att_map, $grade_bands);
+        $res = rc_student_result($defs, $marks_map, $att_map, $grade_bands, rc_excluded_subjects($pdo, $defs, (int) $term_id, (int) $student_id));
 
         $per_term[$term_id] = [
             'obtained_total' => $res['obtained_total'], 'full_total' => $res['full_total'],
@@ -444,9 +771,10 @@ function rc_aggregate_terms_result(PDO $pdo, int $student_id, array $term_ids, i
             'opt_gpa_add' => $res['optional_gpa_add'] ?? 0.0,
         ];
 
-        $i = 0;
+        $sr_map = array_column($res['subject_rows'], null, 'subject_id');
         foreach ($defs as $sid => $def) {
-            $sr = $res['subject_rows'][$i++];
+            $sr = $sr_map[$sid] ?? null;
+            if ($sr === null) { continue; } // Group-এর নয় / Not Eligible
             if (!empty($sr['not_taken'])) { continue; } // এই Term-এ Optional subject নেয়নি
             if (!isset($subject_union[$sid])) { $subject_union[$sid] = ['name' => $def['name'], 'entries' => [], 'optional' => !empty($sr['optional'])]; }
             $part_entries = [];
@@ -552,27 +880,46 @@ function rc_aggregate_terms_result(PDO $pdo, int $student_id, array $term_ids, i
 }
 
 // =========================================================================
-// শতকরা (Percentage) ওয়েট মডেল ১-৪ — Master Settings > Result Templates >
-// "Aggregate Result Type"-এ নতুন যোগ হওয়া অপশন। প্রতিটা পরীক্ষা (Exam Term — টার্ম,
-// মাসিক বা ক্লাস টেস্ট যেটাই Exam Terms পেজে বানানো) নিজের % পেয়ে অ্যাডমিনের সেট করা
-// ওয়েট অনুযায়ী ফাইনাল % গঠন করে। ওয়েট Session অনুযায়ী result_pct_groups/result_pct_items-এ থাকে।
-//   মডেল ১ (flat)       : ফাইনাল% = Σ (ওয়েট × পরীক্ষার%) ÷ ১০০ ; ওয়েটের যোগফল ১০০
-//   মডেল ২ (nested)     : গ্রুপ% = Σ (আইটেম ওয়েট × পরীক্ষার%) ÷ ১০০ (যোগফল ১০০) ;
-//                          ফাইনাল% = Σ (গ্রুপ ওয়েট × গ্রুপ%) ÷ ১০০ (গ্রুপ ওয়েটের যোগফল ১০০)
-//   মডেল ৩ (standalone) : প্রতিটা গ্রুপ আলাদা রেজাল্ট (মাসিক ১০% + টার্ম ৯০%), অন্য গ্রুপের সাথে যোগ হয় না
-//   মডেল ৪ (flat)       : সাময়িক ও মাসিক — আলাদা দুই তালিকা, সব ওয়েট মিলে ১০০
-// অনুপস্থিত / মার্ক এন্ট্রি নেই / সাবজেক্ট অ্যাসাইন নেই = সেই পরীক্ষা ০% ধরা হয় (ওয়েট পুনর্বণ্টন হয় না)।
+// শতকরা (Percentage) ওয়েট মডেল ১-৪ ও গড় মডেল — Master Settings > Result Templates >
+// "Aggregate Result Type"-এর অপশন। ওয়েট/কাঠামো এখন Exam Terms পেজে টার্ম বানানোর সময়ই দেওয়া হয়:
+//   * Main টার্ম  = parent_term_id ফাঁকা। ১ম টার্ম, ২য় টার্ম, ফাইনাল ইত্যাদি
+//   * Sub টার্ম   = parent_term_id = কোনো Main টার্মের id। মাসিক / ক্লাস টেস্ট
+//   * weight_pct  = Main-এর ক্ষেত্রে "মোটে ওয়েট %", Sub-এর ক্ষেত্রে "Main-এর ভেতরে ওয়েট %"
+// Main টার্মের নিজের পরীক্ষার ওয়েট = ১০০ − তার সব Sub-এর ওয়েটের যোগফল (অটো)।
+//   মডেল ১ (flat)       : সব Main; ফাইনাল% = Σ (ওয়েট × পরীক্ষার%) ÷ ১০০ ; ওয়েটের যোগফল ১০০ (Sub ধরা হয় না)
+//   মডেল ২ (nested)     : প্রতিটা Main = একটা গ্রুপ (নিজের পরীক্ষা + Sub-গুলো), গ্রুপের ভেতরের ওয়েট অনুযায়ী মিলিত %;
+//                          ফাইনাল% = Σ (Main-এর মোটে ওয়েট × গ্রুপ%) ÷ ১০০ ; Main ওয়েটের যোগফল ১০০
+//   মডেল ৩ (standalone) : প্রতিটা Main আলাদা রেজাল্ট (Main + Sub-এর ভেতরের ওয়েট), অন্য Main-এর সাথে যোগ হয় না
+//   মডেল ৪ (flat)       : মডেল ১-এর মতোই — সব পরীক্ষা (সাময়িক/মাসিক) Main, প্রত্যেকে সরাসরি মোট ওয়েট পায়
+//   গড় মডেল (avg_group): "Aggregated Result = YES" Main + তার Sub-দের নম্বরের সাধারণ গড় = গ্রুপ; গ্রুপগুলোর গড় = ফাইনাল
+// অনুপস্থিত / মার্ক এন্ট্রি নেই / সাবজেক্ট অ্যাসাইন নেই = সেই পরীক্ষা ০ ধরা হয় (ওয়েট পুনর্বণ্টন হয় না)।
 // =========================================================================
 
 if (!function_exists('rc_pct_models')) {
 function rc_pct_models(): array
 {
     return [
-        'Percentage Model 1' => ['type' => 'flat',       'fixed_groups' => ['টার্ম']],
-        'Percentage Model 2' => ['type' => 'nested',     'fixed_groups' => null],
-        'Percentage Model 3' => ['type' => 'standalone', 'fixed_groups' => null],
-        'Percentage Model 4' => ['type' => 'flat',       'fixed_groups' => ['সাময়িক পরীক্ষা', 'মাসিক পরীক্ষা']],
+        'Percentage Model 1' => ['type' => 'flat'],
+        'Percentage Model 2' => ['type' => 'nested'],
+        'Percentage Model 3' => ['type' => 'standalone'],
+        'Percentage Model 4' => ['type' => 'flat'],
+        'Average Model 1'    => ['type' => 'avg_group'],
     ];
+}
+}
+
+// Exam Terms পেজ ইত্যাদিতে দেখানোর ছোট নাম
+if (!function_exists('rc_pct_model_label')) {
+function rc_pct_model_label(string $key): string
+{
+    $l = [
+        'Percentage Model 1' => 'শতকরা মডেল ১ — টার্ম ওয়েট',
+        'Percentage Model 2' => 'শতকরা মডেল ২ — মাসিক + টার্ম মিলিত, তারপর টার্ম ওয়েট',
+        'Percentage Model 3' => 'শতকরা মডেল ৩ — প্রতি টার্ম আলাদা রেজাল্ট',
+        'Percentage Model 4' => 'শতকরা মডেল ৪ — সব পরীক্ষার সরাসরি ওয়েট',
+        'Average Model 1'    => 'গড় মডেল — মাসিক + টার্ম গড়',
+    ];
+    return $l[$key] ?? $key;
 }
 }
 
@@ -583,52 +930,112 @@ function rc_pct_is_model(string $t): bool
 }
 }
 
-if (!function_exists('rc_pct_ensure_tables')) {
-function rc_pct_ensure_tables(PDO $pdo): void
+// exam_terms-এ Main/Sub কাঠামো ও ওয়েটের কলাম — না থাকলে নিজে যোগ হয় (পুরনো ইনস্টলেশনেও)
+if (!function_exists('rc_pct_ensure_term_columns')) {
+function rc_pct_ensure_term_columns(PDO $pdo): void
 {
     static $done = false;
     if ($done) { return; }
     $done = true;
-    $pdo->exec(
-        "CREATE TABLE IF NOT EXISTS result_pct_groups (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            session_id INT NOT NULL,
-            model_key VARCHAR(50) NOT NULL,
-            group_name VARCHAR(100) NOT NULL DEFAULT '',
-            group_weight DECIMAL(6,2) NOT NULL DEFAULT 0.00,
-            sort_order INT NOT NULL DEFAULT 0,
-            KEY idx_model (session_id, model_key)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-    );
-    $pdo->exec(
-        "CREATE TABLE IF NOT EXISTS result_pct_items (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            group_id INT NOT NULL,
-            term_id INT NOT NULL,
-            weight DECIMAL(6,2) NOT NULL DEFAULT 0.00,
-            sort_order INT NOT NULL DEFAULT 0,
-            KEY idx_group (group_id)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-    );
+    try {
+        $cols = $pdo->query("SHOW COLUMNS FROM exam_terms")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('parent_term_id', $cols, true)) {
+            $pdo->exec("ALTER TABLE exam_terms ADD COLUMN parent_term_id INT NULL DEFAULT NULL");
+        }
+        if (!in_array('weight_pct', $cols, true)) {
+            $pdo->exec("ALTER TABLE exam_terms ADD COLUMN weight_pct DECIMAL(6,2) NULL DEFAULT NULL");
+        }
+    } catch (Throwable $e) { /* পরের রিকোয়েস্টে আবার চেষ্টা হবে */ $done = false; }
 }
 }
 
-// সংরক্ষিত কনফিগ: [ ['id'=>, 'name'=>, 'weight'=>, 'items'=>[ ['term_id'=>, 'weight'=>], ... ]], ... ]
+if (!function_exists('rc_pct_fmt')) {
+function rc_pct_fmt($n): string
+{
+    return rtrim(rtrim(number_format((float) $n, 2, '.', ''), '0'), '.');
+}
+}
+
+// এই সেশনের Exam Term-এর Main/Sub কাঠামো থেকে মডেলের গ্রুপ-কনফিগ বানানো ও যাচাই।
+// ফেরত: ['groups' => [ ['id','name','weight','items'=>[['term_id','weight'],..]],.. ], 'errors' => [..], 'warnings' => [..], 'names' => [id => নাম]]
+// errors খালি না হলে কনফিগ ব্যবহারযোগ্য নয় (rc_pct_load_config তখন খালি ফেরত দেয়)।
+if (!function_exists('rc_pct_structure')) {
+function rc_pct_structure(PDO $pdo, int $session_id, string $model_key): array
+{
+    $out = ['groups' => [], 'errors' => [], 'warnings' => [], 'names' => []];
+    $m = rc_pct_models()[$model_key] ?? null;
+    if (!$m || $session_id <= 0) { $out['errors'][] = 'Session বা মডেল ঠিক নেই।'; return $out; }
+    $type = $m['type'];
+    rc_pct_ensure_term_columns($pdo);
+
+    $q = $pdo->prepare("SELECT id, term_name, rank, parent_term_id, weight_pct, is_aggregated_result FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
+    $q->execute([$session_id]);
+    $mains = []; $subs = []; $by_id = [];
+    foreach ($q->fetchAll() as $r) { $by_id[(int) $r['id']] = $r; $out['names'][(int) $r['id']] = $r['term_name']; }
+    foreach ($by_id as $id => $r) {
+        $pid = (int) ($r['parent_term_id'] ?? 0);
+        if ($pid > 0 && isset($by_id[$pid]) && (int) ($by_id[$pid]['parent_term_id'] ?? 0) === 0) { $subs[$pid][] = $r; }
+        elseif ($pid > 0) { $out['warnings'][] = '"' . $r['term_name'] . '" Sub টার্মের Main টার্ম পাওয়া যায়নি (Inactive বা মুছে গেছে) — এটা ধরা হয়নি।'; }
+        else { $mains[$id] = $r; }
+    }
+    if (!$mains) { $out['errors'][] = 'এই সেশনে কোনো সক্রিয় Main টার্ম নেই।'; return $out; }
+
+    $wt = fn($r) => $r['weight_pct'] === null || $r['weight_pct'] === '' ? 0.0 : round((float) $r['weight_pct'], 2);
+    $eps = 0.011;
+    $sub_total = 0; foreach ($subs as $list) { $sub_total += count($list); }
+
+    if ($type === 'flat') {
+        $items = []; $sum = 0.0;
+        foreach ($mains as $id => $r) {
+            if ($wt($r) > 0) { $items[] = ['term_id' => $id, 'weight' => $wt($r)]; $sum += $wt($r); }
+            else { $out['warnings'][] = '"' . $r['term_name'] . '"-এ মোটে ওয়েট নেই — ফাইনাল ফলাফলে ধরা হবে না।'; }
+        }
+        if ($sub_total > 0) { $out['warnings'][] = 'এই মডেলে সব পরীক্ষা Main হিসেবেই ধরা হয় — ' . $sub_total . 'টা Sub টার্ম হিসাবে আসবে না।'; }
+        if (!$items) { $out['errors'][] = 'কোনো Main টার্মে ওয়েট দেওয়া হয়নি।'; }
+        elseif (abs($sum - 100) > $eps) { $out['errors'][] = 'সব Main টার্মের মোটে ওয়েটের যোগফল এখন ' . rc_pct_fmt($sum) . '% — ঠিক ১০০% হতে হবে।'; }
+        $out['groups'] = [['id' => 0, 'name' => 'টার্ম', 'weight' => 100.0, 'items' => $items]];
+        return $out;
+    }
+
+    if ($type === 'avg_group') {
+        foreach ($mains as $id => $r) {
+            if ((int) $r['is_aggregated_result'] !== 1) { $out['warnings'][] = '"' . $r['term_name'] . '"-এ Aggregated Result = NO — গড়ে ধরা হবে না।'; continue; }
+            $items = [['term_id' => $id, 'weight' => 0.0]];
+            foreach ($subs[$id] ?? [] as $sr) { $items[] = ['term_id' => (int) $sr['id'], 'weight' => 0.0]; }
+            $out['groups'][] = ['id' => $id, 'name' => $r['term_name'], 'weight' => 0.0, 'items' => $items];
+        }
+        if (!$out['groups']) { $out['errors'][] = 'Aggregated Result = YES করা কোনো Main টার্ম নেই।'; }
+        return $out;
+    }
+
+    // nested / standalone: প্রতিটা Main = একটা গ্রুপ (নিজের পরীক্ষা + Sub)
+    $gw_sum = 0.0; $n_groups = 0;
+    foreach ($mains as $id => $r) {
+        $include = $type === 'standalone' ? true : ($wt($r) > 0);
+        if (!$include) { $out['warnings'][] = '"' . $r['term_name'] . '"-এ মোটে ওয়েট নেই — ফাইনাল ফলাফলে (ও এর Sub-গুলো) ধরা হবে না।'; continue; }
+        $items = []; $sub_sum = 0.0; $bad = false;
+        foreach ($subs[$id] ?? [] as $sr) {
+            if ($wt($sr) <= 0) { $out['errors'][] = '"' . $sr['term_name'] . '" Sub টার্মের (প্যারেন্ট: ' . $r['term_name'] . ') ভেতরের ওয়েট দেওয়া হয়নি।'; $bad = true; continue; }
+            $items[] = ['term_id' => (int) $sr['id'], 'weight' => $wt($sr)]; $sub_sum += $wt($sr);
+        }
+        if ($sub_sum > 100 + $eps) { $out['errors'][] = '"' . $r['term_name'] . '"-এর Sub টার্মগুলোর ওয়েটের যোগফল ' . rc_pct_fmt($sub_sum) . '% — ১০০%-এর বেশি হতে পারবে না।'; }
+        $own = round(100 - $sub_sum, 2);
+        if ($own > $eps) { array_unshift($items, ['term_id' => $id, 'weight' => $own]); }
+        $out['groups'][] = ['id' => $id, 'name' => $r['term_name'], 'weight' => $type === 'nested' ? $wt($r) : 0.0, 'items' => $items];
+        $gw_sum += $wt($r); $n_groups++;
+    }
+    if (!$n_groups) { $out['errors'][] = $type === 'nested' ? 'কোনো Main টার্মে মোটে ওয়েট দেওয়া হয়নি।' : 'কোনো Main টার্ম পাওয়া যায়নি।'; }
+    elseif ($type === 'nested' && abs($gw_sum - 100) > $eps) { $out['errors'][] = 'সব Main টার্মের মোটে ওয়েটের যোগফল এখন ' . rc_pct_fmt($gw_sum) . '% — ঠিক ১০০% হতে হবে।'; }
+    return $out;
+}
+}
+
+// হিসাবের জন্য ব্যবহারযোগ্য গ্রুপ-কনফিগ (কাঠামোতে ভুল থাকলে খালি — তখন রেজাল্ট বের হয় না)
 if (!function_exists('rc_pct_load_config')) {
 function rc_pct_load_config(PDO $pdo, int $session_id, string $model_key): array
 {
-    rc_pct_ensure_tables($pdo);
-    $g = $pdo->prepare("SELECT id, group_name, group_weight FROM result_pct_groups WHERE session_id = ? AND model_key = ? ORDER BY sort_order ASC, id ASC");
-    $g->execute([$session_id, $model_key]);
-    $groups = [];
-    $it = $pdo->prepare("SELECT term_id, weight FROM result_pct_items WHERE group_id = ? ORDER BY sort_order ASC, id ASC");
-    foreach ($g->fetchAll() as $row) {
-        $it->execute([(int) $row['id']]);
-        $items = [];
-        foreach ($it->fetchAll() as $i) { $items[] = ['term_id' => (int) $i['term_id'], 'weight' => (float) $i['weight']]; }
-        $groups[] = ['id' => (int) $row['id'], 'name' => (string) $row['group_name'], 'weight' => (float) $row['group_weight'], 'items' => $items];
-    }
-    return $groups;
+    $s = rc_pct_structure($pdo, $session_id, $model_key);
+    return $s['errors'] ? [] : $s['groups'];
 }
 }
 
@@ -641,98 +1048,79 @@ function rc_pct_config_term_ids(array $groups): array
 }
 }
 
-// ফর্ম থেকে আসা কনফিগ যাচাই + পরিষ্কার করা। ফেরত: [ত্রুটির বার্তা ('' হলে ঠিক আছে), পরিষ্কার গ্রুপ তালিকা]
-if (!function_exists('rc_pct_validate_config')) {
-function rc_pct_validate_config(string $model_key, array $groups_in, array $valid_term_ids): array
+// কাঠামোর অবস্থা HTML (Exam Terms ও Master Settings-এ দেখানোর জন্য): ত্রুটি (লাল), নোট (হলুদ), আর ঠিক থাকলে গ্রুপ-সারাংশ (সবুজ)
+if (!function_exists('rc_pct_structure_html')) {
+function rc_pct_structure_html(array $st, string $model_key): string
 {
-    $m = rc_pct_models()[$model_key] ?? null;
-    if (!$m) { return ['অজানা মডেল।', []]; }
-    $type = $m['type'];
-    $fixed = $m['fixed_groups'];
-    $eps = 0.011;
-
-    $src = [];
-    if ($fixed !== null) { foreach (array_keys($fixed) as $i) { $src[] = $groups_in[$i] ?? []; } }
-    else { $src = array_values($groups_in); }
-
-    $clean = []; $used = [];
-    foreach ($src as $gi => $g) {
-        if (!is_array($g)) { $g = []; }
-        $name = $fixed !== null ? $fixed[$gi] : trim((string) ($g['name'] ?? ''));
-        $gw = round((float) ($g['weight'] ?? 0), 2);
-        $items = [];
-        foreach ((array) ($g['items'] ?? []) as $it) {
-            $tid = (int) ($it['term_id'] ?? 0);
-            $w = round((float) ($it['weight'] ?? 0), 2);
-            if ($tid <= 0 && $w <= 0) { continue; } // ফাঁকা সারি
-            if ($tid <= 0) { return ['প্রতিটা সারিতে একটা পরীক্ষা সিলেক্ট করতে হবে।', []]; }
-            if (!in_array($tid, $valid_term_ids, true)) { return ['সিলেক্ট করা পরীক্ষা এই সেশনের সক্রিয় Exam Term নয়।', []]; }
-            if (isset($used[$tid])) { return ['একই পরীক্ষা একাধিকবার ব্যবহার করা যাবে না।', []]; }
-            if ($w <= 0 || $w > 100) { return ['ওয়েট ০-এর বেশি এবং ১০০-এর মধ্যে হতে হবে।', []]; }
-            $used[$tid] = true;
-            $items[] = ['term_id' => $tid, 'weight' => $w];
+    $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+    $type = rc_pct_models()[$model_key]['type'] ?? 'flat';
+    $h = '';
+    if ($st['errors']) {
+        $h .= '<div class="alert alert-danger py-2 small mb-2"><strong>⚠ ওয়েট/কাঠামো এখনো ঠিক হয়নি:</strong><ul class="mb-0">';
+        foreach ($st['errors'] as $x) { $h .= '<li>' . $e($x) . '</li>'; }
+        $h .= '</ul></div>';
+    } else {
+        $h .= '<div class="alert alert-success py-2 small mb-2"><strong>✔ কাঠামো ঠিক আছে।</strong><ul class="mb-0">';
+        foreach ($st['groups'] as $g) {
+            $parts = [];
+            foreach ($g['items'] as $i) {
+                $nm = $st['names'][$i['term_id']] ?? ('#' . $i['term_id']);
+                $parts[] = $type === 'avg_group' ? $e($nm) : $e($nm) . ' ' . rc_pct_fmt($i['weight']) . '%';
+            }
+            if ($type === 'flat') { $h .= '<li>' . implode(' + ', $parts) . ' = ১০০%</li>'; }
+            elseif ($type === 'nested') { $h .= '<li><strong>' . $e($g['name']) . '</strong> (মোটে ' . rc_pct_fmt($g['weight']) . '%): ' . implode(', ', $parts) . '</li>'; }
+            elseif ($type === 'standalone') { $h .= '<li><strong>' . $e($g['name']) . '</strong> (আলাদা রেজাল্ট): ' . implode(', ', $parts) . '</li>'; }
+            else { $h .= '<li><strong>' . $e($g['name']) . '</strong> গ্রুপ: ' . implode(' + ', $parts) . ' এর গড়</li>'; }
         }
-        if ($fixed === null && !$items && $name === '' && $gw <= 0) { continue; } // সম্পূর্ণ ফাঁকা গ্রুপ বাদ
-        $clean[] = ['name' => $name, 'weight' => $gw, 'items' => $items];
+        $h .= '</ul></div>';
     }
-
-    $all_items = 0; $all_sum = 0.0;
-    foreach ($clean as $g) { foreach ($g['items'] as $i) { $all_items++; $all_sum += $i['weight']; } }
-    if ($all_items === 0) { return ['কমপক্ষে একটা পরীক্ষা যোগ করুন।', []]; }
-
-    if ($type === 'flat') {
-        if (abs($all_sum - 100) > $eps) { return ['সব পরীক্ষার ওয়েটের যোগফল ঠিক ১০০ হতে হবে (এখন ' . rtrim(rtrim(number_format($all_sum, 2, '.', ''), '0'), '.') . ')।', []]; }
-        foreach ($clean as $k => $g) {
-            $s = 0.0; foreach ($g['items'] as $i) { $s += $i['weight']; }
-            $clean[$k]['weight'] = round($s, 2); // flat-এ গ্রুপের ওয়েট = আইটেমের যোগফল (শুধু প্রদর্শনের জন্য)
-        }
-        return ['', $clean];
+    if ($st['warnings']) {
+        $h .= '<div class="alert alert-warning py-2 small mb-2"><ul class="mb-0">';
+        foreach ($st['warnings'] as $x) { $h .= '<li>' . $e($x) . '</li>'; }
+        $h .= '</ul></div>';
     }
-
-    $gw_sum = 0.0;
-    foreach ($clean as $k => $g) {
-        if ($g['name'] === '') { return ['প্রতিটা গ্রুপের একটা নাম দিন।', []]; }
-        if (!$g['items']) { return ['"' . $g['name'] . '" গ্রুপে কোনো পরীক্ষা নেই — পরীক্ষা যোগ করুন বা গ্রুপটা মুছুন।', []]; }
-        $s = 0.0; foreach ($g['items'] as $i) { $s += $i['weight']; }
-        if (abs($s - 100) > $eps) { return ['"' . $g['name'] . '" গ্রুপের ভেতরের ওয়েটের যোগফল ঠিক ১০০ হতে হবে (এখন ' . rtrim(rtrim(number_format($s, 2, '.', ''), '0'), '.') . ')।', []]; }
-        if ($type === 'nested') {
-            if ($g['weight'] <= 0 || $g['weight'] > 100) { return ['"' . $g['name'] . '" গ্রুপের ওয়েট ০-এর বেশি এবং ১০০-এর মধ্যে হতে হবে।', []]; }
-            $gw_sum += $g['weight'];
-        } else {
-            $clean[$k]['weight'] = 0.0; // standalone-এ গ্রুপ ওয়েট নেই
-        }
-    }
-    if ($type === 'nested' && abs($gw_sum - 100) > $eps) {
-        return ['গ্রুপগুলোর ওয়েটের যোগফল ঠিক ১০০ হতে হবে (এখন ' . rtrim(rtrim(number_format($gw_sum, 2, '.', ''), '0'), '.') . ')।', []];
-    }
-    return ['', $clean];
+    return $h;
 }
 }
 
-if (!function_exists('rc_pct_save_config')) {
-function rc_pct_save_config(PDO $pdo, int $session_id, string $model_key, array $clean_groups): void
+// Exam Terms তালিকার ক্রম: Main (rank অনুযায়ী) → তার Sub-গুলো (rank অনুযায়ী, ইনডেন্ট)। ফিল্টারে প্যারেন্ট বাদ পড়লে Sub শেষে আলাদা।
+// প্রতিটা সারিতে 'depth' (0 = Main, 1 = Sub) যোগ হয়।
+if (!function_exists('rc_term_tree_order')) {
+function rc_term_tree_order(array $rows): array
 {
-    rc_pct_ensure_tables($pdo);
-    $pdo->beginTransaction();
-    try {
-        $old = $pdo->prepare("SELECT id FROM result_pct_groups WHERE session_id = ? AND model_key = ?");
-        $old->execute([$session_id, $model_key]);
-        $del_items = $pdo->prepare("DELETE FROM result_pct_items WHERE group_id = ?");
-        foreach ($old->fetchAll(PDO::FETCH_COLUMN) as $gid) { $del_items->execute([(int) $gid]); }
-        $pdo->prepare("DELETE FROM result_pct_groups WHERE session_id = ? AND model_key = ?")->execute([$session_id, $model_key]);
-
-        $ig = $pdo->prepare("INSERT INTO result_pct_groups (session_id, model_key, group_name, group_weight, sort_order) VALUES (?, ?, ?, ?, ?)");
-        $ii = $pdo->prepare("INSERT INTO result_pct_items (group_id, term_id, weight, sort_order) VALUES (?, ?, ?, ?)");
-        foreach (array_values($clean_groups) as $gi => $g) {
-            $ig->execute([$session_id, $model_key, $g['name'], $g['weight'], $gi]);
-            $gid = (int) $pdo->lastInsertId();
-            foreach (array_values($g['items']) as $ti => $i) { $ii->execute([$gid, $i['term_id'], $i['weight'], $ti]); }
-        }
-        $pdo->commit();
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) { $pdo->rollBack(); }
-        throw $e;
+    $ids = []; foreach ($rows as $r) { $ids[(int) $r['id']] = true; }
+    $subs = []; $mains = []; $orphans = [];
+    foreach ($rows as $r) {
+        $pid = (int) ($r['parent_term_id'] ?? 0);
+        if ($pid > 0 && isset($ids[$pid])) { $subs[$pid][] = $r; }
+        elseif ($pid > 0) { $orphans[] = $r; }
+        else { $mains[] = $r; }
     }
+    $out = [];
+    foreach ($mains as $r) {
+        $r['depth'] = 0; $out[] = $r;
+        foreach ($subs[(int) $r['id']] ?? [] as $s) { $s['depth'] = 1; $out[] = $s; }
+    }
+    foreach ($orphans as $r) { $r['depth'] = 1; $out[] = $r; }
+    return $out;
+}
+}
+
+// তালিকার "Type / Weight" ঘরের HTML
+if (!function_exists('rc_term_weight_cell_html')) {
+function rc_term_weight_cell_html(array $row, array $names, string $model_type): string
+{
+    $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+    $w = ($row['weight_pct'] ?? null) === null || $row['weight_pct'] === '' ? null : rc_pct_fmt($row['weight_pct']);
+    $pid = (int) ($row['parent_term_id'] ?? 0);
+    if ($pid > 0) {
+        $h = '<span class="badge bg-info text-dark">Sub</span> <span class="small text-muted">' . $e($names[$pid] ?? '?') . '-এর</span>';
+        if (in_array($model_type, ['nested', 'standalone'], true)) { $h .= ' ' . ($w !== null ? '<strong>ভেতরে ' . $e($w) . '%</strong>' : '<span class="text-danger small">ওয়েট নেই</span>'); }
+        return $h;
+    }
+    $h = '<span class="badge bg-primary">Main</span>';
+    if (in_array($model_type, ['flat', 'nested'], true)) { $h .= ' ' . ($w !== null ? '<strong>মোটে ' . $e($w) . '%</strong>' : '<span class="text-muted small">ওয়েট নেই</span>'); }
+    return $h;
 }
 }
 
@@ -760,6 +1148,34 @@ function rc_pct_compute(string $model_key, array $groups, array $pct_by_term, in
     }
     if ($type === 'standalone') { $total = $standalone_val ?? 0.0; }
     return ['total' => $total, 'group_pct' => $group_pct];
+}
+}
+
+// গড় মডেলের শুদ্ধ হিসাব: গ্রুপ = তার পরীক্ষাগুলোর নম্বরের সাধারণ গড় (মার্ক নেই/অনুপস্থিত পরীক্ষা = ০ নম্বর);
+// ফাইনাল = গ্রুপগুলোর গড়। পূর্ণমানের গড়ও একইভাবে (যে পরীক্ষার পূর্ণমান জানা — অর্থাৎ Subject Assign আছে — শুধু সেগুলোর গড়)।
+// $obt_by_term / $full_by_term = [term_id => মান]; ফেরত: obtained, full, group_obtained, group_full
+if (!function_exists('rc_avg_group_compute')) {
+function rc_avg_group_compute(array $groups, array $obt_by_term, array $full_by_term): array
+{
+    $g_obt = []; $g_full = []; $sum_o = 0.0; $sum_f = 0.0; $n = 0;
+    foreach ($groups as $gi => $g) {
+        $gid = $g['id'] ?? $gi;
+        $cnt = count($g['items']);
+        if ($cnt === 0) { continue; }
+        $so = 0.0; $sf = 0.0; $nf = 0;
+        foreach ($g['items'] as $it) {
+            $tid = $it['term_id'];
+            $so += (float) ($obt_by_term[$tid] ?? 0);
+            if (isset($full_by_term[$tid])) { $sf += (float) $full_by_term[$tid]; $nf++; }
+        }
+        $g_obt[$gid] = $so / $cnt;
+        $g_full[$gid] = $nf > 0 ? $sf / $nf : 0.0;
+        $sum_o += $g_obt[$gid]; $sum_f += $g_full[$gid]; $n++;
+    }
+    return [
+        'obtained' => $n ? $sum_o / $n : 0.0, 'full' => $n ? $sum_f / $n : 0.0,
+        'group_obtained' => $g_obt, 'group_full' => $g_full,
+    ];
 }
 }
 
@@ -793,7 +1209,7 @@ function rc_aggregate_pct_model(PDO $pdo, int $student_id, array $term_ids, int 
     $per_term = [];
     $subj = []; // subject_id => ['name','optional','pct'=>[term_id=>%],'full_sum','n']
     foreach ($need as $term_id) {
-        $defs = rc_get_subject_defs($pdo, $class_id, $term_id, 0);
+        $defs = rc_split_defs(rc_get_subject_defs($pdo, $class_id, $term_id, 0, rc_student_group_id($pdo, $student_id)))[0];
         if (!$defs) { continue; } // এই পরীক্ষায় Subject Assign নেই → ০% ধরা হবে
         $subject_ids = array_keys($defs);
         $in_subj = implode(',', array_fill(0, count($subject_ids), '?'));
@@ -808,19 +1224,22 @@ function rc_aggregate_pct_model(PDO $pdo, int $student_id, array $term_ids, int 
         $att_map = [];
         foreach ($at->fetchAll() as $r) { $att_map[$r['subject_id']][$r['part_id']] = $r['status']; }
 
-        $res = rc_student_result($defs, $marks_map, $att_map, $grade_bands);
+        $res = rc_student_result($defs, $marks_map, $att_map, $grade_bands, rc_excluded_subjects($pdo, $defs, (int) $term_id, (int) $student_id));
         $per_term[$term_id] = [
             'obtained_total' => $res['obtained_total'], 'full_total' => $res['full_total'],
             'percentage' => $res['percentage'], 'fail' => $res['overall_fail'],
             'opt_gpa_add' => $res['optional_gpa_add'] ?? 0.0,
         ];
 
-        $i = 0;
+        $sr_map = array_column($res['subject_rows'], null, 'subject_id');
         foreach ($defs as $sid => $def) {
-            $sr = $res['subject_rows'][$i++];
+            $sr = $sr_map[$sid] ?? null;
+            if ($sr === null) { continue; } // Group-এর নয় / Not Eligible
             if (!empty($sr['not_taken'])) { continue; }
-            if (!isset($subj[$sid])) { $subj[$sid] = ['name' => $def['name'], 'optional' => !empty($sr['optional']), 'pct' => [], 'full_sum' => 0.0, 'n' => 0]; }
+            if (!isset($subj[$sid])) { $subj[$sid] = ['name' => $def['name'], 'optional' => !empty($sr['optional']), 'pct' => [], 'obt' => [], 'full' => [], 'full_sum' => 0.0, 'n' => 0]; }
             $subj[$sid]['pct'][$term_id] = $sr['full'] > 0 ? ($sr['obtained'] / $sr['full']) * 100 : 0.0;
+            $subj[$sid]['obt'][$term_id] = (float) $sr['obtained'];
+            $subj[$sid]['full'][$term_id] = (float) $sr['full'];
             $subj[$sid]['full_sum'] += $sr['full'];
             $subj[$sid]['n']++;
         }
@@ -833,25 +1252,37 @@ function rc_aggregate_pct_model(PDO $pdo, int $student_id, array $term_ids, int 
         $pct_by_term[$tid] = isset($per_term[$tid]) ? $per_term[$tid]['percentage'] : 0.0; // অনুপস্থিত/ডেটা নেই = ০
         $opt_by_term[$tid] = isset($per_term[$tid]) ? (float) $per_term[$tid]['opt_gpa_add'] : 0.0;
     }
-    $calc = rc_pct_compute($model_key, $active, $pct_by_term, $pick_group_id);
-    $final_percentage = $calc['total'];
-
     $subject_breakdown = [];
-    foreach ($subj as $sid => $sb) {
-        $sp = [];
-        foreach ($need as $tid) { $sp[$tid] = $sb['pct'][$tid] ?? 0.0; }
-        $sc = rc_pct_compute($model_key, $active, $sp, $pick_group_id)['total'];
-        $avg_full = $sb['n'] > 0 ? $sb['full_sum'] / $sb['n'] : 0.0;
-        $subject_breakdown[$sid] = [
-            'name' => $sb['name'], 'optional' => $sb['optional'],
-            'avg_obtained' => ($sc / 100) * $avg_full, 'avg_full' => $avg_full,
-        ];
+    if ($type === 'avg_group') {
+        // গড় মডেল: নম্বরের সাধারণ গড় (গ্রুপের গড় → গ্রুপগুলোর গড়); % = গড় প্রাপ্ত ÷ গড় পূর্ণমান
+        $obt_by_term = []; $full_by_term = [];
+        foreach ($per_term as $tid => $pt) { $obt_by_term[$tid] = (float) $pt['obtained_total']; $full_by_term[$tid] = (float) $pt['full_total']; }
+        $calc_a = rc_avg_group_compute($active, $obt_by_term, $full_by_term);
+        $final_obtained = $calc_a['obtained']; $final_full = $calc_a['full'];
+        $final_percentage = $final_full > 0 ? ($final_obtained / $final_full) * 100 : 0.0;
+        $calc = ['group_pct' => $calc_a['group_obtained']];
+        foreach ($subj as $sid => $sb) {
+            $sc = rc_avg_group_compute($active, $sb['obt'], $sb['full']);
+            $subject_breakdown[$sid] = ['name' => $sb['name'], 'optional' => $sb['optional'], 'avg_obtained' => $sc['obtained'], 'avg_full' => $sc['full']];
+        }
+    } else {
+        $calc = rc_pct_compute($model_key, $active, $pct_by_term, $pick_group_id);
+        $final_percentage = $calc['total'];
+        foreach ($subj as $sid => $sb) {
+            $sp = [];
+            foreach ($need as $tid) { $sp[$tid] = $sb['pct'][$tid] ?? 0.0; }
+            $sc = rc_pct_compute($model_key, $active, $sp, $pick_group_id)['total'];
+            $avg_full = $sb['n'] > 0 ? $sb['full_sum'] / $sb['n'] : 0.0;
+            $subject_breakdown[$sid] = [
+                'name' => $sb['name'], 'optional' => $sb['optional'],
+                'avg_obtained' => ($sc / 100) * $avg_full, 'avg_full' => $avg_full,
+            ];
+        }
+        $sum_full = 0.0;
+        foreach ($per_term as $pt) { $sum_full += $pt['full_total']; }
+        $final_full = $sum_full / count($per_term);
+        $final_obtained = ($final_percentage / 100) * $final_full;
     }
-
-    $sum_full = 0.0;
-    foreach ($per_term as $pt) { $sum_full += $pt['full_total']; }
-    $final_full = $sum_full / count($per_term);
-    $final_obtained = ($final_percentage / 100) * $final_full;
 
     // ফেল = ফাইনাল %-এর Grade Point সেটিংসে পাস গ্রেড না পড়লে (মাসিক/ক্লাস টেস্টে আলাদা ফেল ধরা হয় না)
     $final_gl = 'F'; $final_gpa = 0.00; $final_fail = false;
@@ -862,7 +1293,9 @@ function rc_aggregate_pct_model(PDO $pdo, int $student_id, array $term_ids, int 
     }
     if ($final_gl === 'F') { $final_fail = true; }
     if (!$final_fail) {
-        $opt_add = rc_pct_compute($model_key, $active, $opt_by_term, $pick_group_id)['total'];
+        $opt_add = $type === 'avg_group'
+            ? rc_avg_group_compute($active, $opt_by_term, [])['obtained']
+            : rc_pct_compute($model_key, $active, $opt_by_term, $pick_group_id)['total'];
         [$final_gpa, $final_gl] = array_slice(rc_apply_optional_bonus($final_gpa, $opt_add, $grade_bands, $final_gl, ''), 0, 2);
     }
 

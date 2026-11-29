@@ -4,6 +4,8 @@
 // Attend/Absent + IN/OUT/Middle Punches + Green/Orange/Red লেট-মার্কিং একসাথে দেখায়।
 // প্যাটার্ন: attendance_daily_summary.php (Student) থেকে হুবহু।
 
+require_once __DIR__ . '/employee_attendance_common.php';
+
 function eds_esc($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
 $employee_daily_table_ready = true;
@@ -37,9 +39,10 @@ $f_shift = (int) ($_GET['f_shift'] ?? 0);
 $f_day   = trim($_GET['f_day'] ?? date('d-m-Y'));
 $submitted = isset($_GET['submit']);
 
-$date_obj = DateTime::createFromFormat('d-m-Y', $f_day);
-if (!$date_obj) { $date_obj = new DateTime(); $f_day = $date_obj->format('d-m-Y'); }
+$date_obj = DateTime::createFromFormat('Y-m-d', $f_day) ?: DateTime::createFromFormat('d-m-Y', $f_day);
+if (!$date_obj) { $date_obj = new DateTime(); }
 $date_str = $date_obj->format('Y-m-d');
+$f_day = $date_obj->format('d-m-Y');
 
 $types_list        = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'];
 $designations_list = $pdo->query("SELECT id, title FROM designations WHERE status = 'Active' ORDER BY title ASC")->fetchAll();
@@ -50,7 +53,7 @@ $shifts_list       = $pdo->query("SELECT id, name, start_time, green_limit, oran
 // -----------------------------------------------------------
 $report_rows = [];
 if ($submitted) {
-    $sql = "SELECT e.id, e.employee_id, e.name, e.photo_path, e.rfid_card_no,
+    $sql = "SELECT e.id, e.employee_id, e.name, e.photo_path, e.rfid_card_no, e.tracking_id, e.device_serial,
                    dg.title AS designation_title, esh.name AS shift_name, esh.start_time, esh.green_limit, esh.orange_limit, esh.red_limit
             FROM employees e
             LEFT JOIN designations dg ON dg.id = e.designation_id
@@ -70,33 +73,16 @@ if ($submitted) {
     $employees = $stmt->fetchAll();
 
     foreach ($employees as $emp) {
-        $punches = [];
-        try {
-            $pstmt = $pdo->prepare(
-                "SELECT punch_type, punch_time FROM device_attendance_logs
-                 WHERE person_type = 'employee' AND (person_uid = ? OR person_uid = ?) AND DATE(punch_time) = ?
-                 ORDER BY punch_time ASC"
-            );
-            $pstmt->execute([$emp['rfid_card_no'], $emp['employee_id'], $date_str]);
-            $punches = $pstmt->fetchAll();
-        } catch (PDOException $e) { /* device_attendance_logs না থাকলেও রিপোর্ট চলবে */ }
+        $by_day = ea_fetch_punches($pdo, $emp, $date_str, date('Y-m-d', strtotime($date_str . ' +1 day')));
+        $dt = ea_day_times($by_day[$date_str] ?? []);
+        $in_time = $dt['in']; $out_time = $dt['out'];
+        $middle = array_map('ea_fmt_time', $dt['middle']);
 
         $manual_status = null;
         if ($employee_daily_table_ready) {
             $mstmt = $pdo->prepare("SELECT status FROM employee_daily_attendance WHERE employee_id = ? AND attendance_date = ?");
             $mstmt->execute([$emp['id'], $date_str]);
             $manual_status = $mstmt->fetch()['status'] ?? null;
-        }
-
-        $in_time = null; $out_time = null; $middle = [];
-        if ($punches) {
-            $in_time = $punches[0]['punch_time'];
-            $out_time = end($punches)['punch_time'];
-            if (count($punches) > 2) {
-                foreach (array_slice($punches, 1, -1) as $mp) {
-                    $middle[] = date('h:i A', strtotime($mp['punch_time']));
-                }
-            }
         }
 
         $attended = ($in_time !== null) || ($manual_status === 'Present');
@@ -185,7 +171,7 @@ $display_date = date('F j Y', strtotime($date_str));
             </div>
             <div class="col-md-4">
                 <label class="form-label fw-bold small">Day</label>
-                <input type="text" name="f_day" class="form-control" placeholder="dd-mm-yyyy" value="<?php echo eds_esc($f_day); ?>" onfocus="(this.type='date')" onblur="if(!this.value)this.type='text'">
+                <input type="date" name="f_day" class="form-control" value="<?php echo eds_esc($date_str); ?>">
             </div>
             <div class="col-md-4 d-flex align-items-end justify-content-end">
                 <button type="submit" class="btn btn-primary fw-bold px-4" style="background-color:#1e3a8a;">Submit</button>
@@ -195,16 +181,12 @@ $display_date = date('F j Y', strtotime($date_str));
 </div>
 
 <?php if ($submitted): ?>
-    <div class="d-flex justify-content-end mb-2 no-print">
-        <button type="button" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;" onclick="window.print()">
-            <i class="fa-solid fa-print"></i> Print
-        </button>
-    </div>
+    <?php ea_print_controls('portrait'); ?>
 
     <div class="card-custom">
         <?php $branch = $pdo->query("SELECT * FROM branches ORDER BY id ASC LIMIT 1")->fetch(); ?>
         <div class="ds-report-header">
-            <h4><?php echo eds_esc($branch['branch_name'] ?? ''); ?></h4>
+            <h4><?php echo eds_esc(ea_inst_name($pdo, $branch)); ?></h4>
             <div class="text-muted small">(<?php echo eds_esc(trim(($branch['address'] ?? '') . ', ' . ($branch['city'] ?? '') . '-' . ($branch['zip_code'] ?? ''), ', ')); ?>)</div>
             <div class="text-muted small">Phone: <?php echo eds_esc($branch['phone'] ?? ''); ?></div>
 

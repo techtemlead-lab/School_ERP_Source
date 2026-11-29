@@ -62,7 +62,7 @@
     .sc-sign-row div { flex: 1; }
     .sc-sign-row .sc-line { border-top: 1px solid #231f1a; margin-top: 34px; padding-top: 5px; color: #6b6154; }
     .sc-qr-eiin { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 10px; color: #6b6154; }
-    @media print { .sc-sheet { box-shadow: none; } @page { size: A4 landscape; margin: 6mm; } }
+    @media print { .sc-sheet { box-shadow: none; width: 100%; box-sizing: border-box; } }
 </style>
 
 <div class="sc-sheet"<?php echo ($rc_idx < count($reports) - 1) ? ' style="page-break-after: always;"' : ''; ?>>
@@ -120,6 +120,9 @@
                 <tr>
                     <th style="width:26px;">Sl.</th>
                     <th style="text-align:left;">Subject</th>
+                    <?php if (!empty($rc_comp_r)): foreach ($rc_comp_r['order'] as $rc_k): ?>
+                    <th><?php echo rcv($rc_comp_r['labels'][$rc_k]); ?> <small>(<?php echo rcv(rtrim(rtrim(number_format((float) ($rc_comp_w[$rc_k] ?? 0), 2), '0'), '.')); ?>)</small></th>
+                    <?php endforeach; endif; ?>
                     <th>Marks Obtained</th>
                     <?php if ($RC_SUBJ_GL): ?><th>Grade</th><?php endif; ?>
                     <?php if ($RC_SUBJ_GP): ?><th>GP</th><?php endif; ?>
@@ -130,6 +133,9 @@
                     <tr>
                         <td><?php echo (int) $sr['sl']; ?></td>
                         <td class="sc-subj"><?php echo rcv($sr['name']); ?></td>
+                        <?php if (!empty($rc_comp_r)): foreach ($rc_comp_r['order'] as $rc_k): $rc_v = $rc_cm[$sr['subject_id']][$rc_k] ?? null; ?>
+                        <td><?php echo $rc_v === null ? '-' : rcv(rtrim(rtrim(number_format((float) $rc_v, 2), '0'), '.')); ?></td>
+                        <?php endforeach; endif; ?>
                         <td><?php echo rcv(rtrim(rtrim(number_format($sr['obtained'], 2), '0'), '.')); ?> / <?php echo rcv(rtrim(rtrim(number_format($sr['full'], 2), '0'), '.')); ?></td>
                         <?php if ($RC_SUBJ_GL): ?>
                         <td><span class="sc-grade-pill<?php echo $sr['fail'] ? ' sc-fail' : ''; ?>"><?php echo $sr['fail'] ? 'F' : rcv($sr['gl']); ?></span></td>
@@ -141,6 +147,7 @@
                 <?php endforeach; ?>
             </tbody>
         </table>
+        <?php include __DIR__ . '/report_card_arabic_block.php'; ?>
 
         <div class="sc-bottom">
             <div class="sc-summary">

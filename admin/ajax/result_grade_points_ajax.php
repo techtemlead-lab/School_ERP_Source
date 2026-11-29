@@ -2,7 +2,8 @@
 // admin/ajax/result_grade_points_ajax.php
 // Result Module > Exam Settings > Grade Points পেজের list view এর f_session filter select
 // change হলে (page reload ছাড়াই) এখান থেকে টেবিলটা AJAX দিয়ে রিফ্রেশ হয়।
-session_start();
+require_once __DIR__ . '/../../config/runtime.php';
+erp_session_start();
 
 if (!isset($_SESSION['admin_logged'])) {
     http_response_code(403);
@@ -12,6 +13,8 @@ if (!isset($_SESSION['admin_logged'])) {
 }
 
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../config/portal_access.php';
+erp_portal_require_role($pdo, 'admin', 'result_grade_points');
 require_once __DIR__ . '/../../config/permissions.php';
 
 if (!perm_page_allowed($pdo, 'result_grade_points')) {
@@ -20,6 +23,7 @@ if (!perm_page_allowed($pdo, 'result_grade_points')) {
     echo json_encode(['success' => false, 'message' => 'এই পেজ দেখার অনুমতি নেই।']);
     exit();
 }
+perm_write_guard($pdo, 'result_grade_points'); // Read-only ইউজারের সেভ আটকায়
 
 require_once __DIR__ . '/../../config/csrf.php';
 

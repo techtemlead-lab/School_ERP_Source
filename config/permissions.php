@@ -14,6 +14,9 @@
 // - permissions_restricted = 1 হলে ঐ ইউজার শুধু user_menu_permissions টেবিলে
 //   তার জন্য যে page_key গুলো সেভ করা আছে, শুধু সেগুলোতেই ঢুকতে পারবে। কোনো
 //   key সেভ করা না থাকলে (restricted কিন্তু ০টা পেজ) সে শুধু Dashboard দেখবে।
+// - Role অনুযায়ী পারমিশন (role_menu_permissions + role_permission_settings):
+//   Super Admin একটা Role (যেমন Accountant) এর জন্য একবার মেনু/পেজ সিলেক্ট করলে ঐ Role-এর
+//   সব ইউজার সেটা পাবে। ইউজারের নিজস্ব Restrict চালু থাকলে সেটাই অগ্রাধিকার পায় (User > Role > ডিফল্ট সব)।
 // - এই পুরো সিস্টেম "মডিউল/পেজ" লেভেলে কাজ করে — User Management, System &
 //   Security, Database Reset এই তিনটা মডিউলের জন্য প্রযোজ্য না, ওগুলো আগে থেকেই
 //   role-based (is_super_admin / user_role==='Admin') ভাবে গার্ড করা আছে।
@@ -34,6 +37,34 @@ function perm_ensure_tables(PDO $pdo): void
             UNIQUE KEY uniq_user_page (system_user_id, page_key)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
+
+    // Role অনুযায়ী পারমিশন (user_type ভিত্তিক)
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS role_menu_permissions (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_type VARCHAR(30) NOT NULL,
+            page_key VARCHAR(100) NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_role_page (user_type, page_key)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS role_permission_settings (
+            user_type VARCHAR(30) NOT NULL PRIMARY KEY,
+            restricted TINYINT(1) NOT NULL DEFAULT 0,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    // Add/Edit/Delete লেভেল (View = page_key থাকা)। পুরনো রো-গুলো ডিফল্ট ১ — আগের মতোই সব কাজ করতে পারবে
+    foreach (['user_menu_permissions', 'role_menu_permissions'] as $pt) {
+        try {
+            $have = $pdo->query("SHOW COLUMNS FROM {$pt}")->fetchAll(PDO::FETCH_COLUMN);
+            foreach (['can_add', 'can_edit', 'can_delete'] as $ac) {
+                if (!in_array($ac, $have, true)) { $pdo->exec("ALTER TABLE {$pt} ADD COLUMN {$ac} TINYINT(1) NOT NULL DEFAULT 1"); }
+            }
+        } catch (Throwable $e) { /* পরের রিকোয়েস্টে আবার চেষ্টা */ }
+    }
 
     // system_users.permissions_restricted কলাম না থাকলে যোগ করা (পুরনো ডাটাবেজ)
     $chk = $pdo->prepare(
@@ -57,6 +88,28 @@ function perm_is_super_admin(): bool
     return !empty($_SESSION['is_super_admin']);
 }
 
+// একটা Role (user_type) এর পারমিশন: restricted না হলে null (মানে Role-এ কোনো সীমা নেই), হলে allowed page_key-এর তালিকা
+function perm_role_allowed_rows(PDO $pdo, string $user_type): ?array
+{
+    perm_ensure_tables($pdo);
+    $st = $pdo->prepare("SELECT restricted FROM role_permission_settings WHERE user_type = ?");
+    $st->execute([$user_type]);
+    if (!(int) $st->fetchColumn()) { return null; }
+    $st2 = $pdo->prepare("SELECT page_key, can_add, can_edit, can_delete FROM role_menu_permissions WHERE user_type = ?");
+    $st2->execute([$user_type]);
+    $rows = [];
+    foreach ($st2->fetchAll(PDO::FETCH_ASSOC) as $r) {
+        $rows[$r['page_key']] = ['add' => (bool) $r['can_add'], 'edit' => (bool) $r['can_edit'], 'delete' => (bool) $r['can_delete']];
+    }
+    return $rows;
+}
+
+function perm_role_allowed_keys(PDO $pdo, string $user_type): ?array
+{
+    $rows = perm_role_allowed_rows($pdo, $user_type);
+    return $rows === null ? null : array_keys($rows);
+}
+
 // একজন নির্দিষ্ট system_user-এর জন্য restricted mode চালু আছে কিনা, আর থাকলে
 // কোন কোন page_key allowed — একবার কুয়েরি করে রিকোয়েস্ট জুড়ে static ক্যাশ রাখা হয়
 function perm_load(PDO $pdo, int $system_user_id): array
@@ -66,18 +119,27 @@ function perm_load(PDO $pdo, int $system_user_id): array
 
     perm_ensure_tables($pdo);
 
-    $stmt = $pdo->prepare("SELECT permissions_restricted FROM system_users WHERE id = ?");
+    $stmt = $pdo->prepare("SELECT permissions_restricted, user_type FROM system_users WHERE id = ?");
     $stmt->execute([$system_user_id]);
-    $restricted = (bool) $stmt->fetchColumn();
+    $urow = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    $restricted = !empty($urow['permissions_restricted']);
+    $source = $restricted ? 'user' : 'none';
 
-    $allowed = [];
+    $allowed = []; $actions = [];
     if ($restricted) {
-        $stmt2 = $pdo->prepare("SELECT page_key FROM user_menu_permissions WHERE system_user_id = ?");
+        $stmt2 = $pdo->prepare("SELECT page_key, can_add, can_edit, can_delete FROM user_menu_permissions WHERE system_user_id = ?");
         $stmt2->execute([$system_user_id]);
-        $allowed = $stmt2->fetchAll(PDO::FETCH_COLUMN);
+        foreach ($stmt2->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $allowed[] = $r['page_key'];
+            $actions[$r['page_key']] = ['add' => (bool) $r['can_add'], 'edit' => (bool) $r['can_edit'], 'delete' => (bool) $r['can_delete']];
+        }
+    } elseif (!empty($urow['user_type'])) {
+        // ইউজারের নিজস্ব Restrict নেই — তার Role-এর পারমিশন থাকলে সেটা প্রযোজ্য
+        $rows = perm_role_allowed_rows($pdo, (string) $urow['user_type']);
+        if ($rows !== null) { $allowed = array_keys($rows); $actions = $rows; $restricted = true; $source = 'role'; }
     }
 
-    return $cache[$system_user_id] = ['restricted' => $restricted, 'allowed' => $allowed];
+    return $cache[$system_user_id] = ['restricted' => $restricted, 'allowed' => $allowed, 'actions' => $actions, 'source' => $source];
 }
 
 // একটা নির্দিষ্ট পেজ (page_map এর key) এ বর্তমান লগইন করা ইউজারের এক্সেস আছে কিনা
@@ -126,4 +188,81 @@ function perm_flatten_module_keys(array $module): array
         }
     }
     return $keys;
+}
+
+// একটা পেজে একটা কাজ (add/edit/delete) করার অনুমতি। View না থাকলে কোনো কাজই না।
+function perm_action_allowed(PDO $pdo, string $page_key, string $action): bool
+{
+    if (perm_is_super_admin()) return true;
+    $uid = perm_current_system_user_id();
+    if (!$uid) return true;
+    $p = perm_load($pdo, $uid);
+    if (!$p['restricted']) return true;
+    if (!in_array($page_key, $p['allowed'], true)) return false;
+    $a = $p['actions'][$page_key] ?? ['add' => true, 'edit' => true, 'delete' => true];
+    return !empty($a[$action]);
+}
+
+// বর্তমান রিকোয়েস্ট কোন ধরনের কাজ: 'delete' | 'edit' | 'add' | null (দেখা/সার্চ/রিপোর্ট ইত্যাদি — আটকানো হয় না)।
+// পেজগুলোর ফর্মের নামের সাধারণ রীতি (delete_x, update_x, save_x + id>0 ইত্যাদি) দেখে আন্দাজ করা হয়।
+function perm_classify_request(): ?string
+{
+    $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+    $names = array_map('strtolower', array_keys($method === 'POST' ? $_POST : []));
+    $vals  = [];
+    foreach (['action', 'do', 'op', 'mode', 'type'] as $k) {
+        if ($method === 'POST' && isset($_POST[$k]) && is_scalar($_POST[$k])) { $vals[] = strtolower((string) $_POST[$k]); }
+    }
+    $has = function (array $list, string $re) { foreach ($list as $n) { if (preg_match($re, $n)) return true; } return false; };
+
+    $del_re  = '/(^|_)(delete|del|remove|destroy|trash)(_|$)/';
+    $edit_re = '/(^|_)(update|edit|modify|toggle|change|approve|reject|activate|deactivate)(_|$)/';
+    $add_re  = '/(^|_)(save|add|create|insert|store|new|submit|publish)(_|$)/';
+    $skip_re = '/(^|_)(search|filter|show|view|load|export|print|download|report|login|logout|csrf|token)(_|$)/';
+
+    // GET-এ ডিলিট লিংক (?delete=ID / ?action=delete)
+    if ($method !== 'POST') {
+        foreach (array_keys($_GET) as $g) { if (preg_match($del_re, strtolower($g)) && $g !== 'page') return 'delete'; }
+        if (isset($_GET['action']) && is_scalar($_GET['action']) && preg_match($del_re, strtolower((string) $_GET['action']))) return 'delete';
+        return null;
+    }
+    if (isset($_POST['change_password'])) return null; // নিজের পাসওয়ার্ড বদল সব পেজেই (মডালে) থাকে — আটকানো হয় না
+    if ($has($names, $del_re) || $has($vals, $del_re)) return 'delete';
+    $id_posted = false;
+    foreach (['id', 'edit_id', 'update_id', 'record_id'] as $k) { if (!empty($_POST[$k]) && (int) $_POST[$k] > 0) { $id_posted = true; } }
+    $explicit_add = $has($names, $add_re) || $has($vals, $add_re);
+    if ($has($names, $edit_re) || $has($vals, $edit_re)) return 'edit';
+    if ($explicit_add) return $id_posted ? 'edit' : 'add';
+    if ($id_posted && !$has($names, $skip_re)) return 'edit';
+    return null;
+}
+
+// বর্তমান রিকোয়েস্টের জন্য এই পেজে কাজটা করার অনুমতি আছে কিনা (পেজ রাউটার ও AJAX গার্ড দুটোই এটা ব্যবহার করে)
+function perm_can_write(PDO $pdo, string $page_key): bool
+{
+    $kind = perm_classify_request();
+    if ($kind === null) return true;
+    return perm_action_allowed($pdo, $page_key, $kind);
+}
+
+function perm_action_label(string $kind): string
+{
+    return ['add' => 'নতুন যোগ (Add)', 'edit' => 'এডিট (Edit)', 'delete' => 'ডিলিট (Delete)'][$kind] ?? $kind;
+}
+
+/**
+ * AJAX এন্ডপয়েন্টের জন্য: "Read-only" (শুধু View) পারমিশন লেভেল থাকলে POST (সেভ/মুছা) আটকানোর হুক।
+ * এই প্রজেক্টে পেজ-পারমিশন শুধু On/Off (Read-only লেভেল নেই), তাই এখন কিছু আটকায় না — কিন্তু result_*_ajax.php
+ * ফাইলগুলো (Skooly থেকে আনা) এই ফাংশন কল করে, তাই থাকা দরকার। ভবিষ্যতে Read/Write লেভেল যোগ হলে শুধু এটা বদলালেই হবে।
+ */
+if (!function_exists('perm_write_guard')) {
+    function perm_write_guard(PDO $pdo, string $page_key): void
+    {
+        if (function_exists('perm_can_write') && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !perm_can_write($pdo, $page_key)) {
+            http_response_code(403);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['success' => false, 'ok' => false, 'message' => 'আপনার এই পেজে সেভ/পরিবর্তনের অনুমতি নেই।']);
+            exit();
+        }
+    }
 }

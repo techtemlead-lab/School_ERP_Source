@@ -1,28 +1,9 @@
 <?php
-session_start();
+require_once __DIR__ . '/config/runtime.php';
+if (erp_host() === erp_primary_host()) { require __DIR__ . '/landing/index.php'; exit; }
 
-// If accessing root without ?school=, check if host is an explicit school domain or if we should show SaaS Landing:
-if (!isset($_GET['school'])) {
-    $host = strtolower($_SERVER['HTTP_HOST'] ?? '');
-    $host = preg_replace('/:\d+$/', '', $host);
-    
-    $is_specific_school = false;
-    if ($host && !in_array($host, ['localhost', '127.0.0.1'], true) && strpos($host, 'trycloudflare.com') === false && strpos($host, 'ngrok') === false && strpos($host, 'loca.lt') === false) {
-        require_once __DIR__ . '/config/master_db.php';
-        $stmt = $pdo_master->prepare('SELECT id FROM tenants WHERE custom_domain = ? OR subdomain = ? LIMIT 1');
-        $parts = explode('.', $host);
-        $sub = ($parts[0] !== 'www') ? $parts[0] : '';
-        $stmt->execute([$host, $sub]);
-        if ($stmt->fetch()) {
-            $is_specific_school = true;
-        }
-    }
-    
-    if (!$is_specific_school) {
-        require __DIR__ . '/landing/index.php';
-        exit;
-    }
-}
+require_once __DIR__ . '/config/runtime.php';
+erp_session_start();
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/config/sms.php';
 require_once __DIR__ . '/config/teacher_display.php';
@@ -145,9 +126,9 @@ if (!$inst) {
 }
 
 // SMS Settings (On/Off) — "Show Teachers On Home Page" ইত্যাদি টগলগুলো এখান থেকে রিড হয়
-$sms_settings = $pdo->query("SELECT show_teachers_home, show_section_filter, show_teachers_mobile, show_teachers_address, show_teachers_email, show_count_home, show_video_home, show_gallery_home, show_notices_home, show_events_home FROM sms_settings WHERE id = 1")->fetch();
+$sms_settings = $pdo->query("SELECT show_teachers_home, show_section_filter, show_teachers_mobile, show_teachers_address, show_teachers_email, show_count_home, show_video_home, show_gallery_home, show_notices_home, show_events_home, show_edu_links_home FROM sms_settings WHERE id = 1")->fetch();
 if (!$sms_settings) {
-    $sms_settings = ['show_teachers_home' => 1, 'show_section_filter' => 0, 'show_teachers_mobile' => 1, 'show_teachers_address' => 1, 'show_teachers_email' => 1, 'show_count_home' => 1, 'show_video_home' => 1, 'show_gallery_home' => 1, 'show_notices_home' => 1, 'show_events_home' => 1];
+    $sms_settings = ['show_teachers_home' => 1, 'show_section_filter' => 0, 'show_teachers_mobile' => 1, 'show_teachers_address' => 1, 'show_teachers_email' => 1, 'show_count_home' => 1, 'show_video_home' => 1, 'show_gallery_home' => 1, 'show_notices_home' => 1, 'show_events_home' => 1, 'show_edu_links_home' => 1];
 }
 $show_teachers_home    = (bool) $sms_settings['show_teachers_home'];
 $show_section_filter   = (bool) ($sms_settings['show_section_filter'] ?? 0);
@@ -159,6 +140,7 @@ $show_video_home        = (bool) $sms_settings['show_video_home'];
 $show_gallery_home      = (bool) $sms_settings['show_gallery_home'];
 $show_notices_home      = (bool) $sms_settings['show_notices_home'];
 $show_events_home       = (bool) $sms_settings['show_events_home'];
+$show_edu_links_home    = (bool) ($sms_settings['show_edu_links_home'] ?? 1);
 
 // Teachers & Staffs — "Show Teachers On Home Page" চালু থাকলেই শুধু ডাটাবেজ থেকে রিয়েল Employee লিস্ট আনা হয়
 // নোট: employees/designations টেবিল admin > HR মডিউল প্রথমবার ভিজিট করলে তৈরি হয় (lazy migration)।
@@ -1267,6 +1249,7 @@ function site_bn_day_month(string $ymd): array
     </style>
 </head>
 <body>
+<?php if (erp_is_demo()) require __DIR__ . '/demo/banner.php'; ?>
 
     <?php $current_page = 'home'; require __DIR__ . '/site_header.php'; ?>
 
@@ -1512,6 +1495,7 @@ function site_bn_day_month(string $ymd): array
     <?php endif; ?>
 
     <!-- EDUCATION SUPPORT LINKS SECTION -->
+    <?php if ($show_edu_links_home): ?>
     <section class="education-support-section">
         <div class="support-container">
             <div class="support-text">
@@ -1547,6 +1531,7 @@ function site_bn_day_month(string $ymd): array
             </div>
         </div>
     </section>
+    <?php endif; ?>
 
     <!-- STATS COUNTER SECTION -->
     <?php if ($show_count_home): ?>

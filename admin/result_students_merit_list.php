@@ -55,7 +55,7 @@ unset($_SESSION['ml_err'], $_SESSION['ml_msg']);
 $current_session = $pdo->query("SELECT * FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
 $current_session_id = $current_session ? (int) $current_session['id'] : 0;
 
-$institute = $pdo->query("SELECT institute_name, logo_path, phone_number FROM institute_settings WHERE id = 1")->fetch();
+$institute = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
 $fr_bid2 = branch_current_id();
 if ($fr_bid2 !== null) {
     $branch_stmt2 = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
@@ -95,8 +95,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_result_sms'])) {
             foreach ($target_students as $stu) {
                 if (empty($stu['guardian_phone'])) { $failed++; continue; }
                 $r = $result_map[$stu['id']] ?? null;
-                $message = 'Dear guardian, ' . $stu['name_en'] . "'s exam result from " . $school . ': ';
-                $message .= $r ? ('Total: ' . $r['total'] . ', GPA: ' . $r['gp'] . ', Grade: ' . $r['gl'] . ($r['merit'] !== '-' ? ', Merit: ' . $r['merit'] : '')) : 'Result published.';
+                $summary = $r ? ('Total: ' . $r['total'] . ', GPA: ' . $r['gp'] . ', Grade: ' . $r['gl'] . ($r['merit'] !== '-' ? ', Merit: ' . $r['merit'] : '')) : 'Result published.';
+                // SMS Settings > SMS Template Settings > "Exam Result SMS" টেমপ্লেট থেকে
+                $message = sms_template_render($pdo, 'result', [
+                    'NAME' => $stu['name_en'], 'SCHOOL_NAME' => $school, 'RESULT_SUMMARY' => $summary,
+                    'TOTAL' => $r['total'] ?? '', 'GPA' => $r['gp'] ?? '', 'GRADE' => $r['gl'] ?? '', 'MERIT' => ($r && $r['merit'] !== '-') ? $r['merit'] : '',
+                ]);
                 $result_data = send_sms($pdo, $stu['guardian_phone'], $message);
                 $log_stmt->execute([$stu['id'], $stu['guardian_phone'], $message, $result_data['success'] ? 'Sent' : 'Failed', $result_data['response'], $sent_by]);
                 $result_data['success'] ? $sent++ : $failed++;
@@ -119,7 +123,7 @@ $classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes 
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
 $sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
 $groups   = $pdo->query("SELECT id, group_name, class_id FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
-$subjects_all = $pdo->query("SELECT id, subject_name, class_id FROM academic_subjects WHERE status = 'Active' ORDER BY subject_name ASC")->fetchAll();
+$subjects_all = $pdo->query("SELECT id, subject_name, class_id FROM academic_subjects WHERE status = 'Active' ORDER BY sort_order ASC, id ASC")->fetchAll();
 $terms    = $current_session_id
     ? $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC")
     : null;
@@ -164,7 +168,7 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
     // rc_get_subject_defs() ফাংশন দিয়ে (part_id=0 হলে Combined mode: Term-এর সব Part একসাথে যোগ হয়)।
     // আগে এখানে সরাসরি eas.part_id = ? দিয়ে কুয়েরি হতো, যেটা Part সিলেক্ট না করলে (part_id=0) কোনো
     // রো-ই ম্যাচ করত না এবং "কোনো Subject Assign করা নেই" ভুল এরর দেখাত — এই ফিক্সে সেটা ঠিক হলো।
-    $defs = rc_get_subject_defs($pdo, $f_class_id, $f_term_id, $f_part_id);
+    $defs = rc_get_subject_defs($pdo, $f_class_id, $f_term_id, $f_part_id, $f_group_id);
     $subject_cols = [];
     foreach ($defs as $subj_id => $def) {
         $sfull = 0.0;
@@ -212,17 +216,29 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
             if ($f_part_id) { $at_sql .= " AND part_id = ?"; $at_params[] = $f_part_id; }
             $at = $pdo->prepare($at_sql); $at->execute($at_params);
             foreach ($at->fetchAll() as $row) { $att_all[$row['student_id']][$row['subject_id']][$row['part_id']] = $row['status']; }
+
+            // Monthly + Term + Formative ভাগ (Exam Terms-এ ওয়েট দেওয়া থাকলে) — Report Card-এর সাথে একই হিসাব
+            $rc_comp = ($f_part_id === 0) ? rc_term_composition($pdo, (int) $f_term_id, (int) $f_class_id) : null;
+            if ($rc_comp) {
+                [$defs, $marks_all, $att_all] = rc_compose_term($pdo, $rc_comp, (int) $f_class_id, $defs, $marks_all, $att_all, array_map('intval', $stu_ids));
+                foreach ($subject_cols as $sc_k => $sc_c) {
+                    $sc_f = 0.0;
+                    foreach (($defs[$sc_c['subject_id']]['parts'] ?? []) as $sc_p) { $sc_f += (float) $sc_p['full_mark_exam']; }
+                    $subject_cols[$sc_k]['full_mark_exam'] = $sc_f;
+                }
+            }
         }
 
         foreach ($raw_students as $stu) {
             $sid = $stu['id'];
             // rc_student_result() — Report Card/Tabulation Sheet-এর সাথে হুবহু একই শেয়ার্ড হিসাব
-            $res = rc_student_result($defs, $marks_all[$sid] ?? [], $att_all[$sid] ?? [], $grade_bands);
+            $res = rc_student_result($defs, $marks_all[$sid] ?? [], $att_all[$sid] ?? [], $grade_bands, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, (int) $sid));
 
             $subject_marks = [];
-            $i = 0;
+            $sr_map = array_column($res['subject_rows'], null, 'subject_id');
             foreach ($defs as $subj_id => $def) {
-                $sr = $res['subject_rows'][$i++];
+                $sr = $sr_map[$subj_id] ?? null;
+                if ($sr === null) { $subject_marks[$subj_id] = ['mark' => null, 'absent' => false, 'fail' => false]; continue; } // Group-এর নয় / Not Eligible
                 $absent = false;
                 foreach ((array) ($att_all[$sid][$subj_id] ?? []) as $ast) { if ($ast === 'Absent') { $absent = true; } }
                 $subject_marks[$subj_id] = ['mark' => $absent ? null : $sr['obtained'], 'absent' => $absent, 'fail' => $sr['fail']];
@@ -265,8 +281,9 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
     return $carry;
 }, [])));
 ?>
-<style>
-    @media print { .no-print { display: none !important; } body { background: #fff; } }
+<?php require_once __DIR__ . '/employee_attendance_common.php'; ea_print_css('landscape'); ?>
+    <style>
+    
     .mrl-header { text-align: center; margin-bottom: 10px; }
     .mrl-header h4 { font-weight: bold; color: #1e3a8a; margin-bottom: 4px; }
     .mrl-header .addr { color: #444; font-size: 13px; margin-bottom: 2px; }
@@ -423,7 +440,7 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                 <span></span>
                 <div class="d-flex gap-2">
                     <button type="submit" name="send_result_sms" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;" onclick="return confirm('সিলেক্ট করা অভিভাবকদের রেজাল্ট SMS পাঠানো হবে, নিশ্চিত?');"><i class="fa-solid fa-paper-plane"></i> Send SMS (All)</button>
-                    <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
+                    <?php ea_print_controls('landscape', false); ?>
                 </div>
             </div>
 
@@ -432,7 +449,7 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                     <h4><?php echo mlv($inst_display_name); ?></h4>
                     <?php if ($addr_line !== ''): ?><p class="addr">(<?php echo mlv($addr_line); ?>)</p><?php endif; ?>
                     <?php if ($inst_phone !== ''): ?><p class="phone">Phone: <?php echo mlv($inst_phone); ?></p><?php endif; ?>
-                    <p class="web">www.yourschool.com</p>
+                    <?php if (!empty($institute['website'])): ?><p class="web"><?php echo htmlspecialchars((string) $institute['website']); ?></p><?php endif; ?>
                     <p class="meta1"><?php echo $group_name !== '' ? mlv($group_name) : 'Combined'; ?> (<?php echo mlv($class_name); ?>)</p>
                     <p class="meta2">(Shift : <?php echo mlv($shift_name); ?>, Section : <?php echo mlv($section_name); ?>)</p>
                     <p class="stats">

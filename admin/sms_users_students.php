@@ -47,17 +47,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (isset($_POST['reset_password'])) {
-        if (($GLOBALS['tenant']['school_code'] ?? ($_SESSION['tenant_school_code'] ?? '')) === 'demo') {
-            $_SESSION['ss_err'] = 'Demo Sandbox মোডে পাসওয়ার্ড রিসেট করা বন্ধ রাখা হয়েছে।';
-        } else {
-            $id = (int) ($_POST['id'] ?? 0);
-            $reset_stu_name = $pdo->prepare("SELECT name_en FROM students WHERE id = ?");
-            $reset_stu_name->execute([$id]);
-            $reset_stu_name_val = $reset_stu_name->fetchColumn();
-            $pdo->prepare("UPDATE students SET password = NULL, must_change_password = 1 WHERE id = ?")->execute([$id]);
-            $_SESSION['ss_msg'] = 'পাসওয়ার্ড ডিফল্টে (Student ID) রিসেট করা হয়েছে। এখন সংশ্লিষ্ট Student ID দিয়েই প্রথমবার লগইন করা যাবে।';
-            sec_log_activity($pdo, 'SMS', 'Update', "Student পাসওয়ার্ড রিসেট করা হয়েছে: " . ($reset_stu_name_val ?: "#$id"));
+        $id = (int) ($_POST['id'] ?? 0);
+        $reset_stu_name = $pdo->prepare("SELECT name_en, student_id, guardian_phone FROM students WHERE id = ?");
+        $reset_stu_name->execute([$id]);
+        $reset_stu = $reset_stu_name->fetch() ?: [];
+        $reset_stu_name_val = $reset_stu['name_en'] ?? '';
+        require_once __DIR__ . '/../config/default_password.php';
+        $pdo->prepare("UPDATE students SET password = NULL, must_change_password = 1 WHERE id = ?")->execute([$id]);
+        $_SESSION['ss_msg'] = 'পাসওয়ার্ড ডিফল্টে (' . erp_default_password() . ') রিসেট করা হয়েছে। এখন এই পাসওয়ার্ড দিয়ে লগইন করা যাবে; লগইনের পর পাসওয়ার্ড বদলাতে হবে।';
+        // Password Reset SMS (SMS Template Settings-এ "Student Password Reset SMS" চালু থাকলে অভিভাবকের নম্বরে)
+        if ($reset_stu && !empty($reset_stu['guardian_phone']) && sms_template_enabled($pdo, 'student_password_reset')) {
+            $rs_inst = $pdo->query("SELECT institute_name FROM institute_settings WHERE id = 1")->fetch();
+            $rs_msg = sms_template_render($pdo, 'student_password_reset', [
+                'NAME' => $reset_stu['name_en'], 'STUDENT_ID' => $reset_stu['student_id'], 'PASSWORD' => erp_default_password(),
+                'SCHOOL_NAME' => $rs_inst['institute_name'] ?? ($GLOBALS['tenant']['school_name'] ?? 'School'), 'LOGIN_URL' => sms_portal_login_url('student'),
+            ]);
+            $rs_res = send_sms($pdo, $reset_stu['guardian_phone'], $rs_msg);
+            $_SESSION['ss_msg'] .= $rs_res['success'] ? ' অভিভাবকের নম্বরে Password Reset SMS পাঠানো হয়েছে।' : ' (Password Reset SMS পাঠানো যায়নি — গেটওয়ে সমস্যা।)';
         }
+        sec_log_activity($pdo, 'SMS', 'Update', "Student পাসওয়ার্ড রিসেট করা হয়েছে: " . ($reset_stu_name_val ?: "#$id"));
     } elseif (isset($_POST['send_sms']) || isset($_POST['send_sms_all'])) {
         if (isset($_POST['send_sms_all'])) {
             // ফিল্টারে থাকা সবাইকে পাঠানো হবে — সেশন/ক্লাস আবশ্যক
@@ -91,18 +99,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $inst_name = $inst['institute_name'] ?? ($GLOBALS['tenant']['school_name'] ?? 'School');
 
             $in = implode(',', array_fill(0, count($ids), '?'));
-            $stmt = $pdo->prepare("SELECT id, student_id, name_en, guardian_phone FROM students WHERE id IN ($in)");
+            $stmt = $pdo->prepare("SELECT id, student_id, name_en, guardian_phone, password, must_change_password FROM students WHERE id IN ($in)");
             $stmt->execute($ids);
             $students = $stmt->fetchAll();
 
-            $sent = 0; $failed = 0;
+            require_once __DIR__ . '/../config/default_password.php';
+            $sent = 0; $failed = 0; $skipped = 0;
+            // SMS Template Settings-এ "Student Login Info SMS" বন্ধ করা থাকলে কিছু পাঠানো/পাসওয়ার্ড বদলানো হবে না
+            $li_off = !sms_template_enabled($pdo, 'student_login_info');
+            if ($li_off) { $students = []; }
             foreach ($students as $s) {
                 if (empty($s['guardian_phone'])) { $failed++; continue; }
-                $message = "{$inst_name}: প্রিয় অভিভাবক, {$s['name_en']} (ID: {$s['student_id']})-এর লগইন তথ্য — Student ID: {$s['student_id']}, Password: {$s['student_id']}। প্রথমবার লগইন করে পাসওয়ার্ড বদলে নিন।";
+                // যে ইউজার নিজে পাসওয়ার্ড বদলে ফেলেছে তার পাসওয়ার্ড বদলানো হবে না (Reset বাটন ব্যবহার করুন)
+                if (!empty($s['password']) && empty($s['must_change_password'])) { $skipped++; continue; }
+                // নিজের পাসওয়ার্ড সেট না করা ইউজার (বা আগে অস্থায়ী পাসওয়ার্ড পাওয়া) → ডিফল্টে ফিরিয়ে SMS
+                $pdo->prepare("UPDATE students SET password = NULL, must_change_password = 1 WHERE id = ?")->execute([(int) $s['id']]);
+                $temp_pw = erp_default_password();
+                // SMS Template Settings > "Student Login Info SMS" থেকে
+                $message = sms_template_render($pdo, 'student_login_info', [
+                    'NAME' => $s['name_en'], 'STUDENT_ID' => $s['student_id'], 'PASSWORD' => $temp_pw,
+                    'SCHOOL_NAME' => $inst_name, 'LOGIN_URL' => sms_portal_login_url('student'),
+                ]);
                 $res = send_sms($pdo, $s['guardian_phone'], $message);
                 if ($res['success']) { $sent++; } else { $failed++; }
             }
-            $_SESSION['ss_msg'] = "{$sent} জনকে SMS পাঠানো হয়েছে।" . ($failed > 0 ? " {$failed} জনের ক্ষেত্রে ব্যর্থ হয়েছে (নম্বর নাই বা গেটওয়ে সমস্যা)।" : '');
+            $_SESSION['ss_msg'] = "{$sent} জনকে SMS পাঠানো হয়েছে।" . ($failed > 0 ? " {$failed} জনের ক্ষেত্রে ব্যর্থ হয়েছে (নম্বর নাই বা গেটওয়ে সমস্যা)।" : '') . ($skipped > 0 ? " {$skipped} জন নিজের পাসওয়ার্ড সেট করে ফেলেছেন, তাই বাদ গেছে।" : '');
+            if ($li_off) { unset($_SESSION['ss_msg']); $_SESSION['ss_err'] = 'Student Login Info SMS বন্ধ আছে — SMS Settings > SMS Template Settings থেকে চালু করুন।'; }
             sec_log_activity($pdo, 'SMS', 'Send', "{$sent} জন Student এর অভিভাবককে Login SMS পাঠানো হয়েছে" . ($failed > 0 ? ", {$failed} জন ব্যর্থ" : ''));
         }
     }
@@ -161,7 +183,8 @@ if ($fr_bid2 !== null) {
 }
 $site_url = (isset($_SERVER['HTTPS']) ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? '');
 $csrf = htmlspecialchars(csrf_token());
-$redirect_qs = ssv(http_build_query($_GET));
+$redirect_qs_raw = http_build_query($_GET);
+$redirect_qs = ssv($redirect_qs_raw);
 ?>
 
 <div class="card-custom mb-3">
@@ -299,8 +322,8 @@ $redirect_qs = ssv(http_build_query($_GET));
                                     <td><?php echo ssv($row['name_en']); ?></td>
                                     <td><?php echo ssv($row['roll_no']); ?></td>
                                     <td class="text-nowrap">
-                                        <button type="button" class="btn btn-sm btn-outline-primary" onclick="return ssRowAction('index.php?page=sms_users_students', {id: <?php echo (int) $row['id']; ?>, redirect_qs: <?php echo htmlspecialchars(json_encode($redirect_qs), ENT_QUOTES, 'UTF-8'); ?>, reset_password: '1'}, <?php echo htmlspecialchars(json_encode($row['name_en'] . '-এর পাসওয়ার্ড রিসেট হবে (ডিফল্ট = Student ID), নিশ্চিত?'), ENT_QUOTES, 'UTF-8'); ?>);">Change Password</button>
-                                        <button type="button" class="btn btn-sm btn-success" onclick="return ssRowAction('index.php?page=sms_users_students', {'ids[]': <?php echo (int) $row['id']; ?>, redirect_qs: <?php echo htmlspecialchars(json_encode($redirect_qs), ENT_QUOTES, 'UTF-8'); ?>, send_sms: '1'}, null);">Send SMS</button>
+                                        <button type="button" class="btn btn-sm btn-outline-primary" onclick="return ssRowAction('index.php?page=sms_users_students', {id: <?php echo (int) $row['id']; ?>, redirect_qs: <?php echo htmlspecialchars(json_encode($redirect_qs_raw), ENT_QUOTES, 'UTF-8'); ?>, reset_password: '1'}, <?php echo htmlspecialchars(json_encode($row['name_en'] . '-এর পাসওয়ার্ড ডিফল্টে (123456) রিসেট হবে, নিশ্চিত?'), ENT_QUOTES, 'UTF-8'); ?>);">Change Password</button>
+                                        <button type="button" class="btn btn-sm btn-success" onclick="return ssRowAction('index.php?page=sms_users_students', {'ids[]': <?php echo (int) $row['id']; ?>, redirect_qs: <?php echo htmlspecialchars(json_encode($redirect_qs_raw), ENT_QUOTES, 'UTF-8'); ?>, send_sms: '1'}, null);">Send SMS</button>
                                     </td>
                                 </tr>
                             <?php endforeach; else: ?>

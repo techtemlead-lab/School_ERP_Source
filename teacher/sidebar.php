@@ -67,14 +67,14 @@ $tp_brand_icon_data_uri = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d
 
         <!-- Result Module -->
         <li class="has-submenu">
-            <a href="#" data-bs-toggle="collapse" data-bs-target="#tResultSubmenu" aria-expanded="<?php echo in_array($tp_page, ['result_exam_routine', 'result_marks_entry_subject'], true) ? 'true' : 'false'; ?>" title="Result Module">
+            <a href="#" data-bs-toggle="collapse" data-bs-target="#tResultSubmenu" aria-expanded="<?php echo in_array($tp_page, ['result_exam_routine', 'result_marks_entry_subject', 'result_formative_entry', 'result_formative_report', 'teacher_questions'], true) ? 'true' : 'false'; ?>" title="Result Module">
                 <span class="d-flex align-items-center gap-2">
                     <i class="fa-solid fa-graduation-cap menu-icon"></i>
                     <span class="menu-text">Result Module</span>
                 </span>
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
-            <ul class="collapse submenu <?php echo in_array($tp_page, ['result_exam_routine', 'result_marks_entry_subject'], true) ? 'show' : ''; ?>" id="tResultSubmenu">
+            <ul class="collapse submenu <?php echo in_array($tp_page, ['result_exam_routine', 'result_marks_entry_subject', 'result_formative_entry', 'result_formative_report', 'teacher_questions'], true) ? 'show' : ''; ?>" id="tResultSubmenu">
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#tExamProcedureSubmenu" aria-expanded="true" title="Exam Procedure">
                         <span>Exam Procedure</span>
@@ -83,6 +83,9 @@ $tp_brand_icon_data_uri = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d
                     <ul class="collapse submenu submenu-nested show" id="tExamProcedureSubmenu">
                         <li><a href="index.php?page=result_exam_routine" class="<?php echo $tp_page === 'result_exam_routine' ? 'active' : ''; ?>">Exam Routine</a></li>
                         <li><a href="index.php?page=result_marks_entry_subject" class="<?php echo $tp_page === 'result_marks_entry_subject' ? 'active' : ''; ?>">Marks Entry (Subject)</a></li>
+                        <li><a href="index.php?page=result_formative_entry" class="<?php echo $tp_page === 'result_formative_entry' ? 'active' : ''; ?>">Formative / Class Test Entry</a></li>
+                        <li><a href="index.php?page=result_formative_report" class="<?php echo $tp_page === 'result_formative_report' ? 'active' : ''; ?>">Formative / Class Test Report</a></li>
+                        <li><a href="index.php?page=teacher_questions" class="<?php echo $tp_page === 'teacher_questions' ? 'active' : ''; ?>">Question Upload</a></li>
                     </ul>
                 </li>
             </ul>
@@ -90,15 +93,16 @@ $tp_brand_icon_data_uri = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d
 
         <!-- E-Learning Module -->
         <li class="has-submenu">
-            <a href="#" data-bs-toggle="collapse" data-bs-target="#tElearningSubmenu" aria-expanded="<?php echo in_array($tp_page, ['homework', 'live_class', 'recorded_class'], true) ? 'true' : 'false'; ?>" title="E-Learning Module">
+            <a href="#" data-bs-toggle="collapse" data-bs-target="#tElearningSubmenu" aria-expanded="<?php echo in_array($tp_page, ['homework', 'lesson_plan', 'live_class', 'recorded_class'], true) ? 'true' : 'false'; ?>" title="E-Learning Module">
                 <span class="d-flex align-items-center gap-2">
                     <i class="fa-solid fa-laptop menu-icon"></i>
                     <span class="menu-text">E-Learning Module</span>
                 </span>
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
-            <ul class="collapse submenu <?php echo in_array($tp_page, ['homework', 'live_class', 'recorded_class'], true) ? 'show' : ''; ?>" id="tElearningSubmenu">
+            <ul class="collapse submenu <?php echo in_array($tp_page, ['homework', 'lesson_plan', 'live_class', 'recorded_class'], true) ? 'show' : ''; ?>" id="tElearningSubmenu">
                 <li><a href="index.php?page=homework" class="<?php echo $tp_page === 'homework' ? 'active' : ''; ?>">Homework</a></li>
+                <li><a href="index.php?page=lesson_plan" class="<?php echo $tp_page === 'lesson_plan' ? 'active' : ''; ?>">Lesson Plan</a></li>
                 <li><a href="index.php?page=live_class" class="<?php echo $tp_page === 'live_class' ? 'active' : ''; ?>">Live Class</a></li>
                 <li><a href="index.php?page=recorded_class" class="<?php echo $tp_page === 'recorded_class' ? 'active' : ''; ?>">Recorded Class</a></li>
             </ul>

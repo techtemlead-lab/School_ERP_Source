@@ -288,6 +288,7 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
                         <li><a href="index.php?page=result_exam_parts">Exam Parts</a></li>
                         <li><a href="index.php?page=result_lock_control">Result Lock/Unlock</a></li>
                         <li><a href="index.php?page=result_assign_exams">Assign Exams</a></li>
+                        <li><a href="index.php?page=result_formative_settings">Formative / Class Test</a></li>
                         <li><a href="index.php?page=result_assign_subject_teacher">Assign Subject to Teacher</a></li>
                         <li><a href="index.php?page=result_working_days">Working Days</a></li>
                     </ul>
@@ -304,6 +305,8 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
                         <li><a href="index.php?page=result_attendance_exam">Attendance (Exam)</a></li>
                         <li><a href="index.php?page=result_exam_seat_plan">Exam Seat Plan</a></li>
                         <li><a href="index.php?page=result_marks_entry_subject">Marks Entry (Subject)</a></li>
+                        <li><a href="index.php?page=result_formative_entry">Formative / Class Test Entry</a></li>
+                        <li><a href="index.php?page=result_formative_report">Formative / Class Test Report</a></li>
                         <li><a href="index.php?page=result_marks_entry_exam">Marks Entry (Exam)</a></li>
                         <li><a href="index.php?page=result_exam_fee_settings">Exam Fee Gateway Settings</a></li>
                         <li><a href="index.php?page=result_exam_fee_collection">Exam Fee Online Payments</a></li>
@@ -316,6 +319,7 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
                     </a>
                     <ul class="collapse submenu submenu-nested" id="resultReportsSubmenu">
                         <li><a href="index.php?page=result_download_admit_card">Download Admit Card</a></li>
+                        <li><a href="index.php?page=result_admit_card_customize">Customize Admit Card</a></li>
                         <li><a href="index.php?page=result_attendance_blank_sheet">Attendance Blank Sheet</a></li>
                         <li><a href="index.php?page=result_marks_entry_blank_sheet">Marks Entry Blank Sheet</a></li>
                         <li><a href="index.php?page=result_tabulation_sheet">Tabulation Sheet</a></li>
@@ -401,6 +405,7 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
                         <i class="fa-solid fa-angles-down small"></i>
                     </a>
                     <ul class="collapse submenu submenu-nested" id="scholarshipWelfareSubmenu">
+                        <li><a href="index.php?page=scholarship_applications">Scholarship Applications</a></li>
                         <li><a href="index.php?page=scholarship_types">Scholarship Types</a></li>
                         <li><a href="index.php?page=scholarship_award">Assign Scholarship</a></li>
                         <li><a href="index.php?page=scholarship_disbursement">Process Disbursement</a></li>
@@ -425,6 +430,7 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
             <ul class="collapse submenu" id="questionManagementSubmenu">
                 <li><a href="index.php?page=result_question_create">Create Question</a></li>
                 <li><a href="index.php?page=result_question_list">Question List</a></li>
+                <li><a href="index.php?page=teacher_questions">Teacher Questions</a></li>
             </ul>
         </li>
         <?php endif; // perm: question_management ?>
@@ -441,6 +447,7 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
             </a>
             <ul class="collapse submenu" id="elearningModuleSubmenu">
                 <li><a href="index.php?page=homework">Homework</a></li>
+                <li><a href="index.php?page=lesson_plan">Lesson Plan</a></li>
                 <li><a href="index.php?page=live_class">Live Class</a></li>
                 <li><a href="index.php?page=live_class_settings">Live Class Setting</a></li>
                 <li><a href="index.php?page=recorded_class">Recorded Class</a></li>
@@ -654,10 +661,11 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
             <ul class="collapse submenu" id="canteenModuleSubmenu">
                 <li><a href="index.php?page=canteen_pos">Sales (POS)</a></li>
                 <li><a href="index.php?page=canteen_due">Due Collection</a></li>
-                <?php if (($_SESSION['is_super_admin'] ?? true) || ($_SESSION['user_role'] ?? '') === 'Admin'): ?>
+                <?php if (!empty($_SESSION['is_super_admin']) || ($_SESSION['user_role'] ?? '') === 'Admin'): ?>
                     <li><a href="index.php?page=canteen_menu">Items</a></li>
                     <li><a href="index.php?page=canteen_raw_materials">Raw Materials</a></li>
                     <li><a href="index.php?page=canteen_purchase">Purchase</a></li>
+                    <li><a href="index.php?page=canteen_supplier">Supplier Payment</a></li>
                     <li><a href="index.php?page=canteen_stock_adjustment">Stock Adjustment</a></li>
                     <li><a href="index.php?page=canteen_reports">Reports</a></li>
                     <li><a href="index.php?page=canteen_settings">Settings</a></li>
@@ -687,8 +695,9 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
                 <li><a href="index.php?page=sms_users_students">SMS User (Students)</a></li>
                 <li><a href="index.php?page=sms_users_employees">SMS User (Employees)</a></li>
                 <!-- User Permission: শুধু Super Admin দেখবে/ব্যবহার করবে, 'Admin' টাইপ system_user না -->
-                <?php if ($um_is_super): ?>
+                <?php if ($um_is_super || $um_is_admin): ?>
                 <li><a href="index.php?page=user_permissions">User Permission</a></li>
+                <li><a href="index.php?page=user_permissions&mode=role">Role Permission</a></li>
                 <?php endif; ?>
             </ul>
         </li>
