@@ -152,6 +152,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                 <?php if (sb_page_ok($pdo, 'current_student_search')): ?><li><a href="index.php?page=current_student_search">Current Student Search</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'archive_student_search')): ?><li><a href="index.php?page=archive_student_search">Archive Student Search</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'student_import')): ?><li><a href="index.php?page=student_import">Import Students (Excel/CSV/TXT)</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'student_bulk_edit')): ?><li><a href="index.php?page=student_bulk_edit">Bulk Quick Edit (Spreadsheet)</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'student_switch')): ?><li><a href="index.php?page=student_switch">Student Switch Process</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'student_branch_transfer')): ?><li><a href="index.php?page=student_branch_transfer">Student Branch Transfer</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'print_student_id_card')): ?><li><a href="index.php?page=print_student_id_card">Print Students ID Card</a></li><?php endif; ?>
@@ -194,7 +195,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
             <ul class="collapse submenu" id="attendanceModuleSubmenu">
-                <?php if (sb_any_ok($pdo, ['attendance_today', 'attendance_manual', 'attendance_absent_list', 'attendance_details', 'attendance_daily_summary', 'attendance_monthly_summary'])): ?>
+                <?php if (sb_any_ok($pdo, ['attendance_today', 'attendance_manual', 'attendance_rfid_kiosk', 'attendance_absent_list', 'attendance_details', 'attendance_daily_summary', 'attendance_monthly_summary'])): ?>
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#studentAttendanceSubmenu" aria-expanded="false" title="Student Attendance">
                         <span>Student Attendance</span>
@@ -203,6 +204,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                     <ul class="collapse submenu submenu-nested" id="studentAttendanceSubmenu">
                         <?php if (sb_page_ok($pdo, 'attendance_today')): ?><li><a href="index.php?page=attendance_today">Todays Attendance</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'attendance_manual')): ?><li><a href="index.php?page=attendance_manual">Manual Attendance</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'attendance_rfid_kiosk')): ?><li><a href="index.php?page=attendance_rfid_kiosk">RFID / Card Live Kiosk</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'attendance_absent_list')): ?><li><a href="index.php?page=attendance_absent_list">Absent Student List</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'attendance_details')): ?><li><a href="index.php?page=attendance_details">Attendance Details</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'attendance_daily_summary')): ?><li><a href="index.php?page=attendance_daily_summary">Daily Attendance Summary</a></li><?php endif; ?>
@@ -345,7 +347,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                     </ul>
                 </li>
                 <?php endif; ?>
-                <?php if (sb_any_ok($pdo, ['result_download_admit_card', 'result_admit_card_customize', 'result_attendance_blank_sheet', 'result_marks_entry_blank_sheet', 'result_tabulation_sheet', 'result_students_merit_list', 'result_students_report_card', 'result_final_aggregated_result', 'result_subject_analysis', 'result_student_progress', 'result_section_comparison', 'result_performer_alert', 'result_marks_pending', 'result_bulk_pdf_export', 'result_multiyear_cgpa'])): ?>
+                <?php if (sb_any_ok($pdo, ['result_download_admit_card', 'result_admit_card_customize', 'result_attendance_blank_sheet', 'result_marks_entry_blank_sheet', 'result_tabulation_sheet', 'result_students_merit_list', 'result_students_report_card', 'result_final_aggregated_result', 'result_summary_report', 'result_subject_analysis', 'result_student_progress', 'result_section_comparison', 'result_performer_alert', 'result_marks_pending', 'result_bulk_pdf_export', 'result_multiyear_cgpa'])): ?>
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#resultReportsSubmenu" aria-expanded="false" title="Result Reports">
                         <span>Result Reports</span>
@@ -360,6 +362,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                         <?php if (sb_page_ok($pdo, 'result_students_merit_list')): ?><li><a href="index.php?page=result_students_merit_list">Students Merit List</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_students_report_card')): ?><li><a href="index.php?page=result_students_report_card">Students Report Card</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_final_aggregated_result')): ?><li><a href="index.php?page=result_final_aggregated_result">Final Aggregated Result</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_summary_report')): ?><li><a href="index.php?page=result_summary_report">Result Summary (Class &amp; Gender)</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_subject_analysis')): ?><li><a href="index.php?page=result_subject_analysis">Subject-wise Analysis</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_student_progress')): ?><li><a href="index.php?page=result_student_progress">Student Progress Tracking</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_section_comparison')): ?><li><a href="index.php?page=result_section_comparison">Class/Section Comparison</a></li><?php endif; ?>

@@ -59,6 +59,7 @@ return [
             ['type'=>'leaf','key'=>'current_student_search','label'=>'Current Student Search'],
             ['type'=>'leaf','key'=>'archive_student_search','label'=>'Archive Student Search'],
             ['type'=>'leaf','key'=>'student_import','label'=>'Import Students (Excel/CSV/TXT)'],
+            ['type'=>'leaf','key'=>'student_bulk_edit','label'=>'Bulk Quick Edit (Spreadsheet)'],
             ['type'=>'leaf','key'=>'student_switch','label'=>'Student Switch Process'],
             ['type'=>'leaf','key'=>'student_branch_transfer','label'=>'Student Branch Transfer'],
             ['type'=>'leaf','key'=>'print_student_id_card','label'=>'Print Students ID Card'],
@@ -86,6 +87,7 @@ return [
             ['type'=>'group','key'=>'studentAttendanceSubmenu','label'=>'Student Attendance','children'=>[
                 ['key'=>'attendance_today','label'=>'Todays Attendance'],
                 ['key'=>'attendance_manual','label'=>'Manual Attendance'],
+                ['key'=>'attendance_rfid_kiosk','label'=>'RFID / Card Live Kiosk'],
                 ['key'=>'attendance_absent_list','label'=>'Absent Student List'],
                 ['key'=>'attendance_details','label'=>'Attendance Details'],
                 ['key'=>'attendance_daily_summary','label'=>'Daily Attendance Summary'],
@@ -169,6 +171,7 @@ return [
                 ['key'=>'result_students_merit_list','label'=>'Students Merit List'],
                 ['key'=>'result_students_report_card','label'=>'Students Report Card'],
                 ['key'=>'result_final_aggregated_result','label'=>'Final Aggregated Result'],
+                ['key'=>'result_summary_report','label'=>'Result Summary (Class &amp; Gender)'],
                 ['key'=>'result_subject_analysis','label'=>'Subject-wise Analysis'],
                 ['key'=>'result_student_progress','label'=>'Student Progress Tracking'],
                 ['key'=>'result_section_comparison','label'=>'Class/Section Comparison'],
