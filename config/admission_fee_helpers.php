@@ -104,6 +104,16 @@ if (!function_exists('af_ensure_tables')) {
             'eps_password' => "VARCHAR(150) NULL",
             'eps_hash_key' => "VARCHAR(150) NULL",
             'eps_sandbox' => "TINYINT(1) NOT NULL DEFAULT 1",
+            // Islami Bank (mCash / CellFin / Direct Bank Deposit / iPay Auto Gateway)
+            'mcash_number' => "VARCHAR(30) DEFAULT ''",
+            'mcash_type' => "VARCHAR(20) DEFAULT 'Merchant'",
+            'cellfin_number' => "VARCHAR(30) DEFAULT ''",
+            'ibbl_account_no' => "VARCHAR(50) DEFAULT ''",
+            'ibbl_branch_name' => "VARCHAR(100) DEFAULT ''",
+            'ibbl_merchant_id' => "VARCHAR(100) DEFAULT ''",
+            'ibbl_api_key' => "TEXT NULL",
+            'ibbl_api_secret' => "TEXT NULL",
+            'ibbl_sandbox' => "TINYINT(1) DEFAULT 1",
             // কোন কোন Finance Account Head অনলাইনে (Auto Gateway / Manual bKash-Nagad) পরিশোধ
             // করা যাবে — কমা দিয়ে আলাদা করা head id এর লিস্ট। খালি থাকলে "সব হেড" ধরা হয়
             // (পুরনো ইনস্টলেশনে আগের মতোই কাজ করবে)।
@@ -199,16 +209,20 @@ if (!function_exists('af_gateway_settings')) {
             return [
                 'ac_head_id' => null, 'online_payment_enabled' => 1,
                 'manual_enabled' => 0, 'bkash_number' => '', 'bkash_type' => 'Personal',
-                'nagad_number' => '', 'nagad_type' => 'Personal', 'manual_instructions' => '',
+                'nagad_number' => '', 'nagad_type' => 'Personal',
+                'mcash_number' => '', 'mcash_type' => 'Merchant',
+                'cellfin_number' => '', 'ibbl_account_no' => '', 'ibbl_branch_name' => '',
+                'manual_instructions' => '',
                 'auto_enabled' => 0, 'auto_provider' => 'sslcommerz',
                 'sslcz_store_id' => '', 'sslcz_store_password' => '', 'sslcz_sandbox' => 1,
                 'shurjopay_username' => '', 'shurjopay_password' => '', 'shurjopay_prefix' => '', 'shurjopay_sandbox' => 1,
                 'paystation_merchant_id' => '', 'paystation_password' => '', 'paystation_sandbox' => 1,
                 'eps_merchant_id' => '', 'eps_username' => '', 'eps_password' => '', 'eps_hash_key' => '', 'eps_sandbox' => 1,
+                'ibbl_merchant_id' => '', 'ibbl_api_key' => '', 'ibbl_api_secret' => '', 'ibbl_sandbox' => 1,
                 'online_head_ids' => '',
             ];
         }
-        foreach (['sslcz_store_password', 'shurjopay_password', 'paystation_password', 'eps_password', 'eps_hash_key'] as $sk) {
+        foreach (['sslcz_store_password', 'shurjopay_password', 'paystation_password', 'eps_password', 'eps_hash_key', 'ibbl_api_key', 'ibbl_api_secret'] as $sk) {
             if (!empty($row[$sk])) {
                 $row[$sk] = erp_secret_decrypt((string) $row[$sk]);
             }
@@ -242,6 +256,19 @@ if (!function_exists('af_head_online_allowed')) {
     }
 }
 
+/** Manual চ্যানেলের (bKash / Nagad / IBBL mCash / CellFin / Bank Account) অন্তত একটি নম্বর সেট করা আছে কিনা */
+if (!function_exists('af_manual_channels_ready')) {
+    function af_manual_channels_ready(array $gw): bool
+    {
+        foreach (['bkash_number', 'nagad_number', 'mcash_number', 'cellfin_number', 'ibbl_account_no'] as $k) {
+            if (trim((string) ($gw[$k] ?? '')) !== '') {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
 /** বর্তমানে Active করা Auto Provider-এর প্রয়োজনীয় Credential সব ভরা আছে কিনা — থাকলেই "Pay Online" অপশন দেখানো হবে */
 if (!function_exists('af_auto_gateway_ready')) {
     function af_auto_gateway_ready(array $gw): bool
@@ -254,6 +281,8 @@ if (!function_exists('af_auto_gateway_ready')) {
                 return !empty($gw['paystation_merchant_id']) && !empty($gw['paystation_password']);
             case 'eps':
                 return !empty($gw['eps_merchant_id']) && !empty($gw['eps_username']) && !empty($gw['eps_password']);
+            case 'ibbl_ipay':
+                return !empty($gw['ibbl_merchant_id']) && !empty($gw['ibbl_api_key']) && !empty($gw['ibbl_api_secret']);
             case 'sslcommerz':
             default:
                 return !empty($gw['sslcz_store_id']) && !empty($gw['sslcz_store_password']);
@@ -265,7 +294,13 @@ if (!function_exists('af_auto_gateway_ready')) {
 if (!function_exists('af_provider_label')) {
     function af_provider_label(string $provider): string
     {
-        return ['sslcommerz' => 'SSLCommerz', 'shurjopay' => 'ShurjoPay', 'paystation' => 'PayStation', 'eps' => 'EPS'][$provider] ?? $provider;
+        return [
+            'sslcommerz' => 'SSLCommerz',
+            'shurjopay'  => 'ShurjoPay',
+            'paystation' => 'PayStation',
+            'eps'        => 'EPS',
+            'ibbl_ipay'  => 'Islami Bank (iPay / mCash / CellFin)',
+        ][$provider] ?? $provider;
     }
 }
 
