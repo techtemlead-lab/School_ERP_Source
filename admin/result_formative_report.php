@@ -28,7 +28,7 @@ $group_id   = (int) ($_GET['group_id'] ?? 0);
 $is_teacher_ctx = $result_portal_role === 'teacher';
 $me_teacher_id  = $is_teacher_ctx ? (int) ($_SESSION['teacher_id'] ?? 0) : 0;
 $groups = $class_id ? ee_groups_of_class($pdo, $class_id) : [];
-if ($groups && !isset($groups[$group_id])) { $group_id = 0; }
+if (!$groups || !isset($groups[$group_id])) { $group_id = 0; }
 $need_group = $class_id && $groups && $group_id <= 0;
 $all_selected = $class_id && $shift_id && $section_id && $term_id && $subject_id && !$need_group;
 
@@ -46,9 +46,12 @@ if ($is_teacher_ctx) {
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status='Active' ORDER BY shift_name ASC")->fetchAll();
 $sections = [];
 if ($class_id && $shift_id) {
-    $q = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE class_id=? AND shift_id=? AND status='Active' ORDER BY section_name ASC");
-    $q->execute([$class_id, $shift_id]); $sections = $q->fetchAll();
+    $sw = ['class_id=?', 'shift_id=?', "status='Active'"]; $sp = [$class_id, $shift_id];
+    branch_apply_filter($sw, $sp);
+    $q = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE " . implode(' AND ', $sw) . " ORDER BY section_name ASC");
+    $q->execute($sp); $sections = $q->fetchAll();
 }
+if ($section_id > 0 && !in_array($section_id, array_map(fn($r) => (int) $r['id'], $sections), true)) { $section_id = 0; }
 $tq = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id=? AND status='Active' ORDER BY rank ASC");
 $tq->execute([$sid]); $terms = $tq->fetchAll();
 $subjects = [];
@@ -62,6 +65,8 @@ if ($class_id) {
         $subjects = array_values(array_filter($subjects, function ($s) use ($ok) { return isset($ok[(int) $s['id']]); }));
     }
 }
+if ($subject_id > 0 && !in_array($subject_id, array_map(fn($r) => (int) $r['id'], $subjects), true)) { $subject_id = 0; }
+$all_selected = $class_id && $shift_id && $section_id && $term_id && $subject_id && !$need_group;
 $nm = function (array $rows, int $id, string $col): string { foreach ($rows as $r) { if ((int) $r['id'] === $id) { return (string) $r[$col]; } } return ''; };
 
 $setting = null; $components = []; $tests = []; $rows = []; $problem = '';

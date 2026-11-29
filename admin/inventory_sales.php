@@ -238,7 +238,9 @@ $page_settings = inv_get_settings($pdo);
                     </div>
                 </div>
 
+                <?php if (perm_action_allowed($pdo, 'inventory_sales', 'add')): ?>
                 <button type="submit" name="sale_submit" class="btn btn-primary">Confirm Sale & Generate Invoice</button>
+                <?php endif; ?>
             </form>
         </div>
 

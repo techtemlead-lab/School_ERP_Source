@@ -8,6 +8,7 @@
 // সেট করা আছে সেগুলো ডিফল্টভাবে টিক দেওয়া থাকে, কিন্তু চাইলে Admin নিজে যেকোনো কম্বিনেশন সিলেক্ট করতে পারবে।
 
 require_once __DIR__ . '/../config/report_card_helpers.php';
+require_once __DIR__ . '/../config/class_scope_filter.php';
 
 $pdo->exec(
     "CREATE TABLE IF NOT EXISTS exam_attendance_subject (
@@ -71,6 +72,7 @@ $searched     = isset($_GET['search_result']);
 $f_session_id = (int) ($_GET['session_id'] ?? $current_session_id);
 $f_class_id   = (int) ($_GET['class_id'] ?? 0);
 $f_group_id   = (int) ($_GET['group_id'] ?? 0);
+if ($f_class_id > 0 && !csf_class_has_group($pdo, $f_class_id)) { $f_group_id = 0; }
 $f_shift_id   = (int) ($_GET['shift_id'] ?? 0);
 $f_section_id = (int) ($_GET['section_id'] ?? 0);
 $f_term_ids   = array_values(array_filter(array_map('intval', (array) ($_GET['term_ids'] ?? []))));
@@ -246,7 +248,7 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
                 <select name="group_id" class="form-select">
                     <option value="0">All Groups</option>
                     <?php foreach ($groups as $g): ?>
-                        <option value="<?php echo (int) $g['id']; ?>" <?php echo $f_group_id === (int) $g['id'] ? 'selected' : ''; ?>><?php echo farv($g['group_name']); ?></option>
+                        <option value="<?php echo (int) $g['id']; ?>" data-class="<?php echo (int) $g['class_id']; ?>" <?php echo $f_group_id === (int) $g['id'] ? 'selected' : ''; ?>><?php echo farv($g['group_name']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>

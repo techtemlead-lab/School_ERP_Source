@@ -75,12 +75,16 @@ $dues = $idue_stmt->fetchAll();
                             <td>৳<?php echo number_format($d['paid_amount'],2); ?></td>
                             <td class="text-danger fw-bold">৳<?php echo number_format($d['due_amount'],2); ?></td>
                             <td>
+                                <?php if (perm_action_allowed($pdo, 'inventory_due', 'edit') || perm_action_allowed($pdo, 'inventory_due', 'add')): ?>
                                 <form method="POST" class="d-flex gap-1">
                                     <?php echo csrf_field(); ?>
                                     <input type="hidden" name="sale_id" value="<?php echo (int)$d['id']; ?>">
                                     <input type="number" step="0.01" min="0.01" max="<?php echo (float)$d['due_amount']; ?>" name="collect_amount" class="form-control form-control-sm" placeholder="Amount" required>
                                     <button type="submit" name="collect_due" class="btn btn-sm btn-success">জমা</button>
                                 </form>
+                                <?php else: ?>
+                                <span class="text-muted small">View only</span>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; else: ?>

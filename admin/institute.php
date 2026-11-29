@@ -1,6 +1,9 @@
 <?php
 require_once __DIR__ . '/../config/website_settings.php';
+require_once __DIR__ . '/../config/website_templates.php';
 ws_ensure_schema($pdo);
+$wt_state = wt_resolve_state($pdo);
+$inst_can_edit = function_exists('perm_action_allowed') ? perm_action_allowed($pdo, 'institute', 'edit') : true;
 
 // admin/institute.php - Institute Settings (এখন আসল DB backend সহ)
 $institute_msg = $_SESSION['institute_msg'] ?? '';
@@ -57,25 +60,55 @@ function institute_handle_upload(string $field): array
 // -----------------------------------------------------------
 // POST Handlers
 // -----------------------------------------------------------
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['update_institute']) || isset($_POST['update_general_info']) || isset($_POST['update_admission_type']))) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['update_institute']) || isset($_POST['save_website_template']) || isset($_POST['update_general_info']) || isset($_POST['update_admission_type']))) {
 
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['institute_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+    } elseif (!$inst_can_edit) {
+        $_SESSION['institute_err'] = 'আপনার Institute Settings পরিবর্তন করার অনুমতি নেই।';
+    } elseif (isset($_POST['save_website_template'])) {
+        $actor = (string) ($_SESSION['admin_user'] ?? ($_SESSION['username'] ?? 'admin'));
+        $res = wt_apply_school_choice($pdo, $_POST, null, $actor);
+        if (empty($res['ok'])) {
+            $_SESSION['institute_err'] = $res['error'] ?? 'Website template is locked.';
+        } else {
+            $newSt = $res['state'];
+            sec_log_activity($pdo, 'Institute Settings', 'Update', "Website Template আপডেট করা হয়েছে ({$newSt['active_theme']} / {$newSt['active_palette']})");
+            $_SESSION['institute_msg'] = !empty($res['locked_after'])
+                ? 'Website template & color theme saved and automatically locked!'
+                : 'Website template & color theme সফলভাবে সেভ হয়েছে!';
+        }
     } elseif (isset($_POST['update_institute'])) {
         $facebook_page = erp_safe_url(trim($_POST['facebook_page'] ?? ''), false);
         $youtube_video = erp_safe_url(trim($_POST['youtube_video'] ?? ''), false);
         $admin_theme   = trim($_POST['admin_theme'] ?? 'Deep Green');
-        $website_theme = trim($_POST['website_theme'] ?? 'E-Learning');
 
         if (!in_array($admin_theme, ['Deep Green', 'Dark'], true)) $admin_theme = 'Deep Green';
-        if (!in_array($website_theme, ['E-Learning', 'Standard', 'Govt Theme-1'], true)) $website_theme = 'E-Learning';
 
         $stmt = $pdo->prepare(
-            "UPDATE institute_settings SET facebook_page = ?, youtube_video = ?, admin_theme = ?, website_theme = ? WHERE id = 1"
+            "UPDATE institute_settings SET facebook_page = ?, youtube_video = ?, admin_theme = ? WHERE id = 1"
         );
-        $stmt->execute([$facebook_page ?: null, $youtube_video ?: null, $admin_theme, $website_theme]);
-        sec_log_activity($pdo, 'Institute Settings', 'Update', "Institute Settings আপডেট করা হয়েছে (Admin Theme: {$admin_theme}, Website Theme: {$website_theme})");
+        $stmt->execute([$facebook_page ?: null, $youtube_video ?: null, $admin_theme]);
+        sec_log_activity($pdo, 'Institute Settings', 'Update', "Institute Settings আপডেট করা হয়েছে (Admin Theme: {$admin_theme})");
         $_SESSION['institute_msg'] = 'Institute Settings সফলভাবে সেভ হয়েছে!';
+
+        if (isset($_POST['website_theme']) || isset($_POST['website_palette']) || isset($_POST['website_primary_color']) || isset($_POST['website_accent_color'])) {
+            if (!empty($wt_state['is_locked'])) {
+                $attemptedChange = (isset($_POST['website_theme']) && wt_normalize_theme($_POST['website_theme']) !== $wt_state['active_theme'])
+                    || (isset($_POST['website_palette']) && trim((string) $_POST['website_palette']) !== $wt_state['active_palette']);
+                if ($attemptedChange) {
+                    $_SESSION['institute_err'] = $wt_state['lock_reason'] === 'master_locked'
+                        ? 'Website template & color theme locked by Super Admin. Contact platform support to re-enable. Other settings were saved.'
+                        : 'Website template & color theme locked after selection. Contact platform support to re-enable. Other settings were saved.';
+                }
+            } else {
+                $actor = (string) ($_SESSION['admin_user'] ?? ($_SESSION['username'] ?? 'admin'));
+                $res = wt_apply_school_choice($pdo, $_POST, null, $actor);
+                if (!empty($res['locked_after'])) {
+                    $_SESSION['institute_msg'] = 'Institute Settings & Website Template saved and template locked!';
+                }
+            }
+        }
 
     } elseif (isset($_POST['update_general_info'])) {
         $eiin_no        = trim($_POST['eiin_no'] ?? '');
@@ -242,7 +275,7 @@ function institute_sanitize_richtext(string $html): string
                 <label class="col-sm-3 col-form-label fw-bold text-end" style="font-size: 13.5px;">Youtube Video</label>
                 <div class="col-sm-6"><input type="text" name="youtube_video" class="form-control" value="<?php echo iv($settings['youtube_video']); ?>"></div>
             </div>
-            <div class="row mb-3 align-items-center">
+            <div class="row mb-4 align-items-center">
                 <label class="col-sm-3 col-form-label fw-bold text-end" style="font-size: 13.5px;">Admin Theme <span class="text-danger">*</span></label>
                 <div class="col-sm-6">
                     <select name="admin_theme" class="form-select">
@@ -251,20 +284,125 @@ function institute_sanitize_richtext(string $html): string
                     </select>
                 </div>
             </div>
-            <div class="row mb-4 align-items-center">
-                <label class="col-sm-3 col-form-label fw-bold text-end" style="font-size: 13.5px;">Website Theme <span class="text-danger">*</span></label>
-                <div class="col-sm-6">
-                    <select name="website_theme" class="form-select">
-                        <option value="E-Learning" <?php echo $settings['website_theme'] === 'E-Learning' ? 'selected' : ''; ?>>E-Learning</option>
-                        <option value="Standard" <?php echo $settings['website_theme'] === 'Standard' ? 'selected' : ''; ?>>Standard</option>
-                        <option value="Govt Theme-1" <?php echo $settings['website_theme'] === 'Govt Theme-1' ? 'selected' : ''; ?>>Govt Theme-1</option>
-                    </select>
+            <div class="row mb-4">
+                <div class="col-sm-6 offset-sm-3">
+                    <?php if ($inst_can_edit): ?>
+                    <button type="submit" name="update_institute" class="btn btn-primary px-4 fw-bold" style="background-color: #1e3a8a;">Submit</button>
+                    <?php endif; ?>
+                    <a href="index.php" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
-            <div class="row">
-                <div class="col-sm-6 offset-sm-3">
-                    <button type="submit" name="update_institute" class="btn btn-primary px-4 fw-bold" style="background-color: #1e3a8a;">Submit</button>
-                    <a href="index.php" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
+        </form>
+
+        <?php
+            $wt_catalog = wt_catalog();
+            $wt_palettes = wt_palettes();
+            $wt_locked = !empty($wt_state['is_locked']);
+            $wt_dis = ($wt_locked || !$inst_can_edit) ? 'disabled' : '';
+        ?>
+        <form method="POST" class="mt-4">
+            <?php echo csrf_field(); ?>
+            <input type="hidden" name="save_website_template" value="1">
+            <div class="card border">
+                <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span class="fw-bold"><i class="fa-solid fa-palette me-2 text-primary"></i>Website Template &amp; Color Theme</span>
+                    <span class="badge <?php echo $wt_locked ? 'bg-danger' : ($wt_state['is_demo'] ? 'bg-info text-dark' : 'bg-success'); ?>">
+                        <?php echo $wt_locked ? 'Locked' : ($wt_state['is_demo'] ? 'Demo Preview' : 'Unlocked'); ?>
+                    </span>
+                </div>
+                <div class="card-body">
+                    <?php if ($wt_state['is_demo']): ?>
+                        <div class="alert alert-info py-2 small mb-3">
+                            <i class="fa-solid fa-wand-magic-sparkles me-1"></i>
+                            <strong>Demo Mode: previewing all 6 templates &amp; 8 palettes.</strong>
+                        </div>
+                    <?php elseif ($wt_locked): ?>
+                        <div class="alert alert-warning py-2 small mb-3">
+                            <i class="fa-solid fa-lock me-1"></i>
+                            <?php if ($wt_state['lock_reason'] === 'master_locked'): ?>
+                                <strong>Website template &amp; color theme locked by Super Admin.</strong> Contact platform support to re-enable.
+                            <?php else: ?>
+                                <strong>Website template &amp; color theme locked after selection.</strong> Contact platform support to re-enable.
+                                <?php if ($wt_state['locked_at'] !== ''): ?>
+                                    <span class="text-muted ms-1">(Locked: <?php echo iv($wt_state['locked_at']); ?><?php echo $wt_state['locked_by'] !== '' ? ' by ' . iv($wt_state['locked_by']) : ''; ?>)</span>
+                                <?php endif; ?>
+                            <?php endif; ?>
+                        </div>
+                    <?php elseif ($wt_state['mode'] === 'first_save_lock'): ?>
+                        <div class="alert alert-warning py-2 small mb-3">
+                            <i class="fa-solid fa-triangle-exclamation me-1"></i>
+                            <strong>First-Time Selection:</strong> Once you save your template &amp; color theme, it will automatically lock.
+                        </div>
+                    <?php endif; ?>
+
+                    <h6 class="fw-bold small text-uppercase text-muted mb-2">Website Templates (6 Layouts)</h6>
+                    <div class="row g-3 mb-4">
+                        <?php foreach ($wt_catalog as $tKey => $tMeta):
+                            $isAct = ($wt_state['active_theme'] === $tKey);
+                        ?>
+                        <div class="col-md-4 col-sm-6">
+                            <label class="card h-100 border-2 <?php echo $isAct ? 'border-primary shadow-sm' : 'border-light-subtle'; ?>" style="cursor:<?php echo $wt_locked ? 'not-allowed' : 'pointer'; ?>; overflow:hidden; opacity:<?php echo ($wt_locked && !$isAct) ? '0.68' : '1'; ?>;">
+                                <div style="height:60px; background:<?php echo iv($tMeta['preview_bg']); ?>; position:relative; padding:10px 12px; color:#fff;">
+                                    <span class="badge bg-dark bg-opacity-50" style="font-size:10px;"><?php echo iv($tMeta['badge']); ?></span>
+                                    <?php if ($isAct): ?>
+                                        <span class="badge bg-light text-primary position-absolute top-0 end-0 m-2"><i class="fa-solid fa-check"></i> Active</span>
+                                    <?php endif; ?>
+                                </div>
+                                <div class="card-body p-2">
+                                    <div class="form-check mb-1">
+                                        <input class="form-check-input" type="radio" name="website_theme" value="<?php echo iv($tKey); ?>" <?php echo $isAct ? 'checked' : ''; ?> <?php echo $wt_dis; ?>>
+                                        <span class="form-check-label fw-bold small text-dark"><?php echo iv($tMeta['name']); ?></span>
+                                    </div>
+                                    <div class="text-muted" style="font-size:11.5px; line-height:1.35;"><?php echo iv($tMeta['description']); ?></div>
+                                </div>
+                            </label>
+                        </div>
+                        <?php endforeach; ?>
+                    </div>
+
+                    <h6 class="fw-bold small text-uppercase text-muted mb-2">Color Palette (8 Presets &amp; Custom)</h6>
+                    <div class="row g-2 mb-3">
+                        <?php foreach ($wt_palettes as $pKey => $pMeta):
+                            $pAct = ($wt_state['active_palette'] === $pKey);
+                        ?>
+                        <div class="col-md-3 col-sm-6">
+                            <label class="d-flex align-items-center gap-2 p-2 border rounded h-100 <?php echo $pAct ? 'border-primary bg-primary bg-opacity-10' : 'bg-white'; ?>" style="cursor:<?php echo $wt_locked ? 'not-allowed' : 'pointer'; ?>;">
+                                <input class="form-check-input m-0" type="radio" name="website_palette" value="<?php echo iv($pKey); ?>" <?php echo $pAct ? 'checked' : ''; ?> <?php echo $wt_dis; ?>>
+                                <span class="d-inline-flex gap-1">
+                                    <span style="width:14px;height:14px;border-radius:3px;background:<?php echo iv($pMeta['primary']); ?>;display:inline-block;"></span>
+                                    <span style="width:14px;height:14px;border-radius:3px;background:<?php echo iv($pMeta['accent']); ?>;display:inline-block;"></span>
+                                </span>
+                                <span class="small fw-semibold text-dark" style="font-size:12px; line-height:1.2;"><?php echo iv($pMeta['label']); ?></span>
+                            </label>
+                        </div>
+                        <?php endforeach; ?>
+                    </div>
+
+                    <div class="row g-3 align-items-end mb-3">
+                        <div class="col-sm-4">
+                            <label class="form-label fw-bold small mb-1">Custom Primary Color</label>
+                            <div class="input-group input-group-sm">
+                                <input type="color" class="form-control form-control-color" value="<?php echo iv($wt_state['primary_color'] ?: '#004E54'); ?>" oninput="document.getElementById('instPrimHex').value=this.value.toUpperCase();" <?php echo $wt_dis; ?>>
+                                <input type="text" id="instPrimHex" name="website_primary_color" class="form-control" value="<?php echo iv($wt_state['primary_color']); ?>" placeholder="#004E54" <?php echo $wt_dis; ?>>
+                            </div>
+                        </div>
+                        <div class="col-sm-4">
+                            <label class="form-label fw-bold small mb-1">Custom Accent Color</label>
+                            <div class="input-group input-group-sm">
+                                <input type="color" class="form-control form-control-color" value="<?php echo iv($wt_state['accent_color'] ?: '#D97706'); ?>" oninput="document.getElementById('instAccHex').value=this.value.toUpperCase();" <?php echo $wt_dis; ?>>
+                                <input type="text" id="instAccHex" name="website_accent_color" class="form-control" value="<?php echo iv($wt_state['accent_color']); ?>" placeholder="#D97706" <?php echo $wt_dis; ?>>
+                            </div>
+                        </div>
+                        <div class="col-sm-4 text-muted small">
+                            <strong>Custom Brand Colors</strong> সিলেক্ট করলে কাস্টম hex কার্যকর হবে।
+                        </div>
+                    </div>
+
+                    <?php if (!$wt_locked && $inst_can_edit): ?>
+                    <button type="submit" class="btn btn-primary fw-bold px-4" style="background-color:#0f766e;border-color:#0f766e;">
+                        <i class="fa-solid fa-check-double me-1"></i> Save Template &amp; Color Theme
+                    </button>
+                    <?php endif; ?>
                 </div>
             </div>
         </form>
@@ -378,7 +516,9 @@ function institute_sanitize_richtext(string $html): string
             </div>
             <div class="row">
                 <div class="col-sm-8 offset-sm-3">
+                    <?php if ($inst_can_edit): ?>
                     <button type="submit" name="update_general_info" class="btn btn-primary px-4 fw-bold" style="background-color: #1e3a8a;">Submit</button>
+                    <?php endif; ?>
                     <a href="index.php" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
@@ -416,7 +556,9 @@ function institute_sanitize_richtext(string $html): string
             </div>
             <div class="row">
                 <div class="col-sm-8 offset-sm-3">
+                    <?php if ($inst_can_edit): ?>
                     <button type="submit" name="update_admission_type" class="btn btn-primary px-4 fw-bold" style="background-color: #1e3a8a;">Submit</button>
+                    <?php endif; ?>
                     <a href="index.php?page=admission_selection" class="btn btn-outline-primary px-4 fw-bold ms-2">Go to Admission Module</a>
                 </div>
             </div>

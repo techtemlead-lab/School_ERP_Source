@@ -32,6 +32,10 @@ if ($f_session_id) {
     $t->execute([$f_session_id]);
     $terms = $t->fetchAll();
 }
+if ($f_term_id && !in_array($f_term_id, array_map(fn($r) => (int) $r['id'], $terms), true)) {
+    $f_term_id = 0;
+    $f_part_id = 0;
+}
 $parts = [];
 if ($f_term_id && $f_class_id) {
     // exam_parts টেবিল Term-ভিত্তিক না, Session-ভিত্তিক — একটা নির্দিষ্ট Term-এ আসলে কোন
@@ -45,6 +49,9 @@ if ($f_term_id && $f_class_id) {
     );
     $p->execute([$f_class_id, $f_term_id]);
     $parts = $p->fetchAll();
+}
+if ($f_part_id && !in_array($f_part_id, array_map(fn($r) => (int) $r['id'], $parts), true)) {
+    $f_part_id = 0;
 }
 
 // grade bands (remarks কলামসহ — Auto Remark ফিচারের জন্য দরকার)
@@ -316,7 +323,7 @@ unset($_SESSION['bpe_err']);
         <div class="row g-3">
             <div class="col-md-3">
                 <label class="form-label fw-bold">Session</label>
-                <select name="session_id" class="form-select" onchange="this.form.submit()">
+                <select name="session_id" class="form-select" onchange="this.form.term_id.value='';this.form.part_id.value='';this.form.submit()">
                     <?php foreach ($sessions as $s): ?>
                         <option value="<?php echo (int) $s['id']; ?>" <?php echo $f_session_id === (int) $s['id'] ? 'selected' : ''; ?>><?php echo bpev($s['session_name']); ?></option>
                     <?php endforeach; ?>
@@ -324,7 +331,7 @@ unset($_SESSION['bpe_err']);
             </div>
             <div class="col-md-3">
                 <label class="form-label fw-bold">Class</label>
-                <select name="class_id" class="form-select" onchange="this.form.submit()">
+                <select name="class_id" class="form-select" onchange="this.form.part_id.value='';this.form.submit()">
                     <option value="">-- Select --</option>
                     <?php foreach ($classes as $c): ?>
                         <option value="<?php echo (int) $c['id']; ?>" <?php echo $f_class_id === (int) $c['id'] ? 'selected' : ''; ?>><?php echo bpev($c['class_name']); ?></option>
@@ -333,7 +340,7 @@ unset($_SESSION['bpe_err']);
             </div>
             <div class="col-md-3">
                 <label class="form-label fw-bold">Term</label>
-                <select name="term_id" class="form-select" onchange="this.form.submit()">
+                <select name="term_id" class="form-select" onchange="this.form.part_id.value='';this.form.submit()">
                     <option value="">-- Select --</option>
                     <?php foreach ($terms as $t): ?>
                         <option value="<?php echo (int) $t['id']; ?>" <?php echo $f_term_id === (int) $t['id'] ? 'selected' : ''; ?>><?php echo bpev($t['term_name']); ?></option>

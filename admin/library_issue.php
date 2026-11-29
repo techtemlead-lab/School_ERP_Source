@@ -284,7 +284,9 @@ $default_due_date = date('Y-m-d', strtotime('+' . (int) $settings['max_days_allo
                             <input type="text" name="remarks" class="form-control" placeholder="কোনো নোট থাকলে লিখুন">
                         </div>
 
+                        <?php if (perm_action_allowed($pdo, 'library_issue', 'add')): ?>
                         <button type="submit" name="issue_book" class="btn btn-success px-4 fw-bold"><i class="fa-solid fa-check"></i> Issue Book</button>
+                        <?php endif; ?>
                     </form>
                 <?php endif; ?>
             </div>

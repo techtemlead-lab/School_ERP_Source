@@ -189,12 +189,14 @@ $routes = $__rs->fetchAll();
                     <strong>স্টপেজ:</strong> <?php echo lv($active_assign['stop_name']); ?><br>
                     <strong>মাসিক ফি:</strong> ৳<?php echo number_format((float) ($active_assign['fee_override'] ?? $active_assign['monthly_fee']), 2); ?>
                 </div>
+                <?php if (perm_action_allowed($pdo, 'transport_assign_staff', 'delete') || perm_action_allowed($pdo, 'transport_assign_staff', 'edit')): ?>
                 <form method="POST" action="index.php?page=transport_assign_staff" onsubmit="return confirm('এই স্টাফকে রুট থেকে সরিয়ে নেবেন?');">
                     <?php echo csrf_field(); ?>
                     <input type="hidden" name="id" value="<?php echo (int) $active_assign['id']; ?>">
                     <input type="hidden" name="employee_pk" value="<?php echo (int) $selected_employee['id']; ?>">
                     <button type="submit" name="unassign_staff" class="btn btn-outline-danger w-100"><i class="fa-solid fa-xmark"></i> Unassign from Route</button>
                 </form>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
     </div>
@@ -241,7 +243,9 @@ $routes = $__rs->fetchAll();
                         <input type="text" name="remarks" class="form-control">
                     </div>
 
+                    <?php if (perm_action_allowed($pdo, 'transport_assign_staff', 'add')): ?>
                     <button type="submit" name="assign_staff" class="btn btn-success px-4 fw-bold"><i class="fa-solid fa-check"></i> Assign to Route</button>
+                    <?php endif; ?>
                 </form>
             <?php endif; ?>
         </div>

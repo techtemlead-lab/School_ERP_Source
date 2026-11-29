@@ -97,22 +97,35 @@ $settings = $pdo->query("SELECT * FROM id_card_settings WHERE id = 1")->fetch();
 // -----------------------------------------------------------
 // Search ফিল্টার
 // -----------------------------------------------------------
-$employee_form_types = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'];
-$shifts = $pdo->query("SELECT id, name FROM employee_shifts WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
+require_once __DIR__ . '/../config/class_scope_filter.php';
+$employee_form_types = csf_hr_role_types();
 
-$f_type  = $_GET['f_type'] ?? 'ALL';
+$f_type  = trim($_GET['f_type'] ?? ($_GET['f_role_type'] ?? 'ALL'));
+if ($f_type !== 'ALL' && !in_array($f_type, $employee_form_types, true)) {
+    $f_type = 'ALL';
+}
 $f_shift = (int) ($_GET['f_shift'] ?? 0);
 $f_emp   = (int) ($_GET['f_emp'] ?? 0);
 $searched = isset($_GET['search']);
+
+$hr_opts = csf_hr_options_for_role($pdo, $f_type === 'ALL' ? '' : $f_type);
+$shifts  = $hr_opts['shifts'];
+if ($f_type !== 'ALL' && $f_shift > 0 && !in_array($f_shift, array_map('intval', array_column($shifts, 'id')), true)) {
+    $f_shift = 0;
+}
 
 $emp_where = ["e.is_current = 1", "e.status = 'Active'"];
 $emp_params = [];
 if ($f_type !== 'ALL') { $emp_where[] = 'e.type = ?'; $emp_params[] = $f_type; }
 if ($f_shift > 0) { $emp_where[] = 'e.shift_id = ?'; $emp_params[] = $f_shift; }
 branch_apply_filter($emp_where, $emp_params, 'e.branch_id');
-$emp_list_stmt = $pdo->prepare("SELECT id, name, employee_id FROM employees e WHERE " . implode(' AND ', $emp_where) . " ORDER BY e.name ASC");
+$emp_list_stmt = $pdo->prepare("SELECT id, name, employee_id, type, shift_id FROM employees e WHERE " . implode(' AND ', $emp_where) . " ORDER BY e.name ASC");
 $emp_list_stmt->execute($emp_params);
 $employee_options = $emp_list_stmt->fetchAll();
+
+if ($f_emp > 0 && !in_array($f_emp, array_map('intval', array_column($employee_options, 'id')), true)) {
+    $f_emp = 0;
+}
 
 $cards = [];
 if ($searched) {
@@ -269,7 +282,7 @@ $logo_path = !empty($institute['logo_path']) ? '../' . idc_esc($institute['logo_
         <div class="row mb-3 align-items-center">
             <label class="col-sm-3 col-form-label text-end">Employee Type <span class="text-danger">*</span></label>
             <div class="col-sm-6">
-                <select name="f_type" class="form-select">
+                <select name="f_type" class="form-select" data-server-scoped="<?php echo $f_type !== 'ALL' ? idc_esc($f_type) : ''; ?>" onchange="if(this.dataset.serverScoped && this.dataset.serverScoped!==this.value){ this.form.submit(); }">
                     <option value="ALL" <?php echo $f_type === 'ALL' ? 'selected' : ''; ?>>ALL</option>
                     <?php foreach ($employee_form_types as $t): ?>
                         <option value="<?php echo idc_esc($t); ?>" <?php echo $f_type === $t ? 'selected' : ''; ?>><?php echo idc_esc($t); ?></option>
@@ -281,10 +294,10 @@ $logo_path = !empty($institute['logo_path']) ? '../' . idc_esc($institute['logo_
         <div class="row mb-3 align-items-center">
             <label class="col-sm-3 col-form-label text-end">Shift</label>
             <div class="col-sm-6">
-                <select name="f_shift" class="form-select">
+                <select name="f_shift" class="form-select" data-server-scoped="<?php echo $f_shift > 0 ? (int) $f_shift : ''; ?>" onchange="if(this.dataset.serverScoped && this.dataset.serverScoped!==this.value){ this.form.submit(); }">
                     <option value="0">Select Shift</option>
                     <?php foreach ($shifts as $sh): ?>
-                        <option value="<?php echo (int) $sh['id']; ?>" <?php echo $f_shift === (int) $sh['id'] ? 'selected' : ''; ?>><?php echo idc_esc($sh['name']); ?></option>
+                        <option value="<?php echo (int) $sh['id']; ?>" data-role-types="<?php echo idc_esc(implode(',', $sh['role_types'] ?? [])); ?>" <?php echo $f_shift === (int) $sh['id'] ? 'selected' : ''; ?>><?php echo idc_esc($sh['name']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
@@ -296,7 +309,7 @@ $logo_path = !empty($institute['logo_path']) ? '../' . idc_esc($institute['logo_
                 <select name="f_emp" class="form-select">
                     <option value="0">Select Employee (খালি রাখলে সবগুলো কার্ড দেখাবে)</option>
                     <?php foreach ($employee_options as $eo): ?>
-                        <option value="<?php echo (int) $eo['id']; ?>" <?php echo $f_emp === (int) $eo['id'] ? 'selected' : ''; ?>><?php echo idc_esc($eo['employee_id'] . ' - ' . $eo['name']); ?></option>
+                        <option value="<?php echo (int) $eo['id']; ?>" data-role-type="<?php echo idc_esc($eo['type'] ?? ''); ?>" data-shift="<?php echo (int) ($eo['shift_id'] ?? 0); ?>" <?php echo $f_emp === (int) $eo['id'] ? 'selected' : ''; ?>><?php echo idc_esc($eo['employee_id'] . ' - ' . $eo['name']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>

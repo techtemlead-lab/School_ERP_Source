@@ -166,14 +166,18 @@ $type_order = ['Asset' => 'সম্পদ (Asset)', 'Liability' => 'দায�
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
+                    <?php if (perm_action_allowed($pdo, 'accounts_chart', $view === 'edit' ? 'edit' : 'add')): ?>
                     <button type="submit" name="save_account" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                    <?php endif; ?>
                     <a href="index.php?page=accounts_chart" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
         </form>
     <?php else: ?>
         <div class="d-flex justify-content-between align-items-center mb-3">
+            <?php if (perm_can_add($pdo, 'accounts_chart')): ?>
             <a href="index.php?page=accounts_chart&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i> Account যুক্ত করুন</a>
+            <?php else: ?><span></span><?php endif; ?>
             <span class="text-muted small">মোট <?php echo count($all_accounts); ?> টা Account</span>
         </div>
         <?php foreach ($type_order as $tk => $tl):
@@ -195,13 +199,15 @@ $type_order = ['Asset' => 'সম্পদ (Asset)', 'Liability' => 'দায�
                                 <td class="text-nowrap"><?php echo $a['is_group'] ? '—' : ac_money(abs($bal)) . ' ' . ($bal >= 0 ? ac_normal_side($tk) : (ac_normal_side($tk) === 'Dr' ? 'Cr' : 'Dr')); ?></td>
                                 <td><?php echo $a['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                                 <td class="text-nowrap">
+                                    <?php if (perm_can_edit($pdo, 'accounts_chart')): ?>
                                     <a href="index.php?page=accounts_chart&view=edit&id=<?php echo (int) $a['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
                                     <form method="POST" action="index.php?page=accounts_chart" class="d-inline">
                                         <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                         <input type="hidden" name="id" value="<?php echo (int) $a['id']; ?>">
                                         <button type="submit" name="toggle_account" class="btn btn-sm btn-outline-secondary" title="Active/Inactive"><i class="fa-solid fa-toggle-on"></i></button>
                                     </form>
-                                    <?php if (!$a['is_system']): ?>
+                                    <?php endif; ?>
+                                    <?php if (!$a['is_system'] && perm_can_delete($pdo, 'accounts_chart')): ?>
                                     <form method="POST" action="index.php?page=accounts_chart" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                         <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                         <input type="hidden" name="id" value="<?php echo (int) $a['id']; ?>">

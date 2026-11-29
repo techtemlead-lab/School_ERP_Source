@@ -150,10 +150,8 @@ if ($student_id) {
         if ((int) $s['id'] === $student_id) { $selected_student = $s; break; }
     }
     if (!$selected_student) {
-        // student dropdown-এ না থাকলেও (ফিল্টার বদলানোর আগে) সরাসরি লুকআপ
-        $stmt = $pdo->prepare("SELECT id, student_id, roll_no, name_en FROM students WHERE id = ?");
-        $stmt->execute([$student_id]);
-        $selected_student = $stmt->fetch() ?: null;
+        // Selected student does not match active Session/Class/Branch scope — clear stale selection
+        $student_id = 0;
     }
 }
 

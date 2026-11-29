@@ -1,6 +1,7 @@
 <?php
 // teacher/index.php - School ERP Teacher Portal (Dashboard শেল + রাউটার)
 require_once __DIR__ . '/_bootstrap.php';
+require_once __DIR__ . '/../config/school_policy.php';
 ob_start(); // পুরো পেজ output buffer করা হচ্ছে (admin/index.php এর মতোই) — এখানে include হওয়া
             // পেজগুলো (homework.php, live_class.php, recorded_class.php ইত্যাদি) POST হ্যান্ডেল
             // করে header('Location: ...') দিয়ে redirect করে; HTML প্রিন্ট শুরু হয়ে যাওয়ার পরও
@@ -105,6 +106,10 @@ $breadcrumb_labels = [
 
 $target_file = $page_map[$page] ?? __DIR__ . '/dashboard.php';
 if (!isset($page_map[$page])) { $page = 'dashboard'; }
+$tp_policy_blocked = ($page !== 'dashboard' && !sp_page_enabled($page));
+if ($tp_policy_blocked) {
+    http_response_code(403);
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -273,18 +278,24 @@ if (!isset($page_map[$page])) { $page = 'dashboard'; }
             <?php if ($pass_err): ?><div class="alert alert-danger py-2"><?php echo tp_e($pass_err); ?></div><?php endif; ?>
 
             <?php
-            try {
-                include $target_file;
-            } catch (\Throwable $e_page) {
-                error_log('[teacher-portal] ' . $page . ': ' . $e_page->getMessage());
-                echo '<div class="alert alert-warning m-3"><b>এই পেজটি লোড করতে সমস্যা হয়েছে।</b>';
-                if (erp_env('APP_ENV', 'production') === 'local') {
-                    echo '<br><code style="white-space:pre-wrap">' . htmlspecialchars($e_page->getMessage()) . '</code><br>'
-                        . '<small class="text-muted">' . htmlspecialchars(basename($e_page->getFile()) . ':' . $e_page->getLine()) . '</small>';
-                } else {
-                    echo '<br><small class="text-muted">অনুগ্রহ করে পুনরায় চেষ্টা করুন অথবা Administrator-কে জানান।</small>';
+            if (!empty($tp_policy_blocked)) {
+                echo '<div class="card-custom"><div class="alert alert-warning mb-0">'
+                    . '<i class="fa-solid fa-ban me-2"></i><b>Module Disabled:</b> এই মডিউলটি আপনার স্কুলের জন্য সক্রিয় নেই।'
+                    . '</div></div>';
+            } else {
+                try {
+                    include $target_file;
+                } catch (\Throwable $e_page) {
+                    error_log('[teacher-portal] ' . $page . ': ' . $e_page->getMessage());
+                    echo '<div class="alert alert-warning m-3"><b>এই পেজটি লোড করতে সমস্যা হয়েছে।</b>';
+                    if (erp_env('APP_ENV', 'production') === 'local') {
+                        echo '<br><code style="white-space:pre-wrap">' . htmlspecialchars($e_page->getMessage()) . '</code><br>'
+                            . '<small class="text-muted">' . htmlspecialchars(basename($e_page->getFile()) . ':' . $e_page->getLine()) . '</small>';
+                    } else {
+                        echo '<br><small class="text-muted">অনুগ্রহ করে পুনরায় চেষ্টা করুন অথবা Administrator-কে জানান।</small>';
+                    }
+                    echo '</div>';
                 }
-                echo '</div>';
             }
             ?>
         </div>

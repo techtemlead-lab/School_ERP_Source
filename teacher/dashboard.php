@@ -49,10 +49,12 @@ $t = $stmt->fetch();
             <h5 class="fw-bold mb-0"><?php echo tp_e($t['name']); ?></h5>
             <p class="text-muted mb-2"><?php echo tp_e($t['designation_name'] ?? '—'); ?></p>
             <span class="badge bg-success"><?php echo tp_e($t['status']); ?></span>
+            <?php if (sp_page_enabled('hr_view_info')): ?>
             <hr>
             <a href="index.php?page=hr_view_info" class="btn btn-sm btn-outline-primary w-100">
                 <i class="fa-solid fa-id-card"></i> View Full Profile
             </a>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -60,6 +62,7 @@ $t = $stmt->fetch();
         <div class="card-custom">
             <h6 class="fw-bold text-dark mb-3"><i class="fa-solid fa-compass text-primary"></i> Quick Links</h6>
             <div class="row g-3">
+                <?php if (sp_page_enabled('routine_view')): ?>
                 <div class="col-md-6">
                     <a href="index.php?page=routine_view" class="text-decoration-none">
                         <div class="d-flex align-items-center gap-3 p-3 border rounded-3" style="background:#f8fafc;">
@@ -71,6 +74,8 @@ $t = $stmt->fetch();
                         </div>
                     </a>
                 </div>
+                <?php endif; ?>
+                <?php if (sp_page_enabled('hr_update_info')): ?>
                 <div class="col-md-6">
                     <a href="index.php?page=hr_update_info" class="text-decoration-none">
                         <div class="d-flex align-items-center gap-3 p-3 border rounded-3" style="background:#f8fafc;">
@@ -82,6 +87,8 @@ $t = $stmt->fetch();
                         </div>
                     </a>
                 </div>
+                <?php endif; ?>
+                <?php if (sp_page_enabled('result_exam_routine')): ?>
                 <div class="col-md-6">
                     <a href="index.php?page=result_exam_routine" class="text-decoration-none">
                         <div class="d-flex align-items-center gap-3 p-3 border rounded-3" style="background:#f8fafc;">
@@ -93,6 +100,8 @@ $t = $stmt->fetch();
                         </div>
                     </a>
                 </div>
+                <?php endif; ?>
+                <?php if (sp_page_enabled('result_marks_entry_subject')): ?>
                 <div class="col-md-6">
                     <a href="index.php?page=result_marks_entry_subject" class="text-decoration-none">
                         <div class="d-flex align-items-center gap-3 p-3 border rounded-3" style="background:#f8fafc;">
@@ -104,6 +113,20 @@ $t = $stmt->fetch();
                         </div>
                     </a>
                 </div>
+                <?php endif; ?>
+                <?php if (sp_page_enabled('homework')): ?>
+                <div class="col-md-6">
+                    <a href="index.php?page=homework" class="text-decoration-none">
+                        <div class="d-flex align-items-center gap-3 p-3 border rounded-3" style="background:#f8fafc;">
+                            <i class="fa-solid fa-laptop fs-4 text-primary"></i>
+                            <div>
+                                <div class="fw-bold text-dark" style="font-size:13.5px;">Homework</div>
+                                <div class="text-muted" style="font-size:12px;">হোমওয়ার্ক পরিচালনা করুন</div>
+                            </div>
+                        </div>
+                    </a>
+                </div>
+                <?php endif; ?>
             </div>
         </div>
     </div>

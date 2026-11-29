@@ -1,4 +1,5 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged'])) { http_response_code(403); exit('Access denied.'); }
 // admin/login_logs.php - User Management > Login / Session Log
 // কে (Username), কোন User Type, কোন IP/Device/Browser/OS থেকে, কতবার লগইন
 // (সফল/ব্যর্থ) করেছে তার সম্পূর্ণ হিস্ট্রি — login_logs টেবিল থেকে (log হয় admin/index.php-তে)

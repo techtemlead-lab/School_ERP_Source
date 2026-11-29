@@ -76,12 +76,16 @@ $payments = $ph_stmt->fetchAll();
                     <td>৳<?php echo number_format($s['paid_amount'], 2); ?></td>
                     <td class="text-danger fw-bold">৳<?php echo number_format($s['due_amount'], 2); ?></td>
                     <td>
+                        <?php if (canteen_can_action('edit') || canteen_can_action('add')): ?>
                         <form method="POST" class="d-flex gap-1">
                             <?php echo csrf_field(); ?>
                             <input type="hidden" name="purchase_id" value="<?php echo (int) $s['id']; ?>">
                             <input type="number" step="0.01" min="0.01" max="<?php echo (float) $s['due_amount']; ?>" name="pay_amount" class="form-control form-control-sm" placeholder="Amount" required>
                             <button type="submit" name="supplier_pay" class="btn btn-sm btn-success">Pay</button>
                         </form>
+                        <?php else: ?>
+                        <span class="text-muted small">View only</span>
+                        <?php endif; ?>
                     </td>
                 </tr>
             <?php endforeach; else: ?>

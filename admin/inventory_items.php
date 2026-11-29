@@ -190,7 +190,9 @@ $all_items = $ii_stmt->fetchAll();
                 <div class="col-md-4"><input type="number" step="0.01" min="0" name="sale_price" class="form-control form-control-sm" placeholder="Sale Price" required></div>
                 <div class="col-md-4"><input type="number" min="0" name="reorder_level" class="form-control form-control-sm" placeholder="Reorder Level" value="0"></div>
                 <div class="col-md-4"><input type="number" min="0" name="opening_stock" class="form-control form-control-sm" placeholder="Opening Stock" value="0"></div>
+                <?php if (perm_action_allowed($pdo, 'inventory_items', 'add')): ?>
                 <div class="col-md-4"><button type="submit" name="add_item" class="btn btn-success btn-sm w-100">Add Item</button></div>
+                <?php endif; ?>
             </form>
         </div>
 
@@ -199,7 +201,9 @@ $all_items = $ii_stmt->fetchAll();
             <form method="POST" class="row g-2 mb-3">
                 <?php echo csrf_field(); ?>
                 <div class="col-md-8"><input type="text" name="category_name" class="form-control form-control-sm" placeholder="যেমন: Stationery" required></div>
+                <?php if (perm_action_allowed($pdo, 'inventory_items', 'add')): ?>
                 <div class="col-md-4"><button type="submit" name="add_category" class="btn btn-primary btn-sm w-100">Add Category</button></div>
+                <?php endif; ?>
             </form>
             <table class="table table-sm table-bordered mb-0">
                 <thead class="table-light"><tr><th>#</th><th>Category</th></tr></thead>
@@ -224,7 +228,9 @@ $all_items = $ii_stmt->fetchAll();
                     </select>
                 </div>
                 <div class="col-md-4"><input type="text" name="subcategory_name" class="form-control form-control-sm" placeholder="Sub Category Name" required></div>
+                <?php if (perm_action_allowed($pdo, 'inventory_items', 'add')): ?>
                 <div class="col-md-4"><button type="submit" name="add_subcategory" class="btn btn-primary btn-sm w-100">Add Sub Category</button></div>
+                <?php endif; ?>
             </form>
             <table class="table table-sm table-bordered mb-0">
                 <thead class="table-light"><tr><th>#</th><th>Sub Category</th><th>Parent Category</th></tr></thead>
@@ -243,7 +249,9 @@ $all_items = $ii_stmt->fetchAll();
             <form method="POST" class="row g-2 mb-3">
                 <?php echo csrf_field(); ?>
                 <div class="col-md-8"><input type="text" name="unit_name" class="form-control form-control-sm" placeholder="যেমন: Pcs, Kg, Packet" required></div>
+                <?php if (perm_action_allowed($pdo, 'inventory_items', 'add')): ?>
                 <div class="col-md-4"><button type="submit" name="add_unit" class="btn btn-primary btn-sm w-100">Add Unit</button></div>
+                <?php endif; ?>
             </form>
             <table class="table table-sm table-bordered mb-0">
                 <thead class="table-light"><tr><th>#</th><th>Unit</th></tr></thead>
@@ -274,7 +282,9 @@ $all_items = $ii_stmt->fetchAll();
                 <div class="col-md-4"><input type="number" step="0.01" min="0" name="cost_price" id="editItemCost" class="form-control form-control-sm" placeholder="Cost Price" required></div>
                 <div class="col-md-4"><input type="number" step="0.01" min="0" name="sale_price" id="editItemPrice" class="form-control form-control-sm" placeholder="Sale Price" required></div>
                 <div class="col-md-4"><input type="number" min="0" name="reorder_level" id="editItemReorder" class="form-control form-control-sm" placeholder="Reorder Level"></div>
+                <?php if (perm_action_allowed($pdo, 'inventory_items', 'edit')): ?>
                 <div class="col-md-12"><button type="submit" name="edit_item" class="btn btn-primary btn-sm">Update Item</button></div>
+                <?php endif; ?>
             </form>
         </div>
 
@@ -304,12 +314,16 @@ $all_items = $ii_stmt->fetchAll();
                             </td>
                             <td><span class="badge <?php echo ($it['status'] ?? 'Active') === 'Active' ? 'bg-success' : 'bg-secondary'; ?>"><?php echo htmlspecialchars($it['status'] ?? 'Active'); ?></span></td>
                             <td class="text-nowrap">
+                                <?php if (perm_action_allowed($pdo, 'inventory_items', 'edit')): ?>
                                 <button type="button" class="btn btn-sm btn-outline-primary" onclick='invEditItem(<?php echo json_encode(["id"=>(int)$it["id"],"name"=>$it["name"],"code"=>$it["item_code"],"cat"=>(int)$it["category_id"],"sub"=>(int)$it["subcategory_id"],"unit"=>(int)$it["unit_id"],"cost"=>(float)$it["cost_price"],"price"=>(float)$it["sale_price"],"reorder"=>(int)$it["reorder_level"],"status"=>$it["status"] ?? "Active"], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_HEX_TAG); ?>)'>Edit</button>
+                                <?php endif; ?>
+                                <?php if (perm_action_allowed($pdo, 'inventory_items', 'delete')): ?>
                                 <form method="POST" class="d-inline" onsubmit="return confirm('এই Item মুছে ফেলবেন? (লেনদেন থাকলে শুধু Inactive হবে)');">
                                     <?php echo csrf_field(); ?>
                                     <input type="hidden" name="item_id" value="<?php echo (int)$it['id']; ?>">
                                     <button type="submit" name="delete_item" class="btn btn-sm btn-outline-danger">Delete</button>
                                 </form>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; else: ?>

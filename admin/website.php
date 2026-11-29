@@ -446,7 +446,9 @@ function wv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_QU
                 <hr>
                 <div class="row">
                     <div class="col-sm-6 offset-sm-3">
+                        <?php if (perm_action_allowed($pdo, 'website_notice', $view === 'edit' ? 'edit' : 'add')): ?>
                         <button type="submit" name="save_notice" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                        <?php endif; ?>
                         <a href="index.php?page=website_notice" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                     </div>
                 </div>
@@ -517,7 +519,9 @@ function wv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_QU
             $notices = $stmt->fetchAll();
         ?>
             <div class="d-flex justify-content-between align-items-center mb-3">
+                <?php if (perm_can_add($pdo, 'website_notice')): ?>
                 <a href="index.php?page=website_notice&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+                <?php else: ?><span></span><?php endif; ?>
                 <span class="text-muted small">Showing 1-<?php echo count($notices); ?> of <?php echo count($notices); ?> item.</span>
             </div>
             <form method="GET" action="index.php">
@@ -550,9 +554,13 @@ function wv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_QU
                                     <td><?php echo $n['branch_name'] ? '<span class="badge bg-info text-dark">' . wv($n['branch_name']) . '</span>' : '<span class="badge bg-light text-dark border">All Branches</span>'; ?></td>
                                     <td><?php echo $n['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                     <td class="text-nowrap">
+                                        <?php if (perm_can_edit($pdo, 'website_notice')): ?>
                                         <button type="button" class="btn btn-sm <?php echo $n['is_active'] ? 'btn-outline-warning' : 'btn-outline-success'; ?>" title="<?php echo $n['is_active'] ? 'Hide' : 'Show'; ?>" onclick="return wcRowAction('index.php?page=website_notice', 'toggle_notice', <?php echo (int) $n['id']; ?>, '');"><i class="fa-solid <?php echo $n['is_active'] ? 'fa-eye-slash' : 'fa-eye'; ?>"></i></button>
                                         <a href="index.php?page=website_notice&view=edit&id=<?php echo (int) $n['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                        <?php endif; ?>
+                                        <?php if (perm_can_delete($pdo, 'website_notice')): ?>
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=website_notice', 'delete_notice', <?php echo (int) $n['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                        <?php endif; ?>
                                     </td>
                                 </tr>
                             <?php endforeach; else: ?>
@@ -612,7 +620,9 @@ function wv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_QU
                 <hr>
                 <div class="row">
                     <div class="col-sm-6 offset-sm-3">
+                        <?php if (perm_action_allowed($pdo, 'website_slider', $view === 'edit' ? 'edit' : 'add')): ?>
                         <button type="submit" name="save_slider" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                        <?php endif; ?>
                         <a href="index.php?page=website_slider" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                     </div>
                 </div>
@@ -629,7 +639,9 @@ function wv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_QU
             $sliders = $stmt->fetchAll();
         ?>
             <div class="d-flex justify-content-between align-items-center mb-3">
+                <?php if (perm_can_add($pdo, 'website_slider')): ?>
                 <a href="index.php?page=website_slider&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+                <?php else: ?><span></span><?php endif; ?>
                 <span class="text-muted small">Showing 1-<?php echo count($sliders); ?> of <?php echo count($sliders); ?> item.</span>
             </div>
             <form method="GET" action="index.php">
@@ -661,9 +673,13 @@ function wv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_QU
                                     <td><?php echo (int)$s['sort_order']; ?></td>
                                     <td><?php echo $s['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                     <td class="text-nowrap">
+                                        <?php if (perm_can_edit($pdo, 'website_slider')): ?>
                                         <button type="button" class="btn btn-sm <?php echo $s['is_active'] ? 'btn-outline-warning' : 'btn-outline-success'; ?>" title="<?php echo $s['is_active'] ? 'Hide' : 'Show'; ?>" onclick="return wcRowAction('index.php?page=website_slider', 'toggle_slider', <?php echo (int) $s['id']; ?>, '');"><i class="fa-solid <?php echo $s['is_active'] ? 'fa-eye-slash' : 'fa-eye'; ?>"></i></button>
                                         <a href="index.php?page=website_slider&view=edit&id=<?php echo (int) $s['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                        <?php endif; ?>
+                                        <?php if (perm_can_delete($pdo, 'website_slider')): ?>
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=website_slider', 'delete_slider', <?php echo (int) $s['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                        <?php endif; ?>
                                     </td>
                                 </tr>
                             <?php endforeach; else: ?>
@@ -732,7 +748,9 @@ function wv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_QU
                 <hr>
                 <div class="row">
                     <div class="col-sm-6 offset-sm-3">
+                        <?php if (perm_action_allowed($pdo, 'website_gallery', $view === 'edit' ? 'edit' : 'add')): ?>
                         <button type="submit" name="save_gallery" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                        <?php endif; ?>
                         <a href="index.php?page=website_gallery" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                     </div>
                 </div>
@@ -751,7 +769,9 @@ function wv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_QU
             $gallery = $stmt->fetchAll();
         ?>
             <div class="d-flex justify-content-between align-items-center mb-3">
+                <?php if (perm_can_add($pdo, 'website_gallery')): ?>
                 <a href="index.php?page=website_gallery&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
+                <?php else: ?><span></span><?php endif; ?>
                 <span class="text-muted small">Showing 1-<?php echo count($gallery); ?> of <?php echo count($gallery); ?> item.</span>
             </div>
             <form method="GET" action="index.php">
@@ -794,9 +814,13 @@ function wv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_QU
                                     <td><?php echo (int)$g['sort_order']; ?></td>
                                     <td><?php echo $g['is_active'] ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Hidden</span>'; ?></td>
                                     <td class="text-nowrap">
+                                        <?php if (perm_can_edit($pdo, 'website_gallery')): ?>
                                         <button type="button" class="btn btn-sm <?php echo $g['is_active'] ? 'btn-outline-warning' : 'btn-outline-success'; ?>" title="<?php echo $g['is_active'] ? 'Hide' : 'Show'; ?>" onclick="return wcRowAction('index.php?page=website_gallery', 'toggle_gallery', <?php echo (int) $g['id']; ?>, '');"><i class="fa-solid <?php echo $g['is_active'] ? 'fa-eye-slash' : 'fa-eye'; ?>"></i></button>
                                         <a href="index.php?page=website_gallery&view=edit&id=<?php echo (int) $g['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                        <?php endif; ?>
+                                        <?php if (perm_can_delete($pdo, 'website_gallery')): ?>
                                         <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=website_gallery', 'delete_gallery', <?php echo (int) $g['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
+                                        <?php endif; ?>
                                     </td>
                                 </tr>
                             <?php endforeach; else: ?>

@@ -157,7 +157,9 @@ $groups = $pdo->query("SELECT id, group_name FROM promo_groups WHERE status = 'A
         <hr>
         <div class="row">
             <div class="col-sm-6 offset-sm-3">
+                <?php if (perm_can_add($pdo, 'promo_import_contacts')): ?>
                 <button type="submit" name="import_contacts" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;">Create</button>
+                <?php endif; ?>
                 <a href="index.php?page=promo_contacts" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
             </div>
         </div>

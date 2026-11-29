@@ -1,4 +1,5 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged'])) { http_response_code(403); exit('Access denied.'); }
 // admin/database_reset.php - Database Reset (সিলেক্টিভ, ক্যাটাগরি অনুযায়ী)
 // শুধুমাত্র Super Admin এই পেজ দেখতে/ব্যবহার করতে পারবে। এখানে যে ক্যাটাগরি(গুলো)
 // টিক দেওয়া হবে, শুধু সেই টেবিলগুলোই মুছে যাবে — বাকি সব ডেটা অক্ষত থাকবে।

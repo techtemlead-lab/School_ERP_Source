@@ -1,5 +1,16 @@
 <?php
 // student/dashboard.php - Student Portal Dashboard
+if (!function_exists('sp_module_enabled')) {
+    require_once __DIR__ . '/../config/school_policy.php';
+}
+$sp_mod_inv       = sp_module_enabled('inventory');
+$sp_mod_att       = sp_module_enabled('attendance');
+$sp_mod_fin       = sp_module_enabled('finance');
+$sp_mod_res       = sp_module_enabled('result');
+$sp_mod_el        = sp_module_enabled('elearning');
+$sp_mod_web       = sp_module_enabled('website');
+$sp_mod_acad      = sp_module_enabled('academic');
+
 $class_name   = sp_lookup_name($pdo, 'academic_classes', $student['class_id'] ?: null);
 $section_name = sp_lookup_name($pdo, 'academic_sections', $student['section_id'] ?: null);
 $session_name = sp_lookup_name($pdo, 'academic_sessions', $student['session_id'] ?: null);
@@ -172,14 +183,14 @@ function sp_event_color(string $type): string
         <div class="text-end">
             <div style="font-size:12px;opacity:0.75;">Today</div>
             <div class="fw-bold"><?php echo $today_label; ?></div>
-            <?php if ($today_att): ?>
+            <?php if ($sp_mod_att && $today_att): ?>
                 <span class="badge mt-1 <?php echo $today_att === 'Present' ? 'bg-success' : 'bg-danger'; ?>"><?php echo sp_e($today_att); ?></span>
             <?php endif; ?>
         </div>
     </div>
 </div>
 
-<?php if ($store_due > 0): ?>
+<?php if ($sp_mod_inv && $store_due > 0): ?>
 <div class="card-custom" style="background:#fff7ed;border:1px solid #fed7aa;">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
         <div class="d-flex align-items-center gap-2">
@@ -209,7 +220,9 @@ function sp_event_color(string $type): string
     .sp-graph-legend span.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
 </style>
 
+<?php if ($sp_mod_att || $sp_mod_fin || $sp_mod_res): ?>
 <div class="row g-3">
+    <?php if ($sp_mod_att): ?>
     <div class="col-md-4">
         <a href="index.php?page=my_attendance" class="sp-graph-card">
             <div class="d-flex align-items-center gap-2 justify-content-center mb-1">
@@ -230,7 +243,9 @@ function sp_event_color(string $type): string
             <?php endif; ?>
         </a>
     </div>
+    <?php endif; ?>
 
+    <?php if ($sp_mod_fin): ?>
     <div class="col-md-4">
         <a href="index.php?page=my_dues" class="sp-graph-card">
             <div class="d-flex align-items-center gap-2 justify-content-center mb-1">
@@ -251,7 +266,9 @@ function sp_event_color(string $type): string
             <?php endif; ?>
         </a>
     </div>
+    <?php endif; ?>
 
+    <?php if ($sp_mod_res): ?>
     <div class="col-md-4">
         <a href="index.php?page=report_card" class="sp-graph-card">
             <div class="d-flex align-items-center gap-2 justify-content-center mb-1">
@@ -272,14 +289,16 @@ function sp_event_color(string $type): string
             <?php endif; ?>
         </a>
     </div>
+    <?php endif; ?>
 </div>
+<?php endif; ?>
 
-<?php if ($att_has_data || $dues_has_data || $result_has_data): ?>
+<?php if (($sp_mod_att && $att_has_data) || ($sp_mod_fin && $dues_has_data) || ($sp_mod_res && $result_has_data)): ?>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     Chart.defaults.font.family = "'Segoe UI', Tahoma, sans-serif";
 
-    <?php if ($att_has_data): ?>
+    <?php if ($sp_mod_att && $att_has_data): ?>
     new Chart(document.getElementById('chartAttendance'), {
         type: 'doughnut',
         data: {
@@ -290,7 +309,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
     <?php endif; ?>
 
-    <?php if ($dues_has_data): ?>
+    <?php if ($sp_mod_fin && $dues_has_data): ?>
     new Chart(document.getElementById('chartDues'), {
         type: 'doughnut',
         data: {
@@ -301,7 +320,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
     <?php endif; ?>
 
-    <?php if ($result_has_data): ?>
+    <?php if ($sp_mod_res && $result_has_data): ?>
     new Chart(document.getElementById('chartResult'), {
         type: 'doughnut',
         data: {
@@ -365,6 +384,7 @@ try {
 } catch (\Throwable $e) { $sd_live = []; }
 ?>
 
+<?php if ($sp_mod_el): ?>
 <div class="row g-3">
 
     <!-- ---------- Live Class ---------- -->
@@ -463,6 +483,7 @@ try {
     </div>
 
 </div>
+<?php endif; ?>
 
 <style>
     .sp-clickable-card {
@@ -477,6 +498,7 @@ try {
     .sp-clickable-card:hover .sp-cc-arrow { color: #0f766e; transform: translateX(3px); }
 </style>
 
+<?php if ($sp_mod_res): ?>
 <div class="row g-3">
     <div class="col-md-6">
         <a href="index.php?page=seat_plan" class="sp-clickable-card">
@@ -503,6 +525,7 @@ try {
         </a>
     </div>
 </div>
+<?php endif; ?>
 
 </div>
 <!-- ============== RIGHT SIDEBAR: NOTICES + EVENTS ============== -->
@@ -519,6 +542,7 @@ try {
         .sp-widget-empty { text-align: center; padding: 24px 10px; color: #94a3b8; font-size: 12.5px; }
     </style>
 
+    <?php if ($sp_mod_web): ?>
     <div class="card-custom" style="background:#eef2ff;border:1px solid #c7d2fe;">
         <div class="d-flex justify-content-between align-items-center mb-2">
             <div class="d-flex align-items-center gap-2">
@@ -542,7 +566,9 @@ try {
             <div class="sp-widget-empty"><i class="fa-solid fa-bullhorn mb-2" style="font-size:26px;color:#a5b4fc;"></i><br>এখনো কোনো নোটিশ নেই।</div>
         <?php endif; ?>
     </div>
+    <?php endif; ?>
 
+    <?php if ($sp_mod_acad): ?>
     <div class="card-custom" style="background:#fff7ed;border:1px solid #fed7aa;">
         <div class="d-flex justify-content-between align-items-center mb-2">
             <div class="d-flex align-items-center gap-2">
@@ -570,5 +596,6 @@ try {
             <div class="sp-widget-empty"><i class="fa-solid fa-calendar-days mb-2" style="font-size:26px;color:#fdba74;"></i><br>আসন্ন কোনো Event/ছুটি নেই।</div>
         <?php endif; ?>
     </div>
+    <?php endif; ?>
 </div>
 </div>

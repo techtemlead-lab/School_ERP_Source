@@ -1,4 +1,8 @@
 <?php
+if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_page_allowed') || !perm_page_allowed($pdo, 'print_student_id_card')) {
+    http_response_code(403);
+    exit('Access denied.');
+}
 // admin/print_student_id_card.php - Print Students ID Card (কনফিগারেশন + টেমপ্লেট আপলোড + জেনারেট)
 $idc_err = $_SESSION['idc_err'] ?? '';
 $idc_msg = $_SESSION['idc_msg'] ?? '';
@@ -698,9 +702,11 @@ $view = $_GET['view'] ?? 'config';
                 <label class="form-label small">Template Image (jpg/png, max 2MB)</label>
                 <input type="file" name="template_image" class="form-control" accept=".jpg,.jpeg,.png" required>
             </div>
+            <?php if (perm_can_add($pdo, 'print_student_id_card')): ?>
             <div class="col-md-3">
                 <button type="submit" name="upload_template" class="btn btn-success w-100">Upload Template</button>
             </div>
+            <?php endif; ?>
         </form>
 
         <?php if ($front_templates || $back_templates): ?>
@@ -711,11 +717,13 @@ $view = $_GET['view'] ?? 'config';
                     <div class="text-center border rounded p-2" style="width:130px;">
                         <img src="../<?php echo icv($t['image_path']); ?>" style="width:110px;height:70px;object-fit:cover;border-radius:4px;">
                         <div class="small mt-1"><?php echo icv($t['name']); ?> <span class="badge bg-secondary"><?php echo icv($t['side']); ?></span></div>
+                        <?php if (perm_can_delete($pdo, 'print_student_id_card')): ?>
                         <form method="POST" action="index.php?page=print_student_id_card" onsubmit="return confirm('মুছে ফেলবেন?');">
                             <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                             <input type="hidden" name="id" value="<?php echo (int) $t['id']; ?>">
                             <button type="submit" name="delete_template" class="btn btn-sm btn-outline-danger mt-1">Delete</button>
                         </form>
+                        <?php endif; ?>
                     </div>
                 <?php endforeach; ?>
             </div>

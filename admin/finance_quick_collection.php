@@ -396,6 +396,14 @@ if ($session_id && $class_id) {
 
 $student = null;
 if ($student_id) {
+    $valid_stu_ids = array_flip(array_map('intval', array_column($students, 'id')));
+    if ($session_id && $class_id && !isset($valid_stu_ids[$student_id])) {
+        $student_id = 0;
+    }
+}
+if ($student_id) {
+    $fqc_sw = ["s.id = ?"]; $fqc_sp = [$student_id];
+    branch_apply_filter($fqc_sw, $fqc_sp, 's.branch_id');
     $stmt = $pdo->prepare(
         "SELECT s.*, ses.session_name, c.class_name, sh.shift_name, sec.section_name, med.medium_name
          FROM students s
@@ -404,9 +412,9 @@ if ($student_id) {
          LEFT JOIN academic_shifts sh ON sh.id = s.shift_id
          LEFT JOIN academic_sections sec ON sec.id = s.section_id
          LEFT JOIN academic_mediums med ON med.id = c.medium_id
-         WHERE s.id = ?"
+         WHERE " . implode(' AND ', $fqc_sw)
     );
-    $stmt->execute([$student_id]);
+    $stmt->execute($fqc_sp);
     $student = $stmt->fetch() ?: null;
 }
 

@@ -1,11 +1,17 @@
 <?php
 // admin/hr_employee_search.php - Human Resource > Employee Search (স্ক্রিনশট অনুযায়ী)
 require_once __DIR__ . '/../config/table_print.php';
+require_once __DIR__ . '/../config/class_scope_filter.php';
 function esv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
-$employee_types = $pdo->query("SELECT id, name FROM employee_types WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
-$designations   = $pdo->query("SELECT id, title FROM designations WHERE status = 'Active' ORDER BY title ASC")->fetchAll();
-$shifts         = $pdo->query("SELECT id, name FROM employee_shifts WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
+$hr_role_types = csf_hr_role_types();
+$f_role_type   = trim($_GET['role_type'] ?? ($_GET['f_role_type'] ?? ''));
+if (!in_array($f_role_type, $hr_role_types, true)) { $f_role_type = ''; }
+
+$hr_opts        = csf_hr_options_for_role($pdo, $f_role_type);
+$employee_types = $hr_opts['employee_types'];
+$designations   = $hr_opts['designations'];
+$shifts         = $hr_opts['shifts'];
 $genders = ['Male', 'Female', 'Other'];
 $marital_statuses = ['Single', 'Married', 'Divorced', 'Widowed'];
 $blood_groups = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
@@ -14,6 +20,11 @@ $searched = isset($_GET['search']);
 $f_etype  = (int) ($_GET['employee_type_id'] ?? 0);
 $f_shift  = (int) ($_GET['shift_id'] ?? 0);
 $f_desig  = (int) ($_GET['designation_id'] ?? 0);
+if ($f_role_type !== '') {
+    if ($f_etype > 0 && !in_array($f_etype, array_map('intval', array_column($employee_types, 'id')), true)) { $f_etype = 0; }
+    if ($f_shift > 0 && !in_array($f_shift, array_map('intval', array_column($shifts, 'id')), true))         { $f_shift = 0; }
+    if ($f_desig > 0 && !in_array($f_desig, array_map('intval', array_column($designations, 'id')), true))   { $f_desig = 0; }
+}
 $f_gender = $_GET['gender'] ?? '';
 $f_marital = $_GET['marital_status'] ?? '';
 $f_blood  = $_GET['blood_group'] ?? '';
@@ -24,9 +35,10 @@ $results = [];
 if ($searched) {
     $where = ["e.is_current = 1"];
     $params = [];
-    if ($f_etype > 0) { $where[] = 'e.employee_type_id = ?'; $params[] = $f_etype; }
-    if ($f_shift > 0) { $where[] = 'e.shift_id = ?';         $params[] = $f_shift; }
-    if ($f_desig > 0) { $where[] = 'e.designation_id = ?';   $params[] = $f_desig; }
+    if ($f_role_type !== '') { $where[] = 'e.type = ?';            $params[] = $f_role_type; }
+    if ($f_etype > 0)        { $where[] = 'e.employee_type_id = ?'; $params[] = $f_etype; }
+    if ($f_shift > 0)        { $where[] = 'e.shift_id = ?';         $params[] = $f_shift; }
+    if ($f_desig > 0)        { $where[] = 'e.designation_id = ?';   $params[] = $f_desig; }
     if ($f_gender !== '')  { $where[] = 'e.gender = ?';         $params[] = $f_gender; }
     if ($f_marital !== '') { $where[] = 'e.marital_status = ?'; $params[] = $f_marital; }
     if ($f_blood !== '')   { $where[] = 'e.blood_group = ?';    $params[] = $f_blood; }
@@ -50,6 +62,7 @@ $es_find = function (array $list, int $id, string $col): string {
     return '';
 };
 $es_parts = [];
+if ($f_role_type !== '') { $es_parts[] = 'Role: ' . $f_role_type; }
 if ($f_etype > 0)      { $es_parts[] = 'Type: ' . $es_find($employee_types, $f_etype, 'name'); }
 if ($f_shift > 0)      { $es_parts[] = 'Shift: ' . $es_find($shifts, $f_shift, 'name'); }
 if ($f_desig > 0)      { $es_parts[] = 'Designation: ' . $es_find($designations, $f_desig, 'title'); }
@@ -70,12 +83,24 @@ $es_sub = implode(' | ', $es_parts);
         <input type="hidden" name="search" value="1">
 
         <div class="row mb-3 align-items-center">
+            <label class="col-sm-3 col-form-label text-end">Role Type</label>
+            <div class="col-sm-6">
+                <select name="role_type" class="form-select" data-server-scoped="<?php echo esv($f_role_type); ?>" onchange="if(this.dataset.serverScoped && this.dataset.serverScoped!==this.value){ this.form.submit(); }">
+                    <option value="">All Role Types</option>
+                    <?php foreach ($hr_role_types as $rt): ?>
+                        <option value="<?php echo esv($rt); ?>" <?php echo $f_role_type === $rt ? 'selected' : ''; ?>><?php echo esv($rt); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+        </div>
+
+        <div class="row mb-3 align-items-center">
             <label class="col-sm-3 col-form-label text-end">Employee Type</label>
             <div class="col-sm-6">
                 <select name="employee_type_id" class="form-select">
                     <option value="0">Select Employee Type</option>
                     <?php foreach ($employee_types as $et): ?>
-                        <option value="<?php echo (int) $et['id']; ?>" <?php echo $f_etype === (int) $et['id'] ? 'selected' : ''; ?>><?php echo esv($et['name']); ?></option>
+                        <option value="<?php echo (int) $et['id']; ?>" data-role-types="<?php echo esv(implode(',', $et['role_types'] ?? [])); ?>" <?php echo $f_etype === (int) $et['id'] ? 'selected' : ''; ?>><?php echo esv($et['name']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
@@ -87,7 +112,7 @@ $es_sub = implode(' | ', $es_parts);
                 <select name="shift_id" class="form-select">
                     <option value="0">Select Shift</option>
                     <?php foreach ($shifts as $sh): ?>
-                        <option value="<?php echo (int) $sh['id']; ?>" <?php echo $f_shift === (int) $sh['id'] ? 'selected' : ''; ?>><?php echo esv($sh['name']); ?></option>
+                        <option value="<?php echo (int) $sh['id']; ?>" data-role-types="<?php echo esv(implode(',', $sh['role_types'] ?? [])); ?>" <?php echo $f_shift === (int) $sh['id'] ? 'selected' : ''; ?>><?php echo esv($sh['name']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
@@ -99,7 +124,7 @@ $es_sub = implode(' | ', $es_parts);
                 <select name="designation_id" class="form-select">
                     <option value="0">Select Designation</option>
                     <?php foreach ($designations as $dg): ?>
-                        <option value="<?php echo (int) $dg['id']; ?>" <?php echo $f_desig === (int) $dg['id'] ? 'selected' : ''; ?>><?php echo esv($dg['title']); ?></option>
+                        <option value="<?php echo (int) $dg['id']; ?>" data-role-type="<?php echo esv($dg['type'] ?? ''); ?>" <?php echo $f_desig === (int) $dg['id'] ? 'selected' : ''; ?>><?php echo esv($dg['title']); ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>

@@ -94,7 +94,9 @@ $mapped_vehicles = $pdo->query("SELECT vehicle_no, bus_no, vehicle_name, gps_dev
                     <div class="form-text">স্কুলের এই radius এর মধ্যে গাড়ি ঢুকলে "Arrived School" ইভেন্ট তৈরি হবে</div>
                 </div>
 
+                <?php if (perm_action_allowed($pdo, 'transport_gps_settings', 'edit')): ?>
                 <button type="submit" name="save_gps_settings" class="btn btn-primary fw-bold px-4" style="background-color:#1e3a8a;">Save Settings</button>
+                <?php endif; ?>
                 <button type="button" id="testConnBtn" class="btn btn-outline-secondary fw-bold px-4"><i class="fa-solid fa-plug"></i> Test Connection</button>
             </form>
 

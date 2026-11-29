@@ -1,8 +1,16 @@
 <?php
 // admin/admission_seat_plan.php - Admission Module > Admission Test/Lottery > Seat Plan
-// দুইটা অংশ:
-//  ১) Seat Summary Report — Session-এর প্রতিটা Class-এর Total Seats vs Applied/Selected/Waitlisted/Vacant (Print/Download)
-//  ২) Exam Room Seat Plan — Class(+Section)+Room দিয়ে প্রার্থীদের জন্য প্রিন্টযোগ্য সিট কার্ড (result module এর Exam Seat Plan এর প্যাটার্ন অনুসরণ করে)
+require_once __DIR__ . '/../config/school_policy.php';
+if (!sp_module_enabled('admission')) {
+    echo '<div class="alert alert-warning">Admission মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
+    return;
+}
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, 'admission_seat_plan');
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'admission_seat_plan')) {
+    include __DIR__ . '/access_denied.php';
+    return;
+}
 
 function adsp_v($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -11,19 +19,52 @@ $pdo->exec(
         id INT AUTO_INCREMENT PRIMARY KEY,
         session_id INT NOT NULL,
         class_id INT NOT NULL,
+        branch_id INT NOT NULL DEFAULT 0,
         method ENUM('None','Test','Lottery') NOT NULL DEFAULT 'None',
         total_seats INT NULL,
         full_marks INT NULL,
         pass_marks INT NULL,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        UNIQUE KEY uniq_session_class (session_id, class_id)
+        UNIQUE KEY uniq_session_class_branch (session_id, class_id, branch_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
+try {
+    $asBranchCol = $pdo->query("SHOW COLUMNS FROM admission_settings LIKE 'branch_id'")->fetch();
+    if (!$asBranchCol) {
+        $pdo->exec("ALTER TABLE admission_settings ADD COLUMN branch_id INT NOT NULL DEFAULT 0 AFTER class_id");
+    }
+    if (!function_exists('erp_once_per_pdo') || erp_once_per_pdo($pdo, 'adm_settings_branch_idx')) {
+        $old_idx = $pdo->query("SHOW INDEX FROM admission_settings WHERE Key_name = 'uniq_session_class'")->fetchAll();
+        if ($old_idx) {
+            $cols = array_column($old_idx, 'Column_name');
+            if (!in_array('branch_id', $cols, true)) {
+                $pdo->exec("ALTER TABLE admission_settings DROP INDEX uniq_session_class, ADD UNIQUE KEY uniq_session_class_branch (session_id, class_id, branch_id)");
+            }
+        }
+    }
+} catch (Throwable $e) {
+}
+
+$cur_bid = (int) (branch_current_id() ?? 0);
 
 $institute = $pdo->query("SELECT institute_name, logo_path FROM institute_settings WHERE id = 1")->fetch();
-$sessions  = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
-$classes   = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
-$sections  = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
+$sessions  = $pdo->query("SELECT id, session_name FROM academic_sessions WHERE status = 'Active' ORDER BY id DESC")->fetchAll();
+$mediums   = $pdo->query("SELECT id, medium_name FROM academic_mediums WHERE status = 'Active' ORDER BY id ASC")->fetchAll();
+
+$sh_w = ["status = 'Active'"]; $sh_p = [];
+branch_apply_filter($sh_w, $sh_p, 'branch_id');
+$sh_st = $pdo->prepare("SELECT id, medium_id, shift_name FROM academic_shifts WHERE " . implode(' AND ', $sh_w) . " ORDER BY shift_name ASC");
+$sh_st->execute($sh_p);
+$shifts = $sh_st->fetchAll();
+
+$classes   = $pdo->query("SELECT id, medium_id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
+
+$sec_w = ["status = 'Active'"]; $sec_p = [];
+branch_apply_filter($sec_w, $sec_p, 'branch_id');
+$sec_st = $pdo->prepare("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE " . implode(' AND ', $sec_w) . " ORDER BY section_name ASC");
+$sec_st->execute($sec_p);
+$sections = $sec_st->fetchAll();
+
 $current_session = $pdo->query("SELECT id, session_name FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
 
 $sp_err = $_SESSION['sp_err'] ?? '';
@@ -49,6 +90,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_seat_plan'])
 
     $_SESSION['adsp_generate'] = [
         'session_id' => $f_session_id,
+        'medium_id'  => (int) ($_POST['medium_id'] ?? 0),
+        'shift_id'   => (int) ($_POST['shift_id'] ?? 0),
         'class_id'   => $f_class_id,
         'section_id' => (int) ($_POST['section_id'] ?? 0),
         'room'       => trim($_POST['room'] ?? ''),
@@ -70,6 +113,8 @@ if ($view === 'cards'):
 
     $where = ["students.session_id = ?", "students.class_id = ?", "students.status = 'Pending'", "students.admission_result IS NULL"];
     $params = [$g['session_id'], $g['class_id']];
+    branch_apply_filter($where, $params, 'students.branch_id');
+    if (!empty($g['shift_id']))   { $where[] = 'students.shift_id = ?';   $params[] = $g['shift_id']; }
     if (!empty($g['section_id'])) { $where[] = 'students.section_id = ?'; $params[] = $g['section_id']; }
 
     $sql = "SELECT students.*, academic_classes.class_name, academic_sections.section_name
@@ -161,9 +206,6 @@ if ($view === 'cards'):
     <?php endif; ?>
 
 <?php else: ?>
-<!-- =================================================================
-     VIEW: প্ল্যান পেজ (Summary Report + Room Card Generator ফর্ম)
-     ================================================================= -->
 <div class="card-custom mb-3 no-print">
     <div class="d-flex flex-wrap gap-2">
         <a href="index.php?page=admission_settings" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-sliders"></i> Settings</a>
@@ -175,27 +217,28 @@ if ($view === 'cards'):
 </div>
 
 <?php
-// ---- Seat Summary Report ডেটা ----
 $sr_session_id = (int) ($_GET['sr_session'] ?? ($current_session['id'] ?? 0));
 $summary_rows = [];
 if ($sr_session_id) {
-    $es = $pdo->prepare("SELECT * FROM admission_settings WHERE session_id = ?");
-    $es->execute([$sr_session_id]);
+    $es = $pdo->prepare("SELECT * FROM admission_settings WHERE session_id = ? AND branch_id = ?");
+    $es->execute([$sr_session_id, $cur_bid]);
     $settings_by_class = [];
     foreach ($es->fetchAll() as $row) { $settings_by_class[(int) $row['class_id']] = $row; }
 
-    // 'admission_result IS NOT NULL' দিয়ে Confirm (Active) হয়ে যাওয়া প্রার্থীরাও ধরা পড়বে,
-    // কারণ Confirm করলে শুধু status Active হয়, admission_result='Selected' রয়েই যায়।
+    $csw = ["session_id = ?", "(status = 'Pending' OR admission_result IS NOT NULL)"];
+    $csp = [$sr_session_id];
+    branch_apply_filter($csw, $csp, 'branch_id');
+
     $cs = $pdo->prepare(
         "SELECT class_id,
             SUM(CASE WHEN status = 'Pending' AND admission_result IS NULL THEN 1 ELSE 0 END) AS pending_cnt,
             SUM(CASE WHEN admission_result = 'Selected' THEN 1 ELSE 0 END) AS selected_cnt,
             SUM(CASE WHEN admission_result = 'Waitlisted' THEN 1 ELSE 0 END) AS waitlisted_cnt,
             SUM(CASE WHEN admission_result = 'Rejected' THEN 1 ELSE 0 END) AS rejected_cnt
-         FROM students WHERE session_id = ? AND (status = 'Pending' OR admission_result IS NOT NULL)
+         FROM students WHERE " . implode(' AND ', $csw) . "
          GROUP BY class_id"
     );
-    $cs->execute([$sr_session_id]);
+    $cs->execute($csp);
     $counts_by_class = [];
     foreach ($cs->fetchAll() as $row) { $counts_by_class[(int) $row['class_id']] = $row; }
 
@@ -279,22 +322,40 @@ if ($sr_session_id) {
                     </div>
                 </div>
                 <div class="row mb-3 align-items-center">
-                    <label class="col-sm-4 col-form-label fw-bold text-end">Class <span class="text-danger">*</span></label>
+                    <label class="col-sm-4 col-form-label fw-bold text-end">Medium</label>
                     <div class="col-sm-8">
-                        <select name="class_id" id="adspClassSelect" class="form-select" required onchange="adspFilterSections()">
-                            <option value="">Select Class</option>
-                            <?php foreach ($classes as $c): ?><option value="<?php echo (int) $c['id']; ?>"><?php echo adsp_v($c['class_name']); ?></option><?php endforeach; ?>
+                        <select name="medium_id" id="adspMediumSelect" class="form-select" onchange="adspCascade('medium')">
+                            <option value="">-- All Medium --</option>
+                            <?php foreach ($mediums as $m): ?><option value="<?php echo (int) $m['id']; ?>"><?php echo adsp_v($m['medium_name']); ?></option><?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+                <div class="row mb-3 align-items-center">
+                    <label class="col-sm-4 col-form-label fw-bold text-end">Shift</label>
+                    <div class="col-sm-8">
+                        <select name="shift_id" id="adspShiftSelect" class="form-select" onchange="adspCascade('shift')">
+                            <option value="">-- All Shift --</option>
+                            <?php foreach ($shifts as $sh): ?><option value="<?php echo (int) $sh['id']; ?>" data-medium="<?php echo (int) ($sh['medium_id'] ?? 0); ?>"><?php echo adsp_v($sh['shift_name']); ?></option><?php endforeach; ?>
                         </select>
                     </div>
                 </div>
             </div>
             <div class="col-md-4">
                 <div class="row mb-3 align-items-center">
+                    <label class="col-sm-4 col-form-label fw-bold text-end">Class <span class="text-danger">*</span></label>
+                    <div class="col-sm-8">
+                        <select name="class_id" id="adspClassSelect" class="form-select" required onchange="adspCascade('class')">
+                            <option value="">Select Class</option>
+                            <?php foreach ($classes as $c): ?><option value="<?php echo (int) $c['id']; ?>" data-medium="<?php echo (int) ($c['medium_id'] ?? 0); ?>"><?php echo adsp_v($c['class_name']); ?></option><?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+                <div class="row mb-3 align-items-center">
                     <label class="col-sm-4 col-form-label fw-bold text-end">Section</label>
                     <div class="col-sm-8">
                         <select name="section_id" id="adspSectionSelect" class="form-select" disabled>
                             <option value="">Select Class first</option>
-                            <?php foreach ($sections as $sec): ?><option value="<?php echo (int) $sec['id']; ?>" data-class="<?php echo (int) $sec['class_id']; ?>" hidden><?php echo adsp_v($sec['section_name']); ?></option><?php endforeach; ?>
+                            <?php foreach ($sections as $sec): ?><option value="<?php echo (int) $sec['id']; ?>" data-class="<?php echo (int) $sec['class_id']; ?>" data-shift="<?php echo (int) ($sec['shift_id'] ?? 0); ?>" hidden><?php echo adsp_v($sec['section_name']); ?></option><?php endforeach; ?>
                         </select>
                     </div>
                 </div>
@@ -319,19 +380,39 @@ if ($sr_session_id) {
 </div>
 
 <script>
-    function adspFilterSections() {
-        const classId = document.getElementById('adspClassSelect').value;
-        const select = document.getElementById('adspSectionSelect');
-        select.disabled = !classId;
-        Array.from(select.options).forEach(opt => {
+    function adspCascade(level) {
+        const medId = document.getElementById('adspMediumSelect').value;
+        const shSel = document.getElementById('adspShiftSelect');
+        const clSel = document.getElementById('adspClassSelect');
+        const secSel = document.getElementById('adspSectionSelect');
+
+        if (level === 'medium') {
+            Array.from(shSel.options).forEach(opt => {
+                if (!opt.value) { opt.hidden = false; return; }
+                opt.hidden = !!medId && opt.dataset.medium !== medId;
+            });
+            if (shSel.value && shSel.options[shSel.selectedIndex]?.hidden) { shSel.value = ''; }
+            Array.from(clSel.options).forEach(opt => {
+                if (!opt.value) { opt.hidden = false; return; }
+                opt.hidden = !!medId && opt.dataset.medium !== medId;
+            });
+            if (clSel.value && clSel.options[clSel.selectedIndex]?.hidden) { clSel.value = ''; }
+        }
+
+        const shiftId = shSel.value;
+        const classId = clSel.value;
+        secSel.disabled = !classId;
+        Array.from(secSel.options).forEach(opt => {
             if (!opt.value) { opt.hidden = false; return; }
-            opt.hidden = !!classId && opt.dataset.class !== classId;
+            const okClass = !classId || opt.dataset.class === classId;
+            const okShift = !shiftId || !opt.dataset.shift || opt.dataset.shift === shiftId;
+            opt.hidden = !(okClass && okShift);
         });
-        select.options[0].textContent = classId ? '-- সব Section --' : 'Select Class first';
-        if (select.value && Array.from(select.options).find(o => o.value === select.value)?.hidden) {
-            select.value = '';
+        secSel.options[0].textContent = classId ? '-- সব Section --' : 'Select Class first';
+        if (secSel.value && secSel.options[secSel.selectedIndex]?.hidden) {
+            secSel.value = '';
         }
     }
-    adspFilterSections();
+    adspCascade('medium');
 </script>
 <?php endif; ?>

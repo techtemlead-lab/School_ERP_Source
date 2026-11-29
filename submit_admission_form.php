@@ -11,6 +11,10 @@
 require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
+require_once __DIR__ . '/config/school_policy.php';
+if (!sp_module_enabled('admission')) {
+    erp_stop(403, 'Online admission is currently disabled for this institution.');
+}
 require_once __DIR__ . '/config/csrf.php';
 require_once __DIR__ . '/config/auth_rate_limit.php';
 require_once __DIR__ . '/config/sms.php';

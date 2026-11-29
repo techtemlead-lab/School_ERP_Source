@@ -1,38 +1,61 @@
 <?php
 // admin/payroll_salary_report.php - Human Resource > Payroll Module > Employee Salary Report
-// Finalized Salary Sheet-গুলো থেকে Employee-ভিত্তিক Salary ডেটা (Basic, Addition, Deduction, Net,
-// Payment Status) ফিল্টার করে (Year, Month, Payscale, Employee Type, Payment Status, নাম/আইডি) দেখা যায়।
+require_once __DIR__ . '/../config/school_policy.php';
+if (!sp_module_enabled('hr')) {
+    echo '<div class="alert alert-warning">HR / Payroll মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
+    return;
+}
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, 'payroll_salary_report');
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'payroll_salary_report')) {
+    include __DIR__ . '/access_denied.php';
+    return;
+}
 
 function srv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 function sr_money($n): string { return number_format((float) $n, 2); }
 
 $months = [1 => 'January', 2 => 'February', 3 => 'March', 4 => 'April', 5 => 'May', 6 => 'June', 7 => 'July', 8 => 'August', 9 => 'September', 10 => 'October', 11 => 'November', 12 => 'December'];
+$role_types = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'];
 
-// -----------------------------------------------------------
-// ফিল্টার ফর্মের ডেটা (Payscale, Employee Type)
-// -----------------------------------------------------------
-$payscales = $pdo->query("SELECT id, title FROM payroll_payscales ORDER BY title ASC")->fetchAll();
+// Branch-scoped filter options
+$ps_w = []; $ps_p = [];
+branch_apply_filter($ps_w, $ps_p, 'branch_id');
+$ps_st = $pdo->prepare("SELECT id, title FROM payroll_payscales" . ($ps_w ? ' WHERE ' . implode(' AND ', $ps_w) : '') . " ORDER BY title ASC");
+$ps_st->execute($ps_p);
+$payscales = $ps_st->fetchAll();
+
 $employee_types = $pdo->query("SELECT id, name FROM employee_types ORDER BY name ASC")->fetchAll();
+$designations   = $pdo->query("SELECT id, type, title FROM designations WHERE status = 'Active' ORDER BY title ASC")->fetchAll();
 
-// -----------------------------------------------------------
-// ফিল্টার ভ্যালু (GET)
-// -----------------------------------------------------------
+$emp_w = ["is_current = 1"]; $emp_p = [];
+branch_apply_filter($emp_w, $emp_p, 'branch_id');
+$emp_st = $pdo->prepare("SELECT id, employee_id, name, type AS role_type, designation_id FROM employees WHERE " . implode(' AND ', $emp_w) . " ORDER BY name ASC");
+$emp_st->execute($emp_p);
+$employees_list = $emp_st->fetchAll();
+
 $f_year        = (int) ($_GET['f_year'] ?? date('Y'));
-$f_month       = (int) ($_GET['f_month'] ?? 0);      // 0 = All Months
-$f_payscale    = (int) ($_GET['f_payscale'] ?? 0);   // 0 = All
-$f_emp_type    = (int) ($_GET['f_emp_type'] ?? 0);   // 0 = All
-$f_pay_status  = trim($_GET['f_pay_status'] ?? '');  // '' = All, Paid, Unpaid
-$f_keyword     = trim($_GET['f_keyword'] ?? '');     // Employee Name / ID search
+$f_month       = (int) ($_GET['f_month'] ?? 0);
+$f_payscale    = (int) ($_GET['f_payscale'] ?? 0);
+$f_role        = trim((string) ($_GET['f_role'] ?? ''));
+if ($f_role !== '' && !in_array($f_role, $role_types, true)) { $f_role = ''; }
+$f_emp_type    = (int) ($_GET['f_emp_type'] ?? 0);
+$f_desig       = (int) ($_GET['f_desig'] ?? 0);
+$f_emp         = (int) ($_GET['f_emp'] ?? 0);
+$f_pay_status  = trim($_GET['f_pay_status'] ?? '');
+$f_keyword     = trim($_GET['f_keyword'] ?? '');
 
-// -----------------------------------------------------------
-// ডাইনামিক WHERE ক্লজ বিল্ড করা
-// -----------------------------------------------------------
 $where  = ["s.status = 'Finalized'", "s.year = ?"];
 $params = [$f_year];
+branch_apply_filter($where, $params, 's.branch_id');
+branch_apply_filter($where, $params, 'e.branch_id');
 
 if ($f_month > 0) { $where[] = "s.month = ?"; $params[] = $f_month; }
 if ($f_payscale > 0) { $where[] = "s.payscale_id = ?"; $params[] = $f_payscale; }
+if ($f_role !== '') { $where[] = "e.type = ?"; $params[] = $f_role; }
 if ($f_emp_type > 0) { $where[] = "p.employee_type_id = ?"; $params[] = $f_emp_type; }
+if ($f_desig > 0) { $where[] = "e.designation_id = ?"; $params[] = $f_desig; }
+if ($f_emp > 0) { $where[] = "e.id = ?"; $params[] = $f_emp; }
 if ($f_pay_status === 'Paid' || $f_pay_status === 'Unpaid') { $where[] = "si.payment_status = ?"; $params[] = $f_pay_status; }
 if ($f_keyword !== '') {
     $where[] = "(e.name LIKE ? OR e.employee_id LIKE ?)";
@@ -115,11 +138,38 @@ if ($fr_bid2 !== null) {
             </select>
         </div>
         <div class="col-md-2">
+            <label class="form-label fw-bold">Role Type</label>
+            <select name="f_role" id="srRoleSelect" class="form-select" onchange="srCascade('role')">
+                <option value="">All Roles</option>
+                <?php foreach ($role_types as $rt): ?>
+                    <option value="<?php echo srv($rt); ?>" <?php echo $f_role === $rt ? 'selected' : ''; ?>><?php echo srv($rt); ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="col-md-2">
             <label class="form-label fw-bold">Employee Type</label>
             <select name="f_emp_type" class="form-select">
                 <option value="0">All Types</option>
                 <?php foreach ($employee_types as $et): ?>
                     <option value="<?php echo (int) $et['id']; ?>" <?php echo $f_emp_type === (int) $et['id'] ? 'selected' : ''; ?>><?php echo srv($et['name']); ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="form-label fw-bold">Designation</label>
+            <select name="f_desig" id="srDesigSelect" class="form-select" onchange="srCascade('desig')">
+                <option value="0">All Designations</option>
+                <?php foreach ($designations as $dg): ?>
+                    <option value="<?php echo (int) $dg['id']; ?>" data-role="<?php echo srv($dg['type']); ?>" <?php echo $f_desig === (int) $dg['id'] ? 'selected' : ''; ?>><?php echo srv($dg['title']); ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="col-md-3">
+            <label class="form-label fw-bold">Employee</label>
+            <select name="f_emp" id="srEmpSelect" class="form-select">
+                <option value="0">All Employees</option>
+                <?php foreach ($employees_list as $el): ?>
+                    <option value="<?php echo (int) $el['id']; ?>" data-role="<?php echo srv($el['role_type']); ?>" data-desig="<?php echo (int) $el['designation_id']; ?>" <?php echo $f_emp === (int) $el['id'] ? 'selected' : ''; ?>><?php echo srv($el['employee_id'] . ' - ' . $el['name']); ?></option>
                 <?php endforeach; ?>
             </select>
         </div>
@@ -131,16 +181,39 @@ if ($fr_bid2 !== null) {
                 <option value="Unpaid" <?php echo $f_pay_status === 'Unpaid' ? 'selected' : ''; ?>>Unpaid</option>
             </select>
         </div>
-        <div class="col-md-2">
+        <div class="col-md-3">
             <label class="form-label fw-bold">Employee Name / ID</label>
             <input type="text" name="f_keyword" class="form-control" placeholder="Search..." value="<?php echo srv($f_keyword); ?>">
         </div>
 
-        <div class="col-12 text-end">
+        <div class="col-md-4 text-end">
             <button type="submit" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><i class="fa-solid fa-magnifying-glass"></i> Search</button>
         </div>
     </form>
 </div>
+<script>
+function srCascade(lvl) {
+    var role = document.getElementById('srRoleSelect').value;
+    var dgSel = document.getElementById('srDesigSelect');
+    var empSel = document.getElementById('srEmpSelect');
+    if (lvl === 'role') {
+        Array.from(dgSel.options).forEach(function (opt) {
+            if (opt.value === '0') { opt.hidden = false; return; }
+            opt.hidden = !!role && opt.dataset.role !== role;
+        });
+        if (dgSel.value !== '0' && dgSel.options[dgSel.selectedIndex]?.hidden) { dgSel.value = '0'; }
+    }
+    var desig = dgSel.value;
+    Array.from(empSel.options).forEach(function (opt) {
+        if (opt.value === '0') { opt.hidden = false; return; }
+        var okR = !role || opt.dataset.role === role;
+        var okD = desig === '0' || opt.dataset.desig === desig;
+        opt.hidden = !(okR && okD);
+    });
+    if (empSel.value !== '0' && empSel.options[empSel.selectedIndex]?.hidden) { empSel.value = '0'; }
+}
+srCascade('role');
+</script>
 
 <div class="card-custom">
     <div class="d-flex justify-content-end mb-3 no-print">

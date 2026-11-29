@@ -1,10 +1,21 @@
 <?php
 // admin/admission_applicants.php - Admission Module > Admission Test/Lottery > Applied Student List
-// একটা Session+Class নির্বাচন করলে সেই ক্লাসে যারা Apply করেছে (status='Pending') তাদের পুরো লিস্ট দেখা যায়।
+require_once __DIR__ . '/../config/school_policy.php';
+if (!sp_module_enabled('admission')) {
+    echo '<div class="alert alert-warning">Admission মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
+    return;
+}
+if (function_exists('perm_require_page')) {
+    perm_require_page($pdo, 'admission_applicants');
+} elseif (function_exists('perm_page_allowed') && !perm_page_allowed($pdo, 'admission_applicants')) {
+    include __DIR__ . '/access_denied.php';
+    return;
+}
+
+$adapp_can_edit = function_exists('perm_can_edit') ? perm_can_edit($pdo, 'admission_applicants') : (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'admission_applicants', 'edit'));
 
 function adapp_v($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
-// পুরনো ইনস্টলেশনে students.test_marks / admission_result কলাম না থাকলে নিরাপদে যোগ করে দেওয়া হচ্ছে
 function adapp_ensure_column(PDO $pdo, string $table, string $column, string $definition): void
 {
     $chk = $pdo->prepare(
@@ -16,28 +27,63 @@ function adapp_ensure_column(PDO $pdo, string $table, string $column, string $de
 adapp_ensure_column($pdo, 'students', 'test_marks', "DECIMAL(6,2) NULL");
 adapp_ensure_column($pdo, 'students', 'admission_result', "VARCHAR(20) NULL");
 
-$sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
-$classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
+$sessions = $pdo->query("SELECT id, session_name FROM academic_sessions WHERE status = 'Active' ORDER BY id DESC")->fetchAll();
+$mediums  = $pdo->query("SELECT id, medium_name FROM academic_mediums WHERE status = 'Active' ORDER BY id ASC")->fetchAll();
+
+$sh_w = ["status = 'Active'"]; $sh_p = [];
+branch_apply_filter($sh_w, $sh_p, 'branch_id');
+$sh_st = $pdo->prepare("SELECT id, medium_id, shift_name FROM academic_shifts WHERE " . implode(' AND ', $sh_w) . " ORDER BY shift_name ASC");
+$sh_st->execute($sh_p);
+$shifts = $sh_st->fetchAll();
+
+$all_classes = $pdo->query("SELECT id, medium_id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
 $class_names = [];
-foreach ($classes as $c) { $class_names[(int) $c['id']] = $c['class_name']; }
+foreach ($all_classes as $c) { $class_names[(int) $c['id']] = $c['class_name']; }
+
+$sec_w = ["status = 'Active'"]; $sec_p = [];
+branch_apply_filter($sec_w, $sec_p, 'branch_id');
+$sec_st = $pdo->prepare("SELECT DISTINCT class_id, shift_id FROM academic_sections WHERE " . implode(' AND ', $sec_w));
+$sec_st->execute($sec_p);
+$shift_class_map = [];
+foreach ($sec_st->fetchAll() as $sr) {
+    $shift_class_map[(int) $sr['shift_id']][(int) $sr['class_id']] = true;
+}
+
 $current_session = $pdo->query("SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
 
 $f_session = (int) ($_GET['f_session'] ?? ($current_session['id'] ?? 0));
+$f_medium  = (int) ($_GET['f_medium'] ?? 0);
+$f_shift   = (int) ($_GET['f_shift'] ?? 0);
 $f_class   = (int) ($_GET['f_class'] ?? 0);
 $f_search  = trim($_GET['q'] ?? '');
 
+$classes = array_values(array_filter($all_classes, function ($c) use ($f_medium, $f_shift, $shift_class_map) {
+    if ($f_medium > 0 && (int) ($c['medium_id'] ?? 0) !== $f_medium) {
+        return false;
+    }
+    if ($f_shift > 0 && !empty($shift_class_map[$f_shift]) && empty($shift_class_map[$f_shift][(int) $c['id']])) {
+        return false;
+    }
+    return true;
+}));
+
 $rows = [];
 if ($f_session) {
-    $where = ['session_id = ?', "status = 'Pending'"];
+    $where = ['s.session_id = ?', "s.status = 'Pending'"];
     $params = [$f_session];
-    if ($f_class) { $where[] = 'class_id = ?'; $params[] = $f_class; }
+    branch_apply_filter($where, $params, 's.branch_id');
+    if ($f_medium > 0) { $where[] = 'c.medium_id = ?'; $params[] = $f_medium; }
+    if ($f_shift > 0)  { $where[] = 's.shift_id = ?';  $params[] = $f_shift; }
+    if ($f_class > 0)  { $where[] = 's.class_id = ?';  $params[] = $f_class; }
     if ($f_search !== '') {
-        $where[] = '(name_en LIKE ? OR name_bn LIKE ? OR student_id LIKE ? OR mobile LIKE ? OR guardian_phone LIKE ?)';
+        $where[] = '(s.name_en LIKE ? OR s.name_bn LIKE ? OR s.student_id LIKE ? OR s.mobile LIKE ? OR s.guardian_phone LIKE ?)';
         $like = '%' . $f_search . '%';
         array_push($params, $like, $like, $like, $like, $like);
     }
-    $sql = "SELECT id, student_id, name_en, name_bn, class_id, roll_no, mobile, guardian_phone, test_marks, admission_result
-            FROM students WHERE " . implode(' AND ', $where) . " ORDER BY class_id ASC, id DESC";
+    $sql = "SELECT s.id, s.student_id, s.name_en, s.name_bn, s.class_id, s.roll_no, s.mobile, s.guardian_phone, s.test_marks, s.admission_result
+            FROM students s
+            LEFT JOIN academic_classes c ON c.id = s.class_id
+            WHERE " . implode(' AND ', $where) . " ORDER BY s.class_id ASC, s.id DESC";
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
     $rows = $stmt->fetchAll();
@@ -45,11 +91,11 @@ if ($f_session) {
 
 $badge = ['Selected' => 'success', 'Waitlisted' => 'warning', 'Rejected' => 'danger'];
 
-// "View" বাটনে ক্লিক করলে (view=details) নির্দিষ্ট Applicant-এর পুরো তথ্য এখানেই Read-only দেখানো হয়
 $view = $_GET['view'] ?? 'list';
 $detail = null;
 if ($view === 'details') {
     $detail_id = (int) ($_GET['id'] ?? 0);
+    [$bf_sql, $bf_p] = branch_sql_and('s.branch_id');
     $stmt = $pdo->prepare(
         "SELECT s.*, c.class_name, sh.shift_name, sec.section_name, ses.session_name, g.group_name
          FROM students s
@@ -58,16 +104,16 @@ if ($view === 'details') {
          LEFT JOIN academic_sections sec ON sec.id = s.section_id
          LEFT JOIN academic_sessions ses ON ses.id = s.session_id
          LEFT JOIN academic_groups g ON g.id = s.group_id
-         WHERE s.id = ?"
+         WHERE s.id = ?{$bf_sql}"
     );
-    $stmt->execute([$detail_id]);
+    $stmt->execute(array_merge([$detail_id], $bf_p));
     $detail = $stmt->fetch();
 }
 ?>
 <style>
     @media print { .no-print { display: none !important; } body { background: #fff; } }
 </style>
-    <?php require_once __DIR__ . '/employee_attendance_common.php'; ea_print_css('landscape', 9); ?>
+<?php require_once __DIR__ . '/employee_attendance_common.php'; ea_print_css('landscape', 9); ?>
 
 <div class="card-custom mb-3 no-print">
     <div class="d-flex flex-wrap gap-2">
@@ -118,7 +164,9 @@ if ($view === 'details') {
                 </div>
             </div>
             <div class="mt-3 no-print">
-                <a href="index.php?page=student_admission&view=edit&id=<?php echo (int) $detail['id']; ?>&from=applicants" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-pen"></i> Edit</a>
+                <?php if ($adapp_can_edit): ?>
+                    <a href="index.php?page=student_admission&view=edit&id=<?php echo (int) $detail['id']; ?>&from=applicants" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-pen"></i> Edit</a>
+                <?php endif; ?>
                 <a href="index.php?page=print_admission_slip&id=<?php echo (int) $detail['id']; ?>" target="_blank" class="btn btn-outline-success btn-sm"><i class="fa-solid fa-print"></i> Print Admission Slip</a>
             </div>
         <?php endif; ?>
@@ -134,7 +182,7 @@ if ($view === 'details') {
 
     <form method="GET" action="index.php" class="row g-3 align-items-end mb-3 no-print">
         <input type="hidden" name="page" value="admission_applicants">
-        <div class="col-sm-3">
+        <div class="col-sm-2">
             <label class="form-label fw-bold">Session <span class="text-danger">*</span></label>
             <select name="f_session" class="form-select" required onchange="this.form.submit()">
                 <option value="">Select Session</option>
@@ -143,23 +191,51 @@ if ($view === 'details') {
                 <?php endforeach; ?>
             </select>
         </div>
-        <div class="col-sm-3">
+        <div class="col-sm-2">
+            <label class="form-label fw-bold">Medium</label>
+            <select name="f_medium" id="adappMedium" class="form-select" onchange="adappResetAfter('medium'); this.form.submit()">
+                <option value="">-- All Medium --</option>
+                <?php foreach ($mediums as $m): ?>
+                    <option value="<?php echo (int) $m['id']; ?>" <?php echo $f_medium === (int) $m['id'] ? 'selected' : ''; ?>><?php echo adapp_v($m['medium_name']); ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="col-sm-2">
+            <label class="form-label fw-bold">Shift</label>
+            <select name="f_shift" id="adappShift" class="form-select" onchange="adappResetAfter('shift'); this.form.submit()">
+                <option value="">-- All Shift --</option>
+                <?php foreach ($shifts as $sh):
+                    if ($f_medium > 0 && (int) ($sh['medium_id'] ?? 0) !== $f_medium) { continue; }
+                ?>
+                    <option value="<?php echo (int) $sh['id']; ?>" <?php echo $f_shift === (int) $sh['id'] ? 'selected' : ''; ?>><?php echo adapp_v($sh['shift_name']); ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="col-sm-2">
             <label class="form-label fw-bold">Class</label>
-            <select name="f_class" class="form-select" onchange="this.form.submit()">
+            <select name="f_class" id="adappClass" class="form-select" onchange="this.form.submit()">
                 <option value="">-- সব Class --</option>
                 <?php foreach ($classes as $c): ?>
                     <option value="<?php echo (int) $c['id']; ?>" <?php echo $f_class === (int) $c['id'] ? 'selected' : ''; ?>><?php echo adapp_v($c['class_name']); ?></option>
                 <?php endforeach; ?>
             </select>
         </div>
-        <div class="col-sm-4">
+        <div class="col-sm-3">
             <label class="form-label fw-bold">খুঁজুন (নাম / আইডি / মোবাইল)</label>
             <input type="text" name="q" class="form-control" value="<?php echo adapp_v($f_search); ?>" placeholder="যেমন: Rahim / 26010012 / 017...">
         </div>
-        <div class="col-sm-2">
+        <div class="col-sm-1">
             <button type="submit" class="btn btn-primary w-100">Search</button>
         </div>
     </form>
+    <script>
+    function adappResetAfter(lvl) {
+        if (lvl === 'medium') {
+            var sh = document.getElementById('adappShift'); if (sh) sh.value = '';
+        }
+        var cl = document.getElementById('adappClass'); if (cl) cl.value = '';
+    }
+    </script>
 
     <?php if (!$f_session): ?>
         <p class="text-muted">প্রথমে একটা Session সিলেক্ট করুন।</p>
@@ -185,7 +261,9 @@ if ($view === 'details') {
                             <td><span class="badge bg-<?php echo $rb; ?>"><?php echo adapp_v($row['admission_result'] ?: 'Not Processed'); ?></span></td>
                             <td class="text-nowrap no-print">
                                 <a href="index.php?page=admission_applicants&view=details&id=<?php echo (int) $row['id']; ?>&f_session=<?php echo (int) $f_session; ?>" class="btn btn-sm btn-outline-secondary" title="View"><i class="fa-solid fa-eye"></i></a>
-                                <a href="index.php?page=student_admission&view=edit&id=<?php echo (int) $row['id']; ?>&from=applicants" class="btn btn-sm btn-outline-primary" title="Edit (শুধু তথ্য)"><i class="fa-solid fa-pen"></i></a>
+                                <?php if ($adapp_can_edit): ?>
+                                    <a href="index.php?page=student_admission&view=edit&id=<?php echo (int) $row['id']; ?>&from=applicants" class="btn btn-sm btn-outline-primary" title="Edit (শুধু তথ্য)"><i class="fa-solid fa-pen"></i></a>
+                                <?php endif; ?>
                                 <a href="index.php?page=print_admission_slip&id=<?php echo (int) $row['id']; ?>" target="_blank" class="btn btn-sm btn-outline-success" title="Print Admission Slip"><i class="fa-solid fa-print"></i></a>
                             </td>
                         </tr>

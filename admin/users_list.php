@@ -15,6 +15,9 @@ if (!$is_super_admin && !$is_admin_type) {
 }
 $my_branch_id = branch_current_id();
 $my_system_uid = (int) ($_SESSION['system_user_id'] ?? 0);
+$ul_can_add    = function_exists('perm_action_allowed') ? perm_action_allowed($pdo, 'users_list', 'add') : true;
+$ul_can_edit   = function_exists('perm_action_allowed') ? perm_action_allowed($pdo, 'users_list', 'edit') : true;
+$ul_can_delete = function_exists('perm_action_allowed') ? perm_action_allowed($pdo, 'users_list', 'delete') : true;
 
 $ul_err = $_SESSION['ul_err'] ?? '';
 $ul_msg = $_SESSION['ul_msg'] ?? '';
@@ -363,7 +366,9 @@ unset($_SESSION['ul_old']);
                 <hr>
                 <div class="row">
                     <div class="col-sm-6 offset-sm-3">
+                        <?php if (($view === 'edit' && $ul_can_edit) || ($view === 'add' && $ul_can_add)): ?>
                         <button type="submit" name="save_user" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;"><?php echo $view === 'edit' ? 'Update' : 'Create'; ?></button>
+                        <?php endif; ?>
                         <a href="index.php?page=users_list" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                     </div>
                 </div>
@@ -415,7 +420,11 @@ unset($_SESSION['ul_old']);
         <?php if ($ul_err): ?><div class="alert alert-danger py-2"><?php echo ulv($ul_err); ?></div><?php endif; ?>
 
         <div class="d-flex justify-content-between align-items-center mb-3">
-            <a href="index.php?page=users_list&view=add" class="btn btn-success" title="Add New User"><i class="fa-solid fa-plus"></i></a>
+            <div>
+                <?php if ($ul_can_add): ?>
+                <a href="index.php?page=users_list&view=add" class="btn btn-success" title="Add New User"><i class="fa-solid fa-plus"></i></a>
+                <?php endif; ?>
+            </div>
             <div>
                 <button type="button" class="btn btn-sm btn-outline-secondary me-1" data-bs-toggle="collapse" data-bs-target="#userFilterRow" title="Show/Hide Filter"><i class="fa-solid fa-chevron-up"></i></button>
                 <a href="index.php?page=users_list" class="btn btn-sm btn-outline-danger" title="Clear Filter"><i class="fa-solid fa-xmark"></i></a>
@@ -495,13 +504,17 @@ unset($_SESSION['ul_old']);
                                 <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                                 <td class="text-nowrap">
                                     <a href="index.php?page=users_list&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View"><i class="fa-solid fa-eye"></i></a>
+                                    <?php if ($ul_can_edit): ?>
                                     <a href="index.php?page=users_list&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
                                     <?php if ($row['status'] === 'Active'): ?>
                                         <button type="button" class="btn btn-sm btn-outline-warning" title="Block" onclick="ulToggleStatus(<?php echo (int) $row['id']; ?>, '<?php echo ulv($row['username']); ?>', true)"><i class="fa-solid fa-ban"></i></button>
                                     <?php else: ?>
                                         <button type="button" class="btn btn-sm btn-outline-success" title="Unblock" onclick="ulToggleStatus(<?php echo (int) $row['id']; ?>, '<?php echo ulv($row['username']); ?>', false)"><i class="fa-solid fa-lock-open"></i></button>
                                     <?php endif; ?>
+                                    <?php endif; ?>
+                                    <?php if ($ul_can_delete): ?>
                                     <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="ulDeleteRow(<?php echo (int) $row['id']; ?>)"><i class="fa-solid fa-trash"></i></button>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; else: ?>

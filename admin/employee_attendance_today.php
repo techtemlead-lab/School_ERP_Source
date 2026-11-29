@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/employee_attendance_common.php';
+require_once __DIR__ . '/../config/class_scope_filter.php';
 // admin/employee_attendance_today.php - Attendance Module > Employee Attendance > Today's Attendance
 // device_attendance_logs টেবিল থেকে (ZKTeco/eSSL ইত্যাদি ADMS পুশ ডেটা) নির্দিষ্ট দিনের
 // IN/OUT পাঞ্চ বের করে employees টেবিলের সাথে ম্যাচ করে (rfid_card_no অথবা employee_id দিয়ে) দেখানো হয়।
@@ -12,10 +13,17 @@ function eat_esc($val): string { return htmlspecialchars((string) ($val ?? ''), 
 // -----------------------------------------------------------
 $f_date = $_GET['date'] ?? date('Y-m-d');
 if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $f_date)) { $f_date = date('Y-m-d'); }
-$f_type = $_GET['f_type'] ?? 'All';
-$f_q    = trim($_GET['q'] ?? '');
+$types_list = csf_hr_role_types();
+$f_type  = trim($_GET['f_type'] ?? ($_GET['f_role_type'] ?? 'All'));
+if ($f_type !== 'All' && !in_array($f_type, $types_list, true)) { $f_type = 'All'; }
+$f_desig = (int) ($_GET['f_desig'] ?? 0);
+$f_q     = trim($_GET['q'] ?? '');
 
-$types_list = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'];
+$hr_opts = csf_hr_options_for_role($pdo, $f_type === 'All' ? '' : $f_type);
+$designations_list = $hr_opts['designations'];
+if ($f_type !== 'All' && $f_desig > 0 && !in_array($f_desig, array_map('intval', array_column($designations_list, 'id')), true)) {
+    $f_desig = 0;
+}
 
 // -----------------------------------------------------------
 // Data fetch — নির্দিষ্ট দিনের প্রতিটা কর্মীর প্রথম IN ও শেষ OUT পাঞ্চ বের করা হচ্ছে
@@ -37,10 +45,20 @@ try {
         $sql .= " AND e.type = ?";
         $params[] = $f_type;
     }
+    if ($f_desig > 0) {
+        $sql .= " AND e.designation_id = ?";
+        $params[] = $f_desig;
+    }
     if ($f_q !== '') {
         $sql .= " AND (e.name LIKE ? OR e.employee_id LIKE ?)";
         $like = '%' . $f_q . '%';
         $params[] = $like; $params[] = $like;
+    }
+    $eat_bw = []; $eat_bp = [];
+    branch_apply_filter($eat_bw, $eat_bp, 'e.branch_id');
+    if ($eat_bw) {
+        $sql .= ' AND ' . implode(' AND ', $eat_bw);
+        $params = array_merge($params, $eat_bp);
     }
     $sql .= " ORDER BY l.punch_time ASC";
 
@@ -101,21 +119,29 @@ $display_date  = date('F j, Y', strtotime($f_date));
     <!-- Filter Bar -->
     <form method="GET" class="row g-2 align-items-center mb-3 no-print">
         <input type="hidden" name="page" value="employee_attendance_today">
-        <div class="col-6 col-md-3">
+        <div class="col-6 col-md-2">
             <input type="date" name="date" class="form-control form-control-sm" value="<?php echo eat_esc($f_date); ?>" max="<?php echo date('Y-m-d'); ?>">
         </div>
         <div class="col-6 col-md-3">
-            <select name="f_type" class="form-select form-select-sm">
-                <option value="All">-- All Type --</option>
+            <select name="f_type" class="form-select form-select-sm" data-server-scoped="<?php echo $f_type !== 'All' ? eat_esc($f_type) : ''; ?>" onchange="if(this.dataset.serverScoped && this.dataset.serverScoped!==this.value){ this.form.submit(); }">
+                <option value="All">-- All Role Types --</option>
                 <?php foreach ($types_list as $t): ?>
-                    <option value="<?php echo $t; ?>" <?php echo $f_type === $t ? 'selected' : ''; ?>><?php echo $t; ?></option>
+                    <option value="<?php echo eat_esc($t); ?>" <?php echo $f_type === $t ? 'selected' : ''; ?>><?php echo eat_esc($t); ?></option>
                 <?php endforeach; ?>
             </select>
         </div>
-        <div class="col-8 col-md-4">
-            <input type="text" name="q" class="form-control form-control-sm" placeholder="Search by ID or Name" value="<?php echo eat_esc($f_q); ?>">
+        <div class="col-6 col-md-3">
+            <select name="f_desig" class="form-select form-select-sm">
+                <option value="0">-- All Designations --</option>
+                <?php foreach ($designations_list as $dg): ?>
+                    <option value="<?php echo (int) $dg['id']; ?>" data-role-type="<?php echo eat_esc($dg['type'] ?? ''); ?>" <?php echo $f_desig === (int) $dg['id'] ? 'selected' : ''; ?>><?php echo eat_esc($dg['title']); ?></option>
+                <?php endforeach; ?>
+            </select>
         </div>
-        <div class="col-4 col-md-2 d-flex gap-2">
+        <div class="col-6 col-md-2">
+            <input type="text" name="q" class="form-control form-control-sm" placeholder="Search ID or Name" value="<?php echo eat_esc($f_q); ?>">
+        </div>
+        <div class="col-12 col-md-2 d-flex gap-2">
             <button type="submit" class="btn btn-sm btn-primary flex-fill"><i class="fa-solid fa-filter"></i> Filter</button>
             <a href="index.php?page=employee_attendance_today" class="btn btn-sm btn-outline-secondary" title="Reset"><i class="fa-solid fa-rotate"></i></a>
         </div>

@@ -187,10 +187,29 @@ try {
 }
 
 function dash_att_esc($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+
+$dash_can_stu_list   = sp_page_enabled('current_student_list') && perm_page_allowed($pdo, 'current_student_list');
+$dash_can_hr_list    = sp_page_enabled('hr_employee_list') && perm_page_allowed($pdo, 'hr_employee_list');
+$dash_can_admission  = (sp_page_enabled('student_admission') && perm_page_allowed($pdo, 'student_admission'))
+    || (sp_page_enabled('admission_applicants') && perm_page_allowed($pdo, 'admission_applicants'));
+$dash_can_adm_proc   = sp_page_enabled('student_admission') && perm_page_allowed($pdo, 'student_admission') && perm_action_allowed($pdo, 'student_admission', 'edit');
+$dash_can_stu_att    = sp_page_enabled('attendance_today') && perm_page_allowed($pdo, 'attendance_today');
+$dash_can_emp_att    = sp_page_enabled('employee_attendance_today') && perm_page_allowed($pdo, 'employee_attendance_today');
+$dash_can_stu_absent = sp_page_enabled('attendance_absent_list') && perm_page_allowed($pdo, 'attendance_absent_list');
+$dash_can_sms        = (sp_page_enabled('sms_settings') && perm_page_allowed($pdo, 'sms_settings'))
+    || (sp_page_enabled('promo_sms_report') && perm_page_allowed($pdo, 'promo_sms_report'));
+$dash_can_collection = (sp_page_enabled('finance_fees_collection') && perm_page_allowed($pdo, 'finance_fees_collection'))
+    || (sp_page_enabled('finance_daily_collection') && perm_page_allowed($pdo, 'finance_daily_collection'));
+
+$dash_has_top = $dash_can_stu_list || $dash_can_hr_list || $dash_can_admission;
+$dash_has_left = $dash_can_stu_att || $dash_can_emp_att || $dash_can_stu_list || $dash_can_admission;
+$dash_has_right = $dash_can_sms || $dash_can_stu_absent || $dash_can_collection;
 ?>
 
-<!-- TOP 4 STATS CARDS -->
+<!-- TOP STATS CARDS -->
+<?php if ($dash_has_top): ?>
 <div class="row g-3 mb-4">
+    <?php if ($dash_can_stu_list): ?>
     <div class="col-lg-3 col-md-6">
         <div class="top-stat-box" style="background: #3b5998;">
             <div>
@@ -206,23 +225,37 @@ function dash_att_esc($val): string { return htmlspecialchars((string) ($val ?? 
             <div class="top-stat-icon"><i class="fa-solid fa-user-graduate"></i></div>
         </div>
     </div>
+    <?php endif; ?>
+    <?php if ($dash_can_hr_list): ?>
     <div class="col-lg-3 col-md-6">
         <div class="top-stat-box" style="background: #1e293b;">
             <div><h3><?php echo $total_staff; ?></h3><p>Total Teachers & Staffs</p></div>
             <div class="top-stat-icon"><i class="fa-solid fa-chalkboard-user"></i></div>
         </div>
     </div>
+    <?php endif; ?>
+    <?php if ($dash_can_admission): ?>
     <div class="col-lg-3 col-md-6">
         <div class="top-stat-box" style="background: #10b981;">
             <div><h3><?php echo $total_apps; ?></h3><p>Total New Admission</p></div>
             <div class="top-stat-icon"><i class="fa-solid fa-user-plus"></i></div>
         </div>
     </div>
+    <?php endif; ?>
 </div>
+<?php endif; ?>
 
+<?php if (!$dash_has_top && !$dash_has_left && !$dash_has_right): ?>
+<div class="card-custom">
+    <h5 class="fw-bold mb-1">Welcome, <?php echo dash_att_esc($_SESSION['admin_user'] ?? 'User'); ?></h5>
+    <p class="text-muted mb-0">আপনার জন্য অনুমোদিত মেনুগুলো বাম পাশের সাইডবার থেকে ব্যবহার করুন।</p>
+</div>
+<?php else: ?>
 <!-- MAIN GRID -->
 <div class="row">
-    <div class="col-lg-8">
+    <?php if ($dash_has_left): ?>
+    <div class="<?php echo $dash_has_right ? 'col-lg-8' : 'col-12'; ?>">
+        <?php if ($dash_can_stu_att): ?>
         <div class="card-custom">
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <h6 class="fw-bold text-dark m-0"><i class="fa-solid fa-user-check text-primary"></i> Today Students Attendance</h6>
@@ -254,7 +287,9 @@ function dash_att_esc($val): string { return htmlspecialchars((string) ($val ?? 
                 </table>
             </div>
         </div>
+        <?php endif; ?>
 
+        <?php if ($dash_can_emp_att): ?>
         <div class="card-custom">
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <h6 class="fw-bold text-dark m-0"><i class="fa-solid fa-users-viewfinder text-primary"></i> Today Staffs Attendance</h6>
@@ -293,15 +328,19 @@ function dash_att_esc($val): string { return htmlspecialchars((string) ($val ?? 
                 </table>
             </div>
         </div>
+        <?php endif; ?>
 
+        <?php if ($dash_can_stu_list || $dash_can_admission): ?>
         <div class="card-custom">
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <h5 class="fw-bold text-dark m-0"><i class="fa-solid fa-user-clock text-warning"></i> Student Admission Pending (<span class="text-danger"><?php echo $pending_apps; ?></span>)</h5>
+                <?php if ($dash_can_stu_list): ?>
                 <a href="index.php?page=current_student_list&f_status=Pending" class="btn btn-sm btn-outline-primary">View All & Manage</a>
+                <?php endif; ?>
             </div>
             <div class="table-responsive">
                 <table class="table table-bordered table-striped align-middle">
-                    <thead class="table-light"><tr><th>Session</th><th>Class</th><th>ID</th><th>Roll</th><th>Name</th><th>Action</th></tr></thead>
+                    <thead class="table-light"><tr><th>Session</th><th>Class</th><th>ID</th><th>Roll</th><th>Name</th><?php if ($dash_can_adm_proc): ?><th>Action</th><?php endif; ?></tr></thead>
                     <tbody>
                         <?php
                         $pend_list_where = ["s.status = 'Pending'"];
@@ -327,25 +366,38 @@ function dash_att_esc($val): string { return htmlspecialchars((string) ($val ?? 
                                     <td>" . htmlspecialchars($row['class_name'] ?? '—') . "</td>
                                     <td>" . htmlspecialchars($row['student_id']) . "</td>
                                     <td>" . htmlspecialchars($row['roll_no']) . "</td>
-                                    <td>$avatar" . htmlspecialchars($row['name_en']) . "</td>
-                                    <td><a href='index.php?page=student_admission&view=edit&id=" . (int) $row['id'] . "' class='btn btn-sm btn-primary'><i class='fa-solid fa-pen-to-square'></i> Process</a></td>
-                                </tr>";
+                                    <td>$avatar" . htmlspecialchars($row['name_en']) . "</td>";
+                                if ($dash_can_adm_proc) {
+                                    echo "<td><a href='index.php?page=student_admission&view=edit&id=" . (int) $row['id'] . "' class='btn btn-sm btn-primary'><i class='fa-solid fa-pen-to-square'></i> Process</a></td>";
+                                }
+                                echo "</tr>";
                             }
                         } else {
-                            echo "<tr><td colspan='6' class='text-center text-muted py-3'>No pending admission</td></tr>";
+                            echo "<tr><td colspan='" . ($dash_can_adm_proc ? 6 : 5) . "' class='text-center text-muted py-3'>No pending admission</td></tr>";
                         }
                         ?>
                     </tbody>
                 </table>
             </div>
         </div>
+        <?php endif; ?>
     </div>
+    <?php endif; ?>
 
-    <div class="col-lg-4">
+    <?php if ($dash_has_right): ?>
+    <div class="<?php echo $dash_has_left ? 'col-lg-4' : 'col-12'; ?>">
+        <?php if ($dash_can_sms): ?>
         <div class="side-stat-card" style="background: #ef4444;"><div class="side-stat-info"><h3><?php echo number_format($sms_sent); ?></h3><p>Total SMS Sent</p></div><div class="side-stat-icon"><i class="fa-solid fa-mobile-screen"></i></div></div>
         <div class="side-stat-card" style="background: #00bcd4;"><div class="side-stat-info"><h3><?php echo number_format($sms_buy); ?></h3><p>Total SMS Buy</p></div><div class="side-stat-icon"><i class="fa-solid fa-mobile-screen-button"></i></div></div>
         <div class="side-stat-card" style="background: #00b0ff;"><div class="side-stat-info"><h3><?php echo number_format($sms_balance); ?></h3><p>SMS Balance</p></div><div class="side-stat-icon"><i class="fa-solid fa-comment-sms"></i></div></div>
+        <?php endif; ?>
+        <?php if ($dash_can_stu_absent): ?>
         <div class="side-stat-card" style="background: #3b5998;"><div class="side-stat-info"><h3><?php echo $today_absent; ?></h3><p>Today Students Absent</p></div><div class="side-stat-icon"><i class="fa-solid fa-user-xmark"></i></div></div>
+        <?php endif; ?>
+        <?php if ($dash_can_collection): ?>
         <div class="side-stat-card" style="background: #00acc1;"><div class="side-stat-info"><h3><?php echo number_format($today_collection, 2); ?></h3><p>Today's Collection</p></div><div class="side-stat-icon"><i class="fa-solid fa-wallet"></i></div></div>
+        <?php endif; ?>
     </div>
+    <?php endif; ?>
 </div>
+<?php endif; ?>

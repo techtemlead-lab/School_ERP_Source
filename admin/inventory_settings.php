@@ -79,6 +79,8 @@ $settings = inv_get_settings($pdo);
         <input type="file" name="logo_file" class="form-control mb-1" accept=".jpg,.jpeg,.png">
         <div class="text-muted small mb-3">JPG/PNG, সর্বোচ্চ 2MB। Sales Invoice-এর উপরে দেখাবে।</div>
 
+        <?php if (perm_action_allowed($pdo, 'inventory_settings', 'edit')): ?>
         <button type="submit" name="save_settings" class="btn btn-primary">Save Settings</button>
+        <?php endif; ?>
     </form>
 </div>
