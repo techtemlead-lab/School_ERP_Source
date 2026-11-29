@@ -95,8 +95,7 @@ function emp_import_next_id(PDO $pdo): string
     return 'EMP' . str_pad((string) ($max + 1), 4, '0', STR_PAD_LEFT);
 }
 
-$import_tmp_dir = tenant_upload_abs(__DIR__ . '/..', 'tmp');
-if (!is_dir($import_tmp_dir)) { mkdir($import_tmp_dir, 0755, true); }
+$import_tmp_dir = import_temp_dir();
 import_cleanup_old_temp($import_tmp_dir);
 
 // -----------------------------------------------------------
@@ -246,8 +245,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_file'])) {
         exit();
     }
 
-    $token = bin2hex(random_bytes(12));
-    file_put_contents($import_tmp_dir . 'import_emp_' . $token . '.json', json_encode($validated, JSON_UNESCAPED_UNICODE));
+    $token = import_save_preview($import_tmp_dir, 'import_emp_', $validated);
 
     $preview_rows = $validated;
     $preview_token = $token;
@@ -263,29 +261,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_import'])) {
         exit();
     }
 
-    $token = preg_replace('/[^a-f0-9]/', '', $_POST['token'] ?? '');
-    $tmpFile = $import_tmp_dir . 'import_emp_' . $token . '.json';
-    if ($token === '' || !is_file($tmpFile)) {
+    $token = trim((string) ($_POST['token'] ?? ''));
+    $tmpFile = null;
+    $rows = import_load_preview($import_tmp_dir, 'import_emp_', $token, $tmpFile);
+    if ($rows === null) {
         $_SESSION['emp_imp_err'] = 'প্রিভিউ ডাটার মেয়াদ শেষ হয়ে গেছে (১ ঘন্টা), আবার ফাইল আপলোড করুন।';
         header('Location: index.php?page=hr_employee_import');
         exit();
     }
 
-    $rows = json_decode(file_get_contents($tmpFile), true) ?: [];
     $imported = 0;
     $skipped = 0;
+
+    branch_ensure_column($pdo, 'employees');
+    $emp_branch_id = branch_id_for_insert();
 
     $stmt = $pdo->prepare(
         "INSERT INTO employees
             (employee_id, type, designation_id, employee_type_id, shift_id, `rank`, device_serial,
              name, mobile, email, dob, joining_date, gender, blood_group, religion, marital_status, national_id,
              fathers_name, mothers_name, present_address, permanent_address, bank_account_no, facebook_link,
-             status, is_current)
+             status, is_current, branch_id)
          VALUES
             (?, ?, ?, ?, ?, 0, '1',
              ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
              ?, ?, ?, ?, ?, ?,
-             'Active', 1)"
+             'Active', 1, ?)"
     );
 
     $pdo->beginTransaction();
@@ -302,13 +303,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_import'])) {
                 $d['gender'] ?: null, $d['blood_group'] ?: null, $d['religion'] ?: null, $d['marital_status'] ?: null, $d['national_id'] ?: null,
                 $d['fathers_name'] ?: null, $d['mothers_name'] ?: null, $d['present_address'] ?: null, $d['permanent_address'] ?: null,
                 $d['bank_account_no'] ?: null, $d['facebook_link'] ?: null,
+                $emp_branch_id,
             ]);
             $imported++;
         }
         $pdo->commit();
     } catch (PDOException $e) {
         $pdo->rollBack();
-        $_SESSION['emp_imp_err'] = 'Import করার সময় সমস্যা হয়েছে: ' . $e->getMessage();
+        error_log('HR employee import failed: ' . $e->getMessage());
+        $_SESSION['emp_imp_err'] = 'Import করার সময় ডাটাবেজ সমস্যা হয়েছে (ডুপ্লিকেট বা অবৈধ ডাটা পরীক্ষা করুন)।';
         header('Location: index.php?page=hr_employee_import');
         exit();
     }

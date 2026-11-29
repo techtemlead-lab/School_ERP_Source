@@ -15,28 +15,78 @@ function import_detect_delimiter(string $firstLine): string
 
 function import_parse_csv_txt(string $path): array
 {
-    $content = file_get_contents($path);
-    $content = preg_replace('/^\xEF\xBB\xBF/', '', $content); // UTF-8 BOM সরানো
-    $lines = preg_split("/\r\n|\n|\r/", $content);
-    $lines = array_filter($lines, fn($l) => trim($l) !== '');
-    if (!$lines) return [];
-    $delim = import_detect_delimiter(reset($lines));
-    $rows = [];
-    foreach ($lines as $line) {
-        $rows[] = str_getcsv($line, $delim);
+    $fh = @fopen($path, 'rb');
+    if (!$fh) {
+        return [];
     }
-    return $rows;
+    try {
+        $bom = fread($fh, 3);
+        if ($bom !== "\xEF\xBB\xBF") {
+            rewind($fh);
+        }
+        $firstLine = fgets($fh);
+        if ($firstLine === false) {
+            return [];
+        }
+        $delim = import_detect_delimiter($firstLine);
+        if ($bom === "\xEF\xBB\xBF") {
+            fseek($fh, 3);
+        } else {
+            rewind($fh);
+        }
+        $rows = [];
+        while (($row = fgetcsv($fh, 0, $delim, '"', '\\')) !== false) {
+            if ($row === [null] || (count($row) === 1 && trim((string) $row[0]) === '')) {
+                continue;
+            }
+            $rows[] = $row;
+        }
+        return $rows;
+    } finally {
+        fclose($fh);
+    }
 }
 
 function import_xlsx_col_to_index(string $ref): int
 {
-    preg_match('/^([A-Z]+)/', $ref, $m);
+    preg_match('/^([A-Z]+)/', strtoupper($ref), $m);
     $letters = $m[1] ?? 'A';
+    if (strlen($letters) > 3) {
+        return 1000;
+    }
     $col = 0;
     foreach (str_split($letters) as $ch) {
         $col = $col * 26 + (ord($ch) - 64);
     }
-    return $col - 1;
+    return max(0, $col - 1);
+}
+
+function import_xlsx_read_entry_bounded(ZipArchive $zip, string $name, int $maxBytes = 10485760): string|false
+{
+    $stat = $zip->statName($name);
+    if (!$stat || ($stat['size'] ?? 0) > $maxBytes) {
+        return false;
+    }
+    $fp = $zip->getStream($name);
+    if (!$fp) {
+        return false;
+    }
+    $data = '';
+    try {
+        while (!feof($fp)) {
+            $chunk = fread($fp, 65536);
+            if ($chunk === false) {
+                return false;
+            }
+            $data .= $chunk;
+            if (strlen($data) > $maxBytes) {
+                return false;
+            }
+        }
+    } finally {
+        fclose($fp);
+    }
+    return $data;
 }
 
 function import_parse_xlsx(string $path): array
@@ -47,9 +97,9 @@ function import_parse_xlsx(string $path): array
     }
 
     $sharedStrings = [];
-    $ssXml = $zip->getFromName('xl/sharedStrings.xml');
+    $ssXml = import_xlsx_read_entry_bounded($zip, 'xl/sharedStrings.xml');
     if ($ssXml !== false) {
-        $ssDom = simplexml_load_string($ssXml);
+        $ssDom = @simplexml_load_string($ssXml, 'SimpleXMLElement', LIBXML_NONET | LIBXML_NOCDATA);
         if ($ssDom !== false) {
             foreach ($ssDom->si as $si) {
                 if (isset($si->t)) {
@@ -63,12 +113,12 @@ function import_parse_xlsx(string $path): array
         }
     }
 
-    $sheetXml = $zip->getFromName('xl/worksheets/sheet1.xml');
+    $sheetXml = import_xlsx_read_entry_bounded($zip, 'xl/worksheets/sheet1.xml');
     if ($sheetXml === false) {
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $name = $zip->getNameIndex($i);
             if (preg_match('#^xl/worksheets/sheet\d+\.xml$#', $name)) {
-                $sheetXml = $zip->getFromName($name);
+                $sheetXml = import_xlsx_read_entry_bounded($zip, $name);
                 break;
             }
         }
@@ -76,22 +126,29 @@ function import_parse_xlsx(string $path): array
     $zip->close();
 
     if ($sheetXml === false) {
-        throw new Exception('এই .xlsx ফাইলে কোনো শীট খুঁজে পাওয়া যায়নি।');
+        throw new Exception('এই .xlsx ফাইলে কোনো শীট খুঁজে পাওয়া যায়নি (অথবা ফাইলটি ১০MB সীমার বেশি)।');
     }
 
-    $dom = simplexml_load_string($sheetXml);
+    $dom = @simplexml_load_string($sheetXml, 'SimpleXMLElement', LIBXML_NONET | LIBXML_NOCDATA);
     if ($dom === false) {
         throw new Exception('.xlsx ফাইলের শীট পড়া যায়নি (corrupted হতে পারে)।');
     }
 
+    $maxAllowedCol = 100;
     $rows = [];
+    if (!isset($dom->sheetData->row)) {
+        return $rows;
+    }
     foreach ($dom->sheetData->row as $row) {
         $rowData = [];
         $maxCol = -1;
         $cellMap = [];
         foreach ($row->c as $c) {
             $ref = (string) $c['r'];
-            $idx = $ref ? import_xlsx_col_to_index($ref) : (count($cellMap));
+            $idx = $ref ? import_xlsx_col_to_index($ref) : count($cellMap);
+            if ($idx > $maxAllowedCol) {
+                continue;
+            }
             $type = (string) $c['t'];
             $value = '';
             if ($type === 's') {
@@ -105,10 +162,12 @@ function import_parse_xlsx(string $path): array
             $cellMap[$idx] = $value;
             $maxCol = max($maxCol, $idx);
         }
-        for ($i = 0; $i <= $maxCol; $i++) {
-            $rowData[] = $cellMap[$i] ?? '';
+        if ($maxCol >= 0) {
+            for ($i = 0; $i <= $maxCol; $i++) {
+                $rowData[] = $cellMap[$i] ?? '';
+            }
+            $rows[] = $rowData;
         }
-        $rows[] = $rowData;
     }
     return $rows;
 }
@@ -139,6 +198,59 @@ function import_map_headers(array $headerRow, array $aliases): array
 function import_parse_file(string $tmpPath, string $ext): array
 {
     return $ext === 'xlsx' ? import_parse_xlsx($tmpPath) : import_parse_csv_txt($tmpPath);
+}
+
+// প্রাইভেট টেম্প ডিরেক্টরি (ওয়েবরুটের বাইরে — HTTP থেকে ডাউনলোডযোগ্য নয়)
+function import_temp_dir(): string
+{
+    $code = preg_replace('/[^a-zA-Z0-9_-]/', '_', (string) ($GLOBALS['tenant']['school_code'] ?? 'legacy'));
+    $dir = rtrim(sys_get_temp_dir(), '/\\') . '/erp_import_tmp_' . $code . '/';
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0700, true);
+    }
+    return $dir;
+}
+
+function import_save_preview(string $dir, string $prefix, array $rows): string
+{
+    $token = bin2hex(random_bytes(16));
+    $payload = [
+        'tenant' => (string) ($GLOBALS['tenant']['school_code'] ?? 'legacy'),
+        'user'   => (string) ($_SESSION['admin_user'] ?? ''),
+        'branch' => function_exists('branch_current_id') ? branch_current_id() : null,
+        'rows'   => $rows,
+    ];
+    $path = $dir . $prefix . $token . '.json';
+    file_put_contents($path, json_encode($payload, JSON_UNESCAPED_UNICODE), LOCK_EX);
+    @chmod($path, 0600);
+    return $token;
+}
+
+function import_load_preview(string $dir, string $prefix, string $token, ?string &$filePath = null): ?array
+{
+    if (!preg_match('/^[a-f0-9]{16,64}$/', $token)) {
+        return null;
+    }
+    $path = $dir . $prefix . $token . '.json';
+    if (!is_file($path)) {
+        return null;
+    }
+    $decoded = json_decode((string) file_get_contents($path), true);
+    if (!is_array($decoded)) {
+        return null;
+    }
+    // পুরনো ফরম্যাট (raw array) বনাম নতুন বাউন্ড ফরম্যাট
+    if (isset($decoded['rows']) && array_key_exists('tenant', $decoded)) {
+        $curTenant = (string) ($GLOBALS['tenant']['school_code'] ?? 'legacy');
+        $curUser   = (string) ($_SESSION['admin_user'] ?? '');
+        if ($decoded['tenant'] !== $curTenant || ($decoded['user'] !== '' && $decoded['user'] !== $curUser)) {
+            return null;
+        }
+        $filePath = $path;
+        return is_array($decoded['rows']) ? $decoded['rows'] : [];
+    }
+    $filePath = $path;
+    return $decoded;
 }
 
 // টেম্প ফোল্ডারে ১ ঘন্টার বেশি পুরনো import_*.json ফাইল অটো ক্লিনআপ

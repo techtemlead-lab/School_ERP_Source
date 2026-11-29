@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/config/runtime.php';
-if (erp_host() === erp_primary_host()) { require __DIR__ . '/landing/index.php'; exit; }
+if (erp_host() === erp_primary_host()) { define('ERP_LANDING_ENTRY', true); require __DIR__ . '/landing/index.php'; exit; }
 
 require_once __DIR__ . '/config/runtime.php';
 erp_session_start();

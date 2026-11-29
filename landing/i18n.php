@@ -1,4 +1,5 @@
 <?php
+if (PHP_SAPI !== 'cli' && str_ends_with(str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? ''), '/landing/i18n.php')) { http_response_code(404); exit; }
 require_once __DIR__.'/../config/runtime.php';
 function landing_language(): string {
  static $language=null;if($language!==null)return $language;

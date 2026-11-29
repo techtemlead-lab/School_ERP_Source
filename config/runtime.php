@@ -29,14 +29,21 @@ if (PHP_SAPI !== 'cli') {
     if (erp_env('ERP_ROLE') === 'main' && erp_env('APP_ENV') === 'production' && erp_host() !== erp_primary_host())erp_stop(421,'Use the dedicated school runtime.');
     if (erp_env('ERP_ROLE') === 'demo' && erp_host() !== erp_demo_host()) erp_stop(421,'Incorrect demo host.');
     if (erp_env('ERP_ROLE') === 'main' && erp_host() === erp_demo_host()) erp_stop(421,'Use the separate demo runtime.');
-    $path = rawurldecode(parse_url($_SERVER['REQUEST_URI'] ?? '/',PHP_URL_PATH) ?: '/');
-    if (preg_match('#^/master(?:/|$)#',$path) && erp_host() !== erp_primary_host()) erp_stop(404,'The master panel is available only on the ERP main domain.');
+    $rawPath = rawurldecode(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/');
+    $pathSegments = [];
+    foreach (explode('/', preg_replace('#/+#', '/', $rawPath)) as $seg) {
+        if ($seg === '' || $seg === '.') continue;
+        if ($seg === '..') { array_pop($pathSegments); continue; }
+        $pathSegments[] = $seg;
+    }
+    $path = '/' . implode('/', $pathSegments);
+    if (preg_match('#^/master(?:/|$)#i',$path) && erp_host() !== erp_primary_host()) erp_stop(404,'The master panel is available only on the ERP main domain.');
     if (erp_host() === erp_primary_host()) {
-        if (preg_match('#^/admin(?:/|$)#',$path)) { header('Location: '.erp_primary_url().'/master/'); exit; }
-        if (preg_match('#^/(student|teacher)(?:/|$)#',$path)) erp_stop(404,'Open a school domain to use its portal.');
+        if (preg_match('#^/admin(?:/|$)#i',$path)) { header('Location: '.erp_primary_url().'/master/'); exit; }
+        if (preg_match('#^/(student|teacher)(?:/|$)#i',$path)) erp_stop(404,'Open a school domain to use its portal.');
     }
     if (erp_is_demo()) {
         header('Cache-Control: private, no-store'); header('X-Robots-Tag: noindex, nofollow');
-        if (preg_match('#^/(config|sql|cron|tests|deployment)(?:/|$)#',$path) || preg_match('#(oauth|webhook|payment_init|payment_callback)#i',$path)) erp_stop(403,'External connections and online payments are disabled in the public demo.');
+        if (preg_match('#^/(config|sql|cron|tests|deployment|logs|docs|landing)(?:/|$)#i',$path) || preg_match('#(oauth|webhook|payment_init|payment_callback)#i',$path)) erp_stop(403,'External connections and online payments are disabled in the public demo.');
     }
 }
