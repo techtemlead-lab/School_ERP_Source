@@ -59,8 +59,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['update_institute']) 
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['institute_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
     } elseif (isset($_POST['update_institute'])) {
-        $facebook_page = trim($_POST['facebook_page'] ?? '');
-        $youtube_video = trim($_POST['youtube_video'] ?? '');
+        $facebook_page = erp_safe_url(trim($_POST['facebook_page'] ?? ''), false);
+        $youtube_video = erp_safe_url(trim($_POST['youtube_video'] ?? ''), false);
         $admin_theme   = trim($_POST['admin_theme'] ?? 'Deep Green');
         $website_theme = trim($_POST['website_theme'] ?? 'E-Learning');
 
@@ -195,13 +195,8 @@ function iv_html($val): string { return (string)($val ?? ''); }
 // রাখা হয় (bold/italic/list/link ইত্যাদি), script/iframe/on* attribute বাদ যায়।
 function institute_sanitize_richtext(string $html): string
 {
-    $allowed = '<p><br><b><strong><i><em><u><ul><ol><li><a><span><h1><h2><h3><h4><blockquote>';
-    $html = strip_tags($html, $allowed);
-    // on* ইভেন্ট অ্যাট্রিবিউট (onclick, onerror ইত্যাদি) সরিয়ে দেওয়া হচ্ছে
-    $html = preg_replace('/\son\w+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html);
-    // javascript: লিংক সরিয়ে দেওয়া হচ্ছে
-    $html = preg_replace('/href\s*=\s*("|\')\s*javascript:[^"\']*("|\')/i', 'href="#"', $html);
-    return $html;
+    require_once __DIR__ . '/../config/html_security.php';
+    return erp_sanitize_html($html);
 }
 ?>
 

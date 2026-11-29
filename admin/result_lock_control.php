@@ -25,10 +25,11 @@ $current_session_id = $current_session ? (int) $current_session['id'] : 0;
 function lc_build_state(PDO $pdo, int $session_id): array {
     $locks = [];
     $audit = [];
+    $bid = rc_lock_branch_id();
     if ($session_id) {
         rc_apply_auto_locks($pdo, $session_id); // তারিখ পার হওয়া Class+Term থাকলে এখনই Lock
-        $lq = $pdo->prepare("SELECT class_id, term_id, status, auto_lock_date FROM result_locks WHERE session_id = ?");
-        $lq->execute([$session_id]);
+        $lq = $pdo->prepare("SELECT class_id, term_id, status, auto_lock_date FROM result_locks WHERE session_id = ? AND branch_id = ?");
+        $lq->execute([$session_id, $bid]);
         foreach ($lq->fetchAll() as $r) {
             $locks[$r['class_id'] . '_' . $r['term_id']] = [
                 'locked' => $r['status'] === 'Locked',
@@ -40,9 +41,9 @@ function lc_build_state(PDO $pdo, int $session_id): array {
             "SELECT rla.action, rla.acted_by, rla.acted_at, ac.class_name, et.term_name FROM result_lock_audit rla
              LEFT JOIN academic_classes ac ON ac.id = rla.class_id
              LEFT JOIN exam_terms et ON et.id = rla.term_id
-             WHERE rla.session_id = ? ORDER BY rla.acted_at DESC, rla.id DESC LIMIT 30"
+             WHERE rla.session_id = ? AND rla.branch_id = ? ORDER BY rla.acted_at DESC, rla.id DESC LIMIT 30"
         );
-        $aq->execute([$session_id]);
+        $aq->execute([$session_id, $bid]);
         $audit = $aq->fetchAll(PDO::FETCH_ASSOC);
     }
     return ['locks' => $locks, 'audit' => $audit];

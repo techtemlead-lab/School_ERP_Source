@@ -1,11 +1,12 @@
 <?php
 // Action Handler for Admissions — এখন POST + CSRF token বাধ্যতামূলক
-$admissions_msg = '';
-$admissions_err = '';
+$admissions_msg = $_SESSION['admissions_msg'] ?? '';
+$admissions_err = $_SESSION['admissions_err'] ?? '';
+unset($_SESSION['admissions_msg'], $_SESSION['admissions_err']);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['admission_action'])) {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
-        $admissions_err = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+        $_SESSION['admissions_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
     } else {
         $action = $_POST['admission_action'];
         $id = (int) ($_POST['id'] ?? 0);
@@ -21,12 +22,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['admission_action'])) 
                 $stmt = $pdo->prepare("UPDATE admissions SET status = 'Rejected' WHERE id = ?");
                 $stmt->execute([$id]);
                 sec_log_activity($pdo, 'Admission', 'Update', "আবেদন Reject করা হয়েছে: " . ($admission_name ?: "#$id") . " (#$id)");
-                $admissions_msg = "আবেদন #$id Reject করা হয়েছে।";
+                $_SESSION['admissions_msg'] = "আবেদন #$id Reject করা হয়েছে।";
             } elseif ($action === 'delete') {
                 $stmt = $pdo->prepare("DELETE FROM admissions WHERE id = ?");
                 $stmt->execute([$id]);
                 sec_log_activity($pdo, 'Admission', 'Delete', "আবেদন মুছে ফেলা হয়েছে: " . ($admission_name ?: "#$id") . " (#$id)");
-                $admissions_msg = "আবেদন #$id মুছে ফেলা হয়েছে।";
+                $_SESSION['admissions_msg'] = "আবেদন #$id মুছে ফেলা হয়েছে।";
             }
         }
     }
@@ -71,9 +72,9 @@ $badge_colors = [
 
 <div class="card-custom mb-3">
     <div class="d-flex flex-wrap gap-2">
-        <a href="index.php?page=admission_exam" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-calendar-check"></i> Schedule Exam</a>
-        <a href="index.php?page=admission_result" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-pen-to-square"></i> Exam Result Entry</a>
-        <a href="index.php?page=admission_merit" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-ranking-star"></i> Merit & Waiting List</a>
+        <a href="index.php?page=admission_settings" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-sliders"></i> Admission Settings</a>
+        <a href="index.php?page=admission_mark_entry" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-pen-to-square"></i> Admission Mark Entry</a>
+        <a href="index.php?page=admission_publish" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-ranking-star"></i> Result / Merit Publish</a>
     </div>
 </div>
 

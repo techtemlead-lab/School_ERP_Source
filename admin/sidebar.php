@@ -676,7 +676,7 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
 
         <!-- User Management -->
         <?php
-            $um_is_super  = $_SESSION['is_super_admin'] ?? true;
+            $um_is_super  = !empty($_SESSION['is_super_admin']);
             $um_is_admin  = ($_SESSION['user_role'] ?? '') === 'Admin'; // system_users এর মধ্যে 'Admin' টাইপ (Super Admin না)
             $um_can_view  = $um_is_super || $um_is_admin;
         ?>
@@ -690,13 +690,14 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
             <ul class="collapse submenu" id="userManagementSubmenu">
-                <!-- Super Admin এবং 'Admin' টাইপ system_user — দুজনেই এই ৩টা ডিফল্ট অপশন দেখবে -->
+                <!-- Super Admin এবং 'Admin' টাইপ system_user — দুজনেই এই ডিফল্ট অপশন দেখবে -->
                 <li><a href="index.php?page=users_list">User List</a></li>
                 <li><a href="index.php?page=sms_users_students">SMS User (Students)</a></li>
                 <li><a href="index.php?page=sms_users_employees">SMS User (Employees)</a></li>
-                <!-- User Permission: শুধু Super Admin দেখবে/ব্যবহার করবে, 'Admin' টাইপ system_user না -->
                 <?php if ($um_is_super || $um_is_admin): ?>
                 <li><a href="index.php?page=user_permissions">User Permission</a></li>
+                <?php endif; ?>
+                <?php if ($um_is_super): ?>
                 <li><a href="index.php?page=user_permissions&mode=role">Role Permission</a></li>
                 <?php endif; ?>
             </ul>
@@ -724,7 +725,7 @@ function sb_mod_ok(PDO $pdo, array $tree, string $modkey): bool
         <?php endif; ?>
 
         <!-- Database Reset -->
-        <?php if ($_SESSION['is_super_admin'] ?? true): ?>
+        <?php if ($um_is_super): ?>
         <li>
             <a href="index.php?page=database_reset" class="<?php echo (($_GET['page'] ?? '') === 'database_reset') ? 'active' : ''; ?>" title="Database Reset">
                 <span class="d-flex align-items-center gap-2">

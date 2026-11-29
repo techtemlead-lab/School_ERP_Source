@@ -98,8 +98,13 @@ function wm_ensure_schema(PDO $pdo): void
 // মেনুর আসল URL — link ফাঁকা হলে page.php?id=..
 function wm_url(array $m): string
 {
+    require_once __DIR__ . '/html_security.php';
     $l = trim((string) ($m['link'] ?? ''));
-    return $l !== '' ? $l : 'page.php?id=' . (int) $m['id'];
+    if ($l === '') {
+        return 'page.php?id=' . (int) $m['id'];
+    }
+    $safe = erp_safe_url($l, true);
+    return $safe !== '' ? $safe : '#';
 }
 
 // পাবলিক হেডারের জন্য: Active মেনু + তাদের Active সাব-মেনু

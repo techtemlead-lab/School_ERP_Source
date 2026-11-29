@@ -6,6 +6,7 @@ require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/config/lang.php';
+require_once __DIR__ . '/config/html_security.php';
 
 // notices টেবিলের body/attachment কলাম self-heal — admin panel এ এখনো কেউ
 // Website Module ওপেন না করে থাকলেও এই পাবলিক পেজ যেন ক্র্যাশ না করে
@@ -39,6 +40,7 @@ if (!$inst) {
 }
 function nv_val($v, $fallback = '') { return !empty($v) ? htmlspecialchars($v) : $fallback; }
 function nv_ext(?string $path): string { return strtoupper(pathinfo((string) $path, PATHINFO_EXTENSION)); }
+if (!$notice) { http_response_code(404); }
 ?>
 <!DOCTYPE html>
 <html lang="<?php echo current_lang(); ?>">
@@ -87,7 +89,7 @@ function nv_ext(?string $path): string { return strtoupper(pathinfo((string) $pa
                     <?php endif; ?>
                 </div>
                 <?php if (!empty($notice['body'])): ?>
-                    <div class="nv-body"><?php echo $notice['body']; // admin/website.php তে notice_sanitize_richtext() দিয়ে সেভের আগেই পরিষ্কার করা হয়েছে ?></div>
+                    <div class="nv-body"><?php echo erp_sanitize_html((string) $notice['body']); ?></div>
                 <?php endif; ?>
                 <?php if (!empty($notice['attachment_path'])): ?>
                     <a class="nv-attachment" href="<?php echo htmlspecialchars($notice['attachment_path']); ?>" target="_blank" rel="noopener">

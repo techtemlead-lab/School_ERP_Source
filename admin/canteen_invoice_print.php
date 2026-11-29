@@ -4,15 +4,12 @@ require_once __DIR__ . '/../config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/../config/db.php';
 
-if (!isset($_SESSION['admin_logged'])) {
-    die('আপনি লগইন করা নেই। প্রথমে লগইন করুন।');
-}
-
-require_once __DIR__ . '/../config/permissions.php';
+require_once __DIR__ . '/../config/portal_access.php';
 require_once __DIR__ . '/../config/branch_scope.php';
+erp_portal_require_role($pdo, 'admin', ['canteen_pos', 'canteen_due']);
 // শুধু Super Admin / Admin / Canteen Staff, এবং Canteen পেজের অনুমতি থাকলে
 $can_print = !empty($_SESSION['is_super_admin']) || in_array($_SESSION['user_role'] ?? '', ['Admin', 'Canteen Staff'], true);
-if (!$can_print || (!perm_page_allowed($pdo, 'canteen_pos') && !perm_page_allowed($pdo, 'canteen_due'))) {
+if (!$can_print) {
     http_response_code(403);
     die('এই Invoice দেখার অনুমতি আপনার নেই।');
 }

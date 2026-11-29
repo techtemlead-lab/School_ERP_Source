@@ -29,32 +29,53 @@ try {
         if (!csrf_verify($_POST['csrf_token'] ?? null)) {
             $mf_err = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
         } else {
+            $gw_post = af_gateway_settings($pdo);
             $p_month = (int) ($_POST['month'] ?? 0);
             $method = in_array($_POST['method'] ?? '', ['bKash', 'Nagad'], true) ? $_POST['method'] : 'bKash';
             $trx_id = trim($_POST['trx_id'] ?? '');
             $sender = trim($_POST['sender_number'] ?? '');
 
-            if ($p_month < 1 || $p_month > 12) {
+            if (empty($gw_post['manual_enabled'])) {
+                $mf_err = 'ম্যানুয়াল bKash/Nagad পেমেন্ট বর্তমানে বন্ধ আছে।';
+            } elseif ($p_month < 1 || $p_month > 12) {
                 $mf_err = 'কোন মাসের ফি জমা দিচ্ছেন তা বেছে নিন।';
-            } elseif ($trx_id === '') {
-                $mf_err = 'Transaction ID লিখুন।';
+            } elseif (!preg_match('/^01[0-9]{9}$/', $sender)) {
+                $mf_err = 'সঠিক ১১ ডিজিটের প্রেরক মোবাইল নম্বর লিখুন।';
+            } elseif (strlen($trx_id) < 4) {
+                $mf_err = 'সঠিক Transaction ID লিখুন।';
             } else {
-                $info = mf_month_due($pdo, $student, $session_id, $p_month);
-                if ($info['due'] <= 0) {
-                    $mf_err = 'এই মাসের কোনো Due নেই।';
+                $dup1 = $pdo->prepare("SELECT id FROM monthly_fee_online_claims WHERE trx_id = ? AND status IN ('Pending','Approved') AND NOT (student_id = ? AND session_id = ? AND month = ?) LIMIT 1");
+                $dup1->execute([$trx_id, (int) $student['id'], $session_id, $p_month]);
+                $dup2 = $pdo->prepare("SELECT id FROM finance_fee_collections WHERE trx_id = ? AND status = 'Paid' LIMIT 1");
+                $dup2->execute([$trx_id]);
+                if ($dup1->fetchColumn() || $dup2->fetchColumn()) {
+                    $mf_err = 'এই Transaction ID ইতিমধ্যে ব্যবহৃত হয়েছে।';
                 } else {
-                    $stmt = $pdo->prepare(
-                        "INSERT INTO monthly_fee_online_claims (student_id, session_id, class_id, month, amount, method, sender_number, trx_id, status)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')
-                         ON DUPLICATE KEY UPDATE class_id = VALUES(class_id), amount = VALUES(amount), method = VALUES(method),
-                            sender_number = VALUES(sender_number), trx_id = VALUES(trx_id), status = 'Pending',
-                            submitted_at = CURRENT_TIMESTAMP, verified_by = NULL, verified_at = NULL, gateway_val_id = NULL"
-                    );
-                    $stmt->execute([
-                        (int) $student['id'], $session_id, (int) $student['class_id'], $p_month,
-                        $info['due'], $method, $sender, $trx_id,
-                    ]);
-                    $mf_msg = 'আপনার পেমেন্ট তথ্য জমা হয়েছে — স্কুল অফিস যাচাই করে Approve করলে এই মাসের Due শূন্য হয়ে যাবে।';
+                    $info = mf_month_due($pdo, $student, $session_id, $p_month);
+                    if ($info['due'] <= 0) {
+                        $mf_err = 'এই মাসের কোনো Due নেই।';
+                    } else {
+                        $stmt = $pdo->prepare(
+                            "INSERT INTO monthly_fee_online_claims (student_id, session_id, class_id, month, amount, method, sender_number, trx_id, status)
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')
+                             ON DUPLICATE KEY UPDATE
+                                class_id = IF(status = 'Approved', class_id, VALUES(class_id)),
+                                amount = IF(status = 'Approved', amount, VALUES(amount)),
+                                method = IF(status = 'Approved', method, VALUES(method)),
+                                sender_number = IF(status = 'Approved', sender_number, VALUES(sender_number)),
+                                trx_id = IF(status = 'Approved', trx_id, VALUES(trx_id)),
+                                status = IF(status = 'Approved', 'Approved', 'Pending'),
+                                submitted_at = IF(status = 'Approved', submitted_at, CURRENT_TIMESTAMP),
+                                verified_by = IF(status = 'Approved', verified_by, NULL),
+                                verified_at = IF(status = 'Approved', verified_at, NULL),
+                                gateway_val_id = IF(status = 'Approved', gateway_val_id, NULL)"
+                        );
+                        $stmt->execute([
+                            (int) $student['id'], $session_id, (int) $student['class_id'], $p_month,
+                            $info['due'], $method, $sender, $trx_id,
+                        ]);
+                        $mf_msg = 'আপনার পেমেন্ট তথ্য জমা হয়েছে — স্কুল অফিস যাচাই করে Approve করলে এই মাসের Due শূন্য হয়ে যাবে।';
+                    }
                 }
             }
         }

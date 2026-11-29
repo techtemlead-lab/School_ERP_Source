@@ -18,8 +18,12 @@ try {
     $er_table_ready = false;
 }
 
-$sel_term = (int) ($_GET['term_id'] ?? ($terms[0]['id'] ?? 0));
-$sel_part = (int) ($_GET['part_id'] ?? ($parts[0]['id'] ?? 0));
+$valid_terms = array_map(fn($x) => (int) $x['id'], $terms);
+$valid_parts = array_map(fn($x) => (int) $x['id'], $parts);
+$sel_term = (int) ($_GET['term_id'] ?? ($valid_terms[0] ?? 0));
+if (!in_array($sel_term, $valid_terms, true)) { $sel_term = $valid_terms[0] ?? 0; }
+$sel_part = (int) ($_GET['part_id'] ?? ($valid_parts[0] ?? 0));
+if (!in_array($sel_part, $valid_parts, true)) { $sel_part = $valid_parts[0] ?? 0; }
 
 $exam_rows = [];
 if ($er_table_ready && $sel_term && $sel_part) {

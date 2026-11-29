@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
+if(PHP_SAPI!=='cli'){http_response_code(403);exit(1);}
 require_once __DIR__.'/../config/provisioning.php';
-if(PHP_SAPI!=='cli')exit(1);
 $once=in_array('--once',$argv,true);
 do {
  try{
@@ -14,9 +14,18 @@ do {
   try {
    $job=$root->query("SELECT * FROM provision_jobs WHERE status IN ('queued','running') ORDER BY id LIMIT 1")->fetch();
    if($job){
-    $data=json_decode($job['payload'],true,512,JSON_THROW_ON_ERROR);
-    $db=$data['db_name'];$user=$data['db_user'];
-    if(!preg_match('/^sc_[a-z][a-z0-9]{2,29}$/',$db)||!preg_match('/^su_[a-f0-9]{20}$/',$user)||$data['db_host']!==erp_env('ERP_TENANT_DB_HOST',$host))throw new RuntimeException('Invalid provisioning job scope');
+    try {
+     $data=json_decode((string)$job['payload'],true,512,JSON_THROW_ON_ERROR);
+     if(!is_array($data))throw new RuntimeException('Invalid provisioning payload');
+     $db=(string)($data['db_name']??'');$user=(string)($data['db_user']??'');
+     if(!preg_match('/^sc_[a-z][a-z0-9]{2,29}$/',$db)||!preg_match('/^su_[a-f0-9]{20}$/',$user)||($data['db_host']??'')!==erp_env('ERP_TENANT_DB_HOST',$host))throw new RuntimeException('Invalid provisioning job scope');
+    } catch (Throwable $e) {
+     $root->prepare("UPDATE provision_jobs SET status='failed',error=?,payload='{}' WHERE id=?")->execute(['Invalid provisioning job payload; retry with a new request.',$job['id']]);
+     error_log('Provisioning job '.(int)$job['id'].' corrupt payload: '.get_class($e));
+     $job = null;
+    }
+   }
+   if($job){
     $root->prepare("UPDATE provision_jobs SET status='running',error=NULL WHERE id=?")->execute([$job['id']]);
     $cleanup=function()use($root,$schoolRoot,$master,$job,$db,$user):void{
      $root->exec('USE '.demo_ident($master));$q=$root->prepare('SELECT COUNT(*) FROM tenants WHERE db_name=?');$q->execute([$db]);if((int)$q->fetchColumn()>0)return;

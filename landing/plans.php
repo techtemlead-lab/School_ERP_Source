@@ -1,4 +1,5 @@
 <?php
+if (!function_exists('landing_language')) { http_response_code(404); exit; }
 require_once __DIR__.'/../config/plans.php';
 $cycle=is_string($_GET['billing']??null)&&isset(erp_billing_cycles()[$_GET['billing']])?$_GET['billing']:'monthly';
 $cycles=erp_billing_cycles();

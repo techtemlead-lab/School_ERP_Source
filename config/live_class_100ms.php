@@ -22,16 +22,19 @@ if (!function_exists('lc_jwt_encode_hs256')) {
         return implode('.', $segments);
     }
 }
+require_once __DIR__ . '/http_security.php';
+
 if (!function_exists('lc_http_request')) {
     function lc_http_request(string $method, string $url, array $headers = [], $body = null): array
     {
-    if (function_exists('erp_is_demo') && (erp_is_demo() || erp_env('ERP_INTEGRATIONS_ENABLED','1')==='0')) { return ['ok'=>false,'error'=>'External services are disabled in the public demo.','body'=>'','code'=>403]; }
-        $ch = curl_init($url);
+        if (function_exists('erp_is_demo') && (erp_is_demo() || erp_env('ERP_INTEGRATIONS_ENABLED','1')==='0')) { return ['ok'=>false,'error'=>'External services are disabled in the public demo.','body'=>'','http_code'=>403]; }
+        [$ch, $ssrfErr] = erp_safe_curl_init($url, 20, ['https']);
+        if (!$ch) {
+            return ['ok' => false, 'error' => 'অবৈধ URL: ' . ($ssrfErr ?: 'blocked'), 'http_code' => 0];
+        }
         $opts = [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CUSTOMREQUEST  => $method,
-            CURLOPT_HTTPHEADER     => $headers,
-            CURLOPT_TIMEOUT        => 20,
+            CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_HTTPHEADER    => $headers,
         ];
         if ($body !== null) {
             $opts[CURLOPT_POSTFIELDS] = is_string($body) ? $body : json_encode($body);
@@ -41,9 +44,9 @@ if (!function_exists('lc_http_request')) {
         curl_setopt_array($ch, $opts);
         $res = curl_exec($ch);
         $err = curl_error($ch);
-        $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $http_code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
-        if ($res === false) { return ['ok' => false, 'error' => 'নেটওয়ার্ক এরর (cURL): ' . $err]; }
+        if ($res === false) { return ['ok' => false, 'error' => 'নেটওয়ার্ক এরর (cURL): ' . $err, 'http_code' => 0]; }
         $data = json_decode($res, true);
         return ['ok' => true, 'http_code' => $http_code, 'data' => is_array($data) ? $data : ['raw' => $res]];
     }
@@ -53,9 +56,9 @@ if (!function_exists('lc_http_request')) {
 if (!function_exists('lc_ensure_settings_table')) {
     function lc_ensure_settings_table(PDO $pdo): void
     {
-        static $done = false;
-        if ($done) return;
-        $done = true;
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'lc_settings_table')) {
+            return;
+        }
         $pdo->exec(
             "CREATE TABLE IF NOT EXISTS elearning_live_settings (
                 id INT PRIMARY KEY DEFAULT 1,
@@ -81,8 +84,10 @@ if (!function_exists('lc_ensure_webhook_secret')) {
     function lc_ensure_webhook_secret(PDO $pdo): string
     {
         lc_ensure_settings_table($pdo);
-        $chk = $pdo->query("SHOW COLUMNS FROM elearning_live_settings LIKE 'hms_webhook_secret'")->fetch();
-        if (!$chk) { $pdo->exec("ALTER TABLE elearning_live_settings ADD COLUMN hms_webhook_secret VARCHAR(64) NULL"); }
+        if (erp_once_per_pdo($pdo, 'lc_webhook_col')) {
+            $chk = $pdo->query("SHOW COLUMNS FROM elearning_live_settings LIKE 'hms_webhook_secret'")->fetch();
+            if (!$chk) { $pdo->exec("ALTER TABLE elearning_live_settings ADD COLUMN hms_webhook_secret VARCHAR(64) NULL"); }
+        }
 
         $existing = $pdo->query("SELECT hms_webhook_secret FROM elearning_live_settings WHERE id = 1")->fetchColumn();
         if ($existing) { return $existing; }
@@ -102,7 +107,7 @@ if (!function_exists('lc_start_recording')) {
         $settings = lc_get_settings($pdo);
         $token = lc_management_token($settings);
         if (!$token) { return ['ok' => false, 'error' => '100ms Access Key/Secret সেট নেই।']; }
-        $r = lc_http_request('POST', "https://api.100ms.live/v2/recordings/room/{$room_id}/start",
+        $r = lc_http_request('POST', 'https://api.100ms.live/v2/recordings/room/' . rawurlencode($room_id) . '/start',
             ['Authorization: Bearer ' . $token, 'Content-Type: application/json'],
             ['resolution' => ['width' => 1280, 'height' => 720]]);
         if (!$r['ok']) return $r;
@@ -116,7 +121,7 @@ if (!function_exists('lc_stop_recording')) {
         $settings = lc_get_settings($pdo);
         $token = lc_management_token($settings);
         if (!$token) { return ['ok' => false, 'error' => '100ms Access Key/Secret সেট নেই।']; }
-        $r = lc_http_request('POST', "https://api.100ms.live/v2/recordings/room/{$room_id}/stop",
+        $r = lc_http_request('POST', 'https://api.100ms.live/v2/recordings/room/' . rawurlencode($room_id) . '/stop',
             ['Authorization: Bearer ' . $token], null);
         if (!$r['ok']) return $r;
         if (($r['http_code'] ?? 0) >= 300) { return ['ok' => false, 'error' => $r['data']['message'] ?? 'রেকর্ডিং বন্ধ করা যায়নি।']; }
@@ -128,9 +133,9 @@ if (!function_exists('lc_stop_recording')) {
 if (!function_exists('lc_ensure_recording_jobs_table')) {
     function lc_ensure_recording_jobs_table(PDO $pdo): void
     {
-        static $done = false;
-        if ($done) return;
-        $done = true;
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'lc_rec_jobs_tbl')) {
+            return;
+        }
         $pdo->exec(
             "CREATE TABLE IF NOT EXISTS elearning_recording_jobs (
                 id INT AUTO_INCREMENT PRIMARY KEY,

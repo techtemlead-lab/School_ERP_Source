@@ -107,6 +107,9 @@ function lp_role_branch(PDO $pdo, string $role): ?int
             $q = $pdo->prepare('SELECT branch_id FROM system_users WHERE id=?');
             $q->execute([(int) ($_SESSION['system_user_id'] ?? 0)]);
             $id = $q->fetchColumn();
+            if (!$id && !empty($_SESSION['branch_id'])) {
+                $id = (int) $_SESSION['branch_id'];
+            }
         } else {
             $id = $_SESSION['active_branch_id'] ?? null;
         }
@@ -131,6 +134,7 @@ function lp_plan_scope(PDO $pdo, string $role, string $alias = 'p'): array
     $where = []; $params = [];
     $branch = lp_role_branch($pdo, $role);
     if ($branch !== null) { $where[] = "$alias.branch_id=?"; $params[] = $branch; }
+    elseif ($role === 'admin' && empty($_SESSION['is_super_admin'])) { $where[] = '0=1'; }
     elseif ($role !== 'admin') { $where[] = "$alias.branch_id IS NULL"; }
     if ($role === 'teacher') {
         $where[] = "$alias.teacher_id=?"; $params[] = (int) $_SESSION['teacher_id'];

@@ -28,25 +28,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_payment'])) {
         $p_term = (int) ($_POST['term_id'] ?? 0);
         $method = in_array($_POST['method'] ?? '', ['bKash', 'Nagad'], true) ? $_POST['method'] : 'bKash';
         $trx_id = trim($_POST['trx_id'] ?? '');
-        $cfg = ef_term_fee_config($pdo, $p_term);
+        $term_own = $pdo->prepare("SELECT id FROM exam_terms WHERE id = ? AND session_id = ? AND status = 'Active' LIMIT 1");
+        $term_own->execute([$p_term, (int) $student['session_id']]);
+        $cfg = $term_own->fetchColumn() ? ef_term_fee_config($pdo, $p_term) : ['fee_month' => 0, 'ac_head_id' => 0];
+        $auto_gw_post = af_gateway_settings($pdo);
+        $ef_gw_post = ef_gateway_settings($pdo);
 
-        if ($trx_id === '') {
-            $pay_err = 'Transaction ID লিখুন।';
+        if (empty($ef_gw_post['is_enabled'])) {
+            $pay_err = 'ম্যানুয়াল bKash/Nagad পেমেন্ট বর্তমানে বন্ধ আছে।';
+        } elseif (strlen($trx_id) < 4) {
+            $pay_err = 'সঠিক Transaction ID লিখুন।';
         } elseif ($cfg['fee_month'] <= 0 || $cfg['ac_head_id'] <= 0) {
             $pay_err = 'এই Term-এর জন্য Exam Fee সেট করা নেই।';
-        } elseif (!af_head_online_allowed(af_gateway_settings($pdo), (int) $cfg['ac_head_id'])) {
+        } elseif (!af_head_online_allowed($auto_gw_post, (int) $cfg['ac_head_id'])) {
             $pay_err = 'এই ফি অনলাইনে নেওয়া হয় না — সরাসরি স্কুল অফিসে জমা দিন।';
         } else {
-            $elig = ef_is_eligible($pdo, (int) $student['session_id'], $p_term, (int) $student['class_id'], (int) $student['id']);
-            $stmt = $pdo->prepare(
-                "INSERT INTO exam_fee_online_claims (session_id, term_id, student_id, ac_head_id, month, amount, method, trx_id, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')
-                 ON DUPLICATE KEY UPDATE ac_head_id = VALUES(ac_head_id), month = VALUES(month), amount = VALUES(amount),
-                    method = VALUES(method), trx_id = VALUES(trx_id), status = 'Pending', submitted_at = CURRENT_TIMESTAMP,
-                    verified_by = NULL, verified_at = NULL"
-            );
-            $stmt->execute([(int) $student['session_id'], $p_term, $student['id'], $cfg['ac_head_id'], $cfg['fee_month'], $elig['amount'], $method, $trx_id]);
-            $pay_msg = 'আপনার পেমেন্ট তথ্য জমা হয়েছে — স্কুল অফিস যাচাই করার পর Admit Card এখানে দেখা যাবে।';
+            $dup1 = $pdo->prepare("SELECT id FROM exam_fee_online_claims WHERE trx_id = ? AND status IN ('Pending','Approved') AND NOT (term_id = ? AND student_id = ?) LIMIT 1");
+            $dup1->execute([$trx_id, $p_term, (int) $student['id']]);
+            $dup2 = $pdo->prepare("SELECT id FROM finance_fee_collections WHERE trx_id = ? AND status = 'Paid' LIMIT 1");
+            $dup2->execute([$trx_id]);
+            if ($dup1->fetchColumn() || $dup2->fetchColumn()) {
+                $pay_err = 'এই Transaction ID ইতিমধ্যে ব্যবহৃত হয়েছে।';
+            } else {
+                $elig = ef_is_eligible($pdo, (int) $student['session_id'], $p_term, (int) $student['class_id'], (int) $student['id']);
+                if ($elig['eligible'] || (float) ($elig['dues'] ?? 0) <= 0) {
+                    $pay_err = 'এই Term-এর Exam Fee ইতিমধ্যে পরিশোধ হয়েছে।';
+                } else {
+                    $stmt = $pdo->prepare(
+                        "INSERT INTO exam_fee_online_claims (session_id, term_id, student_id, ac_head_id, month, amount, method, trx_id, status)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')
+                         ON DUPLICATE KEY UPDATE
+                            ac_head_id = IF(status = 'Approved', ac_head_id, VALUES(ac_head_id)),
+                            month = IF(status = 'Approved', month, VALUES(month)),
+                            amount = IF(status = 'Approved', amount, VALUES(amount)),
+                            method = IF(status = 'Approved', method, VALUES(method)),
+                            trx_id = IF(status = 'Approved', trx_id, VALUES(trx_id)),
+                            status = IF(status = 'Approved', 'Approved', 'Pending'),
+                            submitted_at = IF(status = 'Approved', submitted_at, CURRENT_TIMESTAMP),
+                            verified_by = IF(status = 'Approved', verified_by, NULL),
+                            verified_at = IF(status = 'Approved', verified_at, NULL)"
+                    );
+                    $stmt->execute([(int) $student['session_id'], $p_term, $student['id'], $cfg['ac_head_id'], $cfg['fee_month'], $elig['dues'], $method, $trx_id]);
+                    $pay_msg = 'আপনার পেমেন্ট তথ্য জমা হয়েছে — স্কুল অফিস যাচাই করার পর Admit Card এখানে দেখা যাবে।';
+                }
+            }
         }
         $sel_term = $p_term;
     }
@@ -80,7 +105,20 @@ $section_name = sp_lookup_name($pdo, 'academic_sections', $student['section_id']
 $shift_name   = sp_lookup_name($pdo, 'academic_shifts', $student['shift_id'] ?: null);
 
 $institute = $pdo->query("SELECT institute_name, logo_path FROM institute_settings WHERE id = 1")->fetch();
-$branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
+$st_bid = !empty($student['branch_id']) ? (int) $student['branch_id'] : 0;
+if ($st_bid > 0) {
+    $bst = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
+    $bst->execute([$st_bid]);
+    $branch = $bst->fetch();
+} else {
+    $branch = null;
+}
+if (!$branch) {
+    $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
+}
+$ac_ses_st = $pdo->prepare("SELECT session_name FROM academic_sessions WHERE id = ? LIMIT 1");
+$ac_ses_st->execute([(int) ($student['session_id'] ?? 0)]);
+$ac_year_label = trim((string) ($ac_ses_st->fetchColumn() ?: '')) ?: date('Y');
 $addr_line = $branch ? ($branch['address'] . ', ' . $branch['city'] . '-' . $branch['zip_code']) : '';
 $inst_display_name = ($branch['branch_name'] ?? null) ?: ($institute['institute_name'] ?? '');
 ?>
@@ -153,7 +191,7 @@ $inst_display_name = ($branch['branch_name'] ?? null) ?: ($institute['institute_
                 <?php endif; ?>
             </div>
 
-            <div class="ac-term"><?php echo acv($term_name); ?> - <?php echo date('Y'); ?></div>
+            <div class="ac-term"><?php echo acv($term_name); ?> - <?php echo acv($ac_year_label); ?></div>
             <div class="ac-badge">ADMIT CARD</div>
 
             <div class="ac-info">

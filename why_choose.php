@@ -5,6 +5,7 @@ require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/config/lang.php';
+require_once __DIR__ . '/config/html_security.php';
 
 $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
 if (!$inst) {
@@ -49,7 +50,7 @@ function wc_val($v, $fallback = '') { return !empty($v) ? htmlspecialchars($v) :
     <div class="wc-wrap">
         <div class="wc-card">
             <?php if (!empty($inst['why_choose_institute'])): ?>
-                <div class="wc-content"><?php echo $inst['why_choose_institute']; ?></div>
+                <div class="wc-content"><?php echo erp_sanitize_html((string) $inst['why_choose_institute']); ?></div>
             <?php else: ?>
                 <div class="wc-empty"><?php echo t('why_choose_intro'); ?></div>
             <?php endif; ?>

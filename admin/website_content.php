@@ -168,8 +168,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             header('Location: ' . $back);
             exit();
         }
-        // লিংক ফাঁকা থাকলে অটো page.php?id=.. হবে; javascript:/data: লিংক ব্লক (হেডারে href হিসেবে বসে)
-        if ($link !== '' && preg_match('/^\s*(javascript|data|vbscript)\s*:/i', $link)) {
+        require_once __DIR__ . '/../config/html_security.php';
+        if ($link !== '') {
+            $link = erp_safe_url($link, true);
+        }
+        if (trim((string) ($_POST['link'] ?? '')) !== '' && $link === '') {
             $_SESSION['wc_err'] = 'এই ধরনের লিংক ব্যবহার করা যাবে না।';
             header('Location: ' . $back);
             exit();
@@ -277,7 +280,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif (isset($_POST['save_breaking_news'])) {
         $id   = (int) ($_POST['id'] ?? 0);
         $text = trim($_POST['news_text'] ?? '');
-        $link = trim($_POST['link'] ?? '');
+        $link = erp_safe_url(trim($_POST['link'] ?? ''), true);
         $sort = (int) ($_POST['sort_order'] ?? 0);
 
         if ($text === '') {

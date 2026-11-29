@@ -32,7 +32,10 @@ function mgv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
 
 $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
 $classes  = $pdo->query("SELECT id, class_name FROM academic_classes ORDER BY rank ASC, class_name ASC")->fetchAll();
-$sections = $pdo->query("SELECT id, section_name, class_id FROM academic_sections ORDER BY section_name ASC")->fetchAll();
+$mg_sw = []; $mg_sp = []; branch_apply_filter($mg_sw, $mg_sp);
+$mg_sst = $pdo->prepare("SELECT id, section_name, class_id FROM academic_sections" . ($mg_sw ? ' WHERE ' . implode(' AND ', $mg_sw) : '') . " ORDER BY section_name ASC");
+$mg_sst->execute($mg_sp);
+$sections = $mg_sst->fetchAll();
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts ORDER BY shift_name ASC")->fetchAll();
 
 // -----------------------------------------------------------
@@ -110,6 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_migration']))
             $new_roll = trim($roll_nos[$idx] ?? '');
             if (!$old_id || $new_roll === '') continue;
 
+            if (!branch_student_ok($pdo, $old_id)) { $skipped_count++; continue; }
             $stmt = $pdo->prepare("SELECT * FROM students WHERE id = ? AND is_current = 1");
             $stmt->execute([$old_id]);
             $old = $stmt->fetch();
@@ -160,13 +164,16 @@ $view = $_GET['view'] ?? 'config';
     <?php
     $cr = $_SESSION['mg_criteria'];
 
+    $mg_rw = ['students.is_current = 1', 'students.session_id = ?', 'students.class_id = ?', 'students.shift_id = ?', 'students.section_id = ?'];
+    $mg_rp = [$cr['from_session_id'], $cr['from_class_id'], $cr['from_shift_id'], $cr['from_section_id']];
+    branch_apply_filter($mg_rw, $mg_rp, 'students.branch_id');
     $stmt = $pdo->prepare(
         "SELECT students.*, academic_classes.class_name FROM students
          LEFT JOIN academic_classes ON academic_classes.id = students.class_id
-         WHERE students.is_current = 1 AND students.session_id = ? AND students.class_id = ? AND students.shift_id = ? AND students.section_id = ?
-         ORDER BY students.roll_no ASC, students.name_en ASC"
+         WHERE " . implode(' AND ', $mg_rw) . "
+         ORDER BY (students.roll_no + 0) ASC, students.roll_no ASC, students.name_en ASC"
     );
-    $stmt->execute([$cr['from_session_id'], $cr['from_class_id'], $cr['from_shift_id'], $cr['from_section_id']]);
+    $stmt->execute($mg_rp);
     $students = $stmt->fetchAll();
 
     $to_session_row = array_values(array_filter($sessions, fn($s) => (int) $s['id'] === (int) $cr['to_session_id']))[0] ?? null;

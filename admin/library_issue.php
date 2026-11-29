@@ -151,11 +151,13 @@ if ($student_pk > 0) {
     $selected_student = $stmt->fetch();
     if ($selected_student && !lib_student_scoped($pdo, $student_pk)) { $selected_student = null; }
 
-    $istmt = $pdo->prepare("SELECT li.*, lb.title, lb.book_code FROM library_issues li
-                             JOIN library_books lb ON lb.id = li.book_id
-                             WHERE li.student_id = ? AND li.status = 'Issued' ORDER BY li.due_date ASC");
-    $istmt->execute([$student_pk]);
-    $student_issues = $istmt->fetchAll();
+    if ($selected_student) {
+        $istmt = $pdo->prepare("SELECT li.*, lb.title, lb.book_code FROM library_issues li
+                                 JOIN library_books lb ON lb.id = li.book_id
+                                 WHERE li.student_id = ? AND li.status = 'Issued' ORDER BY li.due_date ASC");
+        $istmt->execute([$student_pk]);
+        $student_issues = $istmt->fetchAll();
+    }
 }
 
 $preselect_book_id = (int) ($_GET['book_id'] ?? 0);

@@ -47,8 +47,11 @@ if ($action === 'sections') {
 
     $sections = [];
     if ($class_id > 0 && $shift_id > 0) {
-        $stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE class_id=? AND shift_id=? AND status='Active' ORDER BY section_name ASC");
-        $stmt->execute([$class_id, $shift_id]);
+        $sw = ['class_id=?', 'shift_id=?', "status='Active'"];
+        $sp = [$class_id, $shift_id];
+        branch_apply_filter($sw, $sp);
+        $stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE " . implode(' AND ', $sw) . " ORDER BY section_name ASC");
+        $stmt->execute($sp);
         $sections = $stmt->fetchAll();
     }
 
@@ -153,7 +156,7 @@ if ($action === 'table') {
     $students = [];
 
     if ($all_selected) {
-        $ras_where = ['s.class_id=?', 's.shift_id=?', 's.section_id=?', "s.status='Active'"];
+        $ras_where = ['s.class_id=?', 's.shift_id=?', 's.section_id=?', "s.status='Active'", 's.is_current=1'];
         $ras_params = [$sel_term, $sel_part, $sel_subject, $sel_class, $sel_shift, $sel_section];
         if ($as_groups) { $ras_where[] = 's.group_id=?'; $ras_params[] = $sel_group; }
         branch_apply_filter($ras_where, $ras_params, 's.branch_id');

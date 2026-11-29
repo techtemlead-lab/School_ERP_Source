@@ -14,22 +14,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $send_sms_on_sale = isset($_POST['send_sms_on_sale']) ? 1 : 0;
 
         $logo_path = null;
-        if (!empty($_FILES['logo_file']['name']) && $_FILES['logo_file']['error'] === UPLOAD_ERR_OK) {
-            $file = $_FILES['logo_file'];
-            $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-            $allowed = ['jpg', 'jpeg', 'png'];
-            if ($file['size'] > 2 * 1024 * 1024) {
-                $error_msg = 'লোগোর সাইজ সর্বোচ্চ 2MB হতে পারবে।';
-            } elseif (!in_array($ext, $allowed, true) || !@getimagesize($file['tmp_name'])) {
-                $error_msg = 'শুধু jpg/png ছবি আপলোড করা যাবে।';
+        if (!empty($_FILES['logo_file']['name']) && ($_FILES['logo_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+            $up = erp_image_upload('logo_file', false, 'inventory', 2 * 1024 * 1024, 1200);
+            if (!$up['ok']) {
+                $error_msg = $up['error'] ?? 'লোগো আপলোড ব্যর্থ হয়েছে।';
             } else {
-                $dir_abs = tenant_upload_abs(__DIR__ . '/..', 'inventory');
-                if (!is_dir($dir_abs)) { mkdir($dir_abs, 0755, true); }
-                $filename = 'logo_' . time() . '.' . $ext;
-                if (move_uploaded_file($file['tmp_name'], $dir_abs . $filename)) {
-                    $logo_path = tenant_upload_rel('inventory') . '/' . $filename;
-                } else {
-                    $error_msg = 'লোগো আপলোড ব্যর্থ হয়েছে।';
+                $logo_path = $up['path'];
+                $old_logo = (string) ($pdo->query("SELECT logo_path FROM inv_settings WHERE id = 1")->fetchColumn() ?: '');
+                if ($old_logo !== '' && str_starts_with($old_logo, 'uploads/')) {
+                    $old_abs = realpath(__DIR__ . '/../' . $old_logo);
+                    $up_root = realpath(__DIR__ . '/../uploads');
+                    if ($old_abs && $up_root && str_starts_with($old_abs, $up_root . DIRECTORY_SEPARATOR) && is_file($old_abs)) {
+                        @unlink($old_abs);
+                    }
                 }
             }
         }

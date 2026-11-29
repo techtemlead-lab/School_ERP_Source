@@ -1,4 +1,8 @@
-<?php require_once __DIR__ . '/../config/demo.php'; ?>
+<?php
+if (PHP_SAPI !== 'cli' && str_ends_with(str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? ''), '/demo/banner.php')) { http_response_code(404); exit; }
+require_once __DIR__ . '/../config/demo.php';
+if (!erp_is_demo()) { return; }
+?>
 <aside id="demo-notice" data-demo-server="<?= time() ?>" data-demo-reset="<?= demo_reset_at() ?>" style="position:sticky;top:0;z-index:2000;background:#0d3e35;color:#fff;padding:12px 20px;font:13px/1.5 system-ui;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
 <span><strong>PUBLIC DEMO</strong> &middot; Your browser has a private sandbox. Resets at <strong><?= date('g:00 A',demo_reset_at()) ?> (Dhaka)</strong> &middot; <span data-demo-countdown></span></span>
 <span><a style="color:#a9f4d7;margin-right:12px" href="<?= erp_e(erp_primary_url()) ?>/demo/">Demo guide</a><a style="color:#a9f4d7" href="/demo/export.php">Export my demo</a> &middot; <button style="background:none;border:0;color:#a9f4d7;cursor:pointer" onclick="window.print()">Print</button> &middot; Password changes disabled</span></aside>

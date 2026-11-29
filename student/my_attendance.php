@@ -20,7 +20,8 @@ try {
     $stmt->execute([$student['id'], $sel_month, $sel_year]);
     $rows = $stmt->fetchAll();
     foreach ($rows as $r) {
-        if ($r['status'] === 'Present') { $present_count++; } else { $absent_count++; }
+        if (in_array($r['status'], ['Present', 'Late'], true)) { $present_count++; }
+        elseif ($r['status'] === 'Absent') { $absent_count++; }
     }
 } catch (\Throwable $e) {
     $att_table_ready = false;
@@ -90,7 +91,8 @@ $percent = $total > 0 ? round(($present_count / $total) * 100, 1) : 0;
                             <tr>
                                 <td><?php echo date('d M Y', strtotime($r['attendance_date'])); ?></td>
                                 <td><?php echo date('l', strtotime($r['attendance_date'])); ?></td>
-                                <td><span class="badge <?php echo $r['status'] === 'Present' ? 'bg-success' : 'bg-danger'; ?>"><?php echo sp_e($r['status']); ?></span></td>
+                                <?php $ab = ['Present' => 'bg-success', 'Late' => 'bg-warning text-dark', 'Leave' => 'bg-info text-dark', 'Half Day' => 'bg-info text-dark', 'Absent' => 'bg-danger'][$r['status']] ?? 'bg-secondary'; ?>
+                                <td><span class="badge <?php echo $ab; ?>"><?php echo sp_e($r['status']); ?></span></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>

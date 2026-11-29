@@ -1,4 +1,5 @@
 <?php
+if (PHP_SAPI !== 'cli' && str_ends_with(str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? ''), '/landing/layout.php')) { http_response_code(404); exit; }
 require_once __DIR__.'/../config/runtime.php';
 require_once __DIR__.'/i18n.php';
 function landing_header(string $title,string $description): void {

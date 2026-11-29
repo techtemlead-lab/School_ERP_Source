@@ -46,6 +46,9 @@ $student_id_param = (int) ($_GET['id'] ?? $_POST['old_id'] ?? 0);
 $stmt = $pdo->prepare("SELECT * FROM students WHERE id = ?");
 $stmt->execute([$student_id_param]);
 $old = $stmt->fetch();
+if ($old && !branch_student_ok($pdo, (int) $old['id'])) {
+    $old = false;
+}
 
 if (!$old) {
     echo '<div class="card-custom"><div class="alert alert-danger">শিক্ষার্থী পাওয়া যায়নি।</div></div>';
@@ -54,7 +57,10 @@ if (!$old) {
 
 $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions WHERE status = 'Active' ORDER BY id DESC")->fetchAll();
 $classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
-$sections = $pdo->query("SELECT id, section_name, class_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
+$sp_w = ["status = 'Active'"]; $sp_p = []; branch_apply_filter($sp_w, $sp_p);
+$sp_st = $pdo->prepare("SELECT id, section_name, class_id FROM academic_sections WHERE " . implode(' AND ', $sp_w) . " ORDER BY section_name ASC");
+$sp_st->execute($sp_p);
+$sections = $sp_st->fetchAll();
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
 
 function pmv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }

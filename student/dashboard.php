@@ -326,10 +326,15 @@ $sd_homework = [];
 $sd_live = [];
 $sd_lesson_plans = [];
 require_once __DIR__ . '/../config/lesson_plan_helpers.php';
-[$sd_lp_scope, $sd_lp_params] = lp_plan_scope($pdo, 'student');
-$sd_lp_stmt = $pdo->prepare("SELECT p.title, p.lesson_date, sub.subject_name FROM elearning_lesson_plans p LEFT JOIN academic_subjects sub ON sub.id=p.subject_id WHERE $sd_lp_scope ORDER BY p.lesson_date DESC, p.id DESC LIMIT 3");
-$sd_lp_stmt->execute($sd_lp_params);
-$sd_lesson_plans = $sd_lp_stmt->fetchAll();
+try {
+    lp_ensure_tables($pdo);
+    [$sd_lp_scope, $sd_lp_params] = lp_plan_scope($pdo, 'student');
+    $sd_lp_stmt = $pdo->prepare("SELECT p.title, p.lesson_date, sub.subject_name FROM elearning_lesson_plans p LEFT JOIN academic_subjects sub ON sub.id=p.subject_id WHERE $sd_lp_scope ORDER BY p.lesson_date DESC, p.id DESC LIMIT 3");
+    $sd_lp_stmt->execute($sd_lp_params);
+    $sd_lesson_plans = $sd_lp_stmt->fetchAll();
+} catch (\Throwable $e) {
+    $sd_lesson_plans = [];
+}
 try {
     $stmt = $pdo->prepare(
         "SELECT h.id, h.title, h.deadline, sub.subject_name, s.id AS submission_id

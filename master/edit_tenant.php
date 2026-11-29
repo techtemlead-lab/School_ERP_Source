@@ -6,8 +6,9 @@ masterRequireAccess($pdo_master, 'client_list', 'edit');
 ensureTenantBlockedStatus($pdo_master);
 ensureTenantBrandingPolicyColumn($pdo_master);
 
+ensureTenantTrashColumns($pdo_master);
 $id = (int) ($_GET['id'] ?? 0);
-$stmt = $pdo_master->prepare("SELECT * FROM tenants WHERE id=?");
+$stmt = $pdo_master->prepare("SELECT * FROM tenants WHERE id=? AND deleted_at IS NULL");
 $stmt->execute([$id]);
 $tenant = $stmt->fetch();
 if (!$tenant) { header('Location: client_list.php'); exit; }
@@ -26,16 +27,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $school_name   = trim($_POST['school_name'] ?? '');
         $subdomain     = trim($_POST['subdomain'] ?? '') ?: null;
         $custom_domain = trim($_POST['custom_domain'] ?? '') ?: null;
-        $plan          = $_POST['plan'] ?? 'Trial';
-        $status        = $_POST['status'] ?? 'Active';
+        $allowedPlans  = ['Trial', 'Monthly', 'Quarterly', 'Yearly'];
+        $allowedStatus = ['Active', 'Suspended', 'Blocked', 'Cancelled'];
+        $plan          = in_array($_POST['plan'] ?? '', $allowedPlans, true) ? $_POST['plan'] : $tenant['plan'];
+        $status        = in_array($_POST['status'] ?? '', $allowedStatus, true) ? $_POST['status'] : $tenant['status'];
         $contact_name  = trim($_POST['contact_name'] ?? '');
         $contact_phone = trim($_POST['contact_phone'] ?? '');
         $contact_email = trim($_POST['contact_email'] ?? '');
         $trial_ends_at = trim($_POST['trial_ends_at'] ?? '') ?: null;
         $subscription_ends_at = trim($_POST['subscription_ends_at'] ?? '') ?: null;
+        if ($subdomain !== null) { $subdomain = strtolower($subdomain); }
+        if ($custom_domain !== null) { $custom_domain = strtolower(preg_replace('#^https?://#i', '', rtrim($custom_domain, '/'))); }
 
         if ($school_name === '') {
             $errors[] = 'স্কুলের নাম আবশ্যক।';
+        }
+        if ($subdomain !== null && !preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $subdomain)) {
+            $errors[] = 'সঠিক subdomain দিন (শুধু ছোট হাতের অক্ষর, সংখ্যা ও হাইফেন)।';
+        }
+        if ($custom_domain !== null && !preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/', $custom_domain)) {
+            $errors[] = 'সঠিক custom domain দিন।';
+        }
+        if ($contact_email !== '' && !filter_var($contact_email, FILTER_VALIDATE_EMAIL)) {
+            $errors[] = 'সঠিক contact email দিন।';
         }
 
         // subdomain/custom_domain ইউনিক কিনা চেক (নিজেকে বাদ দিয়ে)

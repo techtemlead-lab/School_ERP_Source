@@ -104,7 +104,7 @@ require_once __DIR__ . '/_layout_top.php';
                         <div class="col-md-6">
                             <label class="form-label small fw-bold">Password *</label>
                             <div class="input-group">
-                                <input type="password" id="pw_super_admin" name="super_admin_password" minlength="12" class="form-control" required placeholder="কমপক্ষে ৬ ক্যারেক্টার" value="">
+                                <input type="password" id="pw_super_admin" name="super_admin_password" minlength="12" class="form-control" required placeholder="কমপক্ষে ১২ ক্যারেক্টার" value="">
                                 <button type="button" class="btn btn-outline-secondary" onclick="const f=document.getElementById('pw_super_admin'); f.type = f.type==='password' ? 'text' : 'password';">👁</button>
                             </div>
                         </div>

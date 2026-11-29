@@ -14,13 +14,20 @@
 // sms_settings টেবিলে API কলামগুলো না থাকলে অটো যোগ করে দেওয়া
 // (পুরনো ইনস্টলেশনেও যেন কোনো ম্যানুয়াল SQL ছাড়াই কাজ করে)
 // -----------------------------------------------------------
+require_once __DIR__ . '/http_security.php';
+
 function sms_ensure_schema(PDO $pdo): void
 {
-    static $checked = false;
-    if ($checked) return;
-    $checked = true;
+    if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'sms_schema')) {
+        return;
+    }
 
-    $existing = $pdo->query("SHOW COLUMNS FROM sms_settings")->fetchAll(PDO::FETCH_COLUMN, 0);
+    $colRows = $pdo->query("SHOW COLUMNS FROM sms_settings")->fetchAll(PDO::FETCH_ASSOC);
+    $existing = array_column($colRows, 'Field');
+    $colTypes = [];
+    foreach ($colRows as $cr) {
+        $colTypes[$cr['Field']] = strtolower((string) ($cr['Type'] ?? ''));
+    }
     $needed = [
         'api_provider'  => "VARCHAR(50) NULL DEFAULT 'GreenWeb'",
         'api_method'    => "ENUM('GET','POST') NOT NULL DEFAULT 'GET'",
@@ -58,35 +65,36 @@ function sms_ensure_schema(PDO $pdo): void
             }
         }
     }
-    // পুরনো ইনস্টলেশনে sms_balance/sms_buy ছোট INT হিসেবে তৈরি হয়ে থাকতে পারে —
-    // গেটওয়ে রেসপন্সে বড় সংখ্যা (যেমন টোকেনের সংখ্যা ভুলবশত ধরা পড়লে) এলে
-    // "Out of range" এরর এড়াতে BIGINT-এ আপগ্রেড করে দেওয়া হচ্ছে
-    if (in_array('sms_balance', $existing, true) || in_array('sms_buy', $existing, true)) {
+    if (isset($colTypes['sms_balance']) && !str_starts_with($colTypes['sms_balance'], 'bigint')) {
         try { $pdo->exec("ALTER TABLE sms_settings MODIFY COLUMN sms_balance BIGINT NOT NULL DEFAULT 0"); } catch (PDOException $e) {}
+    }
+    if (isset($colTypes['sms_buy']) && !str_starts_with($colTypes['sms_buy'], 'bigint')) {
         try { $pdo->exec("ALTER TABLE sms_settings MODIFY COLUMN sms_buy BIGINT NOT NULL DEFAULT 0"); } catch (PDOException $e) {}
     }
 }
 
 /**
- * DB থেকে সেভ করা SMS গেটওয়ে সেটিংস রিড করা (একবার লোড হলে ক্যাশ থাকে)।
+ * DB থেকে সেভ করা SMS গেটওয়ে সেটিংস রিড করা (প্রতি $pdo-তে ক্যাশ থাকে)।
  */
 function sms_get_gateway_settings(PDO $pdo): array
 {
     static $cache = null;
-    if ($cache !== null) return $cache;
+    if ($cache === null) { $cache = new SplObjectStorage(); }
+    if ($cache->offsetExists($pdo)) return $cache[$pdo];
 
     sms_ensure_schema($pdo);
     $row = $pdo->query("SELECT api_provider, api_method, api_url, api_token, api_user, api_sender_id, api_enabled FROM sms_settings WHERE id = 1")->fetch();
-    $cache = [
+    $gw = [
         'provider'  => $row['api_provider'] ?? 'GreenWeb',
         'method'    => strtoupper($row['api_method'] ?? 'GET') === 'POST' ? 'POST' : 'GET',
         'url'       => $row['api_url'] ?? '',
-        'token'     => $row['api_token'] ?? '',
+        'token'     => (string) erp_secret_decrypt($row['api_token'] ?? ''),
         'user'      => $row['api_user'] ?? '',
         'sender_id' => $row['api_sender_id'] ?? '',
         'enabled'   => (bool) ($row['api_enabled'] ?? 0),
     ];
-    return $cache;
+    $cache[$pdo] = $gw;
+    return $gw;
 }
 
 /**
@@ -105,11 +113,11 @@ if (!function_exists('sms_integrations_disabled')) {
  * ফলে GreenWeb "Error: Invalid token" দিলেও অ্যাপ "পাঠানো হয়েছে" দেখাত।
  * রিটার্ন: [bool ok, string reason]
  */
-if (!function_exists('sms_interpret_response')) {
+    if (!function_exists('sms_interpret_response')) {
     function sms_interpret_response(string $resp, int $http_code = 200): array
     {
         $t = trim($resp);
-        if ($http_code >= 400) { return [false, 'গেটওয়ে HTTP ' . $http_code . ' দিয়েছে' . ($t !== '' ? ' — ' . mb_substr($t, 0, 200) : '')]; }
+        if ($http_code >= 400) { return [false, 'গেটওয়ে HTTP ' . $http_code . ' দিয়েছে']; }
         if ($t === '') { return [false, 'গেটওয়ে ফাঁকা উত্তর দিয়েছে।']; }
         $j = json_decode($t, true);
         if (is_array($j)) {
@@ -118,13 +126,14 @@ if (!function_exists('sms_interpret_response')) {
                 if (!is_array($it)) { continue; }
                 $st = strtolower((string) ($it['status'] ?? ''));
                 if (in_array($st, ['failed', 'fail', 'error'], true) || isset($it['error'])) {
-                    return [false, (string) ($it['statusmsg'] ?? $it['message'] ?? $it['error'] ?? $t)];
+                    $msg = (string) ($it['statusmsg'] ?? $it['message'] ?? $it['error'] ?? 'Gateway rejected request');
+                    return [false, mb_substr($msg, 0, 140)];
                 }
             }
             return [true, ''];
         }
         if (preg_match('/^\s*(error|failed|fail)\b/i', $t) || preg_match('/invalid\s+token|authentication\s+failed|unauthori[sz]ed|insufficient|low\s+balance|not\s+enough\s+balance|ip\s+not\s+(allowed|whitelisted)/i', $t)) {
-            return [false, mb_substr($t, 0, 300)];
+            return [false, 'গেটওয়ে অনুমোদন/ব্যালেন্স ত্রুটি দিয়েছে।'];
         }
         return [true, ''];
     }
@@ -187,7 +196,7 @@ function send_sms(PDO $pdo, string $phone, string $message): array
     if ($has_template) {
         // টেমপ্লেট মোড — প্লেসহোল্ডার রিপ্লেস করে সরাসরি ফাইনাল URL
         $final_url = strtr($gw['url'], $placeholders);
-        $ch = curl_init($final_url);
+        [$ch, $ssrf_err] = erp_safe_curl_init($final_url, 10);
     } elseif ($gw['method'] === 'POST') {
         // লিগ্যাসি/জেনেরিক POST মোড — কমন ফিল্ড নাম দিয়ে পাঠানো
         $post_fields = array_filter([
@@ -197,9 +206,11 @@ function send_sms(PDO $pdo, string $phone, string $message): array
             'to'        => $phone,
             'message'   => $message,
         ], fn($v) => $v !== '');
-        $ch = curl_init($gw['url']);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post_fields));
+        [$ch, $ssrf_err] = erp_safe_curl_init($gw['url'], 10);
+        if ($ch) {
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post_fields));
+        }
     } else {
         // লিগ্যাসি/জেনেরিক GET মোড — GreenWeb-ডিফল্ট ফিল্ড নাম দিয়ে পাঠানো
         $params = http_build_query(array_filter([
@@ -209,14 +220,12 @@ function send_sms(PDO $pdo, string $phone, string $message): array
             'to'        => $phone,
             'message'   => $message,
         ], fn($v) => $v !== ''));
-        $ch = curl_init($gw['url'] . (str_contains($gw['url'], '?') ? '&' : '?') . $params);
+        [$ch, $ssrf_err] = erp_safe_curl_init($gw['url'] . (str_contains($gw['url'], '?') ? '&' : '?') . $params, 10);
     }
 
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT        => 10,
-        CURLOPT_SSL_VERIFYPEER => true,
-    ]);
+    if (!$ch) {
+        return ['success' => false, 'response' => 'অবৈধ SMS Gateway URL: ' . ($ssrf_err ?: 'blocked')];
+    }
     $resp = curl_exec($ch);
     $err  = curl_error($ch);
     $http = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -266,18 +275,17 @@ function sms_check_balance(PDO $pdo): array
         return ['success' => false, 'balance' => null, 'response' => 'Balance Check API URL সেট করা নেই — SMS Settings > SMS Gateway Settings-এ বসান।'];
     }
 
+    $tok = (string) erp_secret_decrypt($row['api_token'] ?? '');
     $final_url = strtr($url, [
-        '{token}'     => rawurlencode($row['api_token'] ?? ''),
+        '{token}'     => rawurlencode($tok),
         '{user}'      => rawurlencode($row['api_user'] ?? ''),
         '{sender_id}' => rawurlencode($row['api_sender_id'] ?? ''),
     ]);
 
-    $ch = curl_init($final_url);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT        => 10,
-        CURLOPT_SSL_VERIFYPEER => true,
-    ]);
+    [$ch, $ssrf_err] = erp_safe_curl_init($final_url, 10);
+    if (!$ch) {
+        return ['success' => false, 'balance' => null, 'response' => 'অবৈধ Balance API URL: ' . ($ssrf_err ?: 'blocked')];
+    }
     $resp = curl_exec($ch);
     $err  = curl_error($ch);
     curl_close($ch);
@@ -328,10 +336,10 @@ function sms_check_balance(PDO $pdo): array
     }
 
     if ($balance_taka === null) {
-        return ['success' => false, 'balance' => null, 'response' => 'রেসপন্স থেকে ব্যালেন্স সংখ্যা বোঝা যায়নি — রেসপন্সঃ ' . $resp];
+        return ['success' => false, 'balance' => null, 'response' => 'রেসপন্স থেকে ব্যালেন্স সংখ্যা বোঝা যায়নি।'];
     }
     if ($balance_taka < -1000000 || $balance_taka > 100000000) {
-        return ['success' => false, 'balance' => null, 'response' => 'রেসপন্স থেকে পাওয়া মান বাস্তবসম্মত মনে হচ্ছে না — রেসপন্সঃ ' . $resp];
+        return ['success' => false, 'balance' => null, 'response' => 'রেসপন্স থেকে পাওয়া মান বাস্তবসম্মত মনে হচ্ছে না।'];
     }
 
     // রেট পাওয়া গেলে টাকা ÷ রেট = বাকি SMS সংখ্যা, নাহলে টাকার অঙ্কটাই sms_balance-এ রাখা

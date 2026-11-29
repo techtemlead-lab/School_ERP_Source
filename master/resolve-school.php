@@ -40,10 +40,48 @@ if (strlen($schoolCode) > 50 || !preg_match('/^[A-Za-z0-9_-]+$/', $schoolCode)) 
 }
 
 try {
-    // backend/resolve-school.php -> ../config/master_db.php
     require_once __DIR__ . '/../config/master_db.php';
+    require_once __DIR__ . '/../config/auth_rate_limit.php';
     require_once __DIR__ . '/_features.php';
-    ensureTenantTrashColumns($pdo_master);
+    if (erp_once_per_pdo($pdo_master, 'resolve_auth_limits')) {
+        $pdo_master->exec("CREATE TABLE IF NOT EXISTS auth_limits(bucket CHAR(64) PRIMARY KEY,window_start BIGINT NOT NULL,attempts INT NOT NULL DEFAULT 0) ENGINE=InnoDB");
+    }
+    $rlSecret = erp_env_nonempty('AUTH_RATE_SECRET', erp_env_nonempty('LEAD_REQUEST_SALT', erp_env_nonempty('MASTER_DB_PASS', '')));
+    if (strlen($rlSecret) < 32) {
+        $rlSecret = hash('sha256', __DIR__ . '|' . erp_host() . '|' . $rlSecret);
+    }
+    $rlBucket = hash_hmac('sha256', 'resolve-school|ip|' . erp_rate_limit_client_ip(), $rlSecret);
+    $rlWindow = intdiv(time(), 300) * 300;
+    $rlExceeded = false;
+    $pdo_master->beginTransaction();
+    try {
+        $pdo_master->prepare('INSERT IGNORE INTO auth_limits(bucket,window_start,attempts) VALUES(?,?,0)')->execute([$rlBucket, $rlWindow]);
+        $rlQ = $pdo_master->prepare('SELECT window_start,attempts FROM auth_limits WHERE bucket=? FOR UPDATE');
+        $rlQ->execute([$rlBucket]);
+        $rlRow = $rlQ->fetch(PDO::FETCH_ASSOC);
+        $rlAttempts = ((int) ($rlRow['window_start'] ?? 0) === $rlWindow) ? (int) ($rlRow['attempts'] ?? 0) : 0;
+        if ($rlAttempts >= 60) {
+            $rlExceeded = true;
+        } else {
+            $pdo_master->prepare('UPDATE auth_limits SET window_start=?,attempts=? WHERE bucket=?')->execute([$rlWindow, $rlAttempts + 1, $rlBucket]);
+        }
+        $pdo_master->commit();
+    } catch (Throwable $rlErr) {
+        if ($pdo_master->inTransaction()) { $pdo_master->rollBack(); }
+        throw $rlErr;
+    }
+    if ($rlExceeded) {
+        http_response_code(429);
+        header('Retry-After: ' . ($rlWindow + 300 - time()));
+        echo json_encode([
+            'success' => false,
+            'message' => 'অনেকগুলো অনুরোধ পাঠানো হয়েছে, কিছুক্ষণ পর চেষ্টা করুন'
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if (!function_exists('erp_once_per_pdo') || erp_once_per_pdo($pdo_master, 'resolve_trash_cols')) {
+        ensureTenantTrashColumns($pdo_master);
+    }
 
     $stmt = $pdo_master->prepare(
         'SELECT school_code, subdomain, custom_domain, status, deleted_at
@@ -54,21 +92,11 @@ try {
     $stmt->execute([$schoolCode]);
     $tenant = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    if (!$tenant || !empty($tenant['deleted_at'])) {
+    if (!$tenant || !empty($tenant['deleted_at']) || ($tenant['status'] ?? '') !== 'Active') {
         http_response_code(404);
         echo json_encode([
             'success' => false,
-            'message' => 'এই School Code দিয়ে কোনো স্কুল পাওয়া যায়নি'
-        ], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
-
-    // master_schema.sql uses: Active / Suspended / Blocked / Cancelled
-    if (($tenant['status'] ?? '') !== 'Active') {
-        http_response_code(403);
-        echo json_encode([
-            'success' => false,
-            'message' => 'এই স্কুলের অ্যাকাউন্ট বর্তমানে সক্রিয় নেই'
+            'message' => 'এই School Code দিয়ে কোনো সক্রিয় স্কুল পাওয়া যায়নি'
         ], JSON_UNESCAPED_UNICODE);
         exit;
     }
@@ -79,8 +107,8 @@ try {
     if ($customDomain !== '') {
         $baseUrl = 'https://' . preg_replace('#^https?://#i', '', rtrim($customDomain, '/'));
     } elseif ($subdomain !== '') {
-        // Current School SaaS domain from the Android app / deployment.
-        $baseUrl = 'https://' . $subdomain . '.yourdomain.com';
+        $primary = preg_replace('/^www\./i', '', erp_primary_host());
+        $baseUrl = 'https://' . $subdomain . '.' . $primary;
     } else {
         http_response_code(500);
         echo json_encode([

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/config/html_security.php';
 // website_theme_govt1.php - Website Module > Website Theme = "Govt Theme-1"
 // index.php থেকে include হয় (উপরের সব ডাটা fetch — $inst, $site_notices, $site_gallery,
 // site_val(), site_bn_date() ইত্যাদি — আগে থেকেই তৈরি থাকে, এখানে আলাদা করে লাগবে না)।
@@ -226,6 +227,7 @@ try {
 </style>
 </head>
 <body>
+<?php if (function_exists('erp_is_demo') && erp_is_demo() && is_file(__DIR__ . '/demo/banner.php')) require __DIR__ . '/demo/banner.php'; ?>
 
 <div class="banner">
   <div class="banner-crest">
@@ -332,7 +334,7 @@ try {
       </div>
       <ul class="dl-list">
         <?php if ($site_board_results): foreach ($site_board_results as $br): ?>
-          <li><a href="<?php echo htmlspecialchars($br['result_link']); ?>" target="_blank" rel="noopener"><?php echo htmlspecialchars($br['title']); ?> (<?php echo htmlspecialchars($br['exam_year']); ?>)</a></li>
+          <li><a href="<?php echo htmlspecialchars(erp_safe_url($br['result_link'], true) ?: '#', ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer"><?php echo htmlspecialchars($br['title']); ?> (<?php echo htmlspecialchars($br['exam_year']); ?>)</a></li>
         <?php endforeach; else: ?>
           <li>এখনো কোনো বোর্ড রেজাল্ট/ডাউনলোড যোগ করা হয়নি।</li>
         <?php endif; ?>
@@ -417,7 +419,7 @@ try {
       </div>
       <ul class="dl-list">
         <?php foreach ($gt_apa_docs as $ad): ?>
-          <li><a href="<?php echo htmlspecialchars($ad['doc_link']); ?>" target="_blank" rel="noopener"><?php echo htmlspecialchars($ad['title']); ?><?php if (!empty($ad['doc_year'])): ?> (<?php echo htmlspecialchars($ad['doc_year']); ?>)<?php endif; ?></a></li>
+          <li><a href="<?php echo htmlspecialchars(erp_safe_url($ad['doc_link'], true) ?: '#', ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer"><?php echo htmlspecialchars($ad['title']); ?><?php if (!empty($ad['doc_year'])): ?> (<?php echo htmlspecialchars($ad['doc_year']); ?>)<?php endif; ?></a></li>
         <?php endforeach; ?>
       </ul>
     </div>
@@ -431,7 +433,7 @@ try {
       </div>
       <ul class="dl-list">
         <?php foreach ($gt_suddhachar_docs as $sd): ?>
-          <li><a href="<?php echo htmlspecialchars($sd['doc_link']); ?>" target="_blank" rel="noopener"><?php echo htmlspecialchars($sd['title']); ?><?php if (!empty($sd['doc_year'])): ?> (<?php echo htmlspecialchars($sd['doc_year']); ?>)<?php endif; ?></a></li>
+          <li><a href="<?php echo htmlspecialchars(erp_safe_url($sd['doc_link'], true) ?: '#', ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer"><?php echo htmlspecialchars($sd['title']); ?><?php if (!empty($sd['doc_year'])): ?> (<?php echo htmlspecialchars($sd['doc_year']); ?>)<?php endif; ?></a></li>
         <?php endforeach; ?>
       </ul>
     </div>
@@ -486,7 +488,7 @@ try {
       <div class="sbox-body">
         <ul class="side-list">
           <?php if ($gt_useful_links): foreach ($gt_useful_links as $l): ?>
-            <li><a href="<?php echo htmlspecialchars($l['url']); ?>" target="_blank" rel="noopener"><?php echo htmlspecialchars($l['title']); ?></a></li>
+            <li><a href="<?php echo htmlspecialchars(erp_safe_url($l['url'], true) ?: '#', ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener noreferrer"><?php echo htmlspecialchars($l['title']); ?></a></li>
           <?php endforeach; else: ?>
             <li>এখনো কোনো লিংক যোগ করা হয়নি।</li>
           <?php endif; ?>

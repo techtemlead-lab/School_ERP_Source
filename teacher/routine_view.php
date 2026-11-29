@@ -85,7 +85,11 @@ foreach ($my_rows as $r) {
 
 $period_map = []; // [day][comboKey][start_time] = period no
 if ($combo_keys) {
-    $all_stmt = $pdo->query("SELECT class_id, section_id, shift_id, routine_days, start_time FROM routines WHERE status = 'Active'");
+    $aw = ["status = 'Active'"];
+    $ap = [];
+    if (branch_current_id() !== null) { $aw[] = 'branch_id = ?'; $ap[] = branch_current_id(); }
+    $all_stmt = $pdo->prepare("SELECT class_id, section_id, shift_id, routine_days, start_time FROM routines WHERE " . implode(' AND ', $aw));
+    $all_stmt->execute($ap);
     $slot_bag = []; // [day][comboKey] = [start_time, ...]
     foreach ($all_stmt->fetchAll() as $r) {
         $key = (int) $r['class_id'] . '|' . (int) $r['section_id'] . '|' . (int) $r['shift_id'];
@@ -154,9 +158,11 @@ $all_stmt2 = $pdo->prepare(
      FROM routines
      LEFT JOIN academic_classes ON academic_classes.id = routines.class_id
      LEFT JOIN academic_sections ON academic_sections.id = routines.section_id
-     WHERE routines.teacher_id = ? AND routines.status = 'Active'"
+     WHERE routines.teacher_id = ? AND routines.status = 'Active'" . (branch_current_id() !== null ? ' AND routines.branch_id = ?' : '')
 );
-$all_stmt2->execute([$teacher_pk]);
+$p2 = [$teacher_pk];
+if (branch_current_id() !== null) { $p2[] = branch_current_id(); }
+$all_stmt2->execute($p2);
 foreach ($all_stmt2->fetchAll() as $r) {
     if ($r['class_id']) { $my_classes[(int) $r['class_id']] = $r['class_name']; }
     if ($r['section_id']) { $my_sections[(int) $r['section_id']] = ['name' => $r['section_name'], 'class_id' => (int) $r['class_id']]; }

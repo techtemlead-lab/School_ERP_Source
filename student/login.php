@@ -1,9 +1,8 @@
 <?php
 // student/login.php - Student / Guardian Portal Login (Branch + Student ID + Password + Verification Code)
 require_once __DIR__ . '/_bootstrap.php';
-require_once __DIR__ . '/../config/default_password.php';
 require_once __DIR__.'/../config/auth_rate_limit.php';
-if(($_SERVER['REQUEST_METHOD']??'GET')==='POST')erp_login_limit($pdo,'student');
+if(($_SERVER['REQUEST_METHOD']??'GET')==='POST')erp_login_limit($pdo,'student',(string)($_POST['student_id']??''));
 
 // আগে থেকেই লগইন থাকলে সরাসরি ড্যাশবোর্ডে
 if (!empty($_SESSION['student_logged'])) {
@@ -47,36 +46,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
         $stmt->execute([$student_id]);
         $row = $stmt->fetch();
 
-        // Branch যদি সিলেক্ট করা থাকে এবং স্টুডেন্টের নিজস্ব branch_id সেট করা থাকে, তাহলে মিলিয়ে দেখা হয়
-        // (branch_id সেট না থাকা মানে পুরনো/single-branch ডাটা — সেক্ষেত্রে চেক স্কিপ হবে)
         $branch_ok = true;
-        if ($row && $branch_id && !empty($row['branch_id']) && (int) $row['branch_id'] !== $branch_id) {
+        if ($row && !empty($branches)) {
+            if ($branch_id <= 0 || (!empty($row['branch_id']) && (int) $row['branch_id'] !== $branch_id)) {
+                $branch_ok = false;
+            }
+        } elseif ($row && $branch_id > 0 && !empty($row['branch_id']) && (int) $row['branch_id'] !== $branch_id) {
             $branch_ok = false;
         }
 
         $ok = false;
-        if ($row && $branch_ok) {
-            if (empty($row['password'])) {
-                // প্রথমবার — ডিফল্ট পাসওয়ার্ড (config/default_password.php)
-                if (hash_equals(erp_default_password(), (string) $password)) {
-                    $hash = password_hash($password, PASSWORD_DEFAULT);
-                    $pdo->prepare('UPDATE students SET password = ?, must_change_password = 1 WHERE id = ?')
-                        ->execute([$hash, $row['id']]);
-                    $ok = true;
-                }
-            } elseif (password_verify($password, $row['password'])) {
-                $ok = true;
-            }
+        if ($row && $branch_ok && !empty($row['password']) && password_verify($password, $row['password'])) {
+            $ok = true;
         }
 
         if ($ok) {
             session_regenerate_id(true); // session fixation প্রতিরোধ
+            $_SESSION['csrf_token']        = bin2hex(random_bytes(32));
             $_SESSION['student_logged']    = true;
             $_SESSION['student_pk']        = (int) $row['id'];
             $_SESSION['student_code']      = $row['student_id'];
             $_SESSION['student_name']      = $row['name_en'];
             $_SESSION['s_login_attempts']  = 0;
-            setcookie('sp_seen_first_login_note', '1', time() + 60 * 60 * 24 * 365 * 5, '/');
+            setcookie('sp_seen_first_login_note', '1', ['expires' => time() + 60 * 60 * 24 * 365 * 5, 'path' => '/', 'secure' => erp_https(), 'httponly' => true, 'samesite' => 'Lax']);
             header('Location: index.php');
             exit();
         }

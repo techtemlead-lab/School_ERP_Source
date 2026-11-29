@@ -19,6 +19,9 @@
 if (!function_exists('ef_ensure_columns')) {
     function ef_ensure_columns(PDO $pdo): void
     {
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'ef_columns')) {
+            return;
+        }
         // finance_account_heads টেবিলটা Finance Module-এর (admin/finance_head.php স্বাভাবিকভাবে
         // এটা তৈরি করে), কিন্তু Exam Fee সংক্রান্ত এই পেজগুলো (Exam Terms, Exam Fee Online Payments)
         // সরাসরি এই টেবিল থেকে SELECT করে — Finance Module কখনো ভিজিট করা না হলে এই টেবিলটাই
@@ -57,6 +60,9 @@ if (!function_exists('ef_ensure_columns')) {
 if (!function_exists('ef_ensure_tables')) {
     function ef_ensure_tables(PDO $pdo): void
     {
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'ef_tables')) {
+            return;
+        }
         ef_ensure_columns($pdo);
 
         // Exam Seat Plan এর Room তথ্য (Admin জেনারেট করলে সেভ হয়, Student পোর্টাল থেকে পড়া হয়)
@@ -109,6 +115,7 @@ if (!function_exists('ef_ensure_tables')) {
                 month TINYINT NOT NULL,
                 amount DECIMAL(10,2) NOT NULL DEFAULT 0,
                 method VARCHAR(20) NOT NULL DEFAULT 'bKash',
+                provider VARCHAR(20) NULL,
                 trx_id VARCHAR(100) NULL,
                 status ENUM('Pending','Approved','Rejected') NOT NULL DEFAULT 'Pending',
                 submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -123,6 +130,7 @@ if (!function_exists('ef_ensure_tables')) {
         // status ENUM এ 'Rejected' আছে কিন্তু Auto গেটওয়ের ব্যর্থ পেমেন্টের জন্য 'Rejected' ব্যবহার
         // করা হয় (আলাদা 'Failed' ভ্যালু ছাড়াই — Rejected মানেই "এই claim দিয়ে ফি পরিশোধ হয়নি")
         $claim_cols = [
+            'provider' => "VARCHAR(20) NULL AFTER method",
             'gateway_val_id' => "VARCHAR(100) NULL AFTER trx_id",
             'finance_collection_id' => "INT NULL AFTER verified_at",
         ];
@@ -172,6 +180,9 @@ if (!function_exists('ef_gateway_settings')) {
 if (!function_exists('ef_post_to_finance')) {
     function ef_post_to_finance(PDO $pdo, array $claim, string $payment_method): int
     {
+        require_once __DIR__ . '/branch_scope.php';
+        branch_ensure_column($pdo, 'finance_fee_collections');
+
         $pdo->exec(
             "CREATE TABLE IF NOT EXISTS finance_fee_collections (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -192,15 +203,51 @@ if (!function_exists('ef_post_to_finance')) {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
 
-        $ins = $pdo->prepare(
-            "INSERT INTO finance_fee_collections (student_id, session_id, period_type, month, ac_head_id, amount, payment_method, trx_id, collected_by, status)
-             VALUES (?, ?, 'Monthly', ?, ?, ?, ?, ?, ?, 'Paid')"
-        );
-        $ins->execute([
-            $claim['student_id'], $claim['session_id'], $claim['month'], $claim['ac_head_id'],
-            $claim['amount'], $payment_method, $claim['trx_id'], $payment_method,
-        ]);
-        return (int) $pdo->lastInsertId();
+        $trx_id = trim((string) ($claim['trx_id'] ?? ''));
+        if ($trx_id !== '') {
+            $dup = $pdo->prepare(
+                "SELECT id FROM finance_fee_collections
+                 WHERE trx_id = ? AND student_id = ? AND session_id = ? AND period_type = 'Monthly' AND ac_head_id = ? AND status = 'Paid' LIMIT 1"
+            );
+            $dup->execute([$trx_id, $claim['student_id'], $claim['session_id'], $claim['ac_head_id']]);
+            $prev_id = $dup->fetchColumn();
+            if ($prev_id) {
+                return (int) $prev_id;
+            }
+        }
+
+        $b_stmt = $pdo->prepare("SELECT branch_id FROM students WHERE id = ? LIMIT 1");
+        $b_stmt->execute([$claim['student_id']]);
+        $bid = $b_stmt->fetchColumn();
+        $branch_id = ($bid !== false && $bid !== null) ? (int) $bid : null;
+
+        $folio_no = 'EXM' . date('ymd') . strtoupper(bin2hex(random_bytes(3)));
+        $ownTx = !$pdo->inTransaction();
+        if ($ownTx) {
+            $pdo->beginTransaction();
+        }
+        try {
+            $ins = $pdo->prepare(
+                "INSERT INTO finance_fee_collections (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, collected_by, status)
+                 VALUES (?, ?, ?, 'Monthly', ?, ?, ?, ?, ?, ?, ?, 'Paid')"
+            );
+            $ins->execute([
+                $claim['student_id'], $claim['session_id'], $branch_id, $claim['month'], $claim['ac_head_id'],
+                $claim['amount'], $payment_method, $claim['trx_id'], $folio_no, $payment_method,
+            ]);
+            $new_id = (int) $pdo->lastInsertId();
+            $pdo->prepare("UPDATE finance_fee_collections SET receipt_no = ? WHERE id = ?")
+                ->execute(['RC' . date('ym') . '-' . str_pad((string) $new_id, 5, '0', STR_PAD_LEFT), $new_id]);
+            if ($ownTx) {
+                $pdo->commit();
+            }
+            return $new_id;
+        } catch (Throwable $e) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 }
 

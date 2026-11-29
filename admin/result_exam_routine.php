@@ -472,7 +472,7 @@ function removeRoutineRow(btn) {
 
     function errAjaxUrl(action, extra) {
         var p = new URLSearchParams(extra || {});
-        return '<?php echo !empty($_SESSION['teacher_logged']) ? '../admin/ajax/' : 'ajax/'; ?>result_exam_routine_ajax.php?action=' + action + '&' + p.toString();
+        return 'ajax/result_exam_routine_ajax.php?portal=admin&action=' + encodeURIComponent(action) + '&' + p.toString();
     }
 
     function clearTable() {

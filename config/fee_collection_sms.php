@@ -21,9 +21,9 @@
 if (!function_exists('fc_ensure_receipt_token_column')) {
     function fc_ensure_receipt_token_column(PDO $pdo): void
     {
-        static $checked = false;
-        if ($checked) return;
-        $checked = true;
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'fc_receipt_token_col')) {
+            return;
+        }
         try {
             $cols = $pdo->query("SHOW COLUMNS FROM finance_fee_collections")->fetchAll(PDO::FETCH_COLUMN);
             if (!in_array('receipt_token', $cols, true)) {
@@ -71,7 +71,8 @@ if (!function_exists('fc_send_receipt_sms')) {
 
             $school = $pdo->query("SELECT institute_name FROM institute_settings WHERE id = 1")->fetch()['institute_name'] ?? '';
 
-            $base_url = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? '');
+            require_once __DIR__ . '/http_security.php';
+            $base_url = erp_canonical_base_url();
             // SMS-এ ক্যারেক্টার (তাই কস্ট) বাঁচাতে লম্বা 'money_receipt.php?token=' এর বদলে
             // ছোট alias 'mr.php?t=' ব্যবহার করা হয় (mr.php শুধু money_receipt.php-কেই কল করে,
             // ?t= প্যারামিটারটা ?token= হিসেবে পাস করে দেয়) — admin/ থেকে কল হলেও root-এ থাকা

@@ -71,11 +71,8 @@ function website_delete_file(?string $relPath): void
 // -----------------------------------------------------------
 function notice_sanitize_richtext(string $html): string
 {
-    $allowed = '<p><br><b><strong><i><em><u><ul><ol><li><a><span><h1><h2><h3><h4><blockquote>';
-    $html = strip_tags($html, $allowed);
-    $html = preg_replace('/\son\w+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html);
-    $html = preg_replace('/href\s*=\s*("|\')\s*javascript:[^"\']*("|\')/i', 'href="#"', $html);
-    return $html;
+    require_once __DIR__ . '/../config/html_security.php';
+    return erp_sanitize_html($html);
 }
 
 // -----------------------------------------------------------
@@ -213,7 +210,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $title    = trim($_POST['title'] ?? '');
         $subtitle = trim($_POST['subtitle'] ?? '');
         $btn_text = trim($_POST['button_text'] ?? '');
-        $btn_link = trim($_POST['button_link'] ?? '');
+        $btn_link = erp_safe_url(trim($_POST['button_link'] ?? ''), true);
         $sort     = (int) ($_POST['sort_order'] ?? 0);
 
         if ($title === '') {
@@ -490,7 +487,11 @@ function wv($val): string { return htmlspecialchars((string)($val ?? ''), ENT_QU
                 if (attachInput && attachLabel) {
                     attachInput.addEventListener('change', function () {
                         if (attachInput.files && attachInput.files.length > 0) {
-                            attachLabel.innerHTML = '<i class="fa-solid fa-circle-check text-success"></i> সিলেক্ট করা হয়েছেঃ ' + attachInput.files[0].name;
+                            attachLabel.textContent = '';
+                            var ico = document.createElement('i');
+                            ico.className = 'fa-solid fa-circle-check text-success';
+                            attachLabel.appendChild(ico);
+                            attachLabel.appendChild(document.createTextNode(' সিলেক্ট করা হয়েছেঃ ' + attachInput.files[0].name));
                         } else {
                             attachLabel.textContent = 'কোনো ফাইল সিলেক্ট করা হয়নি।';
                         }

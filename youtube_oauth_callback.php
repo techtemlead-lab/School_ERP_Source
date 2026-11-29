@@ -26,22 +26,27 @@ function yoc_page(string $title, string $message, bool $success): void
     exit();
 }
 
-$code = $_GET['code'] ?? '';
-$state = $_GET['state'] ?? '';
-$error = $_GET['error'] ?? '';
+$code = trim((string) ($_GET['code'] ?? ''));
+$state = trim((string) ($_GET['state'] ?? ''));
+$error = trim((string) ($_GET['error'] ?? ''));
 
 if ($error !== '') {
     yoc_page('কানেক্ট করা বাতিল হয়েছে', 'আপনি Google Consent স্ক্রিন থেকে অনুমতি দেননি।', false);
 }
-
-$school_code = yt_oauth_verify_state($state);
-if (!$school_code) {
-    yoc_page('লিংকের মেয়াদ শেষ', 'এই কানেক্ট লিংকটির মেয়াদ শেষ হয়ে গেছে বা এটি সঠিক না। অ্যাডমিন প্যানেল থেকে আবার চেষ্টা করুন।', false);
+if ($code === '' || !yt_oauth_is_configured()) {
+    yoc_page('অবৈধ অনুরোধ', 'OAuth অনুমোদন কোড পাওয়া যায়নি বা সার্ভার কনফিগার করা নেই।', false);
 }
 
+$state_payload = yt_oauth_verify_state_payload($state);
+if (!$state_payload) {
+    yoc_page('লিংকের মেয়াদ শেষ', 'এই কানেক্ট লিংকটির মেয়াদ শেষ হয়ে গেছে বা এটি সঠিক না। অ্যাডমিন প্যানেল থেকে আবার চেষ্টা করুন।', false);
+}
+$school_code = $state_payload['school_code'];
+$state_nonce = $state_payload['nonce'];
+
 $tenant = get_tenant_by_code($pdo_master, $school_code);
-if (!$tenant) {
-    yoc_page('স্কুল খুঁজে পাওয়া যায়নি', 'এই স্কুলের তথ্য খুঁজে পাওয়া যায়নি।', false);
+if (!$tenant || ($tenant['status'] ?? '') !== 'Active' || !empty($tenant['deleted_at'])) {
+    yoc_page('স্কুল খুঁজে পাওয়া যায়নি', 'এই স্কুলের তথ্য সক্রিয় নয়।', false);
 }
 
 try {
@@ -50,19 +55,34 @@ try {
     yoc_page('সংযোগে সমস্যা', 'স্কুলের ডাটাবেজে সংযোগ করা যায়নি।', false);
 }
 
+yt_ensure_settings_columns($pdo);
+$pdo->exec("INSERT IGNORE INTO elearning_live_settings (id) VALUES (1)");
+$pendingStmt = $pdo->prepare("SELECT youtube_oauth_pending FROM elearning_live_settings WHERE id = 1 LIMIT 1");
+$pendingStmt->execute();
+$pendingNonce = (string) ($pendingStmt->fetchColumn() ?: '');
+if ($pendingNonce === '' || !hash_equals($pendingNonce, $state_nonce)) {
+    yoc_page('লিংক ইতিমধ্যে ব্যবহৃত', 'এই OAuth সেশনটি ইতিমধ্যে ব্যবহৃত হয়েছে অথবা মেয়াদোত্তীর্ণ। অ্যাডমিন প্যানেল থেকে আবার চেষ্টা করুন।', false);
+}
+// এক-বার ব্যবহার নিশ্চিত করতে কোড এক্সচেঞ্জের আগেই নন্স কনজিউম করা হচ্ছে
+$consume = $pdo->prepare("UPDATE elearning_live_settings SET youtube_oauth_pending = NULL WHERE id = 1 AND youtube_oauth_pending = ?");
+$consume->execute([$pendingNonce]);
+if ($consume->rowCount() !== 1) {
+    yoc_page('লিংক ইতিমধ্যে ব্যবহৃত', 'এই OAuth সেশনটি ইতিমধ্যে প্রক্রিয়াধীন।', false);
+}
+
 $result = yt_oauth_exchange_code($code);
 if (!$result['ok']) {
     yoc_page('কানেক্ট করা যায়নি', 'ত্রুটি: ' . htmlspecialchars($result['error'], ENT_QUOTES, 'UTF-8'), false);
 }
 
-yt_ensure_settings_columns($pdo);
 $channel_title = null;
 $access_token = yt_access_token(['youtube_refresh_token' => $result['refresh_token']]);
 if ($access_token) { $channel_title = yt_fetch_channel_title($access_token); }
 
+$enc_refresh = (string) erp_secret_encrypt((string) $result['refresh_token']);
 $pdo->prepare(
     "UPDATE elearning_live_settings SET youtube_refresh_token = ?, youtube_channel_title = ? WHERE id = 1"
-)->execute([$result['refresh_token'], $channel_title]);
+)->execute([$enc_refresh, $channel_title]);
 
 yoc_page(
     'কানেক্ট সফল হয়েছে ✅',

@@ -36,7 +36,10 @@ $pdo->exec(
 branch_ensure_column($pdo, 'elearning_live_classes');
 lc_ensure_settings_table($pdo);
 
-$is_teacher_ctx = !empty($_SESSION['teacher_logged']);
+require_once __DIR__ . '/../config/portal_access.php';
+$lc_role = erp_portal_controller_role(['admin', 'teacher']);
+erp_portal_require_role($pdo, $lc_role, 'live_class');
+$is_teacher_ctx = ($lc_role === 'teacher');
 $me_teacher_id  = $is_teacher_ctx ? (int) ($_SESSION['teacher_id'] ?? 0) : 0;
 
 function lcx_teacher_class_subjects(PDO $pdo, int $teacher_id): array
@@ -96,9 +99,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $teacher_id_to_save = $is_teacher_ctx ? $me_teacher_id : ((int) ($_POST['teacher_id'] ?? 0) ?: null);
 
             if ($lc_id) {
-                $sql = "UPDATE elearning_live_classes SET class_id=?, section_id=?, subject_id=?, title=?, description=?, scheduled_at=?, duration_minutes=? WHERE id=?";
-                $params = [$class_id, $section_id, $subject_id, $title, $description, $scheduled_at, $duration, $lc_id];
-                if ($is_teacher_ctx) { $sql .= " AND teacher_id=?"; $params[] = $me_teacher_id; }
+                $uw = ['id=?']; $params = [$class_id, $section_id, $subject_id, $title, $description, $scheduled_at, $duration, $lc_id];
+                if ($is_teacher_ctx) { $uw[] = 'teacher_id=?'; $params[] = $me_teacher_id; }
+                branch_apply_filter($uw, $params);
+                $sql = "UPDATE elearning_live_classes SET class_id=?, section_id=?, subject_id=?, title=?, description=?, scheduled_at=?, duration_minutes=? WHERE " . implode(' AND ', $uw);
                 $pdo->prepare($sql)->execute($params);
                 $_SESSION['lcx_msg'] = 'লাইভ ক্লাস আপডেট হয়েছে।';
                 sec_log_activity($pdo, 'Live Class', 'Update', "লাইভ ক্লাস আপডেট করা হয়েছে: {$title}");
@@ -127,13 +131,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isset($_POST['delete_live_class'])) {
         $lc_id = (int) ($_POST['lc_id'] ?? 0);
-        $del_lc_title_row = $pdo->prepare("SELECT title FROM elearning_live_classes WHERE id = ?");
-        $del_lc_title_row->execute([$lc_id]);
+        $dw = ['id=?']; $dp = [$lc_id];
+        if ($is_teacher_ctx) { $dw[] = 'teacher_id=?'; $dp[] = $me_teacher_id; }
+        branch_apply_filter($dw, $dp);
+        $del_lc_title_row = $pdo->prepare("SELECT title FROM elearning_live_classes WHERE " . implode(' AND ', $dw));
+        $del_lc_title_row->execute($dp);
         $del_lc_title = $del_lc_title_row->fetchColumn();
-        $sql = "DELETE FROM elearning_live_classes WHERE id=?";
-        $params = [$lc_id];
-        if ($is_teacher_ctx) { $sql .= " AND teacher_id=?"; $params[] = $me_teacher_id; }
-        $pdo->prepare($sql)->execute($params);
+        $pdo->prepare("DELETE FROM elearning_live_classes WHERE " . implode(' AND ', $dw))->execute($dp);
         $_SESSION['lcx_msg'] = 'লাইভ ক্লাসটি মুছে ফেলা হয়েছে।';
         sec_log_activity($pdo, 'Live Class', 'Delete', "লাইভ ক্লাস মুছে ফেলা হয়েছে: " . ($del_lc_title ?: "#$lc_id"));
         header('Location: index.php?page=live_class');
@@ -145,7 +149,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $status = in_array($_POST['status'] ?? '', ['Scheduled', 'Live', 'Ended', 'Cancelled'], true) ? $_POST['status'] : 'Scheduled';
         $sql = "UPDATE elearning_live_classes SET status=? WHERE id=?";
         $params = [$status, $lc_id];
-        if ($is_teacher_ctx) { $sql .= " AND teacher_id=?"; $params[] = $me_teacher_id; }
+        $sw = [];
+        if ($is_teacher_ctx) { $sw[] = 'teacher_id=?'; $params[] = $me_teacher_id; }
+        branch_apply_filter($sw, $params);
+        if ($sw) { $sql .= ' AND ' . implode(' AND ', $sw); }
         $pdo->prepare($sql)->execute($params);
         header('Location: index.php?page=live_class');
         exit();
@@ -170,9 +177,10 @@ $lcx_teachers = $is_teacher_ctx ? [] : $pdo->query("SELECT id, name FROM employe
 $lcx_edit_id = (int) ($_GET['edit'] ?? 0);
 $lcx_edit = null;
 if ($lcx_edit_id) {
-    $sql = "SELECT * FROM elearning_live_classes WHERE id = ?";
-    $params = [$lcx_edit_id];
-    if ($is_teacher_ctx) { $sql .= " AND teacher_id = ?"; $params[] = $me_teacher_id; }
+    $ew = ['id = ?']; $params = [$lcx_edit_id];
+    if ($is_teacher_ctx) { $ew[] = 'teacher_id = ?'; $params[] = $me_teacher_id; }
+    branch_apply_filter($ew, $params);
+    $sql = "SELECT * FROM elearning_live_classes WHERE " . implode(' AND ', $ew);
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
     $lcx_edit = $stmt->fetch();

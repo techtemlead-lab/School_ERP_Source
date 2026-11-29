@@ -43,8 +43,7 @@ $cls_import_field_aliases = [
     'status'     => ['status', 'স্ট্যাটাস'],
 ];
 
-$import_tmp_dir = tenant_upload_abs(__DIR__ . '/..', 'tmp');
-if (!is_dir($import_tmp_dir)) { mkdir($import_tmp_dir, 0755, true); }
+$import_tmp_dir = import_temp_dir();
 import_cleanup_old_temp($import_tmp_dir);
 
 // -----------------------------------------------------------
@@ -205,8 +204,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upload_file'])) {
         exit();
     }
 
-    $token = bin2hex(random_bytes(12));
-    file_put_contents($import_tmp_dir . 'import_cls_' . $token . '.json', json_encode($validated, JSON_UNESCAPED_UNICODE));
+    $token = import_save_preview($import_tmp_dir, 'import_cls_', $validated);
 
     $preview_rows = $validated;
     $preview_token = $token;
@@ -222,15 +220,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_import'])) {
         exit();
     }
 
-    $token = preg_replace('/[^a-f0-9]/', '', $_POST['token'] ?? '');
-    $tmpFile = $import_tmp_dir . 'import_cls_' . $token . '.json';
-    if ($token === '' || !is_file($tmpFile)) {
+    $token = trim((string) ($_POST['token'] ?? ''));
+    $tmpFile = null;
+    $rows = import_load_preview($import_tmp_dir, 'import_cls_', $token, $tmpFile);
+    if ($rows === null) {
         $_SESSION['cls_imp_err'] = 'প্রিভিউ ডাটার মেয়াদ শেষ হয়ে গেছে (১ ঘন্টা), আবার ফাইল আপলোড করুন।';
         header('Location: index.php?page=academic_class_import');
         exit();
     }
-
-    $rows = json_decode(file_get_contents($tmpFile), true) ?: [];
     $imported = 0;
     $skipped = 0;
 
@@ -252,7 +249,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_import'])) {
         $pdo->commit();
     } catch (PDOException $e) {
         $pdo->rollBack();
-        $_SESSION['cls_imp_err'] = 'Import করার সময় সমস্যা হয়েছে: ' . $e->getMessage();
+        error_log('Class import failed: ' . $e->getMessage());
+        $_SESSION['cls_imp_err'] = 'Import করার সময় ডাটাবেজ সমস্যা হয়েছে (ডুপ্লিকেট বা অবৈধ ডাটা পরীক্ষা করুন)।';
         header('Location: index.php?page=academic_class_import');
         exit();
     }

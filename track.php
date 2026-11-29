@@ -4,6 +4,9 @@
 require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+header('Referrer-Policy: no-referrer');
 
 $token = trim($_GET['token'] ?? '');
 $assign = null;
@@ -17,7 +20,7 @@ if ($token !== '') {
          JOIN transport_routes tr ON tr.id = tsa.route_id
          JOIN transport_stops ts ON ts.id = tsa.stop_id
          LEFT JOIN transport_vehicles tv ON tv.id = tr.vehicle_id
-         WHERE tsa.tracking_token = ? AND tsa.status = 'Active'"
+         WHERE tsa.tracking_token = ? AND tsa.status = 'Active' AND s.status = 'Active' AND tr.status = 'Active'"
     );
     $stmt->execute([$token]);
     $assign = $stmt->fetch();
@@ -83,29 +86,39 @@ const busIcon = L.divIcon({
     className: '', iconSize: [34, 34], iconAnchor: [17, 17]
 });
 let marker = null;
+let firstFix = true;
 
 async function refreshMyBus() {
-    if (!vehicleId) return;
+    const statusBox = document.getElementById('statusBox');
+    const updateText = document.getElementById('lastUpdateText');
+    if (!vehicleId) {
+        statusBox.innerHTML = '<span class="status-pill bg-secondary text-white">গাড়ি নির্ধারিত হয়নি</span>';
+        return;
+    }
     try {
-        const res = await fetch('track_position.php?token=<?php echo urlencode($token); ?>');
+        const res = await fetch('track_position.php?token=<?php echo urlencode($token); ?>', { cache: 'no-store' });
         const data = await res.json();
-        const statusBox = document.getElementById('statusBox');
-        const updateText = document.getElementById('lastUpdateText');
 
-        if (!data.success || !data.lat) {
+        const lat = parseFloat(data.lat);
+        const lng = parseFloat(data.lng);
+        if (!data.success || !Number.isFinite(lat) || !Number.isFinite(lng)) {
             statusBox.innerHTML = '<span class="status-pill bg-secondary text-white">অবস্থান পাওয়া যায়নি</span>';
             return;
         }
 
+        const speed = Number.isFinite(parseFloat(data.speed_kmh)) ? parseFloat(data.speed_kmh).toFixed(0) : '0';
         const online = data.connection_status === 'Online';
         statusBox.innerHTML = online
-            ? '<span class="status-pill bg-success text-white">সচল — গতি ' + parseFloat(data.speed_kmh).toFixed(0) + ' km/h</span>'
+            ? '<span class="status-pill bg-success text-white">সচল — গতি ' + speed + ' km/h</span>'
             : '<span class="status-pill bg-secondary text-white">অফলাইন</span>';
         updateText.textContent = 'শেষ আপডেট: ' + (data.device_time || 'N/A');
 
-        const pos = [parseFloat(data.lat), parseFloat(data.lng)];
+        const pos = [lat, lng];
         if (marker) { marker.setLatLng(pos); } else { marker = L.marker(pos, { icon: busIcon }).addTo(map); }
-        map.setView(pos, 15);
+        if (firstFix) {
+            map.setView(pos, 15);
+            firstFix = false;
+        }
     } catch (e) { console.error(e); }
 }
 

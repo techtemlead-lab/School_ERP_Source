@@ -35,18 +35,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['post_voucher'])) {
         exit();
     }
 
-    $journal_date = $_POST['journal_date'] ?? date('Y-m-d');
+    $journal_date = trim($_POST['journal_date'] ?? date('Y-m-d'));
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $journal_date) || !strtotime($journal_date)) {
+        $_SESSION['jv_err'] = 'সঠিক তারিখ দিন।';
+        header('Location: index.php?page=' . $page);
+        exit();
+    }
     $narration    = trim($_POST['narration'] ?? '');
-    $acc_ids      = $_POST['line_account'] ?? [];
-    $drs          = $_POST['line_debit'] ?? [];
-    $crs          = $_POST['line_credit'] ?? [];
-    $remarks      = $_POST['line_remarks'] ?? [];
+    $acc_ids      = (array) ($_POST['line_account'] ?? []);
+    $drs          = (array) ($_POST['line_debit'] ?? []);
+    $crs          = (array) ($_POST['line_credit'] ?? []);
+    $remarks      = (array) ($_POST['line_remarks'] ?? []);
 
     $lines = [];
     foreach ($acc_ids as $i => $aid) {
         $aid = (int) $aid;
-        $dr  = (float) ($drs[$i] ?? 0);
-        $cr  = (float) ($crs[$i] ?? 0);
+        $dr  = round((float) ($drs[$i] ?? 0), 2);
+        $cr  = round((float) ($crs[$i] ?? 0), 2);
+        if ($dr < 0 || $cr < 0) {
+            $_SESSION['jv_err'] = 'ঋণাত্মক পরিমাণ দেওয়া যাবে না।';
+            header('Location: index.php?page=' . $page);
+            exit();
+        }
+        if ($dr > 0 && $cr > 0) {
+            $_SESSION['jv_err'] = 'একই লাইনে Debit এবং Credit একসাথে দেওয়া যাবে না।';
+            header('Location: index.php?page=' . $page);
+            exit();
+        }
         if ($aid <= 0 || ($dr <= 0 && $cr <= 0)) {
             continue;
         }
@@ -60,7 +75,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['post_voucher'])) {
     }
 
     try {
-        $by = $_SESSION['admin_name'] ?? $_SESSION['admin_username'] ?? 'Admin';
+        $by = $_SESSION['admin_user'] ?? $_SESSION['admin_name'] ?? 'Admin';
         $journal_id = ac_post_journal($pdo, $journal_type, $journal_date, $narration, $lines, (string) $by);
         $jno = $pdo->prepare("SELECT journal_no FROM accounts_journals WHERE id = ?");
         $jno->execute([$journal_id]);

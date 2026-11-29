@@ -14,24 +14,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_whatsapp_setting
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['wa_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
     } else {
-        $stmt = $pdo->prepare(
-            "UPDATE whatsapp_settings SET
-                api_phone_number_id = ?,
-                api_access_token = ?,
-                api_business_account_id = ?,
-                api_version = ?,
-                api_enabled = ?
-             WHERE id = 1"
-        );
-        $stmt->execute([
-            trim($_POST['api_phone_number_id'] ?? ''),
-            trim($_POST['api_access_token'] ?? ''),
-            trim($_POST['api_business_account_id'] ?? ''),
-            trim($_POST['api_version'] ?? 'v20.0') ?: 'v20.0',
-            isset($_POST['api_enabled']) ? 1 : 0,
-        ]);
-        $_SESSION['wa_msg'] = 'WhatsApp API Settings সফলভাবে সেভ হয়েছে!';
-        sec_log_activity($pdo, 'WhatsApp', 'Update', 'WhatsApp API Settings আপডেট করা হয়েছে।');
+        $phone_num_id = trim($_POST['api_phone_number_id'] ?? '');
+        $biz_id       = trim($_POST['api_business_account_id'] ?? '');
+        $api_ver      = trim($_POST['api_version'] ?? 'v20.0') ?: 'v20.0';
+        $access_tok   = trim($_POST['api_access_token'] ?? '');
+
+        if ($phone_num_id !== '' && !preg_match('/^\d{5,30}$/', $phone_num_id)) {
+            $_SESSION['wa_err'] = 'Phone Number ID-তে শুধুমাত্র সংখ্যা থাকতে হবে।';
+        } elseif (!preg_match('/^v\d+\.\d+$/', $api_ver)) {
+            $_SESSION['wa_err'] = 'API Version সঠিক ফরম্যাটে দিন (যেমন v20.0)।';
+        } else {
+            if ($access_tok !== '') {
+                $stmt = $pdo->prepare(
+                    "UPDATE whatsapp_settings SET
+                        api_phone_number_id = ?,
+                        api_access_token = ?,
+                        api_business_account_id = ?,
+                        api_version = ?,
+                        api_enabled = ?
+                     WHERE id = 1"
+                );
+                $stmt->execute([
+                    $phone_num_id,
+                    (string) erp_secret_encrypt($access_tok),
+                    $biz_id,
+                    $api_ver,
+                    isset($_POST['api_enabled']) ? 1 : 0,
+                ]);
+            } else {
+                $stmt = $pdo->prepare(
+                    "UPDATE whatsapp_settings SET
+                        api_phone_number_id = ?,
+                        api_business_account_id = ?,
+                        api_version = ?,
+                        api_enabled = ?
+                     WHERE id = 1"
+                );
+                $stmt->execute([
+                    $phone_num_id,
+                    $biz_id,
+                    $api_ver,
+                    isset($_POST['api_enabled']) ? 1 : 0,
+                ]);
+            }
+            $_SESSION['wa_msg'] = 'WhatsApp API Settings সফলভাবে সেভ হয়েছে!';
+            sec_log_activity($pdo, 'WhatsApp', 'Update', 'WhatsApp API Settings আপডেট করা হয়েছে।');
+        }
     }
     header('Location: index.php?page=whatsapp_settings');
     exit();
@@ -95,7 +123,7 @@ function wsv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
             </div>
             <div class="col-md-8 mb-3">
                 <label class="fw-bold small mb-1">Access Token <span class="text-danger">*</span></label>
-                <input type="text" name="api_access_token" class="form-control" value="<?php echo wsv($settings['api_access_token']); ?>" placeholder="Meta Graph API permanent/system-user access token">
+                <input type="password" name="api_access_token" class="form-control" autocomplete="new-password" placeholder="<?php echo !empty($settings['api_access_token']) ? '••••••• (বদলাতে না চাইলে খালি রাখুন)' : 'Meta Graph API permanent/system-user access token'; ?>">
             </div>
             <div class="col-md-4 mb-3 d-flex align-items-end">
                 <div class="d-flex align-items-center gap-2">

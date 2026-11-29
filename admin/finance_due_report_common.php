@@ -7,6 +7,9 @@ require_once __DIR__ . '/../config/fees_period_resolver.php'; // sfc_pick_fee_se
 if (!function_exists('dr_ensure_tables')) {
     function dr_ensure_tables(PDO $pdo): void
     {
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'dr_tables')) {
+            return;
+        }
         $pdo->exec(
             "CREATE TABLE IF NOT EXISTS finance_fee_collections (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -97,15 +100,16 @@ if (!function_exists('dr_resolve_period')) {
         $w = $pdo->prepare("SELECT ac_head_id, waiver_type, waiver_value FROM finance_student_waivers WHERE student_id = ? AND session_id = ? AND month = ? AND status = 'Active'");
         $w->execute([$student_id, $session_id, $period]);
         foreach ($w->fetchAll() as $r) {
-            $waiver_map[(int) $r['ac_head_id']] = ['type' => $r['waiver_type'], 'value' => (float) $r['waiver_value']];
+            $waiver_map[(int) $r['ac_head_id']][] = ['type' => $r['waiver_type'], 'value' => (float) $r['waiver_value']];
         }
 
         $period_type = $period === 0 ? 'Admission' : 'Monthly';
         $paid_map = [];
-        $p = $pdo->prepare("SELECT ac_head_id, COALESCE(SUM(amount),0) AS paid_amt FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? GROUP BY ac_head_id");
+        $lump_paid = 0.0;
+        $p = $pdo->prepare("SELECT ac_head_id, COALESCE(SUM(amount),0) AS paid_amt FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? AND status = 'Paid' GROUP BY ac_head_id");
         $p->execute([$student_id, $session_id, $period_type, $period]);
         foreach ($p->fetchAll() as $r) {
-            if ($r['ac_head_id'] === null) { continue; }
+            if ($r['ac_head_id'] === null) { $lump_paid += (float) $r['paid_amt']; continue; }
             $paid_map[(int) $r['ac_head_id']] = (float) $r['paid_amt'];
         }
 
@@ -115,16 +119,31 @@ if (!function_exists('dr_resolve_period')) {
             if (!isset($base_map[$hid]) || $base_map[$hid] <= 0) { continue; }
             $base = $base_map[$hid];
             $waived = 0.0;
-            if (isset($waiver_map[$hid])) {
-                $waived = $waiver_map[$hid]['type'] === 'Percentage'
-                    ? round($base * $waiver_map[$hid]['value'] / 100, 2)
-                    : $waiver_map[$hid]['value'];
-                $waived = min($waived, $base);
+            if (!empty($waiver_map[$hid])) {
+                foreach ($waiver_map[$hid] as $wv) {
+                    $waived += $wv['type'] === 'Percentage'
+                        ? round($base * $wv['value'] / 100, 2)
+                        : $wv['value'];
+                }
+                $waived = min(round($waived, 2), $base);
             }
             $payable = round($base - $waived, 2);
             $paid = $paid_map[$hid] ?? 0.0;
             $dues = max(0, round($payable - $paid, 2));
             $items[] = ['ac_head_id' => $hid, 'name' => trim($fh['ac_code'] . ' ' . $fh['ac_head']), 'base' => $base, 'waived' => $waived, 'paid' => $paid, 'payable' => $payable, 'dues' => $dues];
+        }
+
+        if ($lump_paid > 0) {
+            $rem = round($lump_paid, 2);
+            foreach ($items as &$it) {
+                if ($rem <= 0) { break; }
+                if ($it['dues'] <= 0) { continue; }
+                $apply = min($it['dues'], $rem);
+                $it['paid'] = round($it['paid'] + $apply, 2);
+                $it['dues'] = max(0, round($it['dues'] - $apply, 2));
+                $rem = round($rem - $apply, 2);
+            }
+            unset($it);
         }
 
         return $items;

@@ -73,8 +73,7 @@ function masterCanAccess($pdo, $menuKey, $type = 'view') {
     $row = $stmt->fetch();
 
     if (!$row) {
-        if ($type === 'view') return true;
-        return ($role === 'admin');
+        return ($type === 'view');
     }
     return (bool) $row[$col];
 }

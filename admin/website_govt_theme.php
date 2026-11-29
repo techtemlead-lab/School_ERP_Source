@@ -52,10 +52,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $year     = trim($_POST['doc_year'] ?? '');
         $link     = trim($_POST['doc_link'] ?? '');
         $sort     = (int) ($_POST['sort_order'] ?? 0);
+        require_once __DIR__ . '/../config/html_security.php';
+        $link     = erp_safe_url($link, true);
         $redirect_page = $doc_type === 'Suddhachar' ? 'website_govt_suddhachar' : 'website_govt_apa';
 
         if ($title === '' || $link === '') {
-            $_SESSION['wgt_err'] = 'শিরোনাম ও লিংক আবশ্যক।';
+            $_SESSION['wgt_err'] = 'শিরোনাম ও বৈধ লিংক (http/https বা relative URL) আবশ্যক।';
             header('Location: index.php?page=' . $redirect_page . '&view=' . ($id ? "edit&id=$id" : 'add'));
             exit();
         }

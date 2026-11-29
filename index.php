@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__ . '/config/runtime.php';
-if (erp_host() === erp_primary_host()) { require __DIR__ . '/landing/index.php'; exit; }
+if (erp_host() === erp_primary_host()) { define('ERP_LANDING_ENTRY', true); require __DIR__ . '/landing/index.php'; exit; }
 
 require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
@@ -9,6 +9,7 @@ require_once __DIR__ . '/config/sms.php';
 require_once __DIR__ . '/config/teacher_display.php';
 require_once __DIR__ . '/config/website_facilities.php';
 require_once __DIR__ . '/config/lang.php';
+require_once __DIR__ . '/config/html_security.php';
 require_once __DIR__ . '/config/map_embed.php';
 require_once __DIR__ . '/config/home_messages.php';
 sms_ensure_schema($pdo);
@@ -1263,7 +1264,7 @@ function site_bn_day_month(string $ymd): array
                         <h2><?php echo htmlspecialchars($sl['title']); ?></h2>
                         <?php if (!empty($sl['subtitle'])): ?><p><?php echo htmlspecialchars($sl['subtitle']); ?></p><?php endif; ?>
                         <?php if (!empty($sl['button_text'])): ?>
-                            <a href="<?php echo htmlspecialchars($sl['button_link'] ?: '#'); ?>" class="btn-primary"><?php echo htmlspecialchars($sl['button_text']); ?></a>
+                            <a href="<?php echo htmlspecialchars(erp_safe_url($sl['button_link'] ?? '', true) ?: '#'); ?>" class="btn-primary"><?php echo htmlspecialchars($sl['button_text']); ?></a>
                         <?php endif; ?>
                     </div>
                 </div>
@@ -1340,7 +1341,7 @@ function site_bn_day_month(string $ymd): array
                             <?php $principal_desg_fallback_inst = current_lang() === 'en' ? 'Your School Name' : 'আপনার স্কুলের নাম'; ?>
                             <p style="font-size: 12px; color: var(--accent); font-weight: bold; margin-bottom: 8px;"><?php echo t('principal_default_desg') . site_val($inst['institute_name'], $principal_desg_fallback_inst); ?></p>
                             <div style="font-size: 14px; color: #475569;">
-                                <?php echo !empty($inst['short_description']) ? $inst['short_description'] : t('principal_default_msg'); ?>
+                                <?php echo !empty($inst['short_description']) ? erp_sanitize_html((string) $inst['short_description']) : t('principal_default_msg'); ?>
                             </div>
                         </div>
                     </div>
@@ -1370,7 +1371,7 @@ function site_bn_day_month(string $ymd): array
 
                     <?php if (!empty($inst['why_choose_institute'])): ?>
                     <div class="why-choose-content" style="font-size: 14px; color: #475569; line-height: 1.8;">
-                        <?php echo $inst['why_choose_institute']; ?>
+                        <?php echo erp_sanitize_html((string) $inst['why_choose_institute']); ?>
                     </div>
                     <?php else: ?>
                     <p class="intro-text">
@@ -1444,7 +1445,7 @@ function site_bn_day_month(string $ymd): array
                     </ul>
                 </div>
                 <div class="card-bottom-action">
-                    <a href="#" onclick="alert('<?php echo t('all_events_alert'); ?>')" class="btn-view-all"><?php echo t('view_all'); ?> ➔</a>
+                    <a href="notices.php" class="btn-view-all"><?php echo t('view_all'); ?> ➔</a>
                 </div>
             </div>
             <?php endif; ?>
@@ -1592,7 +1593,7 @@ function site_bn_day_month(string $ymd): array
         <div class="video-grid" id="videoGrid">
             <div class="video-card" data-category="play-kg" data-keywords="প্লে কেজি ছড়া বর্ণমালা">
                 <div class="video-wrapper">
-                    <iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="প্লে ও কেজি ক্লাস" allowfullscreen></iframe>
+                    <div title="প্লে ও কেজি ক্লাস" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0f172a;color:#cbd5e1;font-size:13px;gap:6px;"><i class="fa-solid fa-circle-play" style="font-size:32px;color:#ef4444;"></i><span>ভিডিও শীঘ্রই যুক্ত হবে</span></div>
                 </div>
                 <div class="video-info">
                     <span class="video-badge"><?php echo t('class_play_kg'); ?></span>
@@ -1603,7 +1604,7 @@ function site_bn_day_month(string $ymd): array
 
             <div class="video-card" data-category="class1-5" data-keywords="১ম ৫ম ইংরেজি গ্রামার">
                 <div class="video-wrapper">
-                    <iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="ইংরেজি ক্লাস" allowfullscreen></iframe>
+                    <div title="ইংরেজি ক্লাস" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0f172a;color:#cbd5e1;font-size:13px;gap:6px;"><i class="fa-solid fa-circle-play" style="font-size:32px;color:#ef4444;"></i><span>ভিডিও শীঘ্রই যুক্ত হবে</span></div>
                 </div>
                 <div class="video-info">
                     <span class="video-badge"><?php echo t('class_1_5'); ?></span>
@@ -1612,9 +1613,9 @@ function site_bn_day_month(string $ymd): array
                 </div>
             </div>
 
-            <div class="video-card" data-category="class6-8" data-keywords="৬ষ্ঠ ৮TM বিজ্ঞান ল্যাব">
+            <div class="video-card" data-category="class6-8" data-keywords="৬ষ্ঠ ৮ম বিজ্ঞান ল্যাব">
                 <div class="video-wrapper">
-                    <iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="বিজ্ঞান ক্লাস" allowfullscreen></iframe>
+                    <div title="বিজ্ঞান ক্লাস" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0f172a;color:#cbd5e1;font-size:13px;gap:6px;"><i class="fa-solid fa-circle-play" style="font-size:32px;color:#ef4444;"></i><span>ভিডিও শীঘ্রই যুক্ত হবে</span></div>
                 </div>
                 <div class="video-info">
                     <span class="video-badge"><?php echo t('class_6_8'); ?></span>
@@ -1625,7 +1626,7 @@ function site_bn_day_month(string $ymd): array
 
             <div class="video-card" data-category="class9-10" data-keywords="৯ম ১০ম এসএসসি বীজগণিত">
                 <div class="video-wrapper">
-                    <iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="গণিত টিউটোরিয়াল" allowfullscreen></iframe>
+                    <div title="গণিত টিউটোরিয়াল" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0f172a;color:#cbd5e1;font-size:13px;gap:6px;"><i class="fa-solid fa-circle-play" style="font-size:32px;color:#ef4444;"></i><span>ভিডিও শীঘ্রই যুক্ত হবে</span></div>
                 </div>
                 <div class="video-info">
                     <span class="video-badge"><?php echo t('class_9_10'); ?></span>
@@ -1636,11 +1637,24 @@ function site_bn_day_month(string $ymd): array
         </div>
 
         <!-- DIRECT YOUTUBE CHANNEL BUTTON -->
+        <?php
+        $site_yt_url = '';
+        if (!empty($site_social_media)) {
+            foreach ($site_social_media as $sm_it) {
+                if (stripos((string) ($sm_it['platform'] ?? ''), 'youtube') !== false && !empty($sm_it['url'])) {
+                    $site_yt_url = erp_safe_url($sm_it['url'], false);
+                    break;
+                }
+            }
+        }
+        if ($site_yt_url !== ''):
+        ?>
         <div class="youtube-channel-btn-container">
-            <a href="" target="_blank" class="btn-youtube-channel">
+            <a href="<?php echo htmlspecialchars($site_yt_url); ?>" target="_blank" rel="noopener noreferrer" class="btn-youtube-channel">
                 <?php echo t('visit_youtube'); ?>
             </a>
         </div>
+        <?php endif; ?>
     </section>
     <?php endif; ?>
 
@@ -1675,7 +1689,7 @@ function site_bn_day_month(string $ymd): array
                     <?php if (!empty($cr['department'])): ?><span class="career-dept"><?php echo htmlspecialchars($cr['department']); ?></span><?php endif; ?>
                     <?php if (!empty($cr['deadline_date'])): ?><div class="career-deadline"><?php echo t('deadline_label'); ?> <?php echo site_bn_date($cr['deadline_date']); ?></div><?php endif; ?>
                 </div>
-                <?php if (!empty($cr['apply_link'])): ?><a href="<?php echo htmlspecialchars($cr['apply_link']); ?>" target="_blank" rel="noopener" class="btn-apply-career"><?php echo t('apply_now'); ?></a><?php endif; ?>
+                <?php $cr_href = erp_safe_url($cr['apply_link'] ?? '', false); if ($cr_href !== ''): ?><a href="<?php echo htmlspecialchars($cr_href); ?>" target="_blank" rel="noopener noreferrer" class="btn-apply-career"><?php echo t('apply_now'); ?></a><?php endif; ?>
             </div>
             <?php endforeach; ?>
         </div>
@@ -1729,11 +1743,11 @@ function site_bn_day_month(string $ymd): array
                 <h4><?php echo t('important_links_lbl'); ?></h4>
                 <ul class="useful-links-list">
                     <?php if ($site_useful_links): foreach ($site_useful_links as $ul): ?>
-                    <li><a href="<?php echo htmlspecialchars($ul['url']); ?>" target="_blank">➔ <?php echo htmlspecialchars($ul['title']); ?></a></li>
+                    <?php $ul_href = erp_safe_url($ul['url'] ?? '', true); if ($ul_href !== ''): ?><li><a href="<?php echo htmlspecialchars($ul_href); ?>" target="_blank" rel="noopener noreferrer">➔ <?php echo htmlspecialchars($ul['title']); ?></a></li><?php endif; ?>
                     <?php endforeach; else: ?>
-                    <li><a href="https://moedu.gov.bd" target="_blank">➔ <?php echo t('ministry_of_edu'); ?></a></li>
-                    <li><a href="https://www.dshe.gov.bd" target="_blank">➔ <?php echo t('dshe_link'); ?></a></li>
-                    <li><a href="https://www.nctb.gov.bd" target="_blank">➔ <?php echo t('nctb_link'); ?></a></li>
+                    <li><a href="https://moedu.gov.bd" target="_blank" rel="noopener noreferrer">➔ <?php echo t('ministry_of_edu'); ?></a></li>
+                    <li><a href="https://www.dshe.gov.bd" target="_blank" rel="noopener noreferrer">➔ <?php echo t('dshe_link'); ?></a></li>
+                    <li><a href="https://www.nctb.gov.bd" target="_blank" rel="noopener noreferrer">➔ <?php echo t('nctb_link'); ?></a></li>
                     <?php endif; ?>
                 </ul>
             </div>
@@ -1759,8 +1773,8 @@ function site_bn_day_month(string $ymd): array
                     <p style="font-size: 13px; line-height: 1.8;">
                         <?php echo site_val($inst['institute_name'], 'Your School Name'); ?><br>
                         <?php echo htmlspecialchars($main_branch['address']); ?><?php echo $main_branch['city'] ? ', ' . htmlspecialchars($main_branch['city']) : ''; ?><br>
-                        <?php echo t('helpline_colon'); ?> <?php echo $main_branch['phone'] ?: site_val($inst['phone_number'], '+৮৮০ ১৭০০-০০০০০০'); ?><br>
-                        <?php echo t('email_colon'); ?> <?php echo $main_branch['email'] ?: site_val($inst['email'], 'info@school.edu.bd'); ?>
+                        <?php echo t('helpline_colon'); ?> <?php echo !empty($main_branch['phone']) ? htmlspecialchars((string) $main_branch['phone'], ENT_QUOTES, 'UTF-8') : site_val($inst['phone_number'], '+৮৮০ ১৭০০-০০০০০০'); ?><br>
+                        <?php echo t('email_colon'); ?> <?php echo !empty($main_branch['email']) ? htmlspecialchars((string) $main_branch['email'], ENT_QUOTES, 'UTF-8') : site_val($inst['email'], 'info@school.edu.bd'); ?>
                     </p>
                 <?php else: ?>
                     <p style="font-size: 13px; line-height: 1.8;">
@@ -1771,7 +1785,7 @@ function site_bn_day_month(string $ymd): array
                     </p>
                 <?php endif; ?>
                 <?php if (count($site_branches) > 1): ?>
-                    <a href="branches.php" target="_blank" class="btn-view-all" style="display:inline-block;margin-top:4px;"><?php echo t('all_branch_address'); ?></a>
+                    <a href="branches.php" target="_blank" rel="noopener noreferrer" class="btn-view-all" style="display:inline-block;margin-top:4px;"><?php echo t('all_branch_address'); ?></a>
                 <?php endif; ?>
             </div>
             
@@ -1780,11 +1794,11 @@ function site_bn_day_month(string $ymd): array
                 <p style="font-size: 13px; margin-bottom: 8px;"><?php echo t('follow_our_page'); ?></p>
                 <div class="social-links-grid">
                     <?php if ($site_social_media): foreach ($site_social_media as $sm): ?>
-                    <a href="<?php echo htmlspecialchars($sm['url']); ?>" target="_blank" class="social-btn <?php echo site_social_class($sm['platform']); ?>" title="<?php echo htmlspecialchars($sm['platform']); ?>">
+                    <?php $sm_href = erp_safe_url($sm['url'] ?? '', false); if ($sm_href === '') continue; ?><a href="<?php echo htmlspecialchars($sm_href); ?>" target="_blank" rel="noopener noreferrer" class="social-btn <?php echo site_social_class($sm['platform']); ?>" title="<?php echo htmlspecialchars($sm['platform']); ?>">
                         <?php echo site_social_icon_svg($sm['platform']); ?>
                     </a>
                     <?php endforeach; else: ?>
-                    <a href="<?php echo site_val($inst['facebook_page'], 'https://www.facebook.com'); ?>" target="_blank" class="social-btn fb" title="Facebook">
+                    <a href="<?php echo htmlspecialchars(erp_safe_url($inst['facebook_page'] ?? '', false) ?: 'https://www.facebook.com'); ?>" target="_blank" rel="noopener noreferrer" class="social-btn fb" title="Facebook">
                         <?php echo site_social_icon_svg('Facebook'); ?>
                     </a>
                     <?php endif; ?>

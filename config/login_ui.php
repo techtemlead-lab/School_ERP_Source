@@ -143,7 +143,9 @@ document.getElementById('captchaRefreshBtn')?.addEventListener('click', function
     var btn = this, icon = btn.querySelector('i');
     icon.classList.add('fa-spin');
     fetch('captcha_refresh.php').then(function (r) { return r.json(); }).then(function (data) {
-        document.getElementById('captchaBox').querySelector('svg').outerHTML = data.svg;
+        var box = document.getElementById('captchaBox');
+        var cur = box ? box.querySelector('svg, img') : null;
+        if (cur && data && data.svg) { cur.outerHTML = data.svg; }
     }).finally(function () { icon.classList.remove('fa-spin'); });
 });
 document.querySelectorAll('.lg-eye').forEach(function (b) {
@@ -209,7 +211,7 @@ body.lg { margin: 0; background: #f6f5f1; color: #1f2937;
 .lg-eye { border: 0; background: transparent; color: #9ca3af; padding: 6px; cursor: pointer; }
 .lg-eye:hover { color: var(--accent); }
 .lg-captcha { margin-bottom: 20px; position: relative; background: #fff; border: 1.5px dashed #d6d3c8; border-radius: 12px; padding: 10px 10px 16px; text-align: center; }
-.lg-captcha svg { display: block; width: 100%; max-width: 260px; height: auto; margin: 0 auto; }
+.lg-captcha svg, .lg-captcha img { display: block; width: 100%; max-width: 260px; height: auto; margin: 0 auto; }
 .lg-captcha button { position: absolute; right: 12px; bottom: -13px; width: 32px; height: 32px; border-radius: 50%; border: 3px solid #f6f5f1;
                      background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 12px; }
 .lg-btn { width: 100%; border: 0; border-radius: 12px; background: var(--accent); color: #fff; font-weight: 700; font-size: 16px; padding: 14px 18px;

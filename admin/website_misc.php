@@ -82,8 +82,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $dept     = trim($_POST['department'] ?? '');
         $deadline = trim($_POST['deadline_date'] ?? '');
         $desc     = trim($_POST['description'] ?? '');
-        $link     = trim($_POST['apply_link'] ?? '');
+        require_once __DIR__ . '/../config/html_security.php';
+        $raw_link = trim($_POST['apply_link'] ?? '');
+        $link     = $raw_link !== '' ? erp_safe_url($raw_link, true) : '';
 
+        if ($raw_link !== '' && $link === '') {
+            $_SESSION['wms_err'] = 'বৈধ http/https বা relative Apply লিংক দিন।';
+            header('Location: index.php?page=website_career&view=' . ($id ? "edit&id=$id" : 'add'));
+            exit();
+        }
         if ($title === '') {
             $_SESSION['wms_err'] = 'পদের নাম আবশ্যক।';
             header('Location: index.php?page=website_career&view=' . ($id ? "edit&id=$id" : 'add'));
@@ -121,7 +128,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $id    = (int) ($_POST['id'] ?? 0);
         $title = trim($_POST['title'] ?? '');
         $year  = trim($_POST['exam_year'] ?? '');
-        $link  = trim($_POST['result_link'] ?? '');
+        require_once __DIR__ . '/../config/html_security.php';
+        $link  = erp_safe_url(trim($_POST['result_link'] ?? ''), true);
         $sort  = (int) ($_POST['sort_order'] ?? 0);
 
         if ($title === '' || $year === '' || $link === '') {
@@ -160,7 +168,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif (isset($_POST['save_useful_link'])) {
         $id    = (int) ($_POST['id'] ?? 0);
         $title = trim($_POST['title'] ?? '');
-        $url   = trim($_POST['url'] ?? '');
+        require_once __DIR__ . '/../config/html_security.php';
+        $url   = erp_safe_url(trim($_POST['url'] ?? ''), true);
         $sort  = (int) ($_POST['sort_order'] ?? 0);
 
         if ($title === '' || $url === '') {
@@ -199,7 +208,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     elseif (isset($_POST['save_social'])) {
         $id       = (int) ($_POST['id'] ?? 0);
         $platform = trim($_POST['platform'] ?? '');
-        $url      = trim($_POST['url'] ?? '');
+        require_once __DIR__ . '/../config/html_security.php';
+        $url      = erp_safe_url(trim($_POST['url'] ?? ''), false);
         $sort     = (int) ($_POST['sort_order'] ?? 0);
 
         if ($platform === '' || $url === '') {

@@ -37,18 +37,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_voucher'])) {
         $_SESSION['vl_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
     } else {
         $id = (int) ($_POST['id'] ?? 0);
+        branch_ensure_column($pdo, 'finance_vouchers');
         try {
-            $vl_del_stmt = $pdo->prepare("SELECT voucher_no, voucher_type, total_amount FROM finance_vouchers WHERE id = ?");
-            $vl_del_stmt->execute([$id]);
+            $vl_w = ['id = ?']; $vl_p = [$id];
+            branch_apply_filter($vl_w, $vl_p);
+            $vl_del_stmt = $pdo->prepare("SELECT voucher_no, voucher_type, total_amount FROM finance_vouchers WHERE " . implode(' AND ', $vl_w));
+            $vl_del_stmt->execute($vl_p);
             $vl_del_row = $vl_del_stmt->fetch();
-            $pdo->beginTransaction();
-            $pdo->prepare("DELETE FROM finance_voucher_details WHERE voucher_id = ?")->execute([$id]);
-            $pdo->prepare("DELETE FROM finance_vouchers WHERE id = ?")->execute([$id]);
-            $pdo->commit();
-            if ($vl_del_row) {
+            if (!$vl_del_row) {
+                $_SESSION['vl_err'] = 'ভাউচার পাওয়া যায়নি অথবা আপনার ব্রাঞ্চের আওতাধীন নয়।';
+            } else {
+                $pdo->beginTransaction();
+                $pdo->prepare("DELETE FROM finance_voucher_details WHERE voucher_id = ?")->execute([$id]);
+                $pdo->prepare("DELETE FROM finance_vouchers WHERE id = ?")->execute([$id]);
+                $pdo->commit();
                 sec_log_activity($pdo, 'Finance', 'Delete', "{$vl_del_row['voucher_type']} Voucher মুছে ফেলা হয়েছে: #{$vl_del_row['voucher_no']}, পরিমাণ ৳" . number_format((float) $vl_del_row['total_amount'], 2));
+                $_SESSION['vl_msg'] = 'ভাউচার মুছে ফেলা হয়েছে।';
             }
-            $_SESSION['vl_msg'] = 'ভাউচার মুছে ফেলা হয়েছে।';
         } catch (Throwable $e) {
             $pdo->rollBack();
             error_log('Voucher delete failed: ' . $e->getMessage());

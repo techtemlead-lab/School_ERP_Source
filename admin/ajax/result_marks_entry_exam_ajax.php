@@ -48,8 +48,11 @@ if ($action === 'sections') {
 
     $sections = [];
     if ($class_id > 0 && $shift_id > 0) {
-        $stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE class_id=? AND shift_id=? AND status='Active' ORDER BY section_name ASC");
-        $stmt->execute([$class_id, $shift_id]);
+        $sw = ['class_id=?', 'shift_id=?', "status='Active'"];
+        $sp = [$class_id, $shift_id];
+        branch_apply_filter($sw, $sp);
+        $stmt = $pdo->prepare("SELECT id, section_name FROM academic_sections WHERE " . implode(' AND ', $sw) . " ORDER BY section_name ASC");
+        $stmt->execute($sp);
         $sections = $stmt->fetchAll();
     }
 
@@ -144,7 +147,7 @@ if ($action === 'table') {
         }
         unset($sub);
 
-        $me_where = ['class_id=?', 'shift_id=?', 'section_id=?', "status='Active'"];
+        $me_where = ['class_id=?', 'shift_id=?', 'section_id=?', "status='Active'", 'is_current=1'];
         $me_params = [$sel_class, $sel_shift, $sel_section];
         if ($mg_groups) { $me_where[] = 'group_id=?'; $me_params[] = $sel_group; }
         branch_apply_filter($me_where, $me_params);

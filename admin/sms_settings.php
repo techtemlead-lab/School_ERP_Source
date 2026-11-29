@@ -43,10 +43,22 @@ function save_sms_section(PDO $pdo, array $toggle_fields, array $text_fields, bo
         $params[] = isset($_POST[$f]) ? 1 : 0;
     }
     foreach ($text_fields as $f) {
-        $set_parts[] = "$f = ?";
         $val = trim($_POST[$f] ?? '');
         // টোকেন/URL-এ কোনো ফাঁকা স্পেস বা নতুন লাইন থাকে না (কপি-পেস্টে ঢুকে গেলে গেটওয়ে টোকেন চিনতে পারে না)
         if (in_array($f, ['api_token', 'api_url', 'balance_api_url'], true)) { $val = preg_replace('/\s+/', '', $val); }
+        if ($f === 'api_token') {
+            if ($val === '') { continue; } // খালি রাখলে আগের টোকেন বহাল থাকবে
+            $val = (string) erp_secret_encrypt($val);
+        }
+        if (in_array($f, ['api_url', 'balance_api_url'], true) && $val !== '') {
+            $probeUrl = strtr($val, ['{token}' => 'tok', '{user}' => 'usr', '{sender_id}' => 'sid', '{phone}' => '8801700000000', '{to}' => '8801700000000', '{message}' => 'msg', '{sms}' => 'msg']);
+            $chkUrl = erp_validate_outbound_url($probeUrl);
+            if (!$chkUrl['ok']) {
+                $_SESSION['sms_err'] = 'অবৈধ বা অনিরাপদ Gateway URL (' . $f . '): ' . $chkUrl['error'];
+                return;
+            }
+        }
+        $set_parts[] = "$f = ?";
         $params[] = $val;
     }
     if ($has_api_enabled) {
@@ -523,7 +535,7 @@ foreach (sms_template_registry() as $tk => $tdef) { $tpl_groups[$tdef['group']][
             </div>
             <div class="col-md-3 mb-3">
                 <label class="fw-bold small mb-1">Token / API Key</label>
-                <input type="text" name="api_token" class="form-control" value="<?php echo sv($settings['api_token'] ?? ''); ?>">
+                <input type="password" name="api_token" class="form-control" autocomplete="new-password" placeholder="<?php echo !empty($settings['api_token']) ? '••••••• (বদলাতে না চাইলে খালি রাখুন)' : 'API Token'; ?>">
             </div>
             <div class="col-md-3 mb-3">
                 <label class="fw-bold small mb-1">User <span class="text-muted fw-normal">(লাগলে)</span></label>

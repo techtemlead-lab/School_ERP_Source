@@ -18,6 +18,9 @@
 if (!function_exists('mf_ensure_tables')) {
     function mf_ensure_tables(PDO $pdo): void
     {
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'mf_tables')) {
+            return;
+        }
         $pdo->exec(
             "CREATE TABLE IF NOT EXISTS monthly_fee_online_claims (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -27,6 +30,7 @@ if (!function_exists('mf_ensure_tables')) {
                 month TINYINT NOT NULL,
                 amount DECIMAL(10,2) NOT NULL DEFAULT 0,
                 method VARCHAR(20) NOT NULL DEFAULT 'AutoGateway',
+                provider VARCHAR(20) NULL,
                 trx_id VARCHAR(100) NULL,
                 gateway_val_id VARCHAR(100) NULL,
                 status ENUM('Pending','Approved','Rejected') NOT NULL DEFAULT 'Pending',
@@ -41,6 +45,7 @@ if (!function_exists('mf_ensure_tables')) {
         // Manual bKash/Nagad claim-এর জন্য বাড়তি কলাম (Auto Gateway claim-এ ফাঁকাই থাকবে) —
         // method কলামে 'AutoGateway' | 'bKash' | 'Nagad' বসে।
         $extra_cols = [
+            'provider'      => "VARCHAR(20) NULL AFTER method",
             'sender_number' => "VARCHAR(30) NULL AFTER method",
             'note'          => "VARCHAR(255) NULL AFTER folio_no",
         ];
@@ -97,7 +102,23 @@ if (!function_exists('mf_post_to_finance')) {
     function mf_post_to_finance(PDO $pdo, array $claim, string $payment_method): array
     {
         require_once __DIR__ . '/../admin/finance_due_report_common.php';
+        require_once __DIR__ . '/branch_scope.php';
         dr_ensure_tables($pdo);
+        branch_ensure_column($pdo, 'finance_fee_collections');
+
+        $trx_id = trim((string) ($claim['trx_id'] ?? ''));
+        if ($trx_id !== '') {
+            $dup = $pdo->prepare(
+                "SELECT folio_no, COUNT(*) AS cnt FROM finance_fee_collections
+                 WHERE trx_id = ? AND student_id = ? AND session_id = ? AND period_type = 'Monthly' AND status = 'Paid'
+                 GROUP BY folio_no LIMIT 1"
+            );
+            $dup->execute([$trx_id, $claim['student_id'], $claim['session_id']]);
+            $prev = $dup->fetch();
+            if ($prev && (int) $prev['cnt'] > 0) {
+                return ['count' => (int) $prev['cnt'], 'folio_no' => $prev['folio_no']];
+            }
+        }
 
         $stu_stmt = $pdo->prepare("SELECT * FROM students WHERE id = ? LIMIT 1");
         $stu_stmt->execute([$claim['student_id']]);
@@ -105,24 +126,46 @@ if (!function_exists('mf_post_to_finance')) {
         if (!$student) { return ['count' => 0, 'folio_no' => null]; }
 
         $info = mf_month_due($pdo, $student, (int) $claim['session_id'], (int) $claim['month']);
+        $folio_no = $claim['folio_no'] ?: ('FEE' . date('ymd') . strtoupper(bin2hex(random_bytes(3))));
+        $branch_id = isset($student['branch_id']) && $student['branch_id'] !== null ? (int) $student['branch_id'] : null;
 
-        $folio_no = $claim['folio_no'] ?: ('FEE' . date('ymd') . strtoupper(substr(uniqid(), -5)));
-
-        $ins = $pdo->prepare(
-            "INSERT INTO finance_fee_collections (student_id, session_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, collected_by, status)
-             VALUES (?, ?, 'Monthly', ?, ?, ?, ?, ?, ?, ?, 'Paid')"
-        );
-
-        $count = 0;
-        foreach ($info['items'] as $it) {
-            if ($it['ac_head_id'] <= 0 || $it['dues'] <= 0) { continue; }
-            $ins->execute([
-                $claim['student_id'], $claim['session_id'], $claim['month'], $it['ac_head_id'],
-                $it['dues'], $payment_method, $claim['trx_id'], $folio_no, $payment_method,
-            ]);
-            $count++;
+        $ownTx = !$pdo->inTransaction();
+        if ($ownTx) {
+            $pdo->beginTransaction();
         }
+        try {
+            $ins = $pdo->prepare(
+                "INSERT INTO finance_fee_collections (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, collected_by, status)
+                 VALUES (?, ?, ?, 'Monthly', ?, ?, ?, ?, ?, ?, ?, 'Paid')"
+            );
+            $rc_upd = $pdo->prepare("UPDATE finance_fee_collections SET receipt_no = ? WHERE id = ?");
 
-        return ['count' => $count, 'folio_no' => $folio_no];
+            $remaining = round((float) $claim['amount'], 2);
+            $count = 0;
+            foreach ($info['items'] as $it) {
+                if ($remaining <= 0) { break; }
+                if ($it['ac_head_id'] <= 0 || $it['dues'] <= 0) { continue; }
+                $pay = min(round((float) $it['dues'], 2), $remaining);
+                if ($pay <= 0) { continue; }
+                $ins->execute([
+                    $claim['student_id'], $claim['session_id'], $branch_id, $claim['month'], $it['ac_head_id'],
+                    $pay, $payment_method, $claim['trx_id'], $folio_no, $payment_method,
+                ]);
+                $new_id = (int) $pdo->lastInsertId();
+                $rc_upd->execute(['RC' . date('ym') . '-' . str_pad((string) $new_id, 5, '0', STR_PAD_LEFT), $new_id]);
+                $remaining = round($remaining - $pay, 2);
+                $count++;
+            }
+
+            if ($ownTx) {
+                $pdo->commit();
+            }
+            return ['count' => $count, 'folio_no' => $folio_no];
+        } catch (Throwable $e) {
+            if ($ownTx && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 }

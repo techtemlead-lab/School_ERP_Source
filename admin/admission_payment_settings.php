@@ -64,6 +64,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_gateway'])) {
         $posted_heads = array_values(array_unique(array_filter(
             array_map('intval', (array) ($_POST['online_head_ids'] ?? [])), fn($v) => $v > 0
         )));
+        $enc = static function (string $key): string {
+            $val = trim($_POST[$key] ?? '');
+            return ($val !== '' && function_exists('erp_secret_encrypt')) ? (string) erp_secret_encrypt($val) : $val;
+        };
         $stmt->execute([
             (int) ($_POST['ac_head_id'] ?? 0) ?: null,
             isset($_POST['online_payment_enabled']) ? 1 : 0,
@@ -76,19 +80,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_gateway'])) {
             isset($_POST['auto_enabled']) ? 1 : 0,
             $_POST['auto_provider'] ?? 'sslcommerz',
             trim($_POST['sslcz_store_id'] ?? ''),
-            trim($_POST['sslcz_store_password'] ?? ''), // খালি রাখলে পুরনো Password-ই থেকে যাবে
+            $enc('sslcz_store_password'), // খালি রাখলে পুরনো Password-ই থেকে যাবে
             isset($_POST['sslcz_sandbox']) ? 1 : 0,
             trim($_POST['shurjopay_username'] ?? ''),
-            trim($_POST['shurjopay_password'] ?? ''),
+            $enc('shurjopay_password'),
             trim($_POST['shurjopay_prefix'] ?? ''),
             isset($_POST['shurjopay_sandbox']) ? 1 : 0,
             trim($_POST['paystation_merchant_id'] ?? ''),
-            trim($_POST['paystation_password'] ?? ''),
+            $enc('paystation_password'),
             isset($_POST['paystation_sandbox']) ? 1 : 0,
             trim($_POST['eps_merchant_id'] ?? ''),
             trim($_POST['eps_username'] ?? ''),
-            trim($_POST['eps_password'] ?? ''),
-            trim($_POST['eps_hash_key'] ?? ''),
+            $enc('eps_password'),
+            $enc('eps_hash_key'),
             isset($_POST['eps_sandbox']) ? 1 : 0,
             implode(',', $posted_heads),
         ]);

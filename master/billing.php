@@ -8,58 +8,78 @@ ensureBillingTables($pdo_master);
 
 // --- Approve/Reject অ্যাকশন ---
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+    masterRequireAccess($pdo_master, 'billing', 'edit');
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['billing_msg'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, আবার চেষ্টা করো।';
     } else {
         $req_id = (int) ($_POST['request_id'] ?? 0);
         $action = $_POST['action'];
 
-        $stmt = $pdo_master->prepare('SELECT * FROM payment_requests WHERE id = ? AND status = "Pending"');
-        $stmt->execute([$req_id]);
-        $req = $stmt->fetch();
+        $approved_notify = null;
+        $pdo_master->beginTransaction();
+        try {
+            $stmt = $pdo_master->prepare('SELECT * FROM payment_requests WHERE id = ? AND status = "Pending" FOR UPDATE');
+            $stmt->execute([$req_id]);
+            $req = $stmt->fetch();
 
-        if ($req) {
-            if ($action === 'approve') {
-                // Tenant এর subscription_ends_at বাড়িয়ে দাও (আজ থেকে অথবা বিদ্যমান তারিখ থেকে, যেটা পরে)
-                $t = $pdo_master->prepare('SELECT * FROM tenants WHERE id = ?');
-                $t->execute([$req['tenant_id']]);
-                $tenant = $t->fetch();
+            if ($req) {
+                if ($action === 'approve') {
+                    $t = $pdo_master->prepare('SELECT * FROM tenants WHERE id = ? AND deleted_at IS NULL FOR UPDATE');
+                    $t->execute([$req['tenant_id']]);
+                    $tenant = $t->fetch();
 
-                if ($tenant) {
-                    $base_date = $tenant['subscription_ends_at'] && $tenant['subscription_ends_at'] >= date('Y-m-d')
-                        ? $tenant['subscription_ends_at']
-                        : date('Y-m-d');
-                    $new_end = date('Y-m-d', strtotime($base_date . ' + ' . (int) $req['months'] . ' months'));
+                    if ($tenant) {
+                        $months = max(1, min(24, (int) $req['months']));
+                        $base_date = $tenant['subscription_ends_at'] && $tenant['subscription_ends_at'] >= date('Y-m-d')
+                            ? $tenant['subscription_ends_at']
+                            : date('Y-m-d');
+                        $new_end = date('Y-m-d', strtotime($base_date . ' + ' . $months . ' months'));
 
-                    $upd = $pdo_master->prepare(
-                        "UPDATE tenants SET status = 'Active', subscription_ends_at = ?, last_payment_at = CURDATE() WHERE id = ?"
-                    );
-                    $upd->execute([$new_end, $tenant['id']]);
+                        $upd = $pdo_master->prepare(
+                            "UPDATE tenants SET status = 'Active', subscription_ends_at = ?, last_payment_at = CURDATE() WHERE id = ? AND deleted_at IS NULL"
+                        );
+                        $upd->execute([$new_end, $tenant['id']]);
 
-                    $ru = $pdo_master->prepare("UPDATE payment_requests SET status='Approved', reviewed_at = NOW() WHERE id = ?");
-                    $ru->execute([$req_id]);
-                    logActivity($pdo_master, $tenant['id'], 'payment_approved', '৳' . $req['amount'] . ' — ' . $req['months'] . ' মাস');
-                    if (function_exists('smsSendPaymentSuccess')) {
-                        smsSendPaymentSuccess($pdo_master, $tenant['id'], (float) $req['amount']);
+                        $ru = $pdo_master->prepare("UPDATE payment_requests SET status='Approved', reviewed_at = NOW() WHERE id = ? AND status = 'Pending'");
+                        $ru->execute([$req_id]);
+                        $pdo_master->commit();
+
+                        logActivity($pdo_master, $tenant['id'], 'payment_approved', '৳' . $req['amount'] . ' — ' . $months . ' মাস');
+                        $approved_notify = [$tenant['id'], (float) $req['amount']];
+                        $_SESSION['billing_msg'] = "✅ Approved — {$tenant['school_name']} এখন {$new_end} পর্যন্ত Active।";
+                    } else {
+                        $pdo_master->rollBack();
+                        $_SESSION['billing_msg'] = 'স্কুলটি Active/উপলব্ধ নয়।';
                     }
-
-                    $_SESSION['billing_msg'] = "✅ Approved — {$tenant['school_name']} এখন {$new_end} পর্যন্ত Active।";
+                } elseif ($action === 'reject') {
+                    $note = mb_substr(trim($_POST['admin_note'] ?? ''), 0, 250);
+                    $ru = $pdo_master->prepare("UPDATE payment_requests SET status='Rejected', admin_note=?, reviewed_at = NOW() WHERE id = ? AND status = 'Pending'");
+                    $ru->execute([$note, $req_id]);
+                    $pdo_master->commit();
+                    logActivity($pdo_master, $req['tenant_id'], 'payment_rejected', $note);
+                    $_SESSION['billing_msg'] = '❌ Payment request reject করা হয়েছে।';
+                } else {
+                    $pdo_master->rollBack();
                 }
-            } elseif ($action === 'reject') {
-                $note = trim($_POST['admin_note'] ?? '');
-                $ru = $pdo_master->prepare("UPDATE payment_requests SET status='Rejected', admin_note=?, reviewed_at = NOW() WHERE id = ?");
-                $ru->execute([$note, $req_id]);
-                logActivity($pdo_master, $req['tenant_id'], 'payment_rejected', $note);
-                $_SESSION['billing_msg'] = '❌ Payment request reject করা হয়েছে।';
+            } else {
+                $pdo_master->rollBack();
+                $_SESSION['billing_msg'] = 'এই রিকোয়েস্টটি ইতিমধ্যে প্রক্রিয়াকৃত হয়েছে।';
             }
+        } catch (Throwable $e) {
+            if ($pdo_master->inTransaction()) { $pdo_master->rollBack(); }
+            error_log('Billing action error: ' . $e->getMessage());
+            $_SESSION['billing_msg'] = 'প্রক্রিয়াকরণে সমস্যা হয়েছে, আবার চেষ্টা করো।';
+        }
+        if ($approved_notify && function_exists('smsSendPaymentSuccess')) {
+            smsSendPaymentSuccess($pdo_master, $approved_notify[0], $approved_notify[1]);
         }
     }
     header('Location: billing.php');
     exit();
 }
 
-$pending  = $pdo_master->query("SELECT pr.*, t.school_name, t.school_code FROM payment_requests pr JOIN tenants t ON t.id = pr.tenant_id WHERE pr.status='Pending' ORDER BY pr.created_at ASC")->fetchAll();
-$recent   = $pdo_master->query("SELECT pr.*, t.school_name FROM payment_requests pr JOIN tenants t ON t.id = pr.tenant_id WHERE pr.status!='Pending' ORDER BY pr.reviewed_at DESC LIMIT 15")->fetchAll();
+$pending  = $pdo_master->query("SELECT pr.*, t.school_name, t.school_code FROM payment_requests pr JOIN tenants t ON t.id = pr.tenant_id WHERE pr.status='Pending' AND t.deleted_at IS NULL ORDER BY pr.created_at ASC")->fetchAll();
+$recent   = $pdo_master->query("SELECT pr.*, t.school_name FROM payment_requests pr JOIN tenants t ON t.id = pr.tenant_id WHERE pr.status!='Pending' AND t.deleted_at IS NULL ORDER BY pr.reviewed_at DESC LIMIT 15")->fetchAll();
 $flash = $_SESSION['billing_msg'] ?? null;
 unset($_SESSION['billing_msg']);
 $pageTitle = 'Billing — Payment Requests';
@@ -84,18 +104,19 @@ require_once __DIR__ . '/_layout_top.php';
                             <small>৳<?php echo number_format((float) $r['amount'], 2); ?> — <?php echo (int) $r['months']; ?> মাস — <?php echo htmlspecialchars($r['created_at']); ?></small>
                             <?php if ($r['note']): ?><br><small class="text-muted">নোট: <?php echo htmlspecialchars($r['note']); ?></small><?php endif; ?>
                         </div>
-                        <div class="d-flex gap-2 align-items-start mt-2 mt-md-0">
+                        <div class="d-flex gap-2 align-items-start mt-2 mt-md-0 flex-wrap">
                             <form method="POST" onsubmit="return confirm('Approve করবে?');">
                                 <?php echo csrf_field(); ?>
                                 <input type="hidden" name="request_id" value="<?php echo $r['id']; ?>">
                                 <input type="hidden" name="action" value="approve">
                                 <button class="btn btn-success btn-sm fw-bold">✅ Approve</button>
                             </form>
-                            <form method="POST" onsubmit="return confirm('Reject করবে?');">
+                            <form method="POST" class="d-flex gap-1 align-items-center" onsubmit="return confirm('Reject করবে?');">
                                 <?php echo csrf_field(); ?>
                                 <input type="hidden" name="request_id" value="<?php echo $r['id']; ?>">
                                 <input type="hidden" name="action" value="reject">
-                                <button class="btn btn-outline-danger btn-sm fw-bold">❌ Reject</button>
+                                <input type="text" name="admin_note" class="form-control form-control-sm" style="max-width:150px;" placeholder="কারণ (ঐচ্ছিক)" maxlength="250">
+                                <button class="btn btn-outline-danger btn-sm fw-bold text-nowrap">❌ Reject</button>
                             </form>
                         </div>
                     </div>

@@ -11,7 +11,7 @@ function erp_tenant_payload(array $data): array {
  $code=strtolower(trim((string)($data['school_code']??'')));
  if(!preg_match('/^[a-z][a-z0-9]{2,29}$/',$code)||in_array($code,['demo','www','master','admin'],true))throw new RuntimeException('Use a unique school code with 3-30 letters and digits, starting with a letter.');
  $data['school_code']=$code;
- if(strlen(trim((string)($data['school_name']??'')))<2||strlen($data['school_name'])>200)throw new RuntimeException('Enter a school name up to 200 characters.');
+ if(mb_strlen(trim((string)($data['school_name']??'')),'UTF-8')<2||mb_strlen((string)$data['school_name'],'UTF-8')>200)throw new RuntimeException('Enter a school name up to 200 characters.');
  if(!in_array($data['plan']??'', ['Trial','Basic','Standard','Premium'],true))throw new RuntimeException('Choose a valid plan.');
  if(strlen((string)($data['super_admin_password']??''))<12)throw new RuntimeException('Use a school admin password of at least 12 characters.');
  if(strlen(trim((string)($data['super_admin_username']??'')))<3)throw new RuntimeException('Enter a school admin username.');
@@ -40,7 +40,7 @@ function erp_install_empty_school(PDO $school,array $data): void {
  $root=dirname(__DIR__);demo_sql_file($school,$root.'/sql/schema.sql');demo_sql_file($school,$root.'/sql/full_sync.sql',true);demo_sql_file($school,$root.'/sql/demo_modules.sql');
  foreach(['students','employees'] as $table){
   $columns=$school->query('SHOW COLUMNS FROM '.demo_ident($table))->fetchAll(PDO::FETCH_COLUMN);
-  foreach(['rfid_card_no'=>'VARCHAR(100) NULL','tracking_id'=>'VARCHAR(100) NULL','device_serial'=>'VARCHAR(100) NULL','password'=>'VARCHAR(255) NULL','must_change_password'=>'TINYINT NOT NULL DEFAULT 0','branch_id'=>'INT NULL'] as $column=>$definition)if(!in_array($column,$columns,true))$school->exec('ALTER TABLE '.demo_ident($table).' ADD COLUMN '.demo_ident($column).' '.$definition);
+  foreach(['rfid_card_no'=>'VARCHAR(100) NULL','tracking_id'=>'VARCHAR(100) NULL','device_serial'=>'VARCHAR(100) NULL','password'=>'VARCHAR(255) NULL','must_change_password'=>'TINYINT NOT NULL DEFAULT 1','branch_id'=>'INT NULL'] as $column=>$definition)if(!in_array($column,$columns,true))$school->exec('ALTER TABLE '.demo_ident($table).' ADD COLUMN '.demo_ident($column).' '.$definition);
  }
  require_once __DIR__.'/lesson_plan_helpers.php';lp_ensure_tables($school);
  require_once __DIR__.'/scholarship_application_helpers.php';sa_ensure_tables($school);

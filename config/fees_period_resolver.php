@@ -61,7 +61,7 @@ if (!function_exists('sfc_pick_fee_setting')) {
             if ($table === 'finance_monthly_fee_settings') { $score += $app_rank[$r['applicability'] ?? 'New'] ?? 0; }
             if ($score > $best_score) { $best_score = $score; $best_id = (int) $r['id']; } // সমান হলে ছোট id-ই থাকে (id ASC)
         }
-        return $best_id ?: (int) $rows[0]['id']; // কোনোটাই না মিললে পুরনো আচরণ: প্রথম Setting
+        return $best_id; // ম্যাচ না হলে 0 (নিষ্ক্রিয় বা ভিন্ন শ্রেণি/জেন্ডার সেটিং ফলব্যাক করা হবে না)
     }
 }
 
@@ -105,12 +105,12 @@ if (!function_exists('sfc_resolve_period')) {
         $w = $pdo->prepare("SELECT ac_head_id, waiver_type, waiver_value FROM finance_student_waivers WHERE student_id = ? AND session_id = ? AND month = ? AND status = 'Active'");
         $w->execute([$student_id, $session_id, $period]);
         foreach ($w->fetchAll() as $r) {
-            $waiver_map[(int) $r['ac_head_id']] = ['type' => $r['waiver_type'], 'value' => (float) $r['waiver_value']];
+            $waiver_map[(int) $r['ac_head_id']][] = ['type' => $r['waiver_type'], 'value' => (float) $r['waiver_value']];
         }
 
         $period_type = $period === 0 ? 'Admission' : 'Monthly';
         $paid_map = [];
-        $p = $pdo->prepare("SELECT ac_head_id, COALESCE(SUM(amount),0) AS paid_amt FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? GROUP BY ac_head_id");
+        $p = $pdo->prepare("SELECT ac_head_id, COALESCE(SUM(amount),0) AS paid_amt FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? AND status = 'Paid' GROUP BY ac_head_id");
         $p->execute([$student_id, $session_id, $period_type, $period]);
         $lump_paid = 0.0;
         foreach ($p->fetchAll() as $r) {
@@ -124,11 +124,13 @@ if (!function_exists('sfc_resolve_period')) {
             if (!isset($base_map[$hid]) || $base_map[$hid] <= 0) { continue; }
             $base = $base_map[$hid];
             $waived = 0.0;
-            if (isset($waiver_map[$hid])) {
-                $waived = $waiver_map[$hid]['type'] === 'Percentage'
-                    ? round($base * $waiver_map[$hid]['value'] / 100, 2)
-                    : $waiver_map[$hid]['value'];
-                $waived = min($waived, $base);
+            if (!empty($waiver_map[$hid])) {
+                foreach ($waiver_map[$hid] as $wv) {
+                    $waived += $wv['type'] === 'Percentage'
+                        ? round($base * $wv['value'] / 100, 2)
+                        : $wv['value'];
+                }
+                $waived = min(round($waived, 2), $base);
             }
             $payable = round($base - $waived, 2);
             $paid = $paid_map[$hid] ?? 0.0;
@@ -137,7 +139,19 @@ if (!function_exists('sfc_resolve_period')) {
         }
 
         if ($lump_paid > 0) {
-            $items[] = ['ac_head_id' => 0, 'name' => 'Already Collected (Quick Collection)', 'waived' => 0, 'paid' => $lump_paid, 'payable' => 0, 'dues' => 0];
+            $rem = round($lump_paid, 2);
+            foreach ($items as &$it) {
+                if ($rem <= 0) { break; }
+                if ($it['dues'] <= 0) { continue; }
+                $apply = min($it['dues'], $rem);
+                $it['paid'] = round($it['paid'] + $apply, 2);
+                $it['dues'] = max(0, round($it['dues'] - $apply, 2));
+                $rem = round($rem - $apply, 2);
+            }
+            unset($it);
+            if ($rem > 0) {
+                $items[] = ['ac_head_id' => 0, 'name' => 'Already Collected (Quick Collection Surplus)', 'waived' => 0, 'paid' => $rem, 'payable' => 0, 'dues' => 0];
+            }
         }
 
         return $items;

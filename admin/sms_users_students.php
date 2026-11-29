@@ -7,7 +7,7 @@
 
 require_once __DIR__ . '/../config/sms.php'; // send_sms(), sms_get_gateway_settings()
 
-$is_super_admin = $_SESSION['is_super_admin'] ?? true;
+$is_super_admin = !empty($_SESSION['is_super_admin']);
 $is_admin_type  = ($_SESSION['user_role'] ?? '') === 'Admin';
 if (!$is_super_admin && !$is_admin_type) {
     echo '<div class="card-custom"><div class="alert alert-danger mb-0"><i class="fa-solid fa-lock me-2"></i>শুধুমাত্র <b>Super Admin</b> অথবা <b>Admin</b> এই পেজ অ্যাক্সেস করতে পারবেন।</div></div>';
@@ -18,6 +18,9 @@ if (!$is_super_admin && !$is_admin_type) {
 // ব্যবহার না করলে থাকবে না) নিরাপদে যোগ করা হচ্ছে — student/_bootstrap.php তেও একই ensure আছে
 function ssv_ensure_column(PDO $pdo, string $table, string $column, string $definition): void
 {
+    if (!preg_match('/^[a-zA-Z0-9_]+$/', $table) || !preg_match('/^[a-zA-Z0-9_]+$/', $column)) {
+        return;
+    }
     $chk = $pdo->prepare(
         "SELECT COLUMN_NAME FROM information_schema.COLUMNS
          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?"
@@ -27,8 +30,10 @@ function ssv_ensure_column(PDO $pdo, string $table, string $column, string $defi
         $pdo->exec("ALTER TABLE `$table` ADD COLUMN `$column` $definition");
     }
 }
-ssv_ensure_column($pdo, 'students', 'password', 'VARCHAR(255) NULL');
-ssv_ensure_column($pdo, 'students', 'must_change_password', 'TINYINT(1) NOT NULL DEFAULT 1');
+if (erp_once_per_pdo($pdo, 'ssv_student_cols')) {
+    ssv_ensure_column($pdo, 'students', 'password', 'VARCHAR(255) NULL');
+    ssv_ensure_column($pdo, 'students', 'must_change_password', 'TINYINT(1) NOT NULL DEFAULT 1');
+}
 
 function ssv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -36,30 +41,51 @@ $ss_err = $_SESSION['ss_err'] ?? '';
 $ss_msg = $_SESSION['ss_msg'] ?? '';
 unset($_SESSION['ss_err'], $_SESSION['ss_msg']);
 
+function ssv_clean_redirect_qs(string $raw): string
+{
+    $raw = str_replace(["\r", "\n", "\0"], '', $raw);
+    parse_str($raw, $qs);
+    if (!is_array($qs)) {
+        return '';
+    }
+    unset($qs['page'], $qs['logout']);
+    $qs['page'] = 'sms_users_students';
+    return http_build_query($qs);
+}
+
 // -----------------------------------------------------------
 // POST: Password Reset (একজন) / SMS পাঠানো (একজন বা বাল্ক)
 // -----------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $safe_qs = ssv_clean_redirect_qs((string) ($_POST['redirect_qs'] ?? ''));
+    $redir_url = 'index.php?' . ($safe_qs !== '' ? $safe_qs : 'page=sms_users_students');
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['ss_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
-        header('Location: index.php?page=sms_users_students&' . ($_POST['redirect_qs'] ?? ''));
+        header('Location: ' . $redir_url);
         exit();
     }
 
     if (isset($_POST['reset_password'])) {
         $id = (int) ($_POST['id'] ?? 0);
-        $reset_stu_name = $pdo->prepare("SELECT name_en, student_id, guardian_phone FROM students WHERE id = ?");
+        if ($id <= 0 || !branch_student_ok($pdo, $id)) {
+            $_SESSION['ss_err'] = 'স্টুডেন্ট খুঁজে পাওয়া যায়নি বা আপনার ব্রাঞ্চের আওতাভুক্ত নয়।';
+            header('Location: ' . $redir_url);
+            exit();
+        }
+        $reset_stu_name = $pdo->prepare("SELECT name_en, student_id, guardian_phone FROM students WHERE id = ? LIMIT 1");
         $reset_stu_name->execute([$id]);
         $reset_stu = $reset_stu_name->fetch() ?: [];
         $reset_stu_name_val = $reset_stu['name_en'] ?? '';
         require_once __DIR__ . '/../config/default_password.php';
-        $pdo->prepare("UPDATE students SET password = NULL, must_change_password = 1 WHERE id = ?")->execute([$id]);
-        $_SESSION['ss_msg'] = 'পাসওয়ার্ড ডিফল্টে (' . erp_default_password() . ') রিসেট করা হয়েছে। এখন এই পাসওয়ার্ড দিয়ে লগইন করা যাবে; লগইনের পর পাসওয়ার্ড বদলাতে হবে।';
+        $temp_pw = erp_generate_temp_password();
+        $temp_hash = password_hash($temp_pw, PASSWORD_DEFAULT);
+        $pdo->prepare("UPDATE students SET password = ?, must_change_password = 1 WHERE id = ?")->execute([$temp_hash, $id]);
+        $_SESSION['ss_msg'] = 'নতুন অস্থায়ী পাসওয়ার্ড (' . $temp_pw . ') সেট করা হয়েছে। প্রথমবার লগইনের পর পাসওয়ার্ড বদলাতে হবে।';
         // Password Reset SMS (SMS Template Settings-এ "Student Password Reset SMS" চালু থাকলে অভিভাবকের নম্বরে)
         if ($reset_stu && !empty($reset_stu['guardian_phone']) && sms_template_enabled($pdo, 'student_password_reset')) {
             $rs_inst = $pdo->query("SELECT institute_name FROM institute_settings WHERE id = 1")->fetch();
             $rs_msg = sms_template_render($pdo, 'student_password_reset', [
-                'NAME' => $reset_stu['name_en'], 'STUDENT_ID' => $reset_stu['student_id'], 'PASSWORD' => erp_default_password(),
+                'NAME' => $reset_stu['name_en'], 'STUDENT_ID' => $reset_stu['student_id'], 'PASSWORD' => $temp_pw,
                 'SCHOOL_NAME' => $rs_inst['institute_name'] ?? ($GLOBALS['tenant']['school_name'] ?? 'School'), 'LOGIN_URL' => sms_portal_login_url('student'),
             ]);
             $rs_res = send_sms($pdo, $reset_stu['guardian_phone'], $rs_msg);
@@ -99,8 +125,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $inst_name = $inst['institute_name'] ?? ($GLOBALS['tenant']['school_name'] ?? 'School');
 
             $in = implode(',', array_fill(0, count($ids), '?'));
-            $stmt = $pdo->prepare("SELECT id, student_id, name_en, guardian_phone, password, must_change_password FROM students WHERE id IN ($in)");
-            $stmt->execute($ids);
+            $w_sel = ["id IN ($in)"];
+            $p_sel = $ids;
+            branch_apply_filter($w_sel, $p_sel, 'branch_id');
+            $stmt = $pdo->prepare("SELECT id, student_id, name_en, guardian_phone, password, must_change_password FROM students WHERE " . implode(' AND ', $w_sel));
+            $stmt->execute($p_sel);
             $students = $stmt->fetchAll();
 
             require_once __DIR__ . '/../config/default_password.php';
@@ -108,13 +137,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // SMS Template Settings-এ "Student Login Info SMS" বন্ধ করা থাকলে কিছু পাঠানো/পাসওয়ার্ড বদলানো হবে না
             $li_off = !sms_template_enabled($pdo, 'student_login_info');
             if ($li_off) { $students = []; }
+            $upd_pw = $pdo->prepare("UPDATE students SET password = ?, must_change_password = 1 WHERE id = ?");
             foreach ($students as $s) {
                 if (empty($s['guardian_phone'])) { $failed++; continue; }
                 // যে ইউজার নিজে পাসওয়ার্ড বদলে ফেলেছে তার পাসওয়ার্ড বদলানো হবে না (Reset বাটন ব্যবহার করুন)
                 if (!empty($s['password']) && empty($s['must_change_password'])) { $skipped++; continue; }
-                // নিজের পাসওয়ার্ড সেট না করা ইউজার (বা আগে অস্থায়ী পাসওয়ার্ড পাওয়া) → ডিফল্টে ফিরিয়ে SMS
-                $pdo->prepare("UPDATE students SET password = NULL, must_change_password = 1 WHERE id = ?")->execute([(int) $s['id']]);
-                $temp_pw = erp_default_password();
+                // নিজের পাসওয়ার্ড সেট না করা ইউজার → নতুন অস্থায়ী পাসওয়ার্ড তৈরি করে SMS
+                $temp_pw = erp_generate_temp_password();
+                $upd_pw->execute([password_hash($temp_pw, PASSWORD_DEFAULT), (int) $s['id']]);
                 // SMS Template Settings > "Student Login Info SMS" থেকে
                 $message = sms_template_render($pdo, 'student_login_info', [
                     'NAME' => $s['name_en'], 'STUDENT_ID' => $s['student_id'], 'PASSWORD' => $temp_pw,
@@ -128,7 +158,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             sec_log_activity($pdo, 'SMS', 'Send', "{$sent} জন Student এর অভিভাবককে Login SMS পাঠানো হয়েছে" . ($failed > 0 ? ", {$failed} জন ব্যর্থ" : ''));
         }
     }
-    header('Location: index.php?page=sms_users_students&' . ($_POST['redirect_qs'] ?? ''));
+    header('Location: ' . $redir_url);
     exit();
 }
 
@@ -322,7 +352,7 @@ $redirect_qs = ssv($redirect_qs_raw);
                                     <td><?php echo ssv($row['name_en']); ?></td>
                                     <td><?php echo ssv($row['roll_no']); ?></td>
                                     <td class="text-nowrap">
-                                        <button type="button" class="btn btn-sm btn-outline-primary" onclick="return ssRowAction('index.php?page=sms_users_students', {id: <?php echo (int) $row['id']; ?>, redirect_qs: <?php echo htmlspecialchars(json_encode($redirect_qs_raw), ENT_QUOTES, 'UTF-8'); ?>, reset_password: '1'}, <?php echo htmlspecialchars(json_encode($row['name_en'] . '-এর পাসওয়ার্ড ডিফল্টে (123456) রিসেট হবে, নিশ্চিত?'), ENT_QUOTES, 'UTF-8'); ?>);">Change Password</button>
+                                        <button type="button" class="btn btn-sm btn-outline-primary" onclick="return ssRowAction('index.php?page=sms_users_students', {id: <?php echo (int) $row['id']; ?>, redirect_qs: <?php echo htmlspecialchars(json_encode($redirect_qs_raw), ENT_QUOTES, 'UTF-8'); ?>, reset_password: '1'}, <?php echo htmlspecialchars(json_encode($row['name_en'] . '-এর জন্য নতুন অস্থায়ী পাসওয়ার্ড তৈরি হবে, নিশ্চিত?'), ENT_QUOTES, 'UTF-8'); ?>);">Change Password</button>
                                         <button type="button" class="btn btn-sm btn-success" onclick="return ssRowAction('index.php?page=sms_users_students', {'ids[]': <?php echo (int) $row['id']; ?>, redirect_qs: <?php echo htmlspecialchars(json_encode($redirect_qs_raw), ENT_QUOTES, 'UTF-8'); ?>, send_sms: '1'}, null);">Send SMS</button>
                                     </td>
                                 </tr>

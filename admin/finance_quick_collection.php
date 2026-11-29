@@ -42,6 +42,7 @@ $sfc_cols = $pdo->query("SHOW COLUMNS FROM finance_fee_collections")->fetchAll(P
 if (!in_array('ac_head_id', $sfc_cols, true)) { $pdo->exec("ALTER TABLE finance_fee_collections ADD COLUMN ac_head_id INT NULL AFTER month"); }
 if (!in_array('folio_no', $sfc_cols, true)) { $pdo->exec("ALTER TABLE finance_fee_collections ADD COLUMN folio_no VARCHAR(50) NULL AFTER trx_id"); }
 fc_ensure_receipt_token_column($pdo); // receipt_token কলাম — Money Receipt SMS লিংকের জন্য
+branch_ensure_column($pdo, 'finance_fee_collections');
 
 // ---------------------------------------------------------------
 // Instant Waiver অন/অফ আছে কিনা — Money Receipt Settings পেজের টগল থেকে নিয়ন্ত্রিত হয়
@@ -237,105 +238,121 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['collect_payment'])) {
 
     $fee_heads = $pdo->query("SELECT id, ac_code, ac_head FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll();
 
-    if (!$student_id || !$session_id || $period < 0 || $period > 12) {
-        $_SESSION['qc_err'] = 'সঠিক Student/Period পাওয়া যায়নি।';
+    if (!$student_id || !$session_id || $period < 0 || $period > 12 || !branch_student_ok($pdo, $student_id)) {
+        $_SESSION['qc_err'] = 'সঠিক Student/Period পাওয়া যায়নি অথবা আপনার ব্রাঞ্চের আওতাধীন নয়।';
         header('Location: index.php?page=finance_quick_collection&session_id=' . $session_id . '&class_id=' . $class_id . '&student_id=' . $student_id);
         exit();
     }
     if (!in_array($method, ['Cash', 'bKash', 'Nagad', 'Bank'], true)) { $method = 'Cash'; }
 
-    [$payable, $breakdown] = qc_resolve_payables($pdo, $student_id, $session_id, $class_id, $fee_heads, $MONTHS);
-
-    $period_type = $period === 0 ? 'Admission' : 'Monthly';
-    // প্রতিটা ac_head_id ধরে আলাদাভাবে কত পেইড হয়েছে তা বের করা হচ্ছে (lump-sum না, per-head)
-    // যাতে Due Report (finance_due_report_common.php) সঠিকভাবে এই কালেকশন হিসাব করতে পারে —
-    // ওই ফাইলটি ac_head_id ভিত্তিক পেইড amount দেখে, NULL ac_head_id সারি বাদ দিয়ে দেয়।
-    $p = $pdo->prepare("SELECT ac_head_id, COALESCE(SUM(amount),0) AS paid_amt FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? GROUP BY ac_head_id");
-    $p->execute([$student_id, $session_id, $period_type, $period]);
-    $already_paid_map = [];
-    foreach ($p->fetchAll() as $r) {
-        if ($r['ac_head_id'] === null) { continue; }
-        $already_paid_map[(int) $r['ac_head_id']] = (float) $r['paid_amt'];
-    }
-
-    // SMS-এ শুধু Fee Head-এর নাম দেখানো হবে, Account Code (যেমন "001") ছাড়া — SMS ক্যারেক্টার বাঁচাতে
-    $qc_head_name_map = array_column($fee_heads, 'ac_head', 'id');
-
-    $to_collect = [];
-    $due = 0.0;
-    foreach ($breakdown[$period] ?? [] as $row) {
-        $hid = (int) $row['ac_head_id'];
-        $head_due = round($row['net'] - ($already_paid_map[$hid] ?? 0), 2);
-        if ($head_due > 0) {
-            $to_collect[] = ['ac_head_id' => $hid, 'amount' => $head_due, 'name' => $qc_head_name_map[$hid] ?? $row['name']];
-            $due += $head_due;
-        }
-    }
-    $due = round($due, 2);
-
-    if ($due <= 0 || !$to_collect) {
-        $_SESSION['qc_err'] = 'এই মাসের কোনো Due নেই — কালেক্ট করার প্রয়োজন নেই।';
-        header('Location: index.php?page=finance_quick_collection&session_id=' . $session_id . '&class_id=' . $class_id . '&student_id=' . $student_id);
-        exit();
-    }
-
-    // ---- Instant Waiver (ঐচ্ছিক, টগল চালু থাকলেই) — মোট Due-এর বেশি ওয়েভার দেওয়া যাবে না,
-    // আর head-wise $to_collect লিস্টের উপর ক্রমান্বয়ে বণ্টন করে প্রতিটা head-এর amount কমানো হয় ----
-    $waive_amount = max(0.0, min($waive_amount, $due));
-    $waived_rows = []; // [ac_head_id => waived_amt]
-    if ($waive_amount > 0) {
-        $remaining_waiver = $waive_amount;
-        foreach ($to_collect as &$tc) {
-            if ($remaining_waiver <= 0) { break; }
-            $take = min($tc['amount'], $remaining_waiver);
-            if ($take <= 0) { continue; }
-            $tc['amount'] -= $take;
-            $waived_rows[$tc['ac_head_id']] = ($waived_rows[$tc['ac_head_id']] ?? 0) + $take;
-            $remaining_waiver -= $take;
-        }
-        unset($tc);
-        $waive_amount -= $remaining_waiver; // আসলে যতটুকু বণ্টন করা গেছে (safety, সাধারণত পুরোটাই বণ্টন হয়ে যায়)
-        $to_collect = array_values(array_filter($to_collect, fn($tc) => $tc['amount'] > 0));
-        $due = round(array_sum(array_column($to_collect, 'amount')), 2);
-    }
-
-    if ($due <= 0 && $waive_amount <= 0) {
-        $_SESSION['qc_err'] = 'এই মাসের কোনো Due নেই — কালেক্ট করার প্রয়োজন নেই।';
-        header('Location: index.php?page=finance_quick_collection&session_id=' . $session_id . '&class_id=' . $class_id . '&student_id=' . $student_id);
-        exit();
-    }
-
-    $qc_folio_no = 'FL' . date('ymd') . strtoupper(substr(uniqid(), -5));
-    $qc_receipt_token = fc_new_receipt_token(); // এই ফলিওর সব রো একই token শেয়ার করবে (Money Receipt SMS লিংক)
-
-    $ins = $pdo->prepare(
-        "INSERT INTO finance_fee_collections (student_id, session_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, receipt_token, collected_by, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Paid')"
-    );
+    $qc_folio_no = 'FL' . date('ymd') . strtoupper(bin2hex(random_bytes(3)));
+    $qc_receipt_token = fc_new_receipt_token();
     $qc_collected_head_names = [];
-    foreach ($to_collect as $tc) {
-        $ins->execute([$student_id, $session_id, $period_type, $period, $tc['ac_head_id'], $tc['amount'], $method, $trx_id ?: null, $qc_folio_no, $qc_receipt_token, $_SESSION['admin_user'] ?? '']);
-        $new_id = (int) $pdo->lastInsertId();
-        $pdo->prepare("UPDATE finance_fee_collections SET receipt_no = ? WHERE id = ?")
-            ->execute(['RC' . date('ym') . '-' . str_pad((string) $new_id, 5, '0', STR_PAD_LEFT), $new_id]);
-        $qc_collected_head_names[] = $tc['name'];
-    }
+    $qc_stu = null;
+    $due = 0.0;
 
-    // Instant Waiver head-wise finance_student_waivers-এ সেভ — এটাই Waiver Report-এ দেখাবে
-    if ($waived_rows) {
-        $waiver_ins = $pdo->prepare(
-            "INSERT INTO finance_student_waivers (student_id, session_id, class_id, month, ac_head_id, waiver_type, waiver_value, folio_no, status)
-             VALUES (?, ?, ?, ?, ?, 'Fixed', ?, ?, 'Active')"
-        );
-        foreach ($waived_rows as $hid => $wamt) {
-            $waiver_ins->execute([$student_id, $session_id, $class_id, $period, $hid, $wamt, $qc_folio_no]);
+    $pdo->beginTransaction();
+    try {
+        $qc_stu_stmt = $pdo->prepare("SELECT id, student_id, name_en, class_id, branch_id FROM students WHERE id = ? FOR UPDATE");
+        $qc_stu_stmt->execute([$student_id]);
+        $qc_stu = $qc_stu_stmt->fetch();
+        if (!$qc_stu) {
+            throw new RuntimeException('Student খুঁজে পাওয়া যায়নি।');
         }
+        $class_id = (int) $qc_stu['class_id'];
+        $stu_branch_id = isset($qc_stu['branch_id']) && $qc_stu['branch_id'] !== null ? (int) $qc_stu['branch_id'] : null;
+
+        [$payable, $breakdown] = qc_resolve_payables($pdo, $student_id, $session_id, $class_id, $fee_heads, $MONTHS);
+
+        $period_type = $period === 0 ? 'Admission' : 'Monthly';
+        $p = $pdo->prepare("SELECT ac_head_id, COALESCE(SUM(amount),0) AS paid_amt FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? AND status = 'Paid' GROUP BY ac_head_id");
+        $p->execute([$student_id, $session_id, $period_type, $period]);
+        $already_paid_map = [];
+        $lump_paid = 0.0;
+        foreach ($p->fetchAll() as $r) {
+            if ($r['ac_head_id'] === null) { $lump_paid += (float) $r['paid_amt']; continue; }
+            $already_paid_map[(int) $r['ac_head_id']] = (float) $r['paid_amt'];
+        }
+
+        $qc_head_name_map = array_column($fee_heads, 'ac_head', 'id');
+
+        $to_collect = [];
+        foreach ($breakdown[$period] ?? [] as $row) {
+            $hid = (int) $row['ac_head_id'];
+            $head_due = round($row['net'] - ($already_paid_map[$hid] ?? 0), 2);
+            if ($head_due > 0) {
+                $to_collect[] = ['ac_head_id' => $hid, 'amount' => $head_due, 'name' => $qc_head_name_map[$hid] ?? $row['name']];
+            }
+        }
+        if ($lump_paid > 0) {
+            $rem = round($lump_paid, 2);
+            foreach ($to_collect as &$tc) {
+                if ($rem <= 0) { break; }
+                $apply = min($tc['amount'], $rem);
+                $tc['amount'] = round($tc['amount'] - $apply, 2);
+                $rem = round($rem - $apply, 2);
+            }
+            unset($tc);
+            $to_collect = array_values(array_filter($to_collect, fn($tc) => $tc['amount'] > 0));
+        }
+        $due = round(array_sum(array_column($to_collect, 'amount')), 2);
+
+        if ($due <= 0 || !$to_collect) {
+            throw new RuntimeException('এই মাসের কোনো Due নেই — কালেক্ট করার প্রয়োজন নেই।');
+        }
+
+        $waive_amount = max(0.0, min($waive_amount, $due));
+        $waived_rows = [];
+        if ($waive_amount > 0) {
+            $remaining_waiver = $waive_amount;
+            foreach ($to_collect as &$tc) {
+                if ($remaining_waiver <= 0) { break; }
+                $take = min($tc['amount'], $remaining_waiver);
+                if ($take <= 0) { continue; }
+                $tc['amount'] = round($tc['amount'] - $take, 2);
+                $waived_rows[$tc['ac_head_id']] = ($waived_rows[$tc['ac_head_id']] ?? 0) + $take;
+                $remaining_waiver -= $take;
+            }
+            unset($tc);
+            $waive_amount -= $remaining_waiver;
+            $to_collect = array_values(array_filter($to_collect, fn($tc) => $tc['amount'] > 0));
+            $due = round(array_sum(array_column($to_collect, 'amount')), 2);
+        }
+
+        if ($due <= 0 && $waive_amount <= 0) {
+            throw new RuntimeException('এই মাসের কোনো Due নেই — কালেক্ট করার প্রয়োজন নেই।');
+        }
+
+        $ins = $pdo->prepare(
+            "INSERT INTO finance_fee_collections (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, receipt_token, collected_by, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Paid')"
+        );
+        foreach ($to_collect as $tc) {
+            $ins->execute([$student_id, $session_id, $stu_branch_id, $period_type, $period, $tc['ac_head_id'], $tc['amount'], $method, $trx_id ?: null, $qc_folio_no, $qc_receipt_token, $_SESSION['admin_user'] ?? '']);
+            $new_id = (int) $pdo->lastInsertId();
+            $pdo->prepare("UPDATE finance_fee_collections SET receipt_no = ? WHERE id = ?")
+                ->execute(['RC' . date('ym') . '-' . str_pad((string) $new_id, 5, '0', STR_PAD_LEFT), $new_id]);
+            $qc_collected_head_names[] = $tc['name'];
+        }
+
+        if ($waived_rows) {
+            $waiver_ins = $pdo->prepare(
+                "INSERT INTO finance_student_waivers (student_id, session_id, class_id, month, ac_head_id, waiver_type, waiver_value, folio_no, status)
+                 VALUES (?, ?, ?, ?, ?, 'Fixed', ?, ?, 'Active')"
+            );
+            foreach ($waived_rows as $hid => $wamt) {
+                $waiver_ins->execute([$student_id, $session_id, $class_id, $period, $hid, $wamt, $qc_folio_no]);
+            }
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) { $pdo->rollBack(); }
+        $_SESSION['qc_err'] = $e->getMessage();
+        header('Location: index.php?page=finance_quick_collection&session_id=' . $session_id . '&class_id=' . $class_id . '&student_id=' . $student_id);
+        exit();
     }
 
-    $qc_stu_stmt = $pdo->prepare("SELECT student_id, name_en FROM students WHERE id = ?");
-    $qc_stu_stmt->execute([$student_id]);
-    $qc_stu = $qc_stu_stmt->fetch();
-    $qc_stu_lbl = $qc_stu ? ($qc_stu['student_id'] . ' - ' . $qc_stu['name_en']) : "#{$student_id}";
+    $qc_stu_lbl = $qc_stu['student_id'] . ' - ' . $qc_stu['name_en'];
     $qc_period_lbl = $period === 0 ? 'Admission' : ($MONTHS[$period] ?? $period);
     $qc_log_parts = [];
     if ($due > 0) { $qc_log_parts[] = 'কালেক্ট ৳' . qc_money($due); }
@@ -404,7 +421,7 @@ $total_dues = 0.0;
 if ($student) {
     [$payable, $breakdown] = qc_resolve_payables($pdo, (int) $student['id'], $session_id, $class_id, $fee_heads, $MONTHS);
 
-    $pc = $pdo->prepare("SELECT period_type, month, COALESCE(SUM(amount),0) AS paid_amt FROM finance_fee_collections WHERE student_id = ? AND session_id = ? GROUP BY period_type, month");
+    $pc = $pdo->prepare("SELECT period_type, month, COALESCE(SUM(amount),0) AS paid_amt FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND status = 'Paid' GROUP BY period_type, month");
     $pc->execute([(int) $student['id'], $session_id]);
     foreach ($pc->fetchAll() as $r) {
         $paid[(int) $r['month']] = (float) $r['paid_amt'];

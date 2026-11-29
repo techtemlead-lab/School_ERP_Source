@@ -6,17 +6,28 @@ $routine_rows = [];
 $routine_table_ready = true;
 try {
     require_once __DIR__ . '/../config/subject_religion.php'; sr_ensure($pdo);
+    $cr_w = ['routines.class_id = ?', 'routines.section_id = ?', "routines.status = 'Active'"];
+    $cr_p = [(int) $student['class_id'], (int) $student['section_id']];
+    if (!empty($student['shift_id'])) {
+        $cr_w[] = '(routines.shift_id IS NULL OR routines.shift_id = 0 OR routines.shift_id = ?)';
+        $cr_p[] = (int) $student['shift_id'];
+    }
+    if (!empty($student['branch_id'])) {
+        $cr_w[] = '(routines.branch_id IS NULL OR routines.branch_id = ?)';
+        $cr_p[] = (int) $student['branch_id'];
+    }
     $stmt = $pdo->prepare(
         "SELECT routines.*, academic_subjects.subject_name, academic_subjects.religion AS subject_religion, employees.name AS teacher_name
          FROM routines
          LEFT JOIN academic_subjects ON academic_subjects.id = routines.subject_id
          LEFT JOIN employees ON employees.id = routines.teacher_id
-         WHERE routines.class_id = ? AND routines.section_id = ? AND routines.status = 'Active'
+         WHERE " . implode(' AND ', $cr_w) . "
          ORDER BY routines.start_time ASC"
     );
-    $stmt->execute([(int) $student['class_id'], (int) $student['section_id']]);
+    $stmt->execute($cr_p);
     $all_rows = $stmt->fetchAll();
     foreach ($all_rows as $r) {
+        if (!sr_applicable($r['subject_religion'] ?? '', $student['religion'] ?? '')) { continue; }
         $days = array_filter(array_map('trim', explode(',', (string) $r['routine_days'])));
         foreach ($days as $d) {
             $routine_rows[$d][] = $r;

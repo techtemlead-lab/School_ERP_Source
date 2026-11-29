@@ -126,7 +126,7 @@ label,.form-label{color:var(--sidebar-text);}
       <p>Master Control</p>
     </div>
   </div>
-  <?php if (in_array($_SESSION['master_role'] ?? '', ['superadmin','admin'], true)): ?><a href="demo_requests.php"><span class="icon">✉</span> Demo requests</a><?php endif; ?>
+  <?php if (in_array($_SESSION['master_role'] ?? '', ['superadmin','admin'], true)): ?><a href="demo_requests.php" class="<?php echo $activeKey === 'demo_requests' ? 'active' : ''; ?>"><span class="icon">✉</span> Demo requests</a><?php endif; ?>
   <a href="dashboard.php" class="<?php echo $activeKey === 'dashboard' ? 'active' : ''; ?>"><span class="icon">🏠</span> Dashboard</a>
   <a href="#" class="nav-parent <?php echo $smOpen ? 'active' : ''; ?>" onclick="toggleMenu(event,'smMenu','smArrow')"><span class="icon">🏫</span> স্কুল ম্যানেজমেন্ট<span class="nav-arrow" id="smArrow"><?php echo $smOpen ? '▾' : '▸'; ?></span></a>
   <div class="sub-menu" id="smMenu" style="max-height:<?php echo $smOpen ? '160px' : '0'; ?>;">

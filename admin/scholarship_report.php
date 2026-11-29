@@ -40,17 +40,19 @@ $rows = $stmt->fetchAll();
 
 // ---- CSV Export ----
 if (isset($_GET['export']) && $_GET['export'] === 'csv') {
+    require_once __DIR__ . '/../config/html_security.php';
+    while (ob_get_level() > 0) { ob_end_clean(); }
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="scholarship_report_' . date('Ymd_His') . '.csv"');
     $out = fopen('php://output', 'w');
     fputs($out, "\xEF\xBB\xBF"); // UTF-8 BOM যাতে Excel-এ বাংলা ঠিকভাবে খোলে
     fputcsv($out, ['Student ID', 'Name', 'Roll', 'Gender', 'Class', 'Session', 'Scholarship', 'Category', 'Award Amount', 'Status', 'Adjusted', 'Cash Given', 'Receipt No', 'Disbursed At']);
     foreach ($rows as $r) {
-        fputcsv($out, [
+        fputcsv($out, erp_csv_safe_row([
             $r['student_code'], $r['name_en'], $r['roll_no'], $r['gender'], $r['class_name'], $r['session_name'],
             $r['type_name'], sch_category_label($r['category']), $r['amount'], $r['status'],
             $r['adjusted_amount'] ?? '', $r['cash_amount'] ?? '', $r['receipt_no'] ?? '', $r['disbursed_at'] ?? '',
-        ]);
+        ]));
     }
     fclose($out);
     exit();

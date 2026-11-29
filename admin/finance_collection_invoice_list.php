@@ -65,12 +65,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_folio'])) {
     }
     $folio_no = trim($_POST['folio_no'] ?? '');
     if ($folio_no !== '') {
-        $void_sum_stmt = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM finance_fee_collections WHERE folio_no = ?");
-        $void_sum_stmt->execute([$folio_no]);
-        $void_amount = (float) $void_sum_stmt->fetchColumn();
-        $pdo->prepare("DELETE FROM finance_fee_collections WHERE folio_no = ?")->execute([$folio_no]);
-        sec_log_activity($pdo, 'Finance', 'Delete', "Fee Collection Folio Void করা হয়েছে: Folio {$folio_no}, পরিমাণ ৳" . number_format($void_amount, 2));
-        $_SESSION['ci_msg'] = 'Folio ' . $folio_no . ' এর সবগুলো এন্ট্রি Void (মুছে ফেলা) করা হয়েছে।';
+        branch_ensure_column($pdo, 'finance_fee_collections');
+        $pdo->beginTransaction();
+        try {
+            $vw = ["fc.folio_no = ?", "fc.status = 'Paid'"]; $vp = [$folio_no];
+            branch_apply_filter($vw, $vp, 'COALESCE(fc.branch_id, s.branch_id)');
+            $chk_stmt = $pdo->prepare(
+                "SELECT fc.id, fc.amount FROM finance_fee_collections fc
+                 LEFT JOIN students s ON s.id = fc.student_id
+                 WHERE " . implode(' AND ', $vw) . " FOR UPDATE"
+            );
+            $chk_stmt->execute($vp);
+            $folio_rows = $chk_stmt->fetchAll();
+            if (!$folio_rows) {
+                $pdo->rollBack();
+                $_SESSION['ci_err'] = 'এই Folio খুঁজে পাওয়া যায়নি অথবা আপনার ব্রাঞ্চের আওতাধীন নয়।';
+            } else {
+                $void_amount = array_sum(array_map(fn($r) => (float) $r['amount'], $folio_rows));
+                $ids = array_map(fn($r) => (int) $r['id'], $folio_rows);
+                $ph = implode(',', array_fill(0, count($ids), '?'));
+                $pdo->prepare("UPDATE finance_fee_collections SET status = 'Void' WHERE id IN ($ph)")->execute($ids);
+                $pdo->prepare("UPDATE finance_student_waivers SET status = 'Inactive' WHERE folio_no = ? AND status = 'Active'")->execute([$folio_no]);
+                $pdo->commit();
+                sec_log_activity($pdo, 'Finance', 'Delete', "Fee Collection Folio Void করা হয়েছে: Folio {$folio_no}, পরিমাণ ৳" . number_format($void_amount, 2));
+                $_SESSION['ci_msg'] = 'Folio ' . htmlspecialchars($folio_no) . ' এর সবগুলো এন্ট্রি Void করা হয়েছে।';
+            }
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            $_SESSION['ci_err'] = 'Folio Void করা যায়নি।';
+        }
     }
     header('Location: index.php?page=finance_collection_invoice_list' . (isset($_POST['back_qs']) ? '&' . $_POST['back_qs'] : ''));
     exit();
@@ -93,7 +116,8 @@ $is_print_all = tprint_is_print_all();
 $page_no = max(1, (int) ($_GET['pg'] ?? 1));
 $per_page = 50;
 
-$where = ["fc.folio_no IS NOT NULL", "fc.folio_no <> ''"];
+branch_ensure_column($pdo, 'finance_fee_collections');
+$where = ["fc.folio_no IS NOT NULL", "fc.folio_no <> ''", "fc.status = 'Paid'"];
 $params = [];
 if ($f_folio !== '') { $where[] = 'fc.folio_no LIKE ?'; $params[] = '%' . $f_folio . '%'; }
 if ($f_class > 0) { $where[] = 's.class_id = ?'; $params[] = $f_class; }
@@ -101,7 +125,7 @@ if ($f_roll !== '') { $where[] = 's.roll_no LIKE ?'; $params[] = '%' . $f_roll .
 // Student সার্চ: Student ID, নাম অথবা Roll — তিনটার যেকোনো একটা মিললেই হবে
 if ($f_student !== '') { $where[] = '(s.student_id LIKE ? OR s.name_en LIKE ? OR s.roll_no LIKE ?)'; $like_st = '%' . $f_student . '%'; array_push($params, $like_st, $like_st, $like_st); }
 if ($f_date !== '') { $where[] = 'DATE(fc.collected_at) = ?'; $params[] = $f_date; }
-branch_apply_filter($where, $params, 's.branch_id');
+branch_apply_filter($where, $params, 'COALESCE(fc.branch_id, s.branch_id)');
 $where_sql = implode(' AND ', $where);
 
 $count_sql = "SELECT COUNT(*) FROM (

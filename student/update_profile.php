@@ -11,15 +11,23 @@ if (isset($_POST['update_profile'])) {
     } else {
         $mobile  = trim($_POST['mobile'] ?? '');
         $email   = trim($_POST['email'] ?? '');
-        $present = trim($_POST['present_address'] ?? '');
+        $present = mb_substr(trim($_POST['present_address'] ?? ''), 0, 255);
 
-        $pdo->prepare("UPDATE students SET mobile = ?, email = ?, present_address = ? WHERE id = ?")
-            ->execute([$mobile, $email, $present, $student['id']]);
+        if (erp_is_demo()) {
+            $up_err = 'পাবলিক ডেমোতে প্রোফাইল পরিবর্তন বন্ধ রাখা হয়েছে।';
+        } elseif ($mobile !== '' && !preg_match('/^01[3-9]\d{8}$/', $mobile)) {
+            $up_err = 'সঠিক ১১ সংখ্যার মোবাইল নাম্বার দিন (01XXXXXXXXX)।';
+        } elseif ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $up_err = 'সঠিক ইমেইল দিন।';
+        } else {
+            $pdo->prepare("UPDATE students SET mobile = ?, email = ?, present_address = ? WHERE id = ?")
+                ->execute([$mobile, $email, $present, $student['id']]);
 
-        $student['mobile'] = $mobile;
-        $student['email'] = $email;
-        $student['present_address'] = $present;
-        $up_msg = 'প্রোফাইল সফলভাবে আপডেট হয়েছে!';
+            $student['mobile'] = $mobile;
+            $student['email'] = $email;
+            $student['present_address'] = $present;
+            $up_msg = 'প্রোফাইল সফলভাবে আপডেট হয়েছে!';
+        }
     }
 }
 ?>

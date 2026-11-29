@@ -8,7 +8,7 @@ require_once __DIR__ . '/_access.php'; // master_users + মাইগ্রে�
 
 ensureMasterUsersTable($pdo_master);
 require_once __DIR__.'/../config/auth_rate_limit.php';
-if(isset($_POST['login']))erp_login_limit($pdo_master,'master');
+if(isset($_POST['login']))erp_login_limit($pdo_master,'master',(string)($_POST['username']??''));
 
 if (!empty($_SESSION['master_user_id'])) {
     header('Location: dashboard.php');
@@ -30,9 +30,11 @@ if (isset($_POST['login'])) {
         $row = $stmt->fetch();
         if ($row && $row['is_active'] && password_verify($password, $row['password'])) {
             session_regenerate_id(true);
+            $_SESSION['csrf_token']     = bin2hex(random_bytes(32));
             $_SESSION['master_user_id'] = $row['id'];
             $_SESSION['master_name']    = $row['name'];
             $_SESSION['master_role']    = $row['role'];
+            $_SESSION['master_last_activity'] = time();
             $pdo_master->prepare('UPDATE master_users SET last_login = NOW() WHERE id = ?')->execute([$row['id']]);
             header('Location: dashboard.php');
             exit();

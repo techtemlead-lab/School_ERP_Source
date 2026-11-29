@@ -6,14 +6,20 @@ if (!function_exists('lch_e')) {
     function lch_e($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 }
 
-$is_teacher_ctx = !empty($_SESSION['teacher_logged']);
+require_once __DIR__ . '/../config/portal_access.php';
+require_once __DIR__ . '/../config/branch_scope.php';
+branch_ensure_column($pdo, 'elearning_live_classes');
+$lch_role = erp_portal_controller_role(['admin', 'teacher']);
+erp_portal_require_role($pdo, $lch_role, 'live_class_host');
+$is_teacher_ctx = ($lch_role === 'teacher');
 $me_teacher_id  = $is_teacher_ctx ? (int) ($_SESSION['teacher_id'] ?? 0) : 0;
 
 $lc_id = (int) ($_GET['id'] ?? 0);
-$sql = "SELECT * FROM elearning_live_classes WHERE id = ?";
+$hw_where = ['id = ?'];
 $params = [$lc_id];
-if ($is_teacher_ctx) { $sql .= " AND teacher_id = ?"; $params[] = $me_teacher_id; }
-$stmt = $pdo->prepare($sql);
+if ($is_teacher_ctx) { $hw_where[] = 'teacher_id = ?'; $params[] = $me_teacher_id; }
+branch_apply_filter($hw_where, $params);
+$stmt = $pdo->prepare("SELECT * FROM elearning_live_classes WHERE " . implode(' AND ', $hw_where));
 $stmt->execute($params);
 $lc_class = $stmt->fetch();
 
@@ -26,23 +32,40 @@ if (in_array($lc_class['status'], ['Ended', 'Cancelled'], true)) {
     return;
 }
 
-// রুম তৈরি না থাকলে (আগে ব্যর্থ হয়েছিল) এখন আবার চেষ্টা
-if (empty($lc_class['room_id'])) {
-    $room = lc_create_room($pdo, $lc_class);
-    if ($room['ok']) {
-        $pdo->prepare("UPDATE elearning_live_classes SET room_id=?, room_error=NULL WHERE id=?")->execute([$room['room_id'], $lc_id]);
-        $lc_class['room_id'] = $room['room_id'];
-    } else {
-        $pdo->prepare("UPDATE elearning_live_classes SET room_error=? WHERE id=?")->execute([$room['error'], $lc_id]);
-        echo '<div class="alert alert-danger">রুম তৈরি করা যায়নি: ' . lch_e($room['error']) . '</div>';
-        return;
-    }
-}
-
-// Host ঢুকলেই ক্লাসকে "Live" মার্ক করে দেওয়া হচ্ছে
+// GET রিকোয়েস্টে স্টেট/রুম পরিবর্তন হবে না — Scheduled হলে POST+CSRF দিয়ে শুরু করতে হবে
 if ($lc_class['status'] !== 'Live') {
-    $pdo->prepare("UPDATE elearning_live_classes SET status='Live' WHERE id=?")->execute([$lc_id]);
-    $lc_class['status'] = 'Live';
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['start_live_class'])) {
+        if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+            echo '<div class="alert alert-danger">ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।</div>';
+            return;
+        }
+        if (empty($lc_class['room_id'])) {
+            $room = lc_create_room($pdo, $lc_class);
+            if ($room['ok']) {
+                $pdo->prepare("UPDATE elearning_live_classes SET room_id=?, room_error=NULL WHERE id=?")->execute([$room['room_id'], $lc_id]);
+                $lc_class['room_id'] = $room['room_id'];
+            } else {
+                $pdo->prepare("UPDATE elearning_live_classes SET room_error=? WHERE id=?")->execute([$room['error'], $lc_id]);
+                echo '<div class="alert alert-danger">রুম তৈরি করা যায়নি: ' . lch_e($room['error']) . '</div>';
+                return;
+            }
+        }
+        $pdo->prepare("UPDATE elearning_live_classes SET status='Live' WHERE id=?")->execute([$lc_id]);
+        header('Location: index.php?page=live_class_host&id=' . $lc_id);
+        exit();
+    }
+    ?>
+    <div class="card-custom text-center py-4">
+        <h5 class="fw-bold mb-2"><?php echo lch_e($lc_class['title']); ?></h5>
+        <p class="text-muted small mb-3">ক্লাসটি এখনো লাইভ শুরু হয়নি। শুরু করতে নিচের বাটনে ক্লিক করুন।</p>
+        <form method="POST" class="d-inline-flex gap-2">
+            <?php echo csrf_field(); ?>
+            <button type="submit" name="start_live_class" class="btn btn-success"><i class="fa-solid fa-video me-1"></i>ক্লাস শুরু ও হোস্ট করুন</button>
+            <a href="index.php?page=live_class" class="btn btn-secondary">ফিরে যান</a>
+        </form>
+    </div>
+    <?php
+    return;
 }
 
 $host_name = $is_teacher_ctx

@@ -12,6 +12,7 @@ require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/config/csrf.php';
+require_once __DIR__ . '/config/auth_rate_limit.php';
 require_once __DIR__ . '/config/sms.php';
 require_once __DIR__ . '/config/branch_scope.php';
 require_once __DIR__ . '/config/admission_fee_helpers.php';
@@ -46,6 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 if (!csrf_verify($_POST['csrf_token'] ?? null)) {
     back_with_error('দুঃখিত, ফর্মের মেয়াদ শেষ হয়ে গেছে। পেজ রিলোড করে আবার চেষ্টা করুন।');
 }
+erp_login_limit($pdo, 'admission-submit');
 
 $f = function (string $key, $default = '') { return trim($_POST[$key] ?? $default); };
 $i = function (string $key) { $v = trim($_POST[$key] ?? ''); return $v !== '' ? (int) $v : 0; };
@@ -124,14 +126,31 @@ if ($mother_name === '') $errors[] = "Mother's Name";
 if ($guardian_name === '') $errors[] = "Guardian's Name";
 if (!preg_match('/^01[0-9]{9}$/', $guardian_phone)) $errors[] = "Guardian's Phone (সঠিক ১১ ডিজিটের নম্বর)";
 
-// ---- Admission Fee > 0 হলে Payment method + প্রয়োজনীয় তথ্য বাধ্যতামূলক ----
-if ($af_fee_amount > 0) {
+// ---- Admission Fee > 0 হলে অনলাইন পেমেন্ট চালু থাকলে তবেই Payment method বাধ্যতামূলক ----
+$af_gw_cfg = $af_fee_amount > 0 ? af_gateway_settings($pdo) : [];
+$af_manual_ready = !empty($af_gw_cfg['manual_enabled']) && (trim((string) ($af_gw_cfg['bkash_number'] ?? '')) !== '' || trim((string) ($af_gw_cfg['nagad_number'] ?? '')) !== '');
+$af_auto_ready = !empty($af_gw_cfg['auto_enabled']) && af_auto_gateway_ready($af_gw_cfg);
+$af_online_step_active = ($af_fee_amount > 0) && !empty($af_gw_cfg['online_payment_enabled']) && ($af_manual_ready || $af_auto_ready);
+
+if ($af_online_step_active) {
     if ($pay_method !== 'Manual' && $pay_method !== 'Auto') {
         $errors[] = 'Payment Method (Manual/Online)';
     } elseif ($pay_method === 'Manual') {
-        if ($pay_sender_number === '' || $pay_trx_id === '') {
-            $errors[] = 'Payment Sender Number / Transaction ID';
+        if (!$af_manual_ready) {
+            $errors[] = 'Manual Payment (currently disabled)';
+        } elseif (!preg_match('/^01[0-9]{9}$/', $pay_sender_number) || strlen($pay_trx_id) < 4) {
+            $errors[] = 'Payment Sender Number (11 digits) / Transaction ID';
+        } else {
+            $dup_adm = $pdo->prepare("SELECT id FROM admission_fee_claims WHERE trx_id = ? AND status IN ('Pending','Approved') LIMIT 1");
+            $dup_adm->execute([$pay_trx_id]);
+            $dup_fc = $pdo->prepare("SELECT id FROM finance_fee_collections WHERE trx_id = ? AND status = 'Paid' LIMIT 1");
+            $dup_fc->execute([$pay_trx_id]);
+            if ($dup_adm->fetchColumn() || $dup_fc->fetchColumn()) {
+                $errors[] = 'Transaction ID ইতিমধ্যে ব্যবহৃত হয়েছে';
+            }
         }
+    } elseif ($pay_method === 'Auto' && !$af_auto_ready) {
+        $errors[] = 'Auto Online Payment Gateway (currently unavailable)';
     }
 }
 
@@ -147,35 +166,14 @@ if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
 // ------------------------------------------------------------
 function af_handle_upload(string $field, array $old): ?string
 {
-    if (!isset($_FILES[$field]) || $_FILES[$field]['error'] === UPLOAD_ERR_NO_FILE) {
+    if (!isset($_FILES[$field]) || ($_FILES[$field]['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
         return null;
     }
-    $file = $_FILES[$field];
-    if ($file['error'] !== UPLOAD_ERR_OK) {
-        back_with_error('ছবি আপলোডে সমস্যা হয়েছে, আবার চেষ্টা করুন।', $old);
+    $res = erp_image_upload($field, false, 'students', 300 * 1024, 1200);
+    if (!$res['ok']) {
+        back_with_error($res['error'] ?? 'ছবি আপলোডে সমস্যা হয়েছে।', $old);
     }
-    if ($file['size'] > 300 * 1024) {
-        back_with_error('ছবির সাইজ সর্বোচ্চ 300 KB হতে হবে।', $old);
-    }
-    $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-    $allowed_mimes = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png'];
-    if (!isset($allowed_mimes[$ext])) {
-        back_with_error('শুধু jpg/png ছবি আপলোড করা যাবে।', $old);
-    }
-    $finfo = finfo_open(FILEINFO_MIME_TYPE);
-    $mime = finfo_file($finfo, $file['tmp_name']);
-    finfo_close($finfo);
-    if ($mime !== $allowed_mimes[$ext]) {
-        back_with_error('ছবির প্রকৃত কনটেন্ট এক্সটেনশনের সাথে মিলছে না।', $old);
-    }
-
-    $upload_dir = tenant_upload_abs(__DIR__, 'students');
-    if (!is_dir($upload_dir)) { mkdir($upload_dir, 0755, true); }
-    $random_name = bin2hex(random_bytes(16)) . '.' . $ext;
-    if (!move_uploaded_file($file['tmp_name'], $upload_dir . $random_name)) {
-        back_with_error('ছবি সেভ করা যায়নি, আবার চেষ্টা করুন।', $old);
-    }
-    return tenant_upload_rel('students') . '/' . $random_name;
+    return $res['path'];
 }
 
 $photo_path = af_handle_upload('photo', $old);
@@ -200,50 +198,50 @@ if (!$tok_chk) {
     $pdo->exec("ALTER TABLE students ADD COLUMN admission_slip_token VARCHAR(64) NULL AFTER admission_id");
 }
 
-// ------------------------------------------------------------
-// Student ID অটো-জেনারেট — {Session শেষ ২ ডিজিট}{Class Code}{৩ ডিজিট সিরিয়াল}
-// ------------------------------------------------------------
-$session_name = $pdo->prepare("SELECT session_name FROM academic_sessions WHERE id = ?");
-$session_name->execute([$session_id]);
-$session_name = $session_name->fetchColumn() ?: '';
+$session_name_q = $pdo->prepare("SELECT session_name FROM academic_sessions WHERE id = ?");
+$session_name_q->execute([$session_id]);
+$session_name = $session_name_q->fetchColumn() ?: '';
 $yy = substr(preg_replace('/[^0-9]/', '', $session_name), -2) ?: date('y');
 
 $class_row = $pdo->prepare("SELECT class_code FROM academic_classes WHERE id = ?");
 $class_row->execute([$class_id]);
 $class_code = $class_row->fetchColumn() ?: '00';
 $class_code = str_pad(substr($class_code, 0, 2), 2, '0', STR_PAD_LEFT);
-
 $prefix = $yy . $class_code;
-$last = $pdo->prepare("SELECT student_id FROM students WHERE student_id LIKE ? ORDER BY student_id DESC LIMIT 1");
-$last->execute([$prefix . '%']);
-$last_id = $last->fetchColumn();
-$serial = 1;
-if ($last_id && strlen($last_id) >= 3) {
-    $serial = ((int) substr($last_id, -3)) + 1;
-}
-$student_id = $prefix . str_pad((string) $serial, 3, '0', STR_PAD_LEFT);
+$prefix_len = strlen($prefix) + 1;
 
-// Roll No অটো-জেনারেট — কিন্তু শুধু Admission Type "General" হলেই এখনই বসানো হয়।
-// "Admission Test" / "Lottery" মোডে Roll No আসবে মেধাক্রম/ড্র থেকে (admission_publish.php থেকে
-// Result Publish করার সময় বসে) — আবেদনের সময় খালি রাখা হচ্ছে যাতে ভুল Roll না বসে।
 $adm_type_row = $pdo->query("SELECT admission_type FROM institute_settings WHERE id = 1")->fetch();
 $adm_type = $adm_type_row['admission_type'] ?? 'General';
-
-$roll_no = '';
-if ($adm_type === 'General') {
-    $roll_stmt = $pdo->prepare(
-        "SELECT COUNT(*) FROM students WHERE session_id = ? AND class_id = ? AND section_id = ? AND shift_id = ?"
-    );
-    $roll_stmt->execute([$session_id, $class_id, $section_id, $shift_id]);
-    $roll_no = (string) ($roll_stmt->fetchColumn() + 1);
-}
-
 $slip_token = bin2hex(random_bytes(20));
 
 // ------------------------------------------------------------
-// সেভ
+// ট্রানজেকশন-সুরক্ষিত Student ID (4-digit serial) + Roll No + সেভ
 // ------------------------------------------------------------
 try {
+    $pdo->beginTransaction();
+
+    $last = $pdo->prepare(
+        "SELECT COALESCE(MAX(CAST(SUBSTRING(student_id, ?) AS UNSIGNED)), 0)
+         FROM students
+         WHERE student_id LIKE ? AND SUBSTRING(student_id, ?) REGEXP '^[0-9]+$'
+         FOR UPDATE"
+    );
+    $last->execute([$prefix_len, $prefix . '%', $prefix_len]);
+    $serial = ((int) $last->fetchColumn()) + 1;
+    $student_id = $prefix . str_pad((string) $serial, 4, '0', STR_PAD_LEFT);
+
+    $roll_no = '';
+    if ($adm_type === 'General') {
+        $roll_stmt = $pdo->prepare(
+            "SELECT COALESCE(MAX(CASE WHEN roll_no REGEXP '^[0-9]+$' THEN CAST(roll_no AS UNSIGNED) ELSE 0 END), 0)
+             FROM students
+             WHERE session_id = ? AND class_id = ? AND section_id = ? AND shift_id = ?
+             FOR UPDATE"
+        );
+        $roll_stmt->execute([$session_id, $class_id, $section_id, $shift_id]);
+        $roll_no = (string) (((int) $roll_stmt->fetchColumn()) + 1);
+    }
+
     $columns = [
         'session_id' => $session_id, 'shift_id' => $shift_id, 'class_id' => $class_id, 'section_id' => $section_id,
         'student_id' => $student_id, 'roll_no' => $roll_no, 'attendance_sms' => 1,
@@ -269,10 +267,41 @@ try {
     $pdo->prepare("INSERT INTO students ($cols_sql) VALUES ($placeholders)")->execute(array_values($columns));
     $new_id = (int) $pdo->lastInsertId();
 
-    // ---- Admission SMS (sms_settings.sms_admission অন থাকলে) ----
+    if ($af_online_step_active && $pay_method === 'Manual') {
+        $method_label = 'Manual-' . ($pay_sender_method === 'Nagad' ? 'Nagad' : 'bKash');
+        $pdo->prepare(
+            "INSERT INTO admission_fee_claims (student_pk, session_id, class_id, amount, method, sender_number, trx_id, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending')"
+        )->execute([$new_id, $session_id, $class_id, $af_fee_amount, $method_label, $pay_sender_number, $pay_trx_id]);
+    } elseif ($af_online_step_active && $pay_method === 'Auto') {
+        $pdo->prepare(
+            "INSERT INTO admission_fee_claims (student_pk, session_id, class_id, amount, method, status)
+             VALUES (?, ?, ?, ?, 'AutoGateway', 'Pending')"
+        )->execute([$new_id, $session_id, $class_id, $af_fee_amount]);
+    }
+
+    $pdo->commit();
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    foreach ([$photo_path, $father_photo_path, $mother_photo_path] as $up_rel) {
+        if ($up_rel) {
+            $up_abs = __DIR__ . '/' . ltrim($up_rel, '/');
+            if (is_file($up_abs)) {
+                @unlink($up_abs);
+            }
+        }
+    }
+    error_log('Public admission insert failed: ' . $e->getMessage());
+    back_with_error('দুঃখিত, আবেদন জমা দেওয়া যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।', $old);
+}
+
+// ---- Admission SMS (অনলাইন ফি বাকি না থাকলে কেবল তখনই পাঠানো হয়; ফি পেমেন্ট পেন্ডিং থাকলে ভেরিফাই হওয়ার পর যাবে) ----
+if (!$af_online_step_active) {
     $sms_settings = $pdo->query("SELECT sms_admission, content_admission FROM sms_settings WHERE id = 1")->fetch();
     if ($sms_settings && (int) ($sms_settings['sms_admission'] ?? 0) === 1) {
-        $template = sms_template_get($pdo, 'admission'); // SMS Template Settings (ফাঁকা হলে ডিফল্ট)
+        $template = sms_template_get($pdo, 'admission');
         $school = $pdo->query("SELECT institute_name FROM institute_settings WHERE id = 1")->fetch()['institute_name'] ?? '';
         $class_name_row = $pdo->prepare("SELECT class_name FROM academic_classes WHERE id = ?");
         $class_name_row->execute([$class_id]);
@@ -297,35 +326,18 @@ try {
             "INSERT INTO sms_logs (student_id, phone, purpose, message, status, response, sent_by) VALUES (?, ?, 'admission', ?, ?, ?, 'Online Admission')"
         )->execute([$new_id, $guardian_phone, $message, $result['success'] ? 'Sent' : 'Failed', $result['response']]);
     }
-
-    // ------------------------------------------------------------
-    // Admission Fee > 0 হলে Payment claim রেকর্ড করে সেই অনুযায়ী পরের পেজে পাঠানো হয়।
-    // ফি না থাকলে (0/খালি) — আগের মতোই সরাসরি Admission Slip পেজে যাবে।
-    // ------------------------------------------------------------
-    if ($af_fee_amount > 0 && $pay_method === 'Manual') {
-        $method_label = 'Manual-' . ($pay_sender_method === 'Nagad' ? 'Nagad' : 'bKash');
-        $pdo->prepare(
-            "INSERT INTO admission_fee_claims (student_pk, session_id, class_id, amount, method, sender_number, trx_id, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending')"
-        )->execute([$new_id, $session_id, $class_id, $af_fee_amount, $method_label, $pay_sender_number, $pay_trx_id]);
-
-        header('Location: admission_slip.php?token=' . urlencode($slip_token) . '&payment=pending');
-        exit();
-    }
-
-    if ($af_fee_amount > 0 && $pay_method === 'Auto') {
-        $pdo->prepare(
-            "INSERT INTO admission_fee_claims (student_pk, session_id, class_id, amount, method, status)
-             VALUES (?, ?, ?, ?, 'AutoGateway', 'Pending')"
-        )->execute([$new_id, $session_id, $class_id, $af_fee_amount]);
-
-        header('Location: admission_payment_init.php?student_pk=' . $new_id . '&token=' . urlencode($slip_token));
-        exit();
-    }
-
-    header('Location: admission_slip.php?token=' . urlencode($slip_token));
-    exit();
-} catch (PDOException $e) {
-    error_log('Public admission insert failed: ' . $e->getMessage());
-    back_with_error('দুঃখিত, আবেদন জমা দেওয়া যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।', $old);
 }
+
+$_SESSION['af_last_slip_token'] = $slip_token;
+
+if ($af_online_step_active && $pay_method === 'Manual') {
+    header('Location: admission_slip.php?token=' . urlencode($slip_token) . '&payment=pending');
+    exit();
+}
+if ($af_online_step_active && $pay_method === 'Auto') {
+    header('Location: admission_payment_init.php?student_pk=' . $new_id . '&token=' . urlencode($slip_token));
+    exit();
+}
+
+header('Location: admission_slip.php?token=' . urlencode($slip_token));
+exit();

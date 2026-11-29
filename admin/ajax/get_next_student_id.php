@@ -12,6 +12,18 @@ if (!isset($_SESSION['admin_logged'])) {
 }
 
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../config/portal_access.php';
+require_once __DIR__ . '/../../config/security_helpers.php';
+require_once __DIR__ . '/../../config/permissions.php';
+require_once __DIR__ . '/../../config/branch_scope.php';
+
+erp_portal_require_role($pdo, 'admin', 'student_admission');
+sec_enforce_session($pdo, 'admin');
+if (!perm_page_allowed($pdo, 'student_admission')) {
+    http_response_code(403);
+    echo json_encode(['success' => false, 'message' => 'Forbidden']);
+    exit();
+}
 
 $session_id = (int) ($_GET['session_id'] ?? 0);
 $class_id   = (int) ($_GET['class_id'] ?? 0);
@@ -23,7 +35,7 @@ if (!$session_id || !$class_id) {
     exit();
 }
 
-// Student ID: {Session শেষ ২ ডিজিট}{Class Code ২ ডিজিট}{৩ ডিজিট সিরিয়াল} — submit_admission_form.php এর সাথে একই লজিক
+// Student ID: {Session শেষ ২ ডিজিট}{Class Code ২ ডিজিট}{কমপক্ষে ৩ ডিজিট সিরিয়াল, ১০০০+ হলে ৪+ ডিজিট}
 $session_name = $pdo->prepare("SELECT session_name FROM academic_sessions WHERE id = ?");
 $session_name->execute([$session_id]);
 $session_name = $session_name->fetchColumn() ?: '';
@@ -35,22 +47,24 @@ $class_code = $class_code->fetchColumn() ?: '00';
 $class_code = str_pad(substr($class_code, 0, 2), 2, '0', STR_PAD_LEFT);
 
 $prefix = $yy . $class_code;
-$last = $pdo->prepare("SELECT student_id FROM students WHERE student_id LIKE ? ORDER BY student_id DESC LIMIT 1");
-$last->execute([$prefix . '%']);
-$last_id = $last->fetchColumn();
-$serial = 1;
-if ($last_id && strlen($last_id) >= 3) {
-    $serial = ((int) substr($last_id, -3)) + 1;
-}
-$student_id = $prefix . str_pad((string) $serial, 3, '0', STR_PAD_LEFT);
+$plen = strlen($prefix) + 1;
+$last = $pdo->prepare(
+    "SELECT MAX(CAST(SUBSTR(student_id, ?) AS UNSIGNED)) FROM students WHERE student_id LIKE ? AND SUBSTR(student_id, ?) REGEXP '^[0-9]+$'"
+);
+$last->execute([$plen, $prefix . '%', $plen]);
+$serial = ((int) $last->fetchColumn()) + 1;
+$student_id = $prefix . str_pad((string) $serial, max(3, strlen((string) $serial)), '0', STR_PAD_LEFT);
 
-// Roll No: একই Session+Class+Section+Shift এর মধ্যে পরবর্তী সিরিয়াল
+// Roll No: একই Session+Class+Section+Shift (+Branch) এর মধ্যে MAX(CAST(roll_no AS UNSIGNED)) + 1
 $roll_no = 1;
 if ($section_id && $shift_id) {
+    $rw = ['session_id = ?', 'class_id = ?', 'section_id = ?', 'shift_id = ?'];
+    $rp = [$session_id, $class_id, $section_id, $shift_id];
+    branch_apply_filter($rw, $rp);
     $roll_stmt = $pdo->prepare(
-        "SELECT COUNT(*) FROM students WHERE session_id = ? AND class_id = ? AND section_id = ? AND shift_id = ?"
+        "SELECT COALESCE(MAX(CAST(roll_no AS UNSIGNED)), 0) FROM students WHERE " . implode(' AND ', $rw) . " AND roll_no REGEXP '^[0-9]+$'"
     );
-    $roll_stmt->execute([$session_id, $class_id, $section_id, $shift_id]);
+    $roll_stmt->execute($rp);
     $roll_no = (int) $roll_stmt->fetchColumn() + 1;
 }
 

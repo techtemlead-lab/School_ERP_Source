@@ -40,25 +40,49 @@ function arv($v): string { return htmlspecialchars((string) ($v ?? ''), ENT_QUOT
 // একজন স্টুডেন্টের সাবজেক্ট-ওয়াইজ মার্কস থেকে GPA/Grade/Pass-Fail বের করা
 // (admin/result_students_report_card.php এর লজিক অনুসরণ করে বানানো)
 // -----------------------------------------------------------
+function ar_match_band(float $pct, array $grade_bands): ?array
+{
+    foreach ($grade_bands as $band) {
+        if ($pct >= (float) $band['mark_from'] && $pct <= (float) $band['mark_to']) {
+            return $band;
+        }
+    }
+    $rounded = (float) round($pct);
+    foreach ($grade_bands as $band) {
+        if ($rounded >= (float) $band['mark_from'] && $rounded <= (float) $band['mark_to']) {
+            return $band;
+        }
+    }
+    return null;
+}
+
 function calc_student_result(PDO $pdo, array $student, int $term_id, int $part_id, int $session_id): array
 {
-    $subj_stmt = $pdo->prepare(
-        "SELECT eas.subject_id, eas.full_mark_exam, eas.pass_mark_exam, eas.pass_individual, eas.fail_on_absent, asub.subject_name
-         FROM exam_assign_subjects eas
-         LEFT JOIN academic_subjects asub ON asub.id = eas.subject_id
-         WHERE eas.class_id = ? AND eas.term_id = ? AND eas.part_id = ? AND eas.status = 'Active'
-         ORDER BY asub.sort_order ASC, asub.id ASC"
-    );
-    $subj_stmt->execute([(int) $student['class_id'], $term_id, $part_id]);
-    $subject_cols = $subj_stmt->fetchAll();
-    // ধর্মভিত্তিক Subject (ইসলাম/হিন্দু ধর্ম শিক্ষা ইত্যাদি): ভিন্ন ধর্মের শিক্ষার্থীর জন্য বাদ — GPA ভাগও সেই অনুযায়ী
+    $as_sql = "SELECT eas.part_id, eas.subject_id, eas.full_mark_exam, eas.pass_mark_exam, eas.pass_individual, eas.fail_on_absent, asub.subject_name, asub.subject_type
+               FROM exam_assign_subjects eas
+               LEFT JOIN academic_subjects asub ON asub.id = eas.subject_id
+               WHERE eas.class_id = ? AND eas.term_id = ? AND eas.status = 'Active'";
+    $as_params = [(int) $student['class_id'], $term_id];
+    if ($part_id > 0) {
+        $as_sql .= " AND eas.part_id = ?";
+        $as_params[] = $part_id;
+    }
+    $as_sql .= " ORDER BY asub.sort_order ASC, asub.id ASC, eas.part_id ASC";
+    $subj_stmt = $pdo->prepare($as_sql);
+    $subj_stmt->execute($as_params);
+    $raw_cols = $subj_stmt->fetchAll();
+
     require_once __DIR__ . '/config/subject_religion.php';
-    if ($subject_cols) {
-        $sr_map = sr_subject_map($pdo, array_column($subject_cols, 'subject_id'));
+    $subject_groups = [];
+    if ($raw_cols) {
+        $sr_map = sr_subject_map($pdo, array_values(array_unique(array_column($raw_cols, 'subject_id'))));
         $stu_r = (string) ($student['religion'] ?? '');
-        $subject_cols = array_values(array_filter($subject_cols, function ($c) use ($sr_map, $stu_r) {
-            return sr_applicable($sr_map[(int) $c['subject_id']] ?? '', $stu_r);
-        }));
+        foreach ($raw_cols as $c) {
+            $sid = (int) $c['subject_id'];
+            if (!sr_applicable($sr_map[$sid] ?? '', $stu_r)) { continue; }
+            if ((float) $c['full_mark_exam'] <= 0) { continue; }
+            $subject_groups[$sid][] = $c;
+        }
     }
 
     $grade_stmt = $pdo->prepare("SELECT grade_letter, gpa, mark_from, mark_to FROM exam_grade_points WHERE session_id = ? ORDER BY mark_from DESC");
@@ -67,59 +91,66 @@ function calc_student_result(PDO $pdo, array $student, int $term_id, int $part_i
     $bands_by_gpa = $grade_bands;
     usort($bands_by_gpa, fn($a, $b) => (float) $b['gpa'] <=> (float) $a['gpa']);
 
-    $result = ['gpa' => 0.00, 'gl' => 'F', 'fail' => true, 'subject_rows' => [], 'grade_bands' => $grade_bands, 'has_subjects' => (bool) $subject_cols];
-    if (!$subject_cols) return $result;
+    $result = ['gpa' => 0.00, 'gl' => 'F', 'fail' => true, 'subject_rows' => [], 'grade_bands' => $grade_bands, 'has_subjects' => (bool) $subject_groups];
+    if (!$subject_groups) return $result;
 
-    $subject_ids = array_column($subject_cols, 'subject_id');
+    $subject_ids = array_keys($subject_groups);
     $in_subj = implode(',', array_fill(0, count($subject_ids), '?'));
 
-    $mk = $pdo->prepare("SELECT subject_id, marks_obtained FROM exam_marks WHERE term_id = ? AND part_id = ? AND subject_id IN ($in_subj) AND student_id = ?");
-    $mk->execute(array_merge([$term_id, $part_id], $subject_ids, [$student['id']]));
+    $mk_sql = "SELECT subject_id, part_id, marks_obtained FROM exam_marks WHERE term_id = ? AND subject_id IN ($in_subj) AND student_id = ?";
+    $mk_p = array_merge([$term_id], $subject_ids, [$student['id']]);
+    if ($part_id > 0) { $mk_sql .= " AND part_id = ?"; $mk_p[] = $part_id; }
+    $mk = $pdo->prepare($mk_sql);
+    $mk->execute($mk_p);
     $marks_map = [];
-    foreach ($mk->fetchAll() as $r) { $marks_map[$r['subject_id']] = $r['marks_obtained']; }
+    foreach ($mk->fetchAll() as $r) { $marks_map[(int) $r['subject_id']][(int) $r['part_id']] = $r['marks_obtained']; }
 
-    $at = $pdo->prepare("SELECT subject_id, status FROM exam_attendance_subject WHERE term_id = ? AND part_id = ? AND subject_id IN ($in_subj) AND student_id = ?");
-    $at->execute(array_merge([$term_id, $part_id], $subject_ids, [$student['id']]));
+    $at_sql = "SELECT subject_id, part_id, status FROM exam_attendance_subject WHERE term_id = ? AND subject_id IN ($in_subj) AND student_id = ?";
+    $at = $pdo->prepare($at_sql . ($part_id > 0 ? " AND part_id = ?" : ''));
+    $at->execute($mk_p);
     $att_map = [];
-    foreach ($at->fetchAll() as $r) { $att_map[$r['subject_id']] = $r['status']; }
+    foreach ($at->fetchAll() as $r) { $att_map[(int) $r['subject_id']][(int) $r['part_id']] = $r['status']; }
 
     $any_fail = false;
     $gp_sum = 0.0;
+    $comp_count = 0;
     $srl = 1;
-    foreach ($subject_cols as $sc) {
-        $subj_id = $sc['subject_id'];
-        $mark = $marks_map[$subj_id] ?? null;
-        $att_status = $att_map[$subj_id] ?? 'Present';
-        $absent = ($att_status === 'Absent');
+    foreach ($subject_groups as $subj_id => $part_rows) {
+        $s_full = 0.0; $s_obt = 0.0; $subj_fail = false;
+        $s_name = $part_rows[0]['subject_name'];
+        $is_opt = (($part_rows[0]['subject_type'] ?? 'Compulsory') === 'Optional');
 
-        $subj_fail = false;
-        if ($absent && (int) $sc['fail_on_absent'] === 1) {
-            $subj_fail = true;
-        } elseif ($mark === null) {
-            $subj_fail = true;
-        } elseif ((int) $sc['pass_individual'] === 1 && (float) $mark < (float) $sc['pass_mark_exam']) {
-            $subj_fail = true;
+        foreach ($part_rows as $sc) {
+            $pid = (int) $sc['part_id'];
+            $s_full += (float) $sc['full_mark_exam'];
+            $mark = $marks_map[$subj_id][$pid] ?? null;
+            $att_status = $att_map[$subj_id][$pid] ?? 'Present';
+            $absent = ($att_status === 'Absent');
+            if ($absent && (int) $sc['fail_on_absent'] === 1) { $subj_fail = true; }
+            elseif ($mark === null) { $subj_fail = true; }
+            elseif ((int) $sc['pass_individual'] === 1 && (float) $mark < (float) $sc['pass_mark_exam']) { $subj_fail = true; }
+            $s_obt += $absent ? 0.0 : ($mark !== null ? (float) $mark : 0.0);
         }
 
-        $mark_val = $absent ? 0 : ($mark !== null ? (float) $mark : 0);
-        $subj_percentage = ((float) $sc['full_mark_exam']) > 0 ? ($mark_val / (float) $sc['full_mark_exam']) * 100 : 0;
+        $subj_percentage = $s_full > 0 ? ($s_obt / $s_full) * 100 : 0;
         $subj_gl = 'F'; $subj_gp = 0.00;
         if (!$subj_fail) {
-            foreach ($grade_bands as $band) {
-                if ($subj_percentage >= (float) $band['mark_from'] && $subj_percentage <= (float) $band['mark_to']) {
-                    $subj_gl = $band['grade_letter']; $subj_gp = (float) $band['gpa']; break;
-                }
+            $band = ar_match_band($subj_percentage, $grade_bands);
+            if ($band) {
+                $subj_gl = $band['grade_letter']; $subj_gp = (float) $band['gpa'];
             }
             if ($subj_gl === 'F') { $subj_fail = true; }
         }
-        if ($subj_fail) { $any_fail = true; }
-        $gp_sum += $subj_gp;
+        if (!$is_opt) {
+            $comp_count++;
+            if ($subj_fail) { $any_fail = true; }
+            $gp_sum += $subj_gp;
+        }
 
-        $result['subject_rows'][] = ['sl' => $srl++, 'name' => $sc['subject_name'], 'gl' => $subj_gl, 'gp' => $subj_gp, 'fail' => $subj_fail, 'mark' => $mark_val];
+        $result['subject_rows'][] = ['sl' => $srl++, 'name' => $s_name, 'gl' => $subj_gl, 'gp' => $subj_gp, 'fail' => $subj_fail, 'mark' => $s_obt];
     }
 
-    $count = count($subject_cols);
-    $overall_gpa = ($count > 0 && !$any_fail) ? round($gp_sum / $count, 2) : 0.00;
+    $overall_gpa = ($comp_count > 0 && !$any_fail) ? round($gp_sum / $comp_count, 2) : 0.00;
     $overall_gl = 'F';
     if (!$any_fail) {
         foreach ($bands_by_gpa as $band) {
@@ -152,10 +183,13 @@ $transcript = null;
 
 if ($searched && !$setup_incomplete) {
     try {
-    if ($f_branch <= 0)  $errors['branch']  = 'Branch can not be blank';
-    if ($f_session <= 0) $errors['session'] = 'Session can not be blank';
-    if ($f_class <= 0)   $errors['class']   = 'Class can not be blank';
-    if ($f_term <= 0)    $errors['term']    = 'Term can not be blank';
+    if ($f_branch <= 0)  $errors['branch']  = t('ar_err_branch') !== 'ar_err_branch' ? t('ar_err_branch') : 'Branch is required';
+    if ($f_session <= 0) $errors['session'] = t('ar_err_session') !== 'ar_err_session' ? t('ar_err_session') : 'Session is required';
+    if ($f_class <= 0)   $errors['class']   = t('ar_err_class') !== 'ar_err_class' ? t('ar_err_class') : 'Class is required';
+    if ($f_term <= 0)    $errors['term']    = t('ar_err_term') !== 'ar_err_term' ? t('ar_err_term') : 'Term is required';
+    if ($f_roll === '' && $f_student_id <= 0) {
+        $errors['roll'] = t('ar_err_roll') !== 'ar_err_roll' ? t('ar_err_roll') : 'Roll No or Student ID is required';
+    }
 
     if (!$errors) {
         $term_check = $pdo->prepare("SELECT id FROM exam_terms WHERE id = ? AND session_id = ? AND website_result_publish = 1 AND status = 'Active'");
@@ -164,9 +198,8 @@ if ($searched && !$setup_incomplete) {
             $errors['term'] = t('ar_term_not_published');
         } else {
             if ($f_student_id > 0) {
-                // মেরিট লিস্ট থেকে "View Result" ক্লিক করলে সরাসরি এই স্টুডেন্ট
-                $stu_stmt = $pdo->prepare("SELECT * FROM students WHERE id = ? AND class_id = ? AND status = 'Active' LIMIT 1");
-                $stu_stmt->execute([$f_student_id, $f_class]);
+                $stu_stmt = $pdo->prepare("SELECT * FROM students WHERE id = ? AND branch_id = ? AND session_id = ? AND class_id = ? AND status = 'Active' LIMIT 1");
+                $stu_stmt->execute([$f_student_id, $f_branch, $f_session, $f_class]);
                 $stu = $stu_stmt->fetch();
                 if ($stu) {
                     $transcript = ['student' => $stu, 'calc' => calc_student_result($pdo, $stu, $f_term, $f_part, $f_session)];
@@ -174,11 +207,10 @@ if ($searched && !$setup_incomplete) {
                     $errors['general'] = t('ar_student_not_found');
                 }
             } else {
-                $where = ["class_id = ?", "status = 'Active'"];
-                $params = [$f_class];
+                $where = ["branch_id = ?", "session_id = ?", "class_id = ?", "status = 'Active'", "(roll_no = ? OR student_id = ?)"];
+                $params = [$f_branch, $f_session, $f_class, $f_roll, $f_roll];
                 if ($f_shift > 0)   { $where[] = "shift_id = ?";   $params[] = $f_shift; }
                 if ($f_section > 0) { $where[] = "section_id = ?"; $params[] = $f_section; }
-                if ($f_roll !== '') { $where[] = "(roll_no = ? OR student_id = ?)"; $params[] = $f_roll; $params[] = $f_roll; }
 
                 $stu_stmt = $pdo->prepare("SELECT * FROM students WHERE " . implode(' AND ', $where) . " ORDER BY (roll_no + 0) ASC, roll_no ASC");
                 $stu_stmt->execute($params);
@@ -186,8 +218,7 @@ if ($searched && !$setup_incomplete) {
 
                 if (!$students) {
                     $errors['general'] = t('ar_no_student_found');
-                } elseif ($f_roll !== '' && count($students) === 1) {
-                    // Roll No / Student ID দিয়ে সরাসরি একজনের ট্রান্সক্রিপ্ট
+                } elseif (count($students) === 1) {
                     $stu = $students[0];
                     $transcript = ['student' => $stu, 'calc' => calc_student_result($pdo, $stu, $f_term, $f_part, $f_session)];
                 } else {

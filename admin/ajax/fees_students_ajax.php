@@ -13,7 +13,10 @@ if (!isset($_SESSION['admin_logged'])) {
 }
 
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../config/portal_access.php';
 require_once __DIR__ . '/../../config/branch_scope.php';
+
+erp_portal_require_role($pdo, 'admin', ['finance_fees_collection', 'finance_quick_collection']);
 
 $session_id = (int) ($_GET['session_id'] ?? 0);
 $class_id   = (int) ($_GET['class_id'] ?? 0);

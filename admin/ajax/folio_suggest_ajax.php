@@ -12,7 +12,10 @@ if (!isset($_SESSION['admin_logged'])) {
 }
 
 require_once __DIR__ . '/../../config/db.php';
+require_once __DIR__ . '/../../config/portal_access.php';
 require_once __DIR__ . '/../../config/branch_scope.php';
+
+erp_portal_require_role($pdo, 'admin', 'finance_fees_recollection');
 
 $q = trim($_GET['q'] ?? '');
 if (mb_strlen($q) < 2) {
@@ -23,7 +26,7 @@ if (mb_strlen($q) < 2) {
 // LIKE-এর বিশেষ চিহ্ন (% _ \) এস্কেপ করা
 $like = '%' . addcslashes($q, '%_\\') . '%';
 
-$where = ["fc.folio_no IS NOT NULL", "fc.folio_no <> ''", "fc.folio_no LIKE ?"];
+$where = ["fc.folio_no IS NOT NULL", "fc.folio_no <> ''", "fc.status = 'Paid'", "fc.folio_no LIKE ?"];
 $params = [$like];
 branch_apply_filter($where, $params, 's.branch_id');
 

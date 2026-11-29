@@ -43,6 +43,7 @@ $sfc_cols = $pdo->query("SHOW COLUMNS FROM finance_fee_collections")->fetchAll(P
 if (!in_array('ac_head_id', $sfc_cols, true)) { $pdo->exec("ALTER TABLE finance_fee_collections ADD COLUMN ac_head_id INT NULL AFTER month"); }
 if (!in_array('folio_no', $sfc_cols, true)) { $pdo->exec("ALTER TABLE finance_fee_collections ADD COLUMN folio_no VARCHAR(50) NULL AFTER trx_id"); }
 fc_ensure_receipt_token_column($pdo); // receipt_token কলাম — Money Receipt SMS লিংকের জন্য
+branch_ensure_column($pdo, 'finance_fee_collections');
 
 // ---------------------------------------------------------------
 // Instant Waiver অন/অফ আছে কিনা — Money Receipt Settings পেজের টগল থেকে নিয়ন্ত্রিত হয়
@@ -143,80 +144,92 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_collection'])) {
     $fee_heads = $pdo->query("SELECT id, ac_code, ac_head FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll();
 
     $periods_qs = implode(',', $periods);
-    if (!$student_id || !$session_id || !$periods) {
-        $_SESSION['sfc_err'] = 'সঠিক Student/Period পাওয়া যায়নি।';
+    if (!$student_id || !$session_id || !$periods || !branch_student_ok($pdo, $student_id)) {
+        $_SESSION['sfc_err'] = 'সঠিক Student/Period পাওয়া যায়নি অথবা আপনার ব্রাঞ্চের আওতাধীন নয়।';
         header('Location: index.php?page=finance_fees_collection&session_id=' . $session_id . '&class_id=' . $class_id . '&student_id=' . $student_id . '&periods=' . urlencode($periods_qs));
         exit();
     }
     if (!in_array($method, ['Cash', 'Bank'], true)) { $method = 'Cash'; }
-    if (!$folio_no) { $folio_no = 'FL' . date('ymd') . strtoupper(substr(uniqid(), -5)); }
+    if (!$folio_no) { $folio_no = 'FL' . date('ymd') . strtoupper(bin2hex(random_bytes(3))); }
 
     $receipt_token = fc_new_receipt_token(); // এই ফলিওর সব রো (সব Period মিলিয়ে) একই token শেয়ার করবে (Money Receipt SMS লিংক)
-    // SMS-এ শুধু Fee Head-এর নাম দেখানো হবে, Account Code (যেমন "001") ছাড়া — SMS ক্যারেক্টার বাঁচাতে
     $sfc_head_name_map = array_column($fee_heads, 'ac_head', 'id');
 
-    $ins = $pdo->prepare(
-        "INSERT INTO finance_fee_collections (student_id, session_id, period_type, month, ac_head_id, amount, payment_method, folio_no, receipt_token, collected_by, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Paid')"
-    );
-    $waiver_ins = $pdo->prepare(
-        "INSERT INTO finance_student_waivers (student_id, session_id, class_id, month, ac_head_id, waiver_type, waiver_value, folio_no, status)
-         VALUES (?, ?, ?, ?, ?, 'Fixed', ?, ?, 'Active')"
-    );
     $count = 0;
     $collected_total = 0.0;
     $waived_total = 0.0;
     $collected_head_names = [];
     $collected_period_names = [];
-    foreach ($periods as $period) {
-        $items = sfc_resolve_period($pdo, $student_id, $session_id, $class_id, $period, $fee_heads);
-        $period_type = $period === 0 ? 'Admission' : 'Monthly';
-        $period_had_collection = false;
-        foreach ($items as $it) {
-            if ($it['ac_head_id'] <= 0) { continue; } // lump-sum সারি বাদ
-            $dues_left = $it['dues'];
+    $sfc_stu = null;
 
-            // ---- Instant Waiver (ঐচ্ছিক, টগল চালু থাকলেই) — dues-এর বেশি ওয়েভার দেওয়া যাবে না,
-            // আর Pay Now ক্ল্যাম্প হওয়ার আগেই dues থেকে বাদ দেওয়া হচ্ছে যাতে দুটো মিলে dues-এর বেশি না হয়ে যায়
-            $wamt = (float) ($instant_waiver[$period][$it['ac_head_id']] ?? 0);
-            if ($wamt > 0) {
-                $wamt = min($wamt, $dues_left);
-                if ($wamt > 0) {
-                    $waiver_ins->execute([$student_id, $session_id, $class_id, $period, $it['ac_head_id'], $wamt, $folio_no]);
-                    $dues_left -= $wamt;
-                    $waived_total += $wamt;
-                }
-            }
-
-            $amt = (float) ($pay_now[$period][$it['ac_head_id']] ?? 0);
-            if ($amt <= 0) { continue; }
-            $amt = min($amt, $dues_left); // partial/full — বাকি dues-এর বেশি নেওয়া যাবে না (সার্ভার-সাইড ক্ল্যাম্প)
-            if ($amt <= 0) { continue; }
-
-            $ins->execute([$student_id, $session_id, $period_type, $period, $it['ac_head_id'], $amt, $method, $folio_no, $receipt_token, $_SESSION['admin_user'] ?? '']);
-            $new_id = (int) $pdo->lastInsertId();
-            $pdo->prepare("UPDATE finance_fee_collections SET receipt_no = ? WHERE id = ?")
-                ->execute(['RC' . date('ym') . '-' . str_pad((string) $new_id, 5, '0', STR_PAD_LEFT), $new_id]);
-            $count++;
-            $collected_total += $amt;
-            $collected_head_names[] = $sfc_head_name_map[$it['ac_head_id']] ?? $it['name'];
-            $period_had_collection = true;
+    $pdo->beginTransaction();
+    try {
+        $sfc_stu_stmt = $pdo->prepare("SELECT id, student_id, name_en, class_id, branch_id FROM students WHERE id = ? FOR UPDATE");
+        $sfc_stu_stmt->execute([$student_id]);
+        $sfc_stu = $sfc_stu_stmt->fetch();
+        if (!$sfc_stu) {
+            throw new RuntimeException('Student খুঁজে পাওয়া যায়নি।');
         }
-        if ($period_had_collection) { $collected_period_names[] = $PERIODS[$period]; }
+        $class_id = (int) $sfc_stu['class_id'];
+        $stu_branch_id = isset($sfc_stu['branch_id']) && $sfc_stu['branch_id'] !== null ? (int) $sfc_stu['branch_id'] : null;
+
+        $ins = $pdo->prepare(
+            "INSERT INTO finance_fee_collections (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, folio_no, receipt_token, collected_by, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Paid')"
+        );
+        $waiver_ins = $pdo->prepare(
+            "INSERT INTO finance_student_waivers (student_id, session_id, class_id, month, ac_head_id, waiver_type, waiver_value, folio_no, status)
+             VALUES (?, ?, ?, ?, ?, 'Fixed', ?, ?, 'Active')"
+        );
+
+        foreach ($periods as $period) {
+            $items = sfc_resolve_period($pdo, $student_id, $session_id, $class_id, $period, $fee_heads);
+            $period_type = $period === 0 ? 'Admission' : 'Monthly';
+            $period_had_collection = false;
+            foreach ($items as $it) {
+                if ($it['ac_head_id'] <= 0) { continue; }
+                $dues_left = $it['dues'];
+
+                $wamt = (float) ($instant_waiver[$period][$it['ac_head_id']] ?? 0);
+                if ($wamt > 0) {
+                    $wamt = min($wamt, $dues_left);
+                    if ($wamt > 0) {
+                        $waiver_ins->execute([$student_id, $session_id, $class_id, $period, $it['ac_head_id'], $wamt, $folio_no]);
+                        $dues_left -= $wamt;
+                        $waived_total += $wamt;
+                    }
+                }
+
+                $amt = (float) ($pay_now[$period][$it['ac_head_id']] ?? 0);
+                if ($amt <= 0) { continue; }
+                $amt = min($amt, $dues_left);
+                if ($amt <= 0) { continue; }
+
+                $ins->execute([$student_id, $session_id, $stu_branch_id, $period_type, $period, $it['ac_head_id'], $amt, $method, $folio_no, $receipt_token, $_SESSION['admin_user'] ?? '']);
+                $new_id = (int) $pdo->lastInsertId();
+                $pdo->prepare("UPDATE finance_fee_collections SET receipt_no = ? WHERE id = ?")
+                    ->execute(['RC' . date('ym') . '-' . str_pad((string) $new_id, 5, '0', STR_PAD_LEFT), $new_id]);
+                $count++;
+                $collected_total += $amt;
+                $collected_head_names[] = $sfc_head_name_map[$it['ac_head_id']] ?? $it['name'];
+                $period_had_collection = true;
+            }
+            if ($period_had_collection) { $collected_period_names[] = $PERIODS[$period]; }
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) { $pdo->rollBack(); }
+        $_SESSION['sfc_err'] = 'কালেকশন সেভ করা যায়নি: ' . $e->getMessage();
+        header('Location: index.php?page=finance_fees_collection&session_id=' . $session_id . '&class_id=' . $class_id . '&student_id=' . $student_id . '&periods=' . urlencode($periods_qs));
+        exit();
     }
     if ($waived_total > 0) {
-        $sfc_stu_stmt2 = $pdo->prepare("SELECT student_id, name_en FROM students WHERE id = ?");
-        $sfc_stu_stmt2->execute([$student_id]);
-        $sfc_stu2 = $sfc_stu_stmt2->fetch();
-        $sfc_stu_lbl2 = $sfc_stu2 ? ($sfc_stu2['student_id'] . ' - ' . $sfc_stu2['name_en']) : "#{$student_id}";
+        $sfc_stu_lbl2 = $sfc_stu['student_id'] . ' - ' . $sfc_stu['name_en'];
         sec_log_activity($pdo, 'Finance', 'Create', "Instant Waiver (Fees Collection থেকে): {$sfc_stu_lbl2}, পরিমাণ ৳" . sfc_money($waived_total) . " (Folio: {$folio_no})");
     }
 
     if ($count > 0) {
-        $sfc_stu_stmt = $pdo->prepare("SELECT student_id, name_en FROM students WHERE id = ?");
-        $sfc_stu_stmt->execute([$student_id]);
-        $sfc_stu = $sfc_stu_stmt->fetch();
-        $sfc_stu_lbl = $sfc_stu ? ($sfc_stu['student_id'] . ' - ' . $sfc_stu['name_en']) : "#{$student_id}";
+        $sfc_stu_lbl = $sfc_stu['student_id'] . ' - ' . $sfc_stu['name_en'];
         sec_log_activity($pdo, 'Finance', 'Create', "Student Fees Collection: {$sfc_stu_lbl}, Period: " . implode(', ', $collected_period_names) . ", পরিমাণ ৳" . sfc_money($collected_total) . " (Folio: {$folio_no})");
         fc_send_receipt_sms($pdo, $student_id, $folio_no, $receipt_token, $collected_total, $collected_head_names);
     }

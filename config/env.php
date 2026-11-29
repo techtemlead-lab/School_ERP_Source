@@ -16,3 +16,17 @@ if (!defined('ERP_ENV_LOADED')) {
 function erp_env(string $key, string $default = ''): string {
     $value = getenv($key); return $value === false ? $default : $value;
 }
+function erp_env_nonempty(string $key, string $default = ''): string {
+    $value = getenv($key);
+    if ($value === false) return $default;
+    return trim($value) === '' ? $default : $value;
+}
+function erp_once_per_pdo(PDO $pdo, string $key): bool {
+    static $seen = null;
+    if ($seen === null) { $seen = new SplObjectStorage(); }
+    $bag = $seen->offsetExists($pdo) ? $seen[$pdo] : [];
+    if (!empty($bag[$key])) { return false; }
+    $bag[$key] = true;
+    $seen[$pdo] = $bag;
+    return true;
+}
