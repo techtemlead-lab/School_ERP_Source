@@ -27,13 +27,15 @@ try {
     exit;
 }
 
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS attendance_agent_settings (
-        id INT PRIMARY KEY,
-        secret VARCHAR(64) NOT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
+if (erp_once_per_pdo($pdo, 'zk_agent_tbl')) {
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS attendance_agent_settings (
+            id INT PRIMARY KEY,
+            secret VARCHAR(64) NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+}
 $stored = $pdo->query("SELECT secret FROM attendance_agent_settings WHERE id = 1")->fetchColumn();
 if (!$stored) {
     $stored = bin2hex(random_bytes(16));
@@ -42,8 +44,8 @@ if (!$stored) {
     if ($reread) { $stored = $reread; }
 }
 
-$secret = $_GET['secret'] ?? '';
-if (!$stored || !hash_equals((string) $stored, (string) $secret)) {
+$secret = (string) ($_SERVER['HTTP_X_ZK_SECRET'] ?? $_GET['secret'] ?? '');
+if (!$stored || $secret === '' || !hash_equals((string) $stored, $secret)) {
     http_response_code(401);
     echo json_encode(['status' => 'error', 'message' => 'Invalid secret']);
     exit;

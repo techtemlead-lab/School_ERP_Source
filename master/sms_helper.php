@@ -7,9 +7,12 @@
 // smsSendDueReminder() / smsSendPaymentSuccess() call করলেই হবে।
 // ══════════════════════════════════════════════════════════════
 
+require_once __DIR__ . '/../config/http_security.php';
+
 function saasSmsEnsureTables($pdo) {
-    static $done = false;
-    if ($done) return;
+    if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'saas_sms_tables')) {
+        return;
+    }
     $pdo->exec("CREATE TABLE IF NOT EXISTS saas_sms_logs (
         id INT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT DEFAULT NULL,
@@ -22,7 +25,6 @@ function saasSmsEnsureTables($pdo) {
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     ensureSaasSettingsTable($pdo);
-    $done = true;
 }
 
 function getSaasSmsSetting($pdo, $key, $default = '') {
@@ -31,16 +33,23 @@ function getSaasSmsSetting($pdo, $key, $default = '') {
         $s = $pdo->prepare("SELECT setting_value FROM saas_settings WHERE setting_key=?");
         $s->execute(['sms_' . $key]);
         $r = $s->fetchColumn();
-        return ($r !== false && $r !== '') ? $r : $default;
+        if ($r === false || $r === '') { return $default; }
+        if ($key === 'api_key') { return (string) erp_secret_decrypt((string) $r); }
+        return $r;
     } catch (Exception $e) { return $default; }
 }
 
 function saveSaasSmsSettings($pdo, array $values) {
     ensureSaasSettingsTable($pdo);
     foreach ($values as $key => $val) {
+        $clean = trim((string) $val);
+        if ($key === 'api_key') {
+            if ($clean === '') { continue; }
+            $clean = (string) erp_secret_encrypt($clean);
+        }
         $pdo->prepare("INSERT INTO saas_settings (setting_key, setting_value) VALUES (?,?)
             ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value)")
-            ->execute(['sms_' . $key, trim($val)]);
+            ->execute(['sms_' . $key, $clean]);
     }
 }
 
@@ -81,32 +90,33 @@ function sendSaasSMS($pdo, $phone, $message, $type = 'manual', $tenantId = null)
     if (!empty($senderId) && !empty($senderParam)) $params[$senderParam] = $senderId;
 
     try {
-        $ch = curl_init();
-        if ($method === 'POST') {
-            curl_setopt($ch, CURLOPT_URL, $apiUrl);
-            curl_setopt($ch, CURLOPT_POST, true);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($params));
+        $targetUrl = ($method === 'POST')
+            ? $apiUrl
+            : ($apiUrl . (str_contains($apiUrl, '?') ? '&' : '?') . http_build_query($params));
+        [$ch, $ssrfErr] = erp_safe_curl_init($targetUrl, 15);
+        if (!$ch) {
+            $errorMsg = 'অবৈধ Gateway URL: ' . ($ssrfErr ?: 'blocked');
         } else {
-            curl_setopt($ch, CURLOPT_URL, $apiUrl . '?' . http_build_query($params));
-        }
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        $response = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $curlErr  = curl_error($ch);
-        curl_close($ch);
-
-        if ($curlErr) {
-            $errorMsg = 'cURL Error: ' . $curlErr;
-        } elseif ($httpCode >= 200 && $httpCode < 300) {
-            if (empty($successKw) || stripos((string) $response, $successKw) !== false) {
-                $status = 'sent';
-            } else {
-                $errorMsg = 'Response: ' . substr((string) $response, 0, 150);
+            if ($method === 'POST') {
+                curl_setopt($ch, CURLOPT_POST, true);
+                curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($params));
             }
-        } else {
-            $errorMsg = 'HTTP ' . $httpCode . ': ' . substr((string) $response, 0, 150);
+            $response = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlErr  = curl_error($ch);
+            curl_close($ch);
+
+            if ($curlErr) {
+                $errorMsg = 'cURL Error: ' . $curlErr;
+            } elseif ($httpCode >= 200 && $httpCode < 300) {
+                if (empty($successKw) || stripos((string) $response, $successKw) !== false) {
+                    $status = 'sent';
+                } else {
+                    $errorMsg = 'Gateway প্রত্যাশিত success keyword দেয়নি।';
+                }
+            } else {
+                $errorMsg = 'Gateway HTTP ' . $httpCode . ' ত্রুটি দিয়েছে।';
+            }
         }
     } catch (Exception $e) {
         $errorMsg = $e->getMessage();
@@ -115,7 +125,7 @@ function sendSaasSMS($pdo, $phone, $message, $type = 'manual', $tenantId = null)
     $pdo->prepare("INSERT INTO saas_sms_logs (tenant_id,recipient,message,type,status,error_msg,created_by) VALUES (?,?,?,?,?,?,?)")
         ->execute([$tenantId, $phone, $message, $type, $status, $errorMsg, $userId]);
 
-    return ['success' => $status === 'sent', 'status' => $status, 'error' => $errorMsg, 'response' => $response];
+    return ['success' => $status === 'sent', 'status' => $status, 'error' => $errorMsg];
 }
 
 // ── বকেয়া বিল রিমাইন্ডার — subscription_ends_at এর কাছাকাছি tenant-দের জন্য ──

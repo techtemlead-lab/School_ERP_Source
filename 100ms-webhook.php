@@ -13,19 +13,32 @@
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/config/live_class_100ms.php';
 
-lc_ensure_recording_jobs_table($pdo);
 header('Content-Type: application/json');
 
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['ok' => false, 'error' => 'method not allowed']);
+    exit();
+}
+
 $expected_token = lc_ensure_webhook_secret($pdo);
-$given_token = $_GET['token'] ?? '';
-if (!hash_equals($expected_token, (string) $given_token)) {
+$given_token = (string) ($_SERVER['HTTP_X_WEBHOOK_TOKEN'] ?? '');
+if ($given_token === '' && !empty($_SERVER['HTTP_AUTHORIZATION']) && preg_match('/^Bearer\s+(\S+)$/i', (string) $_SERVER['HTTP_AUTHORIZATION'], $bm)) {
+    $given_token = $bm[1];
+}
+if ($given_token === '') {
+    $given_token = (string) ($_GET['token'] ?? '');
+}
+if ($expected_token === '' || !hash_equals($expected_token, $given_token)) {
     http_response_code(401);
     echo json_encode(['ok' => false, 'error' => 'invalid token']);
     exit();
 }
 
-$raw = file_get_contents('php://input');
-$payload = json_decode($raw, true);
+lc_ensure_recording_jobs_table($pdo);
+
+$raw = file_get_contents('php://input', false, null, 0, 1048576);
+$payload = json_decode((string) $raw, true);
 if (!is_array($payload)) {
     http_response_code(400);
     echo json_encode(['ok' => false, 'error' => 'invalid json']);
@@ -40,8 +53,8 @@ if (($payload['type'] ?? '') !== 'beam.recording.success') {
 }
 
 $data = $payload['data'] ?? [];
-$room_id = $data['room_id'] ?? '';
-$recording_url = $data['recording_presigned_url'] ?? '';
+$room_id = is_string($data['room_id'] ?? null) ? trim($data['room_id']) : '';
+$recording_url = is_string($data['recording_presigned_url'] ?? null) ? trim($data['recording_presigned_url']) : '';
 
 if ($room_id === '' || $recording_url === '') {
     http_response_code(200); // 100ms কে retry করানো এড়াতে 200, কিন্তু কাজ হবে না
@@ -49,13 +62,33 @@ if ($room_id === '' || $recording_url === '') {
     exit();
 }
 
+$urlCheck = erp_validate_outbound_url($recording_url, ['https']);
+if (!$urlCheck['ok']) {
+    http_response_code(400);
+    echo json_encode(['ok' => false, 'error' => 'invalid recording_url']);
+    exit();
+}
+
 $class_stmt = $pdo->prepare("SELECT id FROM elearning_live_classes WHERE room_id = ? LIMIT 1");
 $class_stmt->execute([$room_id]);
 $live_class_id = $class_stmt->fetchColumn();
+if (!$live_class_id) {
+    http_response_code(404);
+    echo json_encode(['ok' => false, 'error' => 'unknown room_id']);
+    exit();
+}
+
+$dup = $pdo->prepare("SELECT id FROM elearning_recording_jobs WHERE room_id = ? AND recording_url = ? LIMIT 1");
+$dup->execute([$room_id, $recording_url]);
+if ($dup->fetchColumn()) {
+    http_response_code(200);
+    echo json_encode(['ok' => true, 'duplicate' => true]);
+    exit();
+}
 
 $pdo->prepare(
     "INSERT INTO elearning_recording_jobs (live_class_id, room_id, recording_url, status) VALUES (?, ?, ?, 'pending')"
-)->execute([$live_class_id ?: null, $room_id, $recording_url]);
+)->execute([(int) $live_class_id, $room_id, $recording_url]);
 
 http_response_code(200);
 echo json_encode(['ok' => true]);

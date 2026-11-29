@@ -108,18 +108,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // ── SMS Gateway সেভ ──
         if ($action === 'save_sms') {
             $activeTab = 'sms';
-            saveSaasSmsSettings($pdo_master, [
-                'api_url'         => $_POST['api_url']         ?? '',
-                'api_key'         => $_POST['api_key']         ?? '',
-                'sender_id'       => $_POST['sender_id']       ?? '',
-                'param_phone'     => $_POST['param_phone']     ?? 'to',
-                'param_message'   => $_POST['param_message']   ?? 'message',
-                'param_apikey'    => $_POST['param_apikey']    ?? 'api_key',
-                'param_sender'    => $_POST['param_sender']    ?? 'sender_id',
-                'method'          => $_POST['method']          ?? 'GET',
-                'success_keyword' => $_POST['success_keyword'] ?? '',
-            ]);
-            $success = 'SMS Gateway সেভ হয়েছে।';
+            require_once __DIR__ . '/../config/http_security.php';
+            $smsUrl = trim($_POST['api_url'] ?? '');
+            if ($smsUrl !== '') {
+                $chkSms = erp_validate_outbound_url($smsUrl);
+                if (!$chkSms['ok']) {
+                    $error = 'অবৈধ SMS Gateway API URL: ' . $chkSms['error'];
+                }
+            }
+            if ($error === '') {
+                saveSaasSmsSettings($pdo_master, [
+                    'api_url'         => $smsUrl,
+                    'api_key'         => $_POST['api_key']         ?? '',
+                    'sender_id'       => $_POST['sender_id']       ?? '',
+                    'param_phone'     => $_POST['param_phone']     ?? 'to',
+                    'param_message'   => $_POST['param_message']   ?? 'message',
+                    'param_apikey'    => $_POST['param_apikey']    ?? 'api_key',
+                    'param_sender'    => $_POST['param_sender']    ?? 'sender_id',
+                    'method'          => $_POST['method']          ?? 'GET',
+                    'success_keyword' => $_POST['success_keyword'] ?? '',
+                ]);
+                $success = 'SMS Gateway সেভ হয়েছে।';
+            }
         }
 
         // ── টেস্ট SMS পাঠানো ──
@@ -376,7 +386,7 @@ require_once __DIR__ . '/_layout_top.php';
                     </div>
                     <div class="col-md-6">
                         <label class="form-label small fw-bold">API Key</label>
-                        <input type="text" name="api_key" class="form-control" value="<?php echo htmlspecialchars(getSaasSmsSetting($pdo_master, 'api_key')); ?>">
+                        <input type="password" name="api_key" class="form-control" autocomplete="new-password" placeholder="<?php echo getSaasSmsSetting($pdo_master, 'api_key') !== '' ? '••••••• (বদলাতে না চাইলে খালি রাখুন)' : 'API Key লিখুন'; ?>">
                     </div>
                     <div class="col-md-6">
                         <label class="form-label small fw-bold">Sender ID (ঐচ্ছিক)</label>
@@ -384,7 +394,7 @@ require_once __DIR__ . '/_layout_top.php';
                     </div>
                     <div class="col-md-3">
                         <label class="form-label small fw-bold">Phone Param নাম</label>
-                        <input type="tel" name="param_phone" class="form-control phone-11" inputmode="numeric" maxlength="11" pattern="[0-9]{11}" title="১১ ডিজিটের মোবাইল নম্বর দিন" value="<?php echo htmlspecialchars(getSaasSmsSetting($pdo_master, 'param_phone', 'to')); ?>">
+                        <input type="text" name="param_phone" class="form-control" value="<?php echo htmlspecialchars(getSaasSmsSetting($pdo_master, 'param_phone', 'to')); ?>">
                     </div>
                     <div class="col-md-3">
                         <label class="form-label small fw-bold">Message Param নাম</label>
