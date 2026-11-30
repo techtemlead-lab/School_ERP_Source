@@ -7,27 +7,54 @@
 ?>
 <style>
 .intl-site-header {
-    background: rgba(255, 255, 255, 0.94);
+    background: rgba(255, 255, 255, 0.96);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     border-bottom: 1px solid rgba(15, 23, 42, 0.08);
-    position: sticky; top: 0; z-index: 1020; padding: 10px 5%;
+    position: sticky; top: 0; z-index: 1020;
+    padding: 10px clamp(14px, 2.2vw, 34px);
 }
 .intl-hdr-inner {
-    max-width: 1240px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 18px;
+    max-width: 1640px; margin: 0 auto;
+    display: flex; align-items: center; justify-content: space-between;
+    gap: clamp(12px, 1.5vw, 24px);
 }
-.intl-brand { display: flex; align-items: center; gap: 12px; text-decoration: none; min-width: 0; }
+.intl-brand {
+    display: flex; align-items: center; gap: 10px;
+    text-decoration: none; min-width: 0; flex: 0 1 auto;
+}
+.intl-brand .site-logo {
+    height: 46px; width: auto; max-height: 48px;
+    flex-shrink: 0; object-fit: contain;
+}
+.intl-brand-text { min-width: 0; }
 .intl-brand-text h1 {
-    margin: 0; font-size: clamp(16px, 1.8vw, 20px); font-weight: 800; color: var(--pub-primary);
-    letter-spacing: -0.3px; line-height: 1.2;
+    margin: 0;
+    font-size: clamp(13.5px, 1.08vw, 17px);
+    font-weight: 800; color: var(--pub-primary);
+    letter-spacing: -0.25px; line-height: 1.22;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.intl-brand-text p { margin: 2px 0 0; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.9px; color: #64748b; font-weight: 700; }
+.intl-brand-text p {
+    margin: 2px 0 0;
+    font-size: clamp(9.5px, 0.72vw, 11px);
+    text-transform: uppercase; letter-spacing: 0.45px;
+    color: #64748b; font-weight: 700; line-height: 1.2;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .intl-nav-links {
-    list-style: none; margin: 0; padding: 0; display: flex; align-items: center; gap: 22px;
+    list-style: none; margin: 0; padding: 0;
+    display: flex; align-items: center;
+    gap: clamp(10px, 1.25vw, 22px);
+    flex-shrink: 0;
 }
+.intl-nav-links li { flex-shrink: 0; }
 .intl-nav-links a {
-    text-decoration: none; color: #1e293b; font-size: 14px; font-weight: 600;
+    display: inline-block;
+    text-decoration: none; color: #1e293b;
+    font-size: clamp(12.5px, 0.92vw, 14px); font-weight: 600;
     padding: 6px 0; position: relative; transition: color 0.2s;
+    white-space: nowrap;
 }
 .intl-nav-links a::after {
     content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
@@ -36,42 +63,89 @@
 .intl-nav-links a:hover, .intl-nav-links a.active { color: var(--pub-primary); }
 .intl-nav-links a:hover::after, .intl-nav-links a.active::after { transform: scaleX(1); }
 
-.intl-right-tools { display: flex; align-items: center; gap: 10px; }
+.intl-right-tools { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .intl-lang-btn {
-    border: 1px solid #cbd5e1; border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700;
+    border: 1px solid #cbd5e1; border-radius: 999px;
+    padding: 6px 11px; font-size: 12px; font-weight: 700;
     color: var(--pub-primary); text-decoration: none; background: #f8fafc;
+    white-space: nowrap; transition: border-color 0.2s, background 0.2s;
 }
+.intl-lang-btn:hover { border-color: var(--pub-primary); background: #ffffff; }
 .intl-apply-pill {
-    background: var(--pub-primary); color: var(--pub-on-primary); padding: 9px 18px; border-radius: 999px;
-    text-decoration: none; font-size: 13px; font-weight: 700; white-space: nowrap;
+    background: var(--pub-primary); color: var(--pub-on-primary);
+    padding: 8px 15px; border-radius: 999px;
+    text-decoration: none; font-size: 12.5px; font-weight: 700;
+    white-space: nowrap; transition: filter 0.18s;
 }
+.intl-apply-pill:hover { filter: brightness(1.08); }
 .intl-portal-btn {
     background: transparent; border: 1.5px solid var(--pub-primary); color: var(--pub-primary);
-    padding: 8px 14px; border-radius: 999px; font-size: 13px; font-weight: 700; cursor: pointer; font-family: inherit;
+    padding: 7px 13px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+    cursor: pointer; font-family: inherit; white-space: nowrap;
+    transition: background 0.18s, color 0.18s;
 }
+.intl-portal-btn:hover { background: var(--pub-primary); color: var(--pub-on-primary); }
 .intl-dd-wrap { position: relative; }
 .intl-dd-menu {
-    display: none; position: absolute; right: 0; top: 100%; margin-top: 8px; min-width: 180px;
-    background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: 0 18px 40px rgba(15,23,42,0.14); overflow: hidden; z-index: 2100;
+    display: none; position: absolute; right: 0; top: 100%; margin-top: 8px; min-width: 185px;
+    background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px;
+    box-shadow: 0 18px 40px rgba(15,23,42,0.14); overflow: hidden; z-index: 2100;
 }
 .intl-dd-menu a { display: block; padding: 11px 16px; color: #0f172a; text-decoration: none; font-size: 13.5px; font-weight: 600; border-bottom: 1px solid #f1f5f9; }
 .intl-dd-menu a:last-child { border-bottom: none; }
 .intl-dd-menu a:hover { background: var(--pub-surface); color: var(--pub-primary); }
 .intl-dd-wrap.open .intl-dd-menu { display: block; }
 
+.intl-mob-actions { display: none; align-items: center; gap: 8px; flex-shrink: 0; }
 .intl-menu-btn {
-    display: none; background: var(--pub-primary); color: var(--pub-on-primary); border: none;
-    width: 40px; height: 40px; border-radius: 50%; cursor: pointer; align-items: center; justify-content: center; font-size: 16px;
+    display: inline-flex; background: var(--pub-primary); color: var(--pub-on-primary); border: none;
+    width: 40px; height: 40px; border-radius: 50%; cursor: pointer;
+    align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0;
 }
 .intl-drawer {
-    display: none; background: #0f172a; color: #f8fafc; padding: 20px 5%; border-top: 1px solid rgba(255,255,255,0.1);
+    display: none; background: #0f172a; color: #f8fafc; padding: 18px clamp(16px, 4vw, 32px) 22px;
+    border-top: 1px solid rgba(255,255,255,0.1);
 }
-.intl-drawer.is-open { display: grid; gap: 10px; }
-.intl-drawer a { color: #f8fafc; text-decoration: none; font-size: 15px; font-weight: 600; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.08); }
+.intl-drawer.is-open { display: grid; gap: 6px; }
+.intl-drawer a {
+    color: #f8fafc; text-decoration: none; font-size: 15px; font-weight: 600;
+    padding: 10px 4px; border-bottom: 1px solid rgba(255,255,255,0.08);
+}
+.intl-drawer-cta {
+    margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px;
+}
+.intl-drawer-cta a {
+    border: none; border-radius: 999px; padding: 9px 16px; font-size: 13.5px; font-weight: 700;
+    background: rgba(255,255,255,0.12); color: #ffffff;
+}
+.intl-drawer-cta a.is-primary {
+    background: var(--pub-accent); color: var(--pub-on-accent);
+}
 
-@media (max-width: 1024px) {
+@media (max-width: 1360px) {
+    .intl-hdr-inner { gap: 12px; }
+    .intl-brand { gap: 8px; }
+    .intl-brand .site-logo { height: 42px; }
+    .intl-nav-links { gap: 11px; }
+    .intl-nav-links a { font-size: 12.5px; }
+    .intl-apply-pill { padding: 7px 12px; font-size: 12px; }
+    .intl-portal-btn { padding: 6px 11px; font-size: 12px; }
+    .intl-lang-btn { padding: 5px 9px; font-size: 11.5px; }
+}
+@media (max-width: 1180px) {
     .intl-nav-links, .intl-right-tools { display: none; }
-    .intl-menu-btn { display: inline-flex; }
+    .intl-mob-actions { display: inline-flex; }
+    .intl-brand-text h1 { font-size: clamp(15px, 2.2vw, 18px); }
+    .intl-brand-text p { font-size: 10.5px; }
+}
+@media (max-width: 560px) {
+    .intl-site-header { padding: 8px 12px; }
+    .intl-brand .site-logo { height: 38px; }
+    .intl-brand-text h1 {
+        font-size: 13.5px; white-space: normal;
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    }
+    .intl-brand-text p { font-size: 9.5px; letter-spacing: 0.25px; }
 }
 
 /* Inner-page Hero Editorial Aesthetic */
@@ -127,7 +201,12 @@ body.theme-international .pub-breadcrumb a { color: var(--pub-accent-ink); }
             </div>
         </div>
 
-        <button type="button" class="intl-menu-btn" id="intlDrawerBtn" aria-label="Menu"><i class="fa-solid fa-bars"></i></button>
+        <div class="intl-mob-actions">
+            <a href="<?php echo current_lang() === 'bn' ? lang_switch_url('en') : lang_switch_url('bn'); ?>" class="intl-lang-btn">
+                <?php echo current_lang() === 'bn' ? 'EN' : 'বাংলা'; ?>
+            </a>
+            <button type="button" class="intl-menu-btn" id="intlDrawerBtn" aria-label="Menu" aria-expanded="false"><i class="fa-solid fa-bars"></i></button>
+        </div>
     </div>
 </header>
 
@@ -139,19 +218,23 @@ body.theme-international .pub-breadcrumb a { color: var(--pub-accent-ink); }
     <a href="events.php"><?php echo t('nav_events'); ?></a>
     <a href="academic_result.php"><?php echo t('nav_result'); ?></a>
     <a href="contact.php"><?php echo t('nav_contact'); ?></a>
-    <?php if ($hdr_admission_on): ?>
-        <a href="admission_form.php" style="color:var(--pub-accent);"><?php echo t('admission_apply_btn'); ?></a>
-    <?php endif; ?>
-    <div style="display:flex;gap:10px;padding-top:8px;">
-        <a href="<?php echo lang_switch_url('bn'); ?>" style="border:none;">বাংলা</a>
-        <a href="<?php echo lang_switch_url('en'); ?>" style="border:none;">English</a>
+    <div class="intl-drawer-cta">
+        <?php if ($hdr_admission_on): ?>
+            <a href="admission_form.php" class="is-primary"><?php echo t('admission_apply_btn'); ?></a>
+        <?php endif; ?>
+        <?php foreach ($hdr_login_links as $ll): ?>
+            <a href="<?php echo $ll['href']; ?>"><?php echo $ll['label']; ?></a>
+        <?php endforeach; ?>
     </div>
 </div>
 
 <script>
 (function(){
     var db = document.getElementById('intlDrawerBtn'), dw = document.getElementById('intlDrawer');
-    if (db && dw) db.addEventListener('click', function(){ dw.classList.toggle('is-open'); });
+    if (db && dw) db.addEventListener('click', function(){
+        var open = dw.classList.toggle('is-open');
+        db.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
     var pb = document.getElementById('intlPortalBtn');
     if (pb) pb.addEventListener('click', function(e){
         e.stopPropagation();
