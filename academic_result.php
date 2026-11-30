@@ -1,6 +1,6 @@
 <?php
 // academic_result.php - পাবলিক পেজ: "ফলাফল > Academic Result"
-// Roll No / Student ID দিলে সরাসরি ঐ শিক্ষার্থীর মার্কশিট; ফাঁকা রাখলে ঐ ক্লাসের পূর্ণ মেরিট/রেজাল্ট তালিকা।
+// Session, Class, Shift, Section, Term ও Roll No / Student ID দিয়ে শিক্ষার্থীর ফলাফল/মার্কশিট অনুসন্ধান।
 require_once __DIR__ . '/config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
@@ -14,6 +14,7 @@ $ws = ws_get($pdo);
 $setup_incomplete = false;
 $inst = ['institute_name' => 'Your School Name', 'logo_path' => '', 'phone_number' => '', 'eiin_no' => '', 'favicon_path' => ''];
 $branches = $sessions = $classes = $shifts = $sections = $terms = $parts = [];
+$fallback_class_shifts = [];
 try {
     $instRow = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
     if ($instRow) {
@@ -23,9 +24,38 @@ try {
     $sessions = $pdo->query("SELECT id, session_name, is_current_session FROM academic_sessions ORDER BY is_current_session DESC, session_name DESC")->fetchAll(PDO::FETCH_ASSOC);
     $classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll(PDO::FETCH_ASSOC);
     $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll(PDO::FETCH_ASSOC);
-    $sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll(PDO::FETCH_ASSOC);
+    $secHasBranch = (bool) $pdo->query("SHOW COLUMNS FROM academic_sections LIKE 'branch_id'")->fetch();
+    $secSql = $secHasBranch
+        ? "SELECT id, section_name, class_id, COALESCE(shift_id, 0) AS shift_id, COALESCE(branch_id, 0) AS branch_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC"
+        : "SELECT id, section_name, class_id, COALESCE(shift_id, 0) AS shift_id, 0 AS branch_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC";
+    $sections = $pdo->query($secSql)->fetchAll(PDO::FETCH_ASSOC);
     $terms    = $pdo->query("SELECT id, term_name, session_id FROM exam_terms WHERE status = 'Active' AND website_result_publish = 1 ORDER BY rank ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
     $parts    = $pdo->query("SELECT id, part_name, session_id FROM exam_parts WHERE status = 'Active' ORDER BY rank ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+
+    // যেসব ক্লাসের academic_sections-এ shift_id সেট করা নেই, তাদের জন্য students টেবিল থেকে ফলব্যাক শিফট ম্যাপিং
+    $secShiftByClass = [];
+    foreach ($sections as $scRow) {
+        $scCid = (int) $scRow['class_id'];
+        $scSid = (int) $scRow['shift_id'];
+        if ($scCid > 0 && $scSid > 0) {
+            $secShiftByClass[$scCid][$scSid] = true;
+        }
+    }
+    try {
+        $stuShiftRows = $pdo->query("SELECT DISTINCT class_id, shift_id FROM students WHERE status = 'Active' AND class_id > 0 AND shift_id > 0")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($stuShiftRows as $ssr) {
+            $scCid = (int) $ssr['class_id'];
+            $scSid = (int) $ssr['shift_id'];
+            if (empty($secShiftByClass[$scCid])) {
+                $fallback_class_shifts[$scCid][$scSid] = $scSid;
+            }
+        }
+        foreach ($fallback_class_shifts as $cidKey => $sidMap) {
+            $fallback_class_shifts[$cidKey] = array_values($sidMap);
+        }
+    } catch (Throwable $ignore) {
+        $fallback_class_shifts = [];
+    }
 } catch (Throwable $e) {
     error_log('academic_result.php setup check failed: ' . $e->getMessage());
     $setup_incomplete = true;
@@ -71,8 +101,57 @@ if ($searched && !$setup_incomplete) {
         if ($f_class <= 0) {
             $errors['class'] = t('ar_err_class') !== 'ar_err_class' ? t('ar_err_class') : 'Class is required';
         }
+        if ($f_class > 0) {
+            $eligible_shift_ids = [];
+            foreach ($sections as $scRow) {
+                if ((int) $scRow['class_id'] !== $f_class) {
+                    continue;
+                }
+                if ($f_branch > 0 && (int) $scRow['branch_id'] > 0 && (int) $scRow['branch_id'] !== $f_branch) {
+                    continue;
+                }
+                if ((int) $scRow['shift_id'] > 0) {
+                    $eligible_shift_ids[(int) $scRow['shift_id']] = true;
+                }
+            }
+            if (!$eligible_shift_ids && !empty($fallback_class_shifts[$f_class])) {
+                foreach ($fallback_class_shifts[$f_class] as $fbSid) {
+                    $eligible_shift_ids[(int) $fbSid] = true;
+                }
+            }
+            if ($eligible_shift_ids) {
+                if ($f_shift <= 0 || empty($eligible_shift_ids[$f_shift])) {
+                    $errors['shift'] = current_lang() === 'en' ? 'Shift is required' : 'শিফট সিলেক্ট করা বাধ্যতামূলক';
+                }
+            }
+
+            $eligible_section_ids = [];
+            foreach ($sections as $scRow) {
+                if ((int) $scRow['class_id'] !== $f_class) {
+                    continue;
+                }
+                if ($f_branch > 0 && (int) $scRow['branch_id'] > 0 && (int) $scRow['branch_id'] !== $f_branch) {
+                    continue;
+                }
+                if ($f_shift > 0 && (int) $scRow['shift_id'] > 0 && (int) $scRow['shift_id'] !== $f_shift) {
+                    continue;
+                }
+                if ($eligible_shift_ids && $f_shift <= 0) {
+                    continue;
+                }
+                $eligible_section_ids[(int) $scRow['id']] = true;
+            }
+            if ($eligible_section_ids) {
+                if ($f_section <= 0 || empty($eligible_section_ids[$f_section])) {
+                    $errors['section'] = current_lang() === 'en' ? 'Section is required' : 'সেকশন সিলেক্ট করা বাধ্যতামূলক';
+                }
+            }
+        }
         if ($f_term <= 0) {
             $errors['term'] = t('ar_err_term') !== 'ar_err_term' ? t('ar_err_term') : 'Term is required';
+        }
+        if ($f_student_id <= 0 && $f_roll === '') {
+            $errors['roll'] = current_lang() === 'en' ? 'Roll No / Student ID is required' : 'রোল নং / স্টুডেন্ট আইডি দেওয়া বাধ্যতামূলক';
         }
 
         if (!$errors) {
@@ -272,7 +351,7 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
         <div class="ar-card">
             <div class="ar-card-body">
                 <div class="no-print" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
-                    <a class="ar-back" style="margin:0;" href="academic_result.php?<?php echo http_build_query(array_merge($qs_base, ['search_result' => 1])); ?>">← <?php echo t('ar_search_again'); ?></a>
+                    <a class="ar-back" style="margin:0;" href="academic_result.php?<?php echo http_build_query($qs_base); ?>">← <?php echo t('ar_search_again'); ?></a>
                     <button onclick="window.print()" style="margin:0;"><i class="fa-solid fa-print"></i> <?php echo t('ar_print_btn'); ?></button>
                 </div>
                 <div class="rc-wrap">
@@ -363,13 +442,13 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
                     </div>
                 <?php endif; ?>
                 <?php if (!empty($errors['general'])): ?><div class="ar-alert ar-alert-danger"><?php echo arv($errors['general']); ?></div><?php endif; ?>
-                <form method="GET" action="academic_result.php" id="arForm">
+                <form method="GET" action="academic_result.php" id="arForm" data-no-class-scope>
                     <input type="hidden" name="search_result" value="1">
                     <div class="ar-grid">
                         <?php if ($branches): ?>
                         <div class="ar-field">
                             <label><?php echo t('af_branch'); ?> <span class="req">*</span></label>
-                            <select name="branch_id" <?php echo count($branches) > 1 ? 'required' : ''; ?>>
+                            <select name="branch_id" id="arBranch" <?php echo count($branches) > 1 ? 'required' : ''; ?>>
                                 <?php if (count($branches) > 1): ?><option value=""><?php echo t('af_select_branch'); ?></option><?php endif; ?>
                                 <?php foreach ($branches as $b): ?>
                                     <option value="<?php echo (int) $b['id']; ?>" <?php echo $f_branch === (int) $b['id'] ? 'selected' : ''; ?>><?php echo arv($b['branch_name']); ?></option>
@@ -380,7 +459,7 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
                         <?php endif; ?>
                         <div class="ar-field">
                             <label><?php echo t('af_session'); ?> <span class="req">*</span></label>
-                            <select name="session_id" id="arSession" onchange="filterArDependents()" required>
+                            <select name="session_id" id="arSession" required>
                                 <option value=""><?php echo t('af_select_session'); ?></option>
                                 <?php foreach ($sessions as $s): ?>
                                     <option value="<?php echo (int) $s['id']; ?>" <?php echo $f_session === (int) $s['id'] ? 'selected' : ''; ?>><?php echo arv($s['session_name']); ?></option>
@@ -390,7 +469,7 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
                         </div>
                         <div class="ar-field">
                             <label><?php echo t('af_class'); ?> <span class="req">*</span></label>
-                            <select name="class_id" required>
+                            <select name="class_id" id="arClass" required>
                                 <option value=""><?php echo t('af_select_class'); ?></option>
                                 <?php foreach ($classes as $c): ?>
                                     <option value="<?php echo (int) $c['id']; ?>" <?php echo $f_class === (int) $c['id'] ? 'selected' : ''; ?>><?php echo arv($c['class_name']); ?></option>
@@ -399,22 +478,24 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
                             <?php if (!empty($errors['class'])): ?><div class="err"><?php echo arv($errors['class']); ?></div><?php endif; ?>
                         </div>
                         <div class="ar-field">
-                            <label><?php echo t('af_shift'); ?></label>
-                            <select name="shift_id" data-auto-select="off">
+                            <label><?php echo t('af_shift'); ?> <span class="req" id="arShiftReq">*</span></label>
+                            <select name="shift_id" id="arShift" required>
                                 <option value=""><?php echo t('af_select_shift'); ?></option>
                                 <?php foreach ($shifts as $sh): ?>
                                     <option value="<?php echo (int) $sh['id']; ?>" <?php echo $f_shift === (int) $sh['id'] ? 'selected' : ''; ?>><?php echo arv($sh['shift_name']); ?></option>
                                 <?php endforeach; ?>
                             </select>
+                            <?php if (!empty($errors['shift'])): ?><div class="err"><?php echo arv($errors['shift']); ?></div><?php endif; ?>
                         </div>
                         <div class="ar-field">
-                            <label><?php echo t('af_section'); ?></label>
-                            <select name="section_id" data-auto-select="off">
+                            <label><?php echo t('af_section'); ?> <span class="req" id="arSectionReq">*</span></label>
+                            <select name="section_id" id="arSection" required>
                                 <option value=""><?php echo t('af_select_section'); ?></option>
                                 <?php foreach ($sections as $sc): ?>
-                                    <option value="<?php echo (int) $sc['id']; ?>" data-class="<?php echo (int) $sc['class_id']; ?>" <?php echo $f_section === (int) $sc['id'] ? 'selected' : ''; ?>><?php echo arv($sc['section_name']); ?></option>
+                                    <option value="<?php echo (int) $sc['id']; ?>" data-class="<?php echo (int) $sc['class_id']; ?>" data-shift="<?php echo (int) $sc['shift_id']; ?>" data-branch="<?php echo (int) $sc['branch_id']; ?>" <?php echo $f_section === (int) $sc['id'] ? 'selected' : ''; ?>><?php echo arv($sc['section_name']); ?></option>
                                 <?php endforeach; ?>
                             </select>
+                            <?php if (!empty($errors['section'])): ?><div class="err"><?php echo arv($errors['section']); ?></div><?php endif; ?>
                         </div>
                         <div class="ar-field">
                             <label><?php echo t('ar_term_lbl'); ?> <span class="req">*</span></label>
@@ -436,8 +517,8 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
                             </select>
                         </div>
                         <div class="ar-field">
-                            <label><?php echo t('ar_roll_id_lbl'); ?> <span style="font-weight:400;color:#64748b;">(<?php echo t('ar_roll_id_hint'); ?>)</span></label>
-                            <input type="text" name="roll_no" value="<?php echo arv($f_roll); ?>" placeholder="<?php echo t('ar_roll_id_ph'); ?>">
+                            <label><?php echo t('ar_roll_id_lbl'); ?> <span class="req">*</span></label>
+                            <input type="text" name="roll_no" id="arRoll" value="<?php echo arv($f_roll); ?>" placeholder="<?php echo t('ar_roll_id_ph'); ?>" required>
                             <?php if (!empty($errors['roll'])): ?><div class="err"><?php echo arv($errors['roll']); ?></div><?php endif; ?>
                         </div>
                     </div>
@@ -491,23 +572,138 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
         <?php endif; ?>
     </div>
 
+    <?php
+    $ar_scope_json = json_encode([
+        'shifts'   => array_map(static fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['shift_name']], $shifts),
+        'sections' => array_map(static fn($r) => [
+            'id'        => (int) $r['id'],
+            'name'      => (string) $r['section_name'],
+            'class_id'  => (int) $r['class_id'],
+            'shift_id'  => (int) $r['shift_id'],
+            'branch_id' => (int) $r['branch_id'],
+        ], $sections),
+        'terms'    => array_map(static fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name'], 'session_id' => (int) $r['session_id']], $terms),
+        'parts'    => array_map(static fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['part_name'], 'session_id' => (int) $r['session_id']], $parts),
+        'fallbackClassShifts' => $fallback_class_shifts,
+    ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP);
+    ?>
     <script>
-        function filterArDependents() {
-            const sid = document.getElementById('arSession')?.value || '';
-            [document.getElementById('arTerm'), document.getElementById('arPart')].forEach(sel => {
+        (function () {
+            var SCOPE = <?php echo $ar_scope_json ?: '{}'; ?>;
+            var elBranch  = document.getElementById('arBranch');
+            var elSession = document.getElementById('arSession');
+            var elClass   = document.getElementById('arClass');
+            var elShift   = document.getElementById('arShift');
+            var elSection = document.getElementById('arSection');
+            var elTerm    = document.getElementById('arTerm');
+            var elPart    = document.getElementById('arPart');
+            var elShiftReq   = document.getElementById('arShiftReq');
+            var elSectionReq = document.getElementById('arSectionReq');
+
+            if (!elSession || !elClass) return;
+
+            var phShift   = elShift && elShift.options[0] ? elShift.options[0].textContent : 'Select Shift';
+            var phSection = elSection && elSection.options[0] ? elSection.options[0].textContent : 'Select Section';
+            var phTerm    = elTerm && elTerm.options[0] ? elTerm.options[0].textContent : 'Select Exam Term';
+            var phPart    = elPart && elPart.options[0] ? elPart.options[0].textContent : 'Select Exam Part';
+
+            function notifySS(sel) {
                 if (!sel) return;
-                Array.from(sel.options).forEach(opt => {
-                    if (!opt.value) { opt.hidden = false; opt.disabled = false; return; }
-                    const hide = Boolean(sid && opt.dataset.session !== sid);
-                    opt.hidden = hide;
-                    opt.disabled = hide;
-                    if (hide && opt.selected) { sel.value = ''; }
+                try { sel.dispatchEvent(new CustomEvent('ss:refresh', { bubbles: true })); } catch (e) {}
+            }
+
+            function rebuildSelect(sel, placeholder, items, autoSelectSingle) {
+                if (!sel) return 0;
+                var prev = String(sel.value || '');
+                sel.innerHTML = '';
+                var phOpt = document.createElement('option');
+                phOpt.value = '';
+                phOpt.textContent = placeholder;
+                sel.appendChild(phOpt);
+
+                var foundPrev = false;
+                items.forEach(function (it) {
+                    var opt = document.createElement('option');
+                    opt.value = String(it.id);
+                    opt.textContent = it.name;
+                    if (String(it.id) === prev && prev !== '') {
+                        opt.selected = true;
+                        foundPrev = true;
+                    }
+                    sel.appendChild(opt);
                 });
-            });
-        }
-        filterArDependents();
+
+                if (foundPrev) {
+                    sel.value = prev;
+                } else if (autoSelectSingle && items.length === 1) {
+                    sel.value = String(items[0].id);
+                } else {
+                    sel.value = '';
+                }
+                notifySS(sel);
+                return items.length;
+            }
+
+            function syncArFilters() {
+                var bid = elBranch ? (Number(elBranch.value) || 0) : 0;
+                var sessId = Number(elSession.value) || 0;
+                var cid = Number(elClass.value) || 0;
+
+                // 1) Session -> Term & Part (only show terms/parts belonging to selected session)
+                var validTerms = sessId > 0
+                    ? (SCOPE.terms || []).filter(function (t) { return t.session_id === sessId; })
+                    : [];
+                rebuildSelect(elTerm, phTerm, validTerms, true);
+
+                var validParts = sessId > 0
+                    ? (SCOPE.parts || []).filter(function (p) { return p.session_id === sessId; })
+                    : [];
+                rebuildSelect(elPart, phPart, validParts, false);
+
+                // 2) Class (+ Branch) -> Shift (strictly only shifts available in that class)
+                var validShifts = [];
+                if (cid > 0) {
+                    var shSet = {};
+                    (SCOPE.sections || []).forEach(function (sc) {
+                        if (sc.class_id === cid && (!bid || !sc.branch_id || sc.branch_id === bid) && sc.shift_id > 0) {
+                            shSet[sc.shift_id] = true;
+                        }
+                    });
+                    if (Object.keys(shSet).length === 0 && SCOPE.fallbackClassShifts && SCOPE.fallbackClassShifts[cid]) {
+                        SCOPE.fallbackClassShifts[cid].forEach(function (sidVal) { shSet[sidVal] = true; });
+                    }
+                    validShifts = (SCOPE.shifts || []).filter(function (sh) { return !!shSet[sh.id]; });
+                }
+                rebuildSelect(elShift, phShift, validShifts, true);
+                var shiftRequired = (cid === 0 || validShifts.length > 0);
+                if (elShift) elShift.required = shiftRequired;
+                if (elShiftReq) elShiftReq.style.display = shiftRequired ? '' : 'none';
+
+                // 3) Class + Shift (+ Branch) -> Section (strictly only sections under selected class + shift)
+                var sid = elShift ? (Number(elShift.value) || 0) : 0;
+                var validSections = [];
+                if (cid > 0 && (validShifts.length === 0 || sid > 0)) {
+                    validSections = (SCOPE.sections || []).filter(function (sc) {
+                        if (sc.class_id !== cid) return false;
+                        if (bid > 0 && sc.branch_id > 0 && sc.branch_id !== bid) return false;
+                        if (sid > 0 && sc.shift_id > 0 && sc.shift_id !== sid) return false;
+                        return true;
+                    });
+                }
+                rebuildSelect(elSection, phSection, validSections, true);
+                var secRequired = (cid === 0 || validSections.length > 0);
+                if (elSection) elSection.required = secRequired;
+                if (elSectionReq) elSectionReq.style.display = secRequired ? '' : 'none';
+            }
+
+            if (elBranch)  elBranch.addEventListener('change', syncArFilters);
+            elSession.addEventListener('change', syncArFilters);
+            elClass.addEventListener('change', syncArFilters);
+            if (elShift)   elShift.addEventListener('change', syncArFilters);
+
+            syncArFilters();
+        })();
     </script>
-<?php if (isset($pdo)) { include __DIR__ . '/config/class_scope_filter.php'; } ?>
 <?php require_once __DIR__ . '/config/searchable_select.php'; echo searchable_select_assets(); ?>
 <?php if (is_file(__DIR__ . '/site_footer.php')) { require __DIR__ . '/site_footer.php'; } ?>
 </body>
