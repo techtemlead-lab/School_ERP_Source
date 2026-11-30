@@ -131,42 +131,93 @@ try:
     term_id = int(php(db_head + "echo (int)$pdo->query(\"SELECT id FROM exam_terms ORDER BY id ASC LIMIT 1\")->fetchColumn();", service='worker').decode().strip())
     part_id = int(php(db_head + "echo (int)$pdo->query(\"SELECT id FROM exam_parts ORDER BY id ASC LIMIT 1\")->fetchColumn();", service='worker').decode().strip())
 
-    # 1a. Testimonials, TC, Bonafide & General Certificates
+    # 1a. Testimonials, TC, Bonafide & General Certificates (Multi-Architecture Templates)
     s, t_cfg, _ = demo.get('/admin/index.php?page=print_student_testimonial')
-    check(s == 200 and b'institutional_ribbon' in t_cfg and b'royal_guilloche' in t_cfg and b'cambridge_serif' in t_cfg,
-          'testimonial config exposes new institutional_ribbon, royal_guilloche, and cambridge_serif templates')
-    for tpl in ('institutional_ribbon', 'royal_guilloche', 'cambridge_serif'):
-        s, tr, _ = demo.get('/admin/index.php?page=print_student_testimonial', {
-            'csrf_token': csrf(t_cfg),
-            'generate_testimonial': '1',
-            'student_id': str(stu_meta['id']),
-            'preview_template': tpl,
-            'session_id': str(stu_meta['session_id']),
-            'lang': 'en',
-        })
-        if s == 200 and (b'Testimonial' in tr or b'TESTIMONIAL' in tr):
-            check(True, f'testimonial renders template {tpl}')
-        else:
-            # fallback GET output if POST redirects
-            s2, tr2, _ = demo.get(f"/admin/index.php?page=print_student_testimonial&view=output&student_id={stu_meta['id']}&tpl={tpl}")
-            check(s2 == 200 and (b'Testimonial' in tr2 or b'TESTIMONIAL' in tr2), f'testimonial renders template {tpl}')
+    check(s == 200 and b'tst_mohakali_flagship' in t_cfg and b'tst_cadet_academic' in t_cfg
+          and b'tst_landscape_cambridge' in t_cfg and b'tst_madrasah_emerald' in t_cfg
+          and b'tst_modern_corporate' in t_cfg and b'tst_duo_half_page' in t_cfg,
+          'testimonial config exposes all 6 multi-architecture templates')
+    check(b'value="institutional_ribbon"' not in t_cfg and b'value="royal_guilloche"' not in t_cfg
+          and b'value="cambridge_serif"' not in t_cfg and b'cert-legacy-fixed' not in t_cfg,
+          'testimonial config removed legacy hardcoded template options')
+    for tpl in ('tst_mohakali_flagship', 'tst_cadet_academic', 'tst_landscape_cambridge', 'tst_madrasah_emerald'):
+        s2, tr2, _ = demo.get(f"/admin/index.php?page=print_student_testimonial&view=output&student_id={stu_meta['id']}&tpl={tpl}")
+        check(s2 == 200 and (b'Testimonial' in tr2 or b'TESTIMONIAL' in tr2) and b'cert-legacy-fixed' not in tr2,
+              f'testimonial renders template {tpl} cleanly')
 
     s, tc_cfg, _ = demo.get('/admin/index.php?page=print_transfer_certificate')
-    check(s == 200 and b'style8_ribbon_seal' in tc_cfg and b'style9_guilloche_statutory' in tc_cfg,
-          'transfer certificate exposes style8_ribbon_seal and style9_guilloche_statutory')
+    check(s == 200 and b'tc_mohakali_flagship' in tc_cfg and b'tc_counterfoil_split' in tc_cfg
+          and b'tc_landscape_prestige' in tc_cfg and b'tc_madrasah_bilingual' in tc_cfg
+          and b'tc_cambridge_intl' in tc_cfg and b'tc_compact_slip' in tc_cfg,
+          'transfer certificate exposes all 6 multi-architecture templates')
+    check(b'cert-legacy-fixed' not in tc_cfg and b'value="style1"' not in tc_cfg and b'value="style8_ribbon_seal"' not in tc_cfg,
+          'transfer certificate removed legacy style1..style8 and cert-legacy-fixed')
+    s_tc_save, _, _ = demo.get('/admin/index.php?page=print_transfer_certificate', {
+        'csrf_token': csrf(tc_cfg),
+        'save_template_settings': '1',
+        'template_style': 'tc_counterfoil_split',
+        'paper_size': 'A4',
+        'orientation': 'landscape',
+        'color_mode': 'color',
+    })
+    check(s_tc_save in (200, 302), 'transfer certificate saves counterfoil studio settings')
+    _, tc_saved, _ = demo.get('/admin/index.php?page=print_transfer_certificate')
+    s_tc_post, _, _ = demo.get('/admin/index.php?page=print_transfer_certificate', {
+        'csrf_token': csrf(tc_saved),
+        'generate_certificate': '1',
+        'student_row_id': str(stu_meta['id']),
+        'session_id': str(stu_meta['session_id']),
+        'class_id': str(stu_meta['class_id']),
+        'language': 'en',
+    })
+    s_tc_out, tc_out, _ = demo.get('/admin/index.php?page=print_transfer_certificate&view=output')
+    check(s_tc_post in (200, 302) and s_tc_out == 200
+          and (b'TRANSFER CERTIFICATE' in tc_out or b'Transfer Certificate' in tc_out) and b'COUNTERFOIL' in tc_out,
+          'transfer certificate renders 2-part counterfoil split output')
 
     s, gc_cfg, _ = demo.get('/admin/index.php?page=print_certificate')
-    check(s == 200 and b'bonafide' in gc_cfg and b'style8_ribbon_seal' in gc_cfg and b'style9_guilloche_gold' in gc_cfg,
-          'general certificate adds bonafide type and guilloche/ribbon styles')
+    check(s == 200 and b'bonafide' in gc_cfg and b'cert_landscape_merit' in gc_cfg
+          and b'cert_landscape_achievement' in gc_cfg and b'cert_portrait_bonafide' in gc_cfg
+          and b'cert_landscape_madrasah' in gc_cfg and b'cert_portrait_conduct' in gc_cfg
+          and b'cert_appreciation_honors' in gc_cfg,
+          'general certificate exposes bonafide type and all 6 new multi-orientation templates')
+    check(b'cert-legacy-fixed' not in gc_cfg and b'value="style1"' not in gc_cfg and b'value="style9_guilloche_gold"' not in gc_cfg,
+          'general certificate removed legacy style1..style9 and cert-legacy-fixed')
+    s_gc_save, _, _ = demo.get('/admin/index.php?page=print_certificate', {
+        'csrf_token': csrf(gc_cfg),
+        'save_template_settings': '1',
+        'template_style': 'cert_landscape_madrasah',
+        'paper_size': 'A4',
+        'orientation': 'landscape',
+    })
+    check(s_gc_save in (200, 302), 'general certificate saves madrasah studio settings')
+    _, gc_saved, _ = demo.get('/admin/index.php?page=print_certificate')
+    s_gc_post, _, _ = demo.get('/admin/index.php?page=print_certificate', {
+        'csrf_token': csrf(gc_saved),
+        'generate_certificate': '1',
+        'student_row_id': str(stu_meta['id']),
+        'session_id': str(stu_meta['session_id']),
+        'class_id': str(stu_meta['class_id']),
+        'cert_type': 'bonafide',
+        'language': 'en',
+    })
+    s_gc_out, gc_out, _ = demo.get('/admin/index.php?page=print_certificate&view=output')
+    check(s_gc_post in (200, 302) and s_gc_out == 200
+          and (b'Bonafide' in gc_out or b'BONAFIDE' in gc_out) and b'cert-legacy-fixed' not in gc_out,
+          'general certificate renders madrasah bonafide output cleanly')
 
-    # 1b. Student & Employee ID Cards — Zero Schema Collision & 5 CR80 Styles
+    # 1b. Student & Employee ID Cards — Zero Schema Collision & 7 CR80 Styles + PVC Mode
     s, sid_cfg, _ = demo.get('/admin/index.php?page=print_student_id_card')
-    check(s == 200 and b'modern_lanyard' in sid_cfg and b'royal_crest' in sid_cfg and b'minimal_tech' in sid_cfg,
-          'student ID card exposes 5 CR80 templates')
+    check(s == 200 and b'modern_lanyard' in sid_cfg and b'royal_crest' in sid_cfg and b'minimal_tech' in sid_cfg
+          and b'cambridge_campus_badge' in sid_cfg and b'madrasah_emerald_crest' in sid_cfg
+          and b'pvc_cr80_direct' in sid_cfg,
+          'student ID card exposes all 7 CR80 templates and direct PVC mode')
 
     s, eid_cfg, _ = demo.get('/admin/index.php?page=hr_employee_id_card')
-    check(s == 200 and b'modern_lanyard' in eid_cfg and b'executive_stripe' in eid_cfg,
-          'employee ID card exposes 5 CR80 templates cleanly after student ID card')
+    check(s == 200 and b'modern_lanyard' in eid_cfg and b'executive_stripe' in eid_cfg
+          and b'cambridge_campus_badge' in eid_cfg and b'madrasah_emerald_crest' in eid_cfg
+          and b'pvc_cr80_direct' in eid_cfg,
+          'employee ID card exposes all 7 CR80 templates and direct PVC mode cleanly after student ID card')
 
     s, eid_save, _ = demo.get('/admin/index.php?page=hr_employee_id_card', {
         'csrf_token': csrf(eid_cfg),
@@ -177,6 +228,7 @@ try:
         'qr_side': 'Back',
         'orientation': 'Landscape',
         'template_style': 'modern_lanyard',
+        'print_sheet_mode': 'a4_grid',
         'accent_color': '#0f766e',
         'signature_label': 'Principal Signature',
     })
@@ -197,14 +249,16 @@ try:
     check(s == 200 and b'ribbon_10up' in sp_adm, 'admission seat plan exposes ribbon_10up')
 
     s, rs_cfg, _ = demo.get('/admin/index.php?page=result_settings')
-    check(s == 200 and b'Framed Crest &amp; Highest Marks' in rs_cfg and b'Multi-Term Grand Final' in rs_cfg and b'International (IB / Cambridge)' in rs_cfg,
-          'result settings exposes all 5 report card templates')
+    check(s == 200 and b'Framed Crest &amp; Highest Marks' in rs_cfg and b'Multi-Term Grand Final' in rs_cfg
+          and b'International (IB / Cambridge)' in rs_cfg and b'Madrasah Bilingual Crest' in rs_cfg,
+          'result settings exposes all 6 report card templates')
 
     for rc_tpl, rc_marker in [
         ('School (Classic)', b'sc-watermark'),
         ('Framed Crest & Highest Marks', b'Highest Marks'),
         ('Multi-Term Grand Final', b'Grand Final'),
         ('International (IB / Cambridge)', b'Official Academic Transcript'),
+        ('Madrasah Bilingual Crest', b'Muhtamim'),
     ]:
         php(db_head + "require 'config/report_card_helpers.php';rc_ensure_result_settings_schema($pdo);"
             "$pdo->prepare('UPDATE exam_result_settings SET report_card_template=? WHERE id=1')->execute([" + json.dumps(rc_tpl) + "]);",
@@ -231,10 +285,40 @@ try:
     check(s == 200 and b'Result Summary' in sum_html and b'Boys' in sum_html and b'Girl' in sum_html,
           'new result_summary_report renders school-wide class and gender grade distribution matrix')
 
-    # 1d. Money Receipt 4 Templates, 12-Month Photo Due Matrix, Payslip, Payable Attendance Summary
+    # 1d. Money Receipt 6 Templates, 12-Month Photo Due Matrix, Payslip, Calendar, Routines, Table Print
     s, mr_cfg, _ = demo.get('/admin/index.php?page=finance_money_receipt_settings')
-    check(s == 200 and b'student_photo_ledger' in mr_cfg and b'thermal_pos_80mm' in mr_cfg and b'modern_corporate' in mr_cfg,
-          'money receipt settings exposes 4 templates')
+    check(s == 200 and b'student_photo_ledger' in mr_cfg and b'thermal_pos_80mm' in mr_cfg
+          and b'modern_corporate' in mr_cfg and b'bank_challan_3part' in mr_cfg
+          and b'international_invoice' in mr_cfg and b'color_mode' in mr_cfg,
+          'money receipt settings exposes all 6 templates and color mode')
+
+    s, cal_html, _ = demo.get('/admin/index.php?page=print_academic_calendar&layout=wall_poster_landscape&paper=LEGAL')
+    check(s == 200 and b'wall_poster_landscape' in cal_html and b'compact_list_memo' in cal_html and b'Academic Coordinator' in cal_html,
+          'academic calendar exposes wall_poster_landscape and official memo layouts')
+
+    s, rv_html, _ = demo.get('/admin/index.php?page=routine_view')
+    check(s == 200 and b'routine_view' in rv_html and b'rvDynamicPageStyle' in rv_html,
+          'routine_view loads with enterprise print controls')
+
+    s, er_html, _ = demo.get('/admin/index.php?page=result_exam_routine')
+    check(s == 200 and b'erPrintTpl' in er_html and b'erDynamicPageStyle' in er_html and b'er-rules-box' in er_html,
+          'exam routine exposes print layout switcher and rules styles')
+
+    s, cls_html, _ = demo.get('/admin/index.php?page=academic_class')
+    check(s == 200 and b'tprint-paper-select' in cls_html and b'tprint-theme-select' in cls_html,
+          'global table_print toolbar exposes Paper and Theme controls')
+
+    s, psp_html, _ = demo.get('/admin/index.php?page=payroll_payslip_print')
+    check(s == 200 and b'international_hr_landscape' in psp_html and b'confidential_fold_slip' in psp_html,
+          'payroll_payslip_print exposes international HR and confidential fold templates')
+
+    s, af_html, _ = demo.get('/admin/index.php?page=print_admission_form')
+    check(s == 200 and (b'international_dossier' in af_html or b'Admission' in af_html),
+          'print_admission_form responds HTTP 200 cleanly')
+
+    s, vp_html, _ = demo.get('/admin/index.php?page=finance_voucher_print')
+    check(s == 200 and (b'corporate_audit' in vp_html or b'Voucher' in vp_html or b'Payment' in vp_html),
+          'finance_voucher_print responds HTTP 200 cleanly')
 
     s, due_html, _ = demo.get(
         f"/admin/index.php?page=finance_students_dues&f_session={stu_meta['session_id']}&f_class={stu_meta['class_id']}&view_mode=photo_matrix&search=1"
