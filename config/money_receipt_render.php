@@ -43,19 +43,33 @@ if (!function_exists('mr_valid_templates')) {
         return [
             'classic_stamp' => [
                 'label' => 'Classic Stamp (Default)',
+                'badge' => 'A4 Portrait / Half Slip',
                 'desc'  => 'ঐতিহ্যবাহী PAID/DUE স্ট্যাম্প ও ওয়াটারমার্ক রিসিট',
             ],
             'student_photo_ledger' => [
                 'label' => 'Student Photo Ledger',
+                'badge' => 'A4 Portrait Photo Ledger',
                 'desc'  => 'শিক্ষার্থীর ছবি, বিস্তারিত লেজার ও Payment History টেবিলসহ',
             ],
             'modern_corporate' => [
                 'label' => 'Modern Corporate',
+                'badge' => 'A4 Portrait Executive',
                 'desc'  => 'নেভি/টিল বর্ডার্ড এক্সিকিউটিভ কার্ড, QR ও স্ট্রাকচার্ড টোটাল',
             ],
             'thermal_pos_80mm' => [
                 'label' => 'Thermal POS (80mm / 58mm)',
+                'badge' => '80mm POS Roll',
                 'desc'  => 'POS থার্মাল রোল প্রিন্টার উপযোগী কমপ্যাক্ট রিসিট',
+            ],
+            'bank_challan_3part' => [
+                'label' => 'Bank Challan (3-Part Landscape)',
+                'badge' => 'A4 Landscape 3-Copy',
+                'desc'  => 'Student/Office/Bank 3-কপি পাশাপাশি ব্যাংক জমা স্লিপ (নোট ডিনোমিনেশন বক্সসহ)',
+            ],
+            'international_invoice' => [
+                'label' => 'International Fee Invoice',
+                'badge' => 'A4 Portrait Corporate Invoice',
+                'desc'  => 'আন্তর্জাতিক ইংলিশ-মিডিয়াম/IB/Cambridge স্কুলের Bill-To ইনভয়েস ও পেমেন্ট স্লিপ',
             ],
         ];
     }
@@ -102,6 +116,9 @@ if (!function_exists('mr_ensure_settings_schema')) {
         }
         if (!in_array('show_powered_by', $cols, true)) {
             $pdo->exec("ALTER TABLE finance_money_receipt_settings ADD COLUMN show_powered_by TINYINT(1) NOT NULL DEFAULT 1 AFTER show_signature");
+        }
+        if (!in_array('color_mode', $cols, true)) {
+            $pdo->exec("ALTER TABLE finance_money_receipt_settings ADD COLUMN color_mode VARCHAR(10) NOT NULL DEFAULT 'color' AFTER paper_size");
         }
     }
 }
@@ -597,6 +614,163 @@ if (!function_exists('mr_render_copy')) {
             return ob_get_clean();
         }
 
+        if ($tpl === 'bank_challan_3part') {
+            $first = mr_enrich_student_meta($first);
+            $due_val = $period_due_total !== null ? (float) $period_due_total : 0.0;
+            ob_start();
+            ?>
+            <div class="mr-copy mr-tpl-bank_challan_3part">
+                <?php if ($show_logo && !empty($inst['logo_path'])): ?>
+                    <img src="<?php echo mr_e($logo_prefix . $inst['logo_path']); ?>" class="mr-watermark" alt="">
+                <?php endif; ?>
+                <div class="mr-copy-body mr-bc-card">
+                    <div class="mr-bc-head">
+                        <div class="d-flex align-items-center gap-2">
+                            <?php if ($show_logo && !empty($inst['logo_path'])): ?>
+                                <img src="<?php echo mr_e($logo_prefix . $inst['logo_path']); ?>" style="height:36px;width:auto;object-fit:contain;" alt="">
+                            <?php endif; ?>
+                            <div class="flex-grow-1">
+                                <div class="fw-bold" style="font-size:13px;color:#0f172a;"><?php echo mr_e($inst['institute_name'] ?? 'School Name'); ?></div>
+                                <?php if ($addr_line): ?><div style="font-size:9px;color:#475569;"><?php echo mr_e($addr_line); ?></div><?php endif; ?>
+                            </div>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center mt-1 pt-1 border-top">
+                            <span class="mr-bc-pill">BANK CHALLAN</span>
+                            <span class="mr-bc-copy"><?php echo mr_e($copy_label); ?></span>
+                        </div>
+                    </div>
+
+                    <div class="mr-bc-bank-box">
+                        <div><strong>Bank / Branch:</strong> Institutional Collection Account</div>
+                        <div><strong>Challan No:</strong> <?php echo mr_e($folio_no); ?> &bull; <strong>Date:</strong> <?php echo mr_e(date('d/m/Y', $pay_ts)); ?></div>
+                    </div>
+
+                    <table class="mr-info-grid" style="font-size:10px;margin-bottom:5px;">
+                        <tr><td><span class="mr-lbl">Student Name</span><span class="mr-val" style="font-size:10.5px;"><?php echo mr_e($first['student_name'] ?? '—'); ?></span></td><td><span class="mr-lbl">Student ID / Roll</span><span class="mr-val" style="font-size:10.5px;"><?php echo mr_e(($first['student_code'] ?? '—') . ' / ' . ($first['roll_no'] ?? '—')); ?></span></td></tr>
+                        <tr><td><span class="mr-lbl">Class / Section</span><span class="mr-val" style="font-size:10.5px;"><?php echo mr_e($class_label ?: '—'); ?></span></td><td><span class="mr-lbl">Session / Month</span><span class="mr-val" style="font-size:10.5px;"><?php echo mr_e($paid_for_label ?: ($first['session_name'] ?? '—')); ?></span></td></tr>
+                    </table>
+
+                    <table class="mr-items" style="font-size:10px;">
+                        <thead><tr><th>Sl</th><th>Fee Head</th><th class="text-end">Amount</th></tr></thead>
+                        <tbody>
+                            <?php $sl = 1; foreach ($rows as $r): ?>
+                                <tr><td><?php echo $sl++; ?></td><td><?php echo mr_e($r['ac_head'] ?: '—'); ?></td><td class="text-end"><?php echo mr_money($r['amount']); ?></td></tr>
+                            <?php endforeach; ?>
+                            <tr class="mr-total-row"><td colspan="2" class="text-end">Total Deposited (Tk)</td><td class="text-end"><?php echo mr_money($total_amount); ?></td></tr>
+                        </tbody>
+                    </table>
+
+                    <div class="mr-bc-denom">
+                        <div class="fw-bold" style="font-size:9.5px;color:#334155;">Cash / Cheque Denomination:</div>
+                        <div style="font-size:9px;color:#64748b;">1000 x ___ | 500 x ___ | 200 x ___ | 100 x ___ | Others: ___</div>
+                    </div>
+                    <div class="mr-in-words" style="font-size:9.5px;"><b>In Words:</b> <?php echo mr_e(ucfirst(mr_number_to_words((int) round($total_amount))) . ' Tk. Only'); ?></div>
+                    <?php if ($period_due_total !== null && $due_val > 0.005): ?>
+                        <div class="mr-due-line" style="font-size:10px;"><span>Due Balance</span><span><?php echo mr_money($due_val); ?> Tk</span></div>
+                    <?php endif; ?>
+
+                    <?php if ($show_signature): ?>
+                        <div class="mr-sign-row" style="padding-top:16px;">
+                            <div class="mr-sign" style="font-size:9.5px;"><div class="mr-sign-line" style="width:85px;"></div>Depositor</div>
+                            <div class="mr-sign" style="font-size:9.5px;"><div class="mr-sign-line" style="width:95px;"></div>Bank Officer / Seal</div>
+                        </div>
+                    <?php endif; ?>
+                    <?php echo mr_powered_footer_html($logo_prefix, $show_powered, true); ?>
+                </div>
+            </div>
+            <?php
+            return ob_get_clean();
+        }
+
+        if ($tpl === 'international_invoice') {
+            $first = mr_enrich_student_meta($first);
+            $due_val = $period_due_total !== null ? (float) $period_due_total : 0.0;
+            $inv_status = $due_val > 0.005 ? 'PARTIALLY PAID' : 'PAID IN FULL';
+            ob_start();
+            ?>
+            <div class="mr-copy mr-tpl-international_invoice">
+                <?php if ($show_logo && !empty($inst['logo_path'])): ?>
+                    <img src="<?php echo mr_e($logo_prefix . $inst['logo_path']); ?>" class="mr-watermark" alt="">
+                <?php endif; ?>
+                <div class="mr-copy-body mr-intl-card">
+                    <div class="mr-intl-band">
+                        <div class="d-flex align-items-center gap-2">
+                            <?php if ($show_logo && !empty($inst['logo_path'])): ?>
+                                <img src="<?php echo mr_e($logo_prefix . $inst['logo_path']); ?>" style="width:42px;height:42px;object-fit:contain;background:#fff;border-radius:5px;padding:2px;" alt="">
+                            <?php endif; ?>
+                            <div>
+                                <div class="fw-bold" style="font-size:15px;color:#fff;"><?php echo mr_e($inst['institute_name'] ?? 'School Name'); ?></div>
+                                <?php if ($addr_line): ?><div style="font-size:9.5px;color:#cbd5e1;"><?php echo mr_e($addr_line); ?></div><?php endif; ?>
+                            </div>
+                        </div>
+                        <div class="text-end">
+                            <div style="font-size:12px;font-weight:800;letter-spacing:1px;color:#fbbf24;">FEE INVOICE &amp; RECEIPT</div>
+                            <div style="font-size:9.5px;color:#e2e8f0;">#<?php echo mr_e($folio_no); ?> &bull; <?php echo mr_e($copy_label); ?></div>
+                        </div>
+                    </div>
+
+                    <div class="mr-intl-billto">
+                        <div>
+                            <div class="mr-lbl">Billed To Student</div>
+                            <div class="fw-bold" style="font-size:12px;color:#0f172a;"><?php echo mr_e($first['student_name'] ?? '—'); ?></div>
+                            <div style="font-size:10px;color:#475569;">ID: <?php echo mr_e($first['student_code'] ?? '—'); ?> &bull; Class: <?php echo mr_e($class_label ?: '—'); ?> &bull; Roll: <?php echo mr_e($first['roll_no'] ?? '—'); ?></div>
+                        </div>
+                        <div class="text-end">
+                            <span class="mr-intl-status <?php echo $due_val > 0.005 ? 'due' : 'paid'; ?>"><?php echo $inv_status; ?></span>
+                            <div style="font-size:10px;color:#475569;margin-top:3px;">Date: <?php echo mr_e($pay_date_str); ?> &bull; <?php echo mr_e($first['payment_method'] ?? 'Cash'); ?></div>
+                        </div>
+                    </div>
+
+                    <table class="mr-items mr-intl-table">
+                        <thead><tr><th style="width:32px;">#</th><th>Tuition / Fee Description</th><?php if ($mr_show_wv): ?><th class="text-end">Fee</th><th class="text-end">Waiver</th><?php endif; ?><th class="text-end">Amount (৳)</th></tr></thead>
+                        <tbody>
+                            <?php $sl = 1; foreach ($rows as $r): $rf = $mr_row_fin[(int) $r['id']] ?? null; ?>
+                                <tr>
+                                    <td><?php echo $sl++; ?></td>
+                                    <td><?php echo mr_e($r['ac_head'] ?: '—'); ?></td>
+                                    <?php if ($mr_show_wv): ?>
+                                        <td class="text-end"><?php echo mr_money($rf ? $rf['base'] : $r['amount']); ?></td>
+                                        <td class="text-end"><?php echo mr_money($rf ? $rf['waived'] : 0); ?></td>
+                                    <?php endif; ?>
+                                    <td class="text-end fw-bold"><?php echo mr_money($r['amount']); ?></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+
+                    <div class="mr-mc-totals">
+                        <div class="mr-mc-words">
+                            <div><b>Amount in Words:</b> <?php echo mr_e(ucfirst(mr_number_to_words((int) round($total_amount))) . ' Taka Only'); ?></div>
+                            <div style="font-size:9.5px;color:#64748b;margin-top:2px;">Period: <?php echo mr_e($paid_for_label ?: '—'); ?></div>
+                        </div>
+                        <div class="mr-mc-sum-box">
+                            <?php if ($mr_show_wv): ?>
+                                <div><span>Total Fee</span><span><?php echo mr_money($total_fee); ?></span></div>
+                                <div><span>Scholarship/Waiver</span><span>- <?php echo mr_money($total_waiver); ?></span></div>
+                            <?php endif; ?>
+                            <div class="mr-mc-sum-paid"><strong>Total Paid</strong><strong>৳<?php echo mr_money($total_amount); ?></strong></div>
+                            <?php if ($period_due_total !== null): ?>
+                                <div><span>Balance Due</span><strong style="color:<?php echo $due_val > 0.005 ? '#b91c1c' : '#15803d'; ?>;">৳<?php echo mr_money($due_val); ?></strong></div>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+
+                    <div class="d-flex justify-content-between align-items-end mt-auto pt-3">
+                        <div class="mr-head-qr" id="<?php echo mr_e($qr_id); ?>"></div>
+                        <?php if ($show_signature): ?>
+                            <div class="mr-sign-row flex-grow-1 ps-3" style="padding-top:12px;">
+                                <div class="mr-sign"><div class="mr-sign-line"></div>Bursar / Accounts</div>
+                                <div class="mr-sign"><div class="mr-sign-line"></div>Principal / Head</div>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+                    <?php echo mr_powered_footer_html($logo_prefix, $show_powered); ?>
+                </div>
+            </div>
+            <?php
+            return ob_get_clean();
+        }
+
         // ---- Default: classic_stamp (সম্পূর্ণ অপরিবর্তিত ডিফল্ট + পোলিসি অনুযায়ী Branding footer) ----
         ob_start();
         ?>
@@ -708,17 +882,25 @@ if (!function_exists('mr_render_copy')) {
 
 /** দুই পেজেই (admin প্রিন্ট + public view) হুবহু একই CSS — এক জায়গায় রাখা হলো। */
 if (!function_exists('mr_receipt_css')) {
-    function mr_receipt_css(string $mr_paper, string $receipt_template = ''): string
+    function mr_receipt_css(string $mr_paper, string $receipt_template = '', string $color_mode = ''): string
     {
         $tpl = mr_resolve_template($receipt_template !== '' ? ['receipt_template' => $receipt_template] : []);
         $is_thermal = ($tpl === 'thermal_pos_80mm');
         $is_ledger  = ($tpl === 'student_photo_ledger');
+        $is_challan = ($tpl === 'bank_challan_3part');
+        $cm = $color_mode !== '' ? $color_mode : (string) ($GLOBALS['mr_settings']['color_mode'] ?? 'color');
+        $is_gray = ($cm === 'grayscale');
         ob_start();
         ?>
         * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         body { font-family: Arial, 'Noto Sans Bengali', sans-serif; background: #eef1f5; padding: 16px; }
         .no-print-bar { max-width: 1000px; margin: 0 auto 16px; display: flex; justify-content: space-between; }
-        .mr-sheet { background: #fff; margin: 0 auto 20px; box-shadow: 0 0 8px rgba(0,0,0,0.15); position: relative; display: flex; }
+        .mr-sheet { background: #fff; margin: 0 auto 20px; box-shadow: 0 0 8px rgba(0,0,0,0.15); position: relative; display: flex; <?php echo $is_gray ? 'filter: grayscale(100%) contrast(108%);' : ''; ?> }
+        <?php if ($is_challan): ?>
+        .mr-sheet { width: 297mm !important; min-height: 185mm !important; padding: 6mm !important; flex-direction: row !important; gap: 0; }
+        .mr-copy { border-right: 1.5px dashed #64748b !important; border-bottom: none !important; padding: 0 8px !important; }
+        .mr-copy:last-child { border-right: none !important; }
+        <?php endif; ?>
         .mr-portrait { width: 210mm; min-height: 148mm; padding: 8mm; box-sizing: border-box; }
         .mr-landscape { width: 297mm; min-height: 140mm; padding: 8mm; box-sizing: border-box; }
         .mr-a5 { width: 148mm; min-height: 210mm; padding: 8mm; box-sizing: border-box; }
@@ -839,6 +1021,21 @@ if (!function_exists('mr_receipt_css')) {
         .mr-pos-qr-row { display: flex; justify-content: center; margin: 6px 0 3px; }
         .mr-pos-sign { text-align: center; font-size: 10px; margin-top: 8px; border-top: 1px dotted #000; padding-top: 3px; }
 
+        /* ---- Bank Challan 3-Part & International Invoice ---- */
+        .mr-bc-card { border: 1.5px solid #1e3a8a; border-radius: 5px; padding: 7px 9px; background: #fff; }
+        .mr-bc-head { border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; margin-bottom: 5px; }
+        .mr-bc-pill { background: #1e3a8a; color: #fff; font-size: 9.5px; font-weight: 800; padding: 2px 8px; border-radius: 3px; letter-spacing: 0.6px; }
+        .mr-bc-copy { border: 1px solid #1e3a8a; color: #1e3a8a; font-size: 9.5px; font-weight: 700; padding: 1px 8px; border-radius: 999px; }
+        .mr-bc-bank-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px; padding: 4px 7px; font-size: 9.5px; margin-bottom: 5px; color: #1e3a8a; }
+        .mr-bc-denom { border: 1px dashed #94a3b8; border-radius: 4px; padding: 4px 6px; margin: 4px 0; background: #f8fafc; }
+        .mr-intl-card { border: 1.5px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; background: #fff; }
+        .mr-intl-band { background: #0f172a; border-bottom: 3px solid #b45309; padding: 8px 12px; border-radius: 5px 5px 0 0; display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+        .mr-intl-billto { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-left: 3px solid #1e3a8a; padding: 6px 10px; border-radius: 4px; margin-bottom: 8px; }
+        .mr-intl-status { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 9.5px; font-weight: 800; letter-spacing: 0.4px; }
+        .mr-intl-status.paid { background: #dcfce7; color: #15803d; border: 1px solid #86efac; }
+        .mr-intl-status.due { background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; }
+        .mr-intl-table thead th { background: #1e3a8a !important; color: #fff !important; }
+
         @media print {
             body { background: #fff; padding: 0; margin: 0; }
             .no-print-bar { display: none; }
@@ -848,8 +1045,8 @@ if (!function_exists('mr_receipt_css')) {
         }
         <?php if ($is_thermal): ?>
         @page { size: 80mm auto; margin: 3mm; }
-        <?php elseif ($mr_paper === 'a4_landscape'): ?>
-        @page { size: A4 landscape; margin: 8mm; }
+        <?php elseif ($is_challan || $mr_paper === 'a4_landscape'): ?>
+        @page { size: A4 landscape; margin: 6mm; }
         <?php elseif ($mr_paper === 'a5'): ?>
         @page { size: A5 portrait; margin: 8mm; }
         <?php else: ?>

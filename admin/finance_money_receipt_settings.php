@@ -44,6 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_mr_settings'])) 
 
     $paper_size = $_POST['paper_size'] ?? 'a4_portrait';
     if (!isset($mrs_paper_sizes[$paper_size])) { $paper_size = 'a4_portrait'; }
+    $color_mode = ($_POST['color_mode'] ?? 'color') === 'grayscale' ? 'grayscale' : 'color';
 
     $show_due = isset($_POST['show_due']) ? 1 : 0;
     $show_waiver = isset($_POST['show_waiver']) ? 1 : 0;
@@ -60,10 +61,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_mr_settings'])) 
 
     $stmt = $pdo->prepare(
         "UPDATE finance_money_receipt_settings
-         SET receipt_template = ?, copy_type = ?, paper_size = ?, show_due = ?, show_waiver = ?, show_waiver_student = ?, allow_instant_waiver = ?, show_logo = ?, show_signature = ?, show_powered_by = ?, footer_note = ?
+         SET receipt_template = ?, copy_type = ?, paper_size = ?, color_mode = ?, show_due = ?, show_waiver = ?, show_waiver_student = ?, allow_instant_waiver = ?, show_logo = ?, show_signature = ?, show_powered_by = ?, footer_note = ?
          WHERE id = 1"
     );
-    $stmt->execute([$receipt_template, $copy_type, $paper_size, $show_due, $show_waiver, $show_waiver_student, $allow_instant_waiver, $show_logo, $show_signature, $show_powered_by, $footer_note ?: null]);
+    $stmt->execute([$receipt_template, $copy_type, $paper_size, $color_mode, $show_due, $show_waiver, $show_waiver_student, $allow_instant_waiver, $show_logo, $show_signature, $show_powered_by, $footer_note ?: null]);
 
     sec_log_activity($pdo, 'Finance', 'Update', 'Money Receipt Settings আপডেট করা হয়েছে (' . $receipt_template . ').');
     $_SESSION['mrs_msg'] = 'Money Receipt Settings সেভ করা হয়েছে।';
@@ -90,7 +91,7 @@ unset($_SESSION['mrs_msg'], $_SESSION['mrs_err']);
     <form method="POST" action="index.php?page=finance_money_receipt_settings">
         <?php echo csrf_field(); ?>
 
-        <label class="form-label fw-bold">Money Receipt টেম্পলেট (৪টি স্টাইল)</label>
+        <label class="form-label fw-bold">Money Receipt টেম্পলেট (৬টি প্রিমিয়াম স্টাইল)</label>
         <div class="row g-2 mb-4">
             <?php foreach ($mrs_templates as $tkey => $tmeta): ?>
                 <div class="col-md-6">
@@ -98,7 +99,8 @@ unset($_SESSION['mrs_msg'], $_SESSION['mrs_err']);
                         <input class="form-check-input mt-1" type="radio" name="receipt_template" value="<?php echo mrs_e($tkey); ?>" <?php echo $active_tpl === $tkey ? 'checked' : ''; ?>>
                         <span>
                             <span class="fw-bold d-block"><?php echo mrs_e($tmeta['label']); ?></span>
-                            <span class="text-muted small"><?php echo mrs_e($tmeta['desc']); ?></span>
+                            <?php if (!empty($tmeta['badge'])): ?><span class="badge bg-white text-secondary border mb-1" style="font-size:10px;"><?php echo mrs_e($tmeta['badge']); ?></span><?php endif; ?>
+                            <span class="text-muted small d-block"><?php echo mrs_e($tmeta['desc']); ?></span>
                         </span>
                     </label>
                 </div>
@@ -116,13 +118,26 @@ unset($_SESSION['mrs_msg'], $_SESSION['mrs_err']);
         </div>
 
         <label class="form-label fw-bold">পেপার সাইজ / লেআউট</label>
-        <div class="mb-4">
+        <div class="mb-3">
             <?php foreach ($mrs_paper_sizes as $key => $label): ?>
                 <div class="form-check mb-1">
                     <input class="form-check-input" type="radio" name="paper_size" id="ps_<?php echo $key; ?>" value="<?php echo $key; ?>" <?php echo $settings['paper_size'] === $key ? 'checked' : ''; ?>>
                     <label class="form-check-label" for="ps_<?php echo $key; ?>"><?php echo mrs_e($label); ?></label>
                 </div>
             <?php endforeach; ?>
+        </div>
+
+        <label class="form-label fw-bold">প্রিন্ট কালার মোড</label>
+        <div class="mb-4 d-flex gap-3">
+            <?php $cur_cm = ($settings['color_mode'] ?? 'color') === 'grayscale' ? 'grayscale' : 'color'; ?>
+            <div class="form-check">
+                <input class="form-check-input" type="radio" name="color_mode" id="cm_color" value="color" <?php echo $cur_cm === 'color' ? 'checked' : ''; ?>>
+                <label class="form-check-label" for="cm_color">Full Color</label>
+            </div>
+            <div class="form-check">
+                <input class="form-check-input" type="radio" name="color_mode" id="cm_gray" value="grayscale" <?php echo $cur_cm === 'grayscale' ? 'checked' : ''; ?>>
+                <label class="form-check-label" for="cm_gray">Ink-Saver Grayscale (B&amp;W)</label>
+            </div>
         </div>
 
         <label class="form-label fw-bold">অন্যান্য অপশন</label>
