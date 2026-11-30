@@ -46,15 +46,20 @@ function vp_ensure_column(PDO $pdo, string $table, string $column, string $defin
         $pdo->exec("ALTER TABLE `$table` ADD COLUMN `$column` $definition");
     }
 }
-vp_ensure_column($pdo, 'finance_vouchers', 'cheque_no', "VARCHAR(60) NULL AFTER payment_type");
-vp_ensure_column($pdo, 'finance_vouchers', 'party_name', "VARCHAR(150) NULL AFTER cheque_no");
-
 $id = (int) ($_GET['id'] ?? 0);
-$fvp_w = ['id = ?']; $fvp_p = [$id];
-branch_apply_filter($fvp_w, $fvp_p);
-$stmt = $pdo->prepare("SELECT * FROM finance_vouchers WHERE " . implode(' AND ', $fvp_w));
-$stmt->execute($fvp_p);
-$voucher = $stmt->fetch();
+$voucher = false;
+try {
+    vp_ensure_column($pdo, 'finance_vouchers', 'cheque_no', "VARCHAR(60) NULL AFTER payment_type");
+    vp_ensure_column($pdo, 'finance_vouchers', 'party_name', "VARCHAR(150) NULL AFTER cheque_no");
+
+    $fvp_w = ['id = ?']; $fvp_p = [$id];
+    branch_apply_filter($fvp_w, $fvp_p);
+    $stmt = $pdo->prepare("SELECT * FROM finance_vouchers WHERE " . implode(' AND ', $fvp_w));
+    $stmt->execute($fvp_p);
+    $voucher = $stmt->fetch();
+} catch (Throwable $e) {
+    $voucher = false;
+}
 
 $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
 if (!$inst) { $inst = ['institute_name' => 'School Name', 'phone_number' => '', 'logo_path' => null]; }

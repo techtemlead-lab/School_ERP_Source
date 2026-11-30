@@ -694,11 +694,16 @@ if (!isset($psp_templates[$tpl])) { $tpl = 'classic'; }
     $f_emp      = (int) ($_GET['f_emp'] ?? 0);
     $f_keyword  = trim($_GET['f_keyword'] ?? '');
 
-    $ps_w = []; $ps_p = [];
-    branch_apply_filter($ps_w, $ps_p, 'branch_id');
-    $ps_st = $pdo->prepare("SELECT id, title FROM payroll_payscales" . ($ps_w ? ' WHERE ' . implode(' AND ', $ps_w) : '') . " ORDER BY title ASC");
-    $ps_st->execute($ps_p);
-    $payscales = $ps_st->fetchAll();
+    $payscales = [];
+    try {
+        $ps_w = []; $ps_p = [];
+        branch_apply_filter($ps_w, $ps_p, 'branch_id');
+        $ps_st = $pdo->prepare("SELECT id, title FROM payroll_payscales" . ($ps_w ? ' WHERE ' . implode(' AND ', $ps_w) : '') . " ORDER BY title ASC");
+        $ps_st->execute($ps_p);
+        $payscales = $ps_st->fetchAll();
+    } catch (Throwable $e) {
+        $payscales = [];
+    }
 
     $designations = $pdo->query("SELECT id, type, title FROM designations WHERE status = 'Active' ORDER BY title ASC")->fetchAll();
     $ew = ["is_current = 1"]; $ep = [];
@@ -721,17 +726,22 @@ if (!isset($psp_templates[$tpl])) { $tpl = 'classic'; }
         $params[] = '%' . $f_keyword . '%';
     }
 
-    $sql = "SELECT si.id AS item_id, e.employee_id AS emp_code, e.name AS emp_name, si.net_salary, si.payment_status,
-                   p.title AS payscale_title
-            FROM payroll_salary_sheet_items si
-            JOIN payroll_salary_sheets s ON s.id = si.sheet_id
-            JOIN employees e ON e.id = si.employee_id
-            LEFT JOIN payroll_payscales p ON p.id = s.payscale_id
-            WHERE " . implode(' AND ', $where) . "
-            ORDER BY e.name ASC";
-    $stmt = $pdo->prepare($sql);
-    $stmt->execute($params);
-    $rows = $stmt->fetchAll();
+    $rows = [];
+    try {
+        $sql = "SELECT si.id AS item_id, e.employee_id AS emp_code, e.name AS emp_name, si.net_salary, si.payment_status,
+                       p.title AS payscale_title
+                FROM payroll_salary_sheet_items si
+                JOIN payroll_salary_sheets s ON s.id = si.sheet_id
+                JOIN employees e ON e.id = si.employee_id
+                LEFT JOIN payroll_payscales p ON p.id = s.payscale_id
+                WHERE " . implode(' AND ', $where) . "
+                ORDER BY e.name ASC";
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute($params);
+        $rows = $stmt->fetchAll();
+    } catch (Throwable $e) {
+        $rows = [];
+    }
     ?>
     <div class="card-custom mb-3">
         <h6 class="fw-bold mb-3"><i class="fa-solid fa-file-invoice"></i> Employee Pay Slip Print — ফিল্টার</h6>
