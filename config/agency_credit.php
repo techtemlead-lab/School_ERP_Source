@@ -2,7 +2,7 @@
 /**
  * config/agency_credit.php
  * -----------------------------------------------------------
- * Reusable interactive footer credit badge ("Powered & Developed by TechTeamLead")
+ * Reusable interactive footer credit badge ("Developed by [TechTeam]")
  * with an auto-show / auto-hide floating hover tooltip/popover card for all
  * public school websites (safe in both main and ERP_ROLE=tenant runtimes).
  */
@@ -29,9 +29,13 @@ if (!function_exists('erp_render_agency_footer_credit')) {
 
         $agency_host  = (string) (parse_url($agency_url, PHP_URL_HOST) ?: 'techteamlead.com');
         $erp_host     = (string) (parse_url($erp_url, PHP_URL_HOST) ?: erp_primary_host());
-        $logo_url     = rtrim($asset_prefix, '/') !== ''
-            ? rtrim($asset_prefix, '/') . '/assets/techteam-logo.svg'
-            : 'assets/techteam-logo.svg';
+        $asset_base   = rtrim($asset_prefix, '/') !== ''
+            ? rtrim($asset_prefix, '/') . '/assets/'
+            : 'assets/';
+        $wordmark_url = ($variant === 'light')
+            ? $asset_base . 'techteam-logo.svg'
+            : $asset_base . 'techteam-logo-white.svg';
+        $horizontal_logo_url = $asset_base . 'techteam-logo-horizontal.svg';
 
         $theme_cls = ($variant === 'light') ? 'ttl-credit-light' : 'ttl-credit-dark';
         $uid = 'ttlCredit_' . substr(md5($variant . '|' . mt_rand()), 0, 8);
@@ -59,49 +63,50 @@ if (!function_exists('erp_render_agency_footer_credit')) {
     position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
+    gap: 7px;
+    padding: 5px 11px;
     border-radius: 999px;
     font-size: 12px;
     font-weight: 700;
+    line-height: 1;
     text-decoration: none !important;
     cursor: pointer;
     transition: transform .18s ease, box-shadow .18s ease, background-color .18s ease, border-color .18s ease;
 }
+.ttl-credit-wordmark {
+    height: 13px;
+    width: auto;
+    display: block;
+    flex-shrink: 0;
+}
 .ttl-credit-dark .ttl-credit-prefix { color: #94a3b8; }
 .ttl-credit-dark .ttl-credit-trigger {
-    color: #f8fafc !important;
-    background: rgba(255, 255, 255, 0.09);
-    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #cbd5e1 !important;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.2);
 }
 .ttl-credit-dark .ttl-credit-trigger:hover,
-.ttl-credit-dark .ttl-credit-wrap.ttl-open .ttl-credit-trigger {
-    background: rgba(29, 181, 172, 0.22);
+.ttl-credit-dark.ttl-credit-wrap:hover .ttl-credit-trigger,
+.ttl-credit-dark.ttl-credit-wrap.ttl-open .ttl-credit-trigger {
+    background: rgba(29, 181, 172, 0.2);
     border-color: #1db5ac;
     color: #ffffff !important;
     box-shadow: 0 4px 14px rgba(29, 181, 172, 0.28);
 }
 .ttl-credit-light .ttl-credit-prefix { color: #475569; }
 .ttl-credit-light .ttl-credit-trigger {
-    color: #0f172a !important;
+    color: #475569 !important;
     background: #ffffff;
     border: 1px solid #cbd5e1;
     box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
 }
 .ttl-credit-light .ttl-credit-trigger:hover,
-.ttl-credit-light .ttl-credit-wrap.ttl-open .ttl-credit-trigger {
+.ttl-credit-light.ttl-credit-wrap:hover .ttl-credit-trigger,
+.ttl-credit-light.ttl-credit-wrap.ttl-open .ttl-credit-trigger {
     background: #f0fdfa;
     border-color: #0f766e;
     color: #0f766e !important;
     box-shadow: 0 4px 12px rgba(15, 118, 110, 0.16);
-}
-.ttl-credit-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: #1db5ac;
-    box-shadow: 0 0 0 3px rgba(29, 181, 172, 0.22);
-    flex-shrink: 0;
 }
 .ttl-credit-popover {
     position: absolute;
@@ -157,7 +162,7 @@ if (!function_exists('erp_render_agency_footer_credit')) {
     border: 1px solid #e2e8f0;
 }
 .ttl-pop-logo-pill img {
-    height: 18px;
+    height: 19px;
     width: auto;
     display: block;
 }
@@ -230,6 +235,12 @@ if (!function_exists('erp_render_agency_footer_credit')) {
 .ttl-pop-cta:hover {
     filter: brightness(1.06);
 }
+@media (prefers-reduced-motion: reduce) {
+    .ttl-credit-trigger,
+    .ttl-credit-popover {
+        transition: none !important;
+    }
+}
 @media print {
     .ttl-credit-wrap,
     .ttl-credit-popover {
@@ -274,6 +285,9 @@ if (!function_exists('erp_render_agency_footer_credit')) {
             wrap.addEventListener('mouseleave', closeSoon);
             wrap.addEventListener('focusin', openIt);
             wrap.addEventListener('focusout', closeSoon);
+            if (wrap.classList.contains('ttl-open')) {
+                clampPopover(wrap);
+            }
             var trig = wrap.querySelector('.ttl-credit-trigger');
             if (trig && window.matchMedia && window.matchMedia('(hover: none)').matches) {
                 trig.addEventListener('click', function (ev) {
@@ -305,16 +319,15 @@ if (!function_exists('erp_render_agency_footer_credit')) {
         endif;
         ?>
 <span class="ttl-credit-wrap <?php echo $esc($theme_cls); ?>" id="<?php echo $esc($uid); ?>">
-    <span class="ttl-credit-prefix">Powered &amp; Developed by</span>
-    <a href="<?php echo $esc($agency_url); ?>" target="_blank" rel="noopener noreferrer" class="ttl-credit-trigger" aria-describedby="<?php echo $esc($uid . '_pop'); ?>">
-        <span class="ttl-credit-dot" aria-hidden="true"></span>
-        <span><?php echo $esc($agency_name); ?></span>
-        <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" style="opacity:0.85;flex-shrink:0;" aria-hidden="true"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/><path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0"/></svg>
+    <span class="ttl-credit-prefix">Developed by</span>
+    <a href="<?php echo $esc($agency_url); ?>" target="_blank" rel="noopener noreferrer" class="ttl-credit-trigger" aria-label="<?php echo $esc($agency_name); ?>" aria-describedby="<?php echo $esc($uid . '_pop'); ?>">
+        <img src="<?php echo $esc($wordmark_url); ?>" alt="TechTeam" class="ttl-credit-wordmark">
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" style="opacity:0.8;flex-shrink:0;" aria-hidden="true"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/><path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0"/></svg>
     </a>
     <div class="ttl-credit-popover" id="<?php echo $esc($uid . '_pop'); ?>" role="tooltip">
         <div class="ttl-pop-head">
             <span class="ttl-pop-logo-pill">
-                <img src="<?php echo $esc($logo_url); ?>" alt="<?php echo $esc($agency_name); ?>">
+                <img src="<?php echo $esc($horizontal_logo_url); ?>" alt="<?php echo $esc($agency_name); ?>">
             </span>
             <span class="ttl-pop-verified">&#10003; Official Developer</span>
         </div>
