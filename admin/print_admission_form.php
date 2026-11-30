@@ -16,7 +16,16 @@ if (!$inst) {
 
 function pv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
-$pf_layout = ($_GET['layout'] ?? 'classic') === 'modern_executive' ? 'modern_executive' : 'classic';
+$pf_layouts = [
+    'classic'               => 'Classic Formal Form',
+    'modern_executive'      => 'Modern Executive (Pill + QR)',
+    'international_dossier' => 'International IB / Cambridge Dossier',
+    'compact_single_page'   => 'Compact 1-Page + Tear-Off Slip',
+];
+$pf_layout = isset($pf_layouts[$_GET['layout'] ?? '']) ? (string) $_GET['layout'] : 'classic';
+$pf_paper  = isset($_GET['paper']) && in_array(strtoupper((string) $_GET['paper']), ['A4', 'LETTER', 'LEGAL'], true)
+    ? strtoupper((string) $_GET['paper']) : 'A4';
+$pf_color  = (($_GET['color'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color';
 $show_powered = erp_branding_resolve_show('certificate_suite', true);
 
 // institute address ফিল্ড আলাদা নেই institute_settings-এ, তাই branches টেবিলের প্রথম active branch থেকে ঠিকানা টানার চেষ্টা করা হচ্ছে
@@ -78,15 +87,17 @@ function pf_check(string $label_en, string $label_bn, array $options, ?string $s
 ?>
 
 <style>
+    <?php echo dt_page_print_css($pf_paper, 'portrait', $pf_layout === 'compact_single_page' ? 'narrow' : 'normal'); ?>
     @media print {
+        * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
         .no-print { display: none !important; }
-        /* এই সিস্টেমের মূল অ্যাপ শেল (sidebar/topbar/breadcrumb) প্রিন্টে সম্পূর্ণ হাইড,
-           যাতে শুধু ভর্তি ফরমটাই প্রিন্ট হয় */
-        .sidebar, .sticky-top-area { display: none !important; }
-        .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; }
+        .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer { display: none !important; }
+        .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; width: 100% !important; min-height: 0 !important; }
+        .content-body { padding: 0 !important; margin: 0 !important; }
         body { background: #fff !important; }
-        .print-form-wrap { box-shadow: none !important; border: none !important; }
+        .print-form-wrap { box-shadow: none !important; border: none !important; padding: 0 !important; max-width: 100% !important; }
     }
+    .print-form-wrap.dt-grayscale { filter: grayscale(100%) contrast(108%); }
     .print-form-wrap { background: #fff; max-width: 950px; margin: 0 auto; padding: 30px; border: 1px solid #ddd; }
     .pf-section-title { background: #f1f1f1; padding: 6px 12px; font-weight: bold; font-size: 14px; border: 1px solid #ddd; margin-top: 18px; margin-bottom: 12px; }
     .pf-row { display: flex; flex-wrap: wrap; margin-bottom: 10px; font-size: 13.5px; }
@@ -108,30 +119,64 @@ function pf_check(string $label_en, string $label_bn, array $options, ?string $s
     .print-form-wrap.tpl-modern_executive .pf-photo-box {
         border-radius: 10px !important; border: 2px solid #1e3a8a !important; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
     }
+
+    /* --- International IB/Cambridge Dossier --- */
+    .print-form-wrap.tpl-international_dossier {
+        border: 2px solid #0f172a; border-top: 8px solid #0f172a; box-shadow: 0 6px 24px rgba(15,23,42,.1);
+    }
+    .print-form-wrap.tpl-international_dossier .pf-section-title {
+        background: #0f172a; color: #fbbf24; border: none; border-radius: 3px; letter-spacing: 0.4px; text-transform: uppercase; font-size: 12.5px;
+    }
+    .print-form-wrap.tpl-international_dossier .pf-photo-box { border: 2px solid #b45309 !important; }
+
+    /* --- Compact Single Page + Tear-off --- */
+    .print-form-wrap.tpl-compact_single_page { padding: 14px 18px; }
+    .print-form-wrap.tpl-compact_single_page .pf-section-title { margin-top: 8px; margin-bottom: 6px; padding: 3px 10px; font-size: 12.5px; background: #f8fafc; border-left: 3px solid #0f766e; }
+    .print-form-wrap.tpl-compact_single_page .pf-row { margin-bottom: 4px; font-size: 12px; }
+    .print-form-wrap.tpl-compact_single_page .pf-field { margin-bottom: 4px; }
+
     .print-form-wrap.tpl-classic .pf-exec-only { display: none !important; }
-    .print-form-wrap.tpl-modern_executive .pf-classic-only { display: none !important; }
-    .pf-powered { margin-top: 14px; text-align: right; font-size: 10px; color: #64748b; }
+    .print-form-wrap:not(.tpl-classic) .pf-classic-only { display: none !important; }
+    .print-form-wrap:not(.tpl-international_dossier) .pf-intl-only { display: none !important; }
+    .print-form-wrap:not(.tpl-compact_single_page) .pf-tearoff-only { display: none !important; }
+    .pf-powered { margin-top: 12px; text-align: right; font-size: 10px; color: #64748b; }
 </style>
 
 <div class="no-print d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-    <div class="d-flex align-items-center gap-2">
-        <select id="pfLang" class="form-select" style="max-width: 190px;" onchange="switchPfLang()">
-            <option value="">Select Language</option>
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        <select id="pfLang" class="form-select form-select-sm" style="width:auto;" onchange="switchPfLang()">
             <option value="en" selected>English</option>
-            <option value="bn">Bangla</option>
+            <option value="bn">Bangla (বাংলা)</option>
         </select>
-        <select id="pfLayoutSelect" class="form-select" style="max-width: 220px;" onchange="switchPfLayout(this.value)">
-            <option value="classic" <?php echo $pf_layout === 'classic' ? 'selected' : ''; ?>>Classic Layout</option>
-            <option value="modern_executive" <?php echo $pf_layout === 'modern_executive' ? 'selected' : ''; ?>>Modern Executive (Pill + QR)</option>
+        <select id="pfLayoutSelect" class="form-select form-select-sm" style="width:auto;" onchange="pfNav('layout', this.value)">
+            <?php foreach ($pf_layouts as $lk => $ll): ?>
+                <option value="<?php echo pv($lk); ?>" <?php echo $pf_layout === $lk ? 'selected' : ''; ?>><?php echo pv($ll); ?></option>
+            <?php endforeach; ?>
+        </select>
+        <select class="form-select form-select-sm" style="width:auto;" onchange="pfNav('paper', this.value)">
+            <?php foreach (['A4', 'LETTER', 'LEGAL'] as $pk): ?>
+                <option value="<?php echo $pk; ?>" <?php echo $pf_paper === $pk ? 'selected' : ''; ?>><?php echo $pk; ?></option>
+            <?php endforeach; ?>
+        </select>
+        <select class="form-select form-select-sm" style="width:auto;" onchange="pfNav('color', this.value)">
+            <option value="color" <?php echo $pf_color === 'color' ? 'selected' : ''; ?>>Full Color</option>
+            <option value="grayscale" <?php echo $pf_color === 'grayscale' ? 'selected' : ''; ?>>Grayscale (B&amp;W)</option>
         </select>
     </div>
-    <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
+    <button type="button" class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
 </div>
+<script>
+    function pfNav(k, v) {
+        const u = new URL(window.location.href);
+        u.searchParams.set(k, v);
+        window.location.href = u.toString();
+    }
+</script>
 
 <?php
 $pf_qr_payload = 'ADMF|' . ($stu ? ($stu['student_id'] ?? $pf_id) : 'BLANK') . '|S:' . $session_name;
 ?>
-<div id="pfWrap" class="print-form-wrap tpl-<?php echo pv($pf_layout); ?>">
+<div id="pfWrap" class="print-form-wrap tpl-<?php echo pv($pf_layout); ?> <?php echo $pf_color === 'grayscale' ? 'dt-grayscale' : ''; ?>">
     <div class="d-flex justify-content-between align-items-start gap-2">
         <div style="width:95px;">
             <?php if (!empty($inst['logo_path'])): ?>
@@ -250,10 +295,29 @@ $pf_qr_payload = 'ADMF|' . ($stu ? ($stu['student_id'] ?? $pf_id) : 'BLANK') . '
     <div class="pf-section-title" data-en="Comment" data-bn="মন্তব্য"></div>
     <div style="border:1px solid #ddd;height:70px;margin-bottom:25px;padding:6px 10px;font-size:13px;"><?php echo pv($stu['comments'] ?? ''); ?></div>
 
+    <div class="pf-intl-only border rounded p-2 mt-3 bg-light" style="font-size:11.5px;">
+        <strong>Guardian Declaration &amp; Medical/Document Checklist:</strong>
+        I certify that all details supplied above are accurate to the best of my knowledge and agree to abide by institutional rules.
+        <span class="ms-2">[ ] Birth Reg &nbsp; [ ] Prev Marksheet/TC &nbsp; [ ] 2x Photos &nbsp; [ ] Medical Fit</span>
+    </div>
+
     <div class="d-flex justify-content-between mt-5">
         <div class="pf-signature" data-en="Signature of Student" data-bn="শিক্ষার্থীর স্বাক্ষর"></div>
         <div class="pf-signature" data-en="Signature of Guardian" data-bn="অভিভাবকের স্বাক্ষর"></div>
         <div class="pf-signature" data-en="Signature of Teacher" data-bn="শিক্ষকের স্বাক্ষর"></div>
+    </div>
+
+    <div class="pf-tearoff-only mt-3">
+        <?php echo dt_counterfoil_cut_line_svg('TEAR OFF — APPLICANT ACKNOWLEDGEMENT SLIP'); ?>
+        <div class="border rounded p-2 d-flex justify-content-between align-items-center small bg-light">
+            <div>
+                <strong><?php echo pv($inst['institute_name']); ?></strong> &bull; Session: <?php echo pv($session_name); ?><br>
+                Applicant: <strong><?php echo pv($stu['name_en'] ?? '______________________'); ?></strong> &bull; ID: <strong><?php echo pv($stu['student_id'] ?? '__________'); ?></strong>
+            </div>
+            <div class="text-end">
+                <div style="border-top:1px solid #333;width:150px;margin-top:18px;padding-top:2px;font-size:11px;text-align:center;">Receiving Officer</div>
+            </div>
+        </div>
     </div>
     <?php if ($show_powered): ?>
         <div class="pf-powered">Powered by TechTeam</div>

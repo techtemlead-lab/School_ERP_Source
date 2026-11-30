@@ -14,7 +14,14 @@ header('Referrer-Policy: no-referrer');
 
 function asv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
-$as_layout = ($_GET['layout'] ?? 'classic') === 'modern_executive' ? 'modern_executive' : 'classic';
+$as_layouts = [
+    'classic'              => 'Classic Layout',
+    'modern_executive'     => 'Modern Executive (Pill + QR)',
+    'dual_counterfoil'     => 'Dual 2-Up (Applicant + Office Copy)',
+    'compact_a5_landscape' => 'Compact A5 Landscape Card',
+];
+$as_layout = isset($as_layouts[$_GET['layout'] ?? '']) ? (string) $_GET['layout'] : 'classic';
+$as_color  = (($_GET['color'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color';
 $show_powered = erp_branding_resolve_show('certificate_suite', true);
 
 // institute_settings এ website কলাম না থাকলে নিরাপদে যোগ করে দেওয়া হচ্ছে
@@ -110,10 +117,16 @@ if (!$branch) {
         background: #eff6ff; color: #1e3a8a;
     }
     .as-card.tpl-classic .as-exec-only { display: none !important; }
-    .as-card.tpl-modern_executive .as-classic-only { display: none !important; }
+    .as-card:not(.tpl-classic) .as-classic-only { display: none !important; }
+    .as-card.tpl-dual_counterfoil, .as-card.tpl-compact_a5_landscape {
+        border: 1.5px solid #cbd5e1; border-top: 6px solid #1e3a8a; border-radius: 10px; box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    }
+    .as-wrap.dt-grayscale { filter: grayscale(100%) contrast(108%); }
     .as-footer-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 28px; }
     .as-powered { margin-top: 12px; text-align: right; font-size: 10px; color: #64748b; }
+    <?php echo dt_page_print_css($as_layout === 'compact_a5_landscape' ? 'A5' : 'A4', $as_layout === 'compact_a5_landscape' ? 'landscape' : 'portrait', $as_layout === 'dual_counterfoil' ? 'narrow' : 'normal'); ?>
     @media print {
+        * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
         body { background: #fff; padding: 0; }
         .as-print-btn-row, .as-banner { display: none !important; }
         .as-card { border: none; box-shadow: none !important; }
@@ -122,7 +135,7 @@ if (!$branch) {
 </style>
 </head>
 <body>
-<div class="as-wrap">
+<div class="as-wrap <?php echo $as_color === 'grayscale' ? 'dt-grayscale' : ''; ?>">
 <?php if (!$student): ?>
     <div class="as-banner" style="background:#fdecea;color:#b71c1c;">Admission Slip খুঁজে পাওয়া যায়নি। লিংকটা সঠিক কিনা যাচাই করুন।</div>
 <?php else: ?>
@@ -139,65 +152,92 @@ if (!$branch) {
 
     <?php $as_qr_payload = 'ADMS|' . ($student['student_id'] ?? '') . '|S:' . ($student['session_name'] ?? ''); ?>
     <div class="as-print-btn-row">
-        <select id="asLayoutSelect" class="as-layout-select" onchange="switchAsLayout(this.value)">
-            <option value="classic" <?php echo $as_layout === 'classic' ? 'selected' : ''; ?>>Classic Layout</option>
-            <option value="modern_executive" <?php echo $as_layout === 'modern_executive' ? 'selected' : ''; ?>>Modern Executive (Pill + QR)</option>
-        </select>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <select id="asLayoutSelect" class="as-layout-select" onchange="asNav('layout', this.value)">
+                <?php foreach ($as_layouts as $lk => $ll): ?>
+                    <option value="<?php echo asv($lk); ?>" <?php echo $as_layout === $lk ? 'selected' : ''; ?>><?php echo asv($ll); ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select class="as-layout-select" onchange="asNav('color', this.value)">
+                <option value="color" <?php echo $as_color === 'color' ? 'selected' : ''; ?>>Full Color</option>
+                <option value="grayscale" <?php echo $as_color === 'grayscale' ? 'selected' : ''; ?>>Grayscale (B&amp;W)</option>
+            </select>
+        </div>
         <button type="button" class="as-print-btn" onclick="window.print()"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="vertical-align:-2px;margin-right:4px;"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>Print</button>
     </div>
+    <script>
+        function asNav(k, v) {
+            const u = new URL(window.location.href);
+            u.searchParams.set(k, v);
+            window.location.href = u.toString();
+        }
+    </script>
 
-    <div id="asCard" class="as-card tpl-<?php echo asv($as_layout); ?>">
-        <?php if (!empty($inst['logo_path'])): ?><img src="<?php echo asv($inst['logo_path']); ?>" class="as-logo"><?php endif; ?>
-        <?php if (!empty($student['photo_path'])): ?>
-            <img src="<?php echo asv($student['photo_path']); ?>" class="as-photo">
-        <?php else: ?>
-            <div class="as-photo-placeholder">&#128100;</div>
-        <?php endif; ?>
-
-        <div class="as-header">
-            <div class="as-school-name"><?php echo asv($inst['institute_name']); ?></div>
-            <?php if ($branch && !empty($branch['address'])): ?>
-                <div class="as-school-meta">(<?php echo asv($branch['address']); ?><?php echo $branch['city'] ? ', ' . asv($branch['city']) : ''; ?><?php echo $branch['zip_code'] ? '-' . asv($branch['zip_code']) : ''; ?>)</div>
+    <?php
+    $as_render_card = static function (string $copy_lbl = '') use ($as_layout, $inst, $branch, $student, $as_qr_payload, $show_powered): string {
+        ob_start(); ?>
+        <div class="as-card tpl-<?php echo asv($as_layout); ?>">
+            <?php if (!empty($inst['logo_path'])): ?><img src="<?php echo asv($inst['logo_path']); ?>" class="as-logo"><?php endif; ?>
+            <?php if (!empty($student['photo_path'])): ?>
+                <img src="<?php echo asv($student['photo_path']); ?>" class="as-photo">
+            <?php else: ?>
+                <div class="as-photo-placeholder">&#128100;</div>
             <?php endif; ?>
-            <?php $phone = $inst['phone_number'] ?: ($branch['phone'] ?? ''); ?>
-            <?php if ($phone): ?><div class="as-school-meta">Phone: <?php echo asv($phone); ?></div><?php endif; ?>
-            <?php if (!empty($inst['website'])): ?><div class="as-school-meta" style="color:#1565c0;"><?php echo asv($inst['website']); ?></div><?php endif; ?>
-            <div class="as-slip-title as-classic-only">Admission Slip for Session : <?php echo asv($student['session_name']); ?></div>
-            <div class="as-exec-only" style="margin-top:12px;">
-                <?php echo dt_ribbon_badge('Admission Slip — Session ' . ($student['session_name'] ?? ''), 'linear-gradient(135deg, #1d4ed8, #1e3a8a)'); ?>
-            </div>
-        </div>
 
-        <table class="as-table">
-            <tr>
-                <td class="as-label">Student ID</td><td><?php echo asv($student['student_id']); ?></td>
-                <td class="as-label">Student Name</td><td><?php echo asv($student['name_en']); ?></td>
-            </tr>
-            <tr>
-                <td class="as-label">Medium</td><td><?php echo asv($student['medium_name'] ?: 'N/A'); ?></td>
-                <td class="as-label">Shift</td><td><?php echo asv($student['shift_name']); ?></td>
-            </tr>
-            <tr>
-                <td class="as-label">Class</td><td><?php echo asv($student['class_name']); ?></td>
-                <td class="as-label">Roll No</td><td><?php echo $student['roll_no'] !== '' ? asv($student['roll_no']) : 'পরে জানানো হবে (মেধাক্রম/লটারি অনুযায়ী)'; ?></td>
-            </tr>
-            <tr>
-                <td class="as-label">Section</td><td><?php echo asv($student['section_name']); ?></td>
-                <td class="as-label">Group</td><td><?php echo asv($student['group_name'] ?: 'N/A'); ?></td>
-            </tr>
-        </table>
-
-        <div class="as-footer-row">
-            <div class="as-exec-only" style="text-align:center;">
-                <?php echo dt_qr_img($as_qr_payload, 64); ?>
-                <div style="font-size:9.5px;color:#64748b;margin-top:2px;">Verify Slip</div>
+            <div class="as-header">
+                <div class="as-school-name"><?php echo asv($inst['institute_name']); ?></div>
+                <?php if ($branch && !empty($branch['address'])): ?>
+                    <div class="as-school-meta">(<?php echo asv($branch['address']); ?><?php echo $branch['city'] ? ', ' . asv($branch['city']) : ''; ?><?php echo $branch['zip_code'] ? '-' . asv($branch['zip_code']) : ''; ?>)</div>
+                <?php endif; ?>
+                <?php $phone = $inst['phone_number'] ?: ($branch['phone'] ?? ''); ?>
+                <?php if ($phone): ?><div class="as-school-meta">Phone: <?php echo asv($phone); ?></div><?php endif; ?>
+                <?php if (!empty($inst['website'])): ?><div class="as-school-meta" style="color:#1565c0;"><?php echo asv($inst['website']); ?></div><?php endif; ?>
+                <div class="as-slip-title as-classic-only">Admission Slip for Session : <?php echo asv($student['session_name']); ?></div>
+                <div class="as-exec-only" style="margin-top:12px;">
+                    <?php echo dt_ribbon_badge('Admission Slip — Session ' . ($student['session_name'] ?? '') . ($copy_lbl ? ' (' . $copy_lbl . ')' : ''), 'linear-gradient(135deg, #1d4ed8, #1e3a8a)'); ?>
+                </div>
             </div>
-            <div class="as-sign" style="margin-top:0;">Signature of Authority</div>
+
+            <table class="as-table">
+                <tr>
+                    <td class="as-label">Student ID</td><td><?php echo asv($student['student_id']); ?></td>
+                    <td class="as-label">Student Name</td><td><?php echo asv($student['name_en']); ?></td>
+                </tr>
+                <tr>
+                    <td class="as-label">Medium</td><td><?php echo asv($student['medium_name'] ?: 'N/A'); ?></td>
+                    <td class="as-label">Shift</td><td><?php echo asv($student['shift_name']); ?></td>
+                </tr>
+                <tr>
+                    <td class="as-label">Class</td><td><?php echo asv($student['class_name']); ?></td>
+                    <td class="as-label">Roll No</td><td><?php echo $student['roll_no'] !== '' ? asv($student['roll_no']) : 'পরে জানানো হবে (মেধাক্রম/লটারি অনুযায়ী)'; ?></td>
+                </tr>
+                <tr>
+                    <td class="as-label">Section</td><td><?php echo asv($student['section_name']); ?></td>
+                    <td class="as-label">Group</td><td><?php echo asv($student['group_name'] ?: 'N/A'); ?></td>
+                </tr>
+            </table>
+
+            <div class="as-footer-row">
+                <div class="as-exec-only" style="text-align:center;">
+                    <?php echo dt_qr_img($as_qr_payload, 64); ?>
+                    <div style="font-size:9.5px;color:#64748b;margin-top:2px;">Verify Slip</div>
+                </div>
+                <div class="as-sign" style="margin-top:0;">Signature of Authority</div>
+            </div>
+            <?php if ($show_powered): ?>
+                <div class="as-powered">Powered by TechTeam</div>
+            <?php endif; ?>
         </div>
-        <?php if ($show_powered): ?>
-            <div class="as-powered">Powered by TechTeam</div>
-        <?php endif; ?>
-    </div>
+        <?php return (string) ob_get_clean();
+    };
+    if ($as_layout === 'dual_counterfoil') {
+        echo $as_render_card('Applicant Copy');
+        echo dt_counterfoil_cut_line_svg('CUT HERE — OFFICE COPY BELOW');
+        echo $as_render_card('Office Copy');
+    } else {
+        echo $as_render_card();
+    }
+    ?>
     <?php echo dt_qr_script(); ?>
     <script>
         function switchAsLayout(layout) {

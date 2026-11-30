@@ -202,37 +202,47 @@ $sel_section_name = '';
 foreach ($sections as $sc) { if ((int) $sc['id'] === $sel_section) { $sel_section_name = $sc['section_name']; break; } }
 $sel_part_name = '';
 foreach ($parts as $pt) { if ((int) $pt['id'] === $sel_part) { $sel_part_name = $pt['part_name']; break; } }
+require_once __DIR__ . '/../config/document_templates.php';
 ?>
 
 <style>
 @media print {
-    .no-print { display: none !important; }
-    .card-custom { border: none !important; box-shadow: none !important; }
+    .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer { display: none !important; }
+    .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; padding: 0 !important; }
+    .card-custom { border: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; }
 }
-.er-print-head, .er-print-foot { display: none; }
+.er-print-head, .er-print-foot, .er-rules-box { display: none; }
+body.er-grayscale #err_result_wrap { filter: grayscale(100%) contrast(1.06); }
 @media print {
-    .er-print-head { display: block; text-align: center; margin-bottom: 14px; }
+    .er-print-head { display: block; text-align: center; margin-bottom: 12px; }
     .er-ph-top { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 6px; }
-    .er-ph-logo { width: 70px; height: 70px; object-fit: contain; }
+    .er-ph-logo { width: 64px; height: 64px; object-fit: contain; }
     .er-ph-inst h4 { margin: 0 0 3px; font-weight: 800; color: #1e3a8a; font-size: 20px; }
     .er-ph-line { font-size: 12px; color: #333; line-height: 1.35; }
     .er-ph-web { color: #2563eb; }
-    .er-ph-meta { font-size: 13px; margin-top: 4px; }
-    .er-ph-title { display: inline-block; margin-top: 8px; padding: 4px 18px; border: 1.5px solid #333; border-radius: 3px; font-weight: 700; font-size: 14px; }
-    .er-print-foot { display: flex !important; justify-content: space-between; gap: 30px; margin-top: 90px; page-break-inside: avoid; }
+    .er-ph-meta { font-size: 13px; margin-top: 4px; font-weight: 600; }
+    .er-ph-title { display: inline-block; margin-top: 8px; padding: 4px 18px; border: 1.5px solid #1e3a8a; border-radius: 3px; font-weight: 700; font-size: 14px; color: #1e3a8a; }
+    .er-rules-box { display: block !important; border: 1px solid #cbd5e1; border-radius: 4px; padding: 6px 10px; margin-top: 10px; font-size: 11px; line-height: 1.4; background: #f8fafc; page-break-inside: avoid; }
+    .er-rules-box strong { color: #1e3a8a; }
+    .er-rules-box ul { margin: 3px 0 0 16px; padding: 0; }
+    .er-print-foot { display: flex !important; justify-content: space-between; gap: 30px; margin-top: 52px; page-break-inside: avoid; }
     .er-sign { flex: 1; text-align: center; }
-    .er-sign-img { display: block; height: 50px; }
-    .er-sign-img img { max-height: 50px; max-width: 100%; }
-    .er-sign-line { border-top: 1px solid #333; padding-top: 4px; font-size: 13px; font-weight: 600; }
+    .er-sign-img { display: block; height: 46px; }
+    .er-sign-img img { max-height: 46px; max-width: 100%; }
+    .er-sign-line { border-top: 1px solid #333; padding-top: 4px; font-size: 12.5px; font-weight: 600; }
     .er-title-row { display: none !important; }
     @page { size: A4 portrait; margin: 10mm; }
-    #routineTable { width: 100% !important; font-size: 14px; }
+    #routineTable { width: 100% !important; font-size: 13.5px; }
     #routineTable th, #routineTable td { padding: 6px 8px !important; }
+    .er-tpl-wide_schedule_landscape #routineTable { font-size: 12.5px; }
+    .er-tpl-compact_handout_2up #routineTable { font-size: 11px; }
+    .er-tpl-compact_handout_2up #routineTable th, .er-tpl-compact_handout_2up #routineTable td { padding: 3px 5px !important; }
     #routineTable input.er-hide-print { display: none !important; }
     .er-print-val { display: inline !important; font-weight: 600; }
 }
 .er-print-val { display: none; }
 </style>
+<style id="erDynamicPageStyle"></style>
 
 <div class="card-custom no-print">
     <?php if ($er_msg): ?><div class="alert alert-success py-2"><?php echo erv($er_msg); ?></div><?php endif; ?>
@@ -297,9 +307,24 @@ foreach ($parts as $pt) { if ((int) $pt['id'] === $sel_part) { $sel_part_name = 
                 </select>
             </div>
 
-            <div class="col-sm-4 offset-sm-2 text-end">
+            <div class="col-sm-7 text-end d-flex align-items-center justify-content-end gap-2 flex-wrap">
                 <button type="submit" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;border-color:#1e3a8a;">Submit</button>
-                <button type="button" class="btn btn-success px-4 fw-bold" id="err_print_btn" onclick="window.print()" <?php echo $all_selected ? '' : 'style="display:none;"'; ?>><i class="fa-solid fa-print"></i> Print</button>
+                <span id="err_print_controls" class="d-inline-flex align-items-center gap-2 flex-wrap" <?php echo $all_selected ? '' : 'style="display:none;"'; ?>>
+                    <select id="erPrintTpl" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="erApplyPrintLayout()" title="Print Layout">
+                        <option value="board_notice_portrait">Board Notice (Portrait)</option>
+                        <option value="wide_schedule_landscape">Wide Schedule (Landscape)</option>
+                        <option value="compact_handout_2up">Compact Student Handout</option>
+                    </select>
+                    <select id="erPaperSel" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="erApplyPrintLayout()" title="Paper Size">
+                        <option value="A4">A4</option>
+                        <option value="legal">Legal</option>
+                        <option value="letter">Letter</option>
+                    </select>
+                    <label class="form-check form-switch m-0 small d-flex align-items-center gap-1" title="Grayscale Ink-Saver">
+                        <input type="checkbox" class="form-check-input" onchange="document.body.classList.toggle('er-grayscale', this.checked)"> B&amp;W
+                    </label>
+                </span>
+                <button type="button" class="btn btn-success px-4 fw-bold" id="err_print_btn" onclick="erApplyPrintLayout(); window.print()" <?php echo $all_selected ? '' : 'style="display:none;"'; ?>><i class="fa-solid fa-print"></i> Print</button>
             </div>
         </div>
     </form>
@@ -383,6 +408,13 @@ foreach ($parts as $pt) { if ((int) $pt['id'] === $sel_part) { $sel_part_name = 
                     <button type="submit" name="save_routine" class="btn btn-primary px-5 fw-bold" style="background-color:#1e3a8a;border-color:#1e3a8a;">Save Routine</button>
                 </div>
             </form>
+            <div class="er-rules-box">
+                <strong>Examination Instructions &amp; Rules:</strong>
+                <ul>
+                    <li>Examinees must arrive at the examination hall at least 15 minutes before the scheduled start time with valid Admit Card &amp; ID Card.</li>
+                    <li>Electronic devices, smartwatches, mobile phones, and unauthorized papers are strictly prohibited inside the exam hall.</li>
+                </ul>
+            </div>
             <div class="er-print-foot">
                 <div class="er-sign"><span class="er-sign-img"></span><div class="er-sign-line">Class Teacher</div></div>
                 <div class="er-sign"><span class="er-sign-img"></span><div class="er-sign-line">Exam Controller</div></div>
@@ -475,6 +507,7 @@ function removeRoutineRow(btn) {
     var elHint    = document.getElementById('err_section_hint');
     var elWrap    = document.getElementById('err_result_wrap');
     var elPrintBtn = document.getElementById('err_print_btn');
+    var elPrintCtrls = document.getElementById('err_print_controls');
 
     function errAjaxUrl(action, extra) {
         var p = new URLSearchParams(extra || {});
@@ -484,6 +517,7 @@ function removeRoutineRow(btn) {
     function clearTable() {
         elWrap.innerHTML = '<div class="text-center text-muted py-4 no-print">উপরে Class, Shift, Section, Exam Term এবং Exam Part সিলেক্ট করুন — তাহলে ঐ ক্লাসের সব Subject এখানে দেখাবে।</div>';
         if (elPrintBtn) { elPrintBtn.style.display = 'none'; }
+        if (elPrintCtrls) { elPrintCtrls.style.display = 'none'; }
     }
 
     // Class/Shift বদলালে Section ড্রপডাউন AJAX দিয়ে রিলোড হবে (পেজ রিলোড ছাড়াই)
@@ -527,10 +561,12 @@ function removeRoutineRow(btn) {
             .then(function (html) {
                 elWrap.innerHTML = html;
                 if (elPrintBtn) { elPrintBtn.style.display = ''; }
+                if (elPrintCtrls) { elPrintCtrls.style.display = ''; }
             })
             .catch(function () {
                 elWrap.innerHTML = '<div class="text-center text-danger py-4 no-print">ডাটা লোড করতে সমস্যা হয়েছে, আবার চেষ্টা করুন।</div>';
                 if (elPrintBtn) { elPrintBtn.style.display = 'none'; }
+                if (elPrintCtrls) { elPrintCtrls.style.display = 'none'; }
             });
     }
 
@@ -559,7 +595,33 @@ function removeRoutineRow(btn) {
         }
         return v;
     }
+    function erApplyPrintLayout() {
+        var wrap = document.getElementById('err_result_wrap');
+        var tpl = (document.getElementById('erPrintTpl') || {}).value || 'board_notice_portrait';
+        var paper = (document.getElementById('erPaperSel') || {}).value || 'A4';
+        var orient = (tpl === 'wide_schedule_landscape') ? 'landscape' : 'portrait';
+        if (wrap) {
+            wrap.classList.remove('er-tpl-board_notice_portrait', 'er-tpl-wide_schedule_landscape', 'er-tpl-compact_handout_2up');
+            wrap.classList.add('er-tpl-' + tpl);
+        }
+        var st = document.getElementById('erDynamicPageStyle');
+        if (st) {
+            st.textContent = '@media print { @page { size: ' + paper + ' ' + orient + '; margin: 8mm; } }';
+        }
+    }
+    window.erApplyPrintLayout = erApplyPrintLayout;
     window.addEventListener('beforeprint', function () {
+        erApplyPrintLayout();
+        var wrap = document.getElementById('err_result_wrap');
+        if (wrap && wrap.querySelector('#routineTable') && !wrap.querySelector('.er-rules-box')) {
+            var foot = wrap.querySelector('.er-print-foot');
+            if (foot) {
+                var box = document.createElement('div');
+                box.className = 'er-rules-box';
+                box.innerHTML = '<strong>Examination Instructions &amp; Rules:</strong><ul><li>Examinees must arrive at the examination hall at least 15 minutes before the scheduled start time with valid Admit Card &amp; ID Card.</li><li>Electronic devices, smartwatches, mobile phones, and unauthorized papers are strictly prohibited inside the exam hall.</li></ul>';
+                foot.parentNode.insertBefore(box, foot);
+            }
+        }
         document.querySelectorAll('#routineTable .er-print-val').forEach(function (n) { n.remove(); });
         document.querySelectorAll('#routineTable input[type="date"], #routineTable input[type="time"]').forEach(function (inp) {
             var sp = document.createElement('span'); sp.className = 'er-print-val'; sp.textContent = fmt(inp);

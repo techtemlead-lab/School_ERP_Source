@@ -16,11 +16,13 @@ function icv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
 function idc_valid_templates(): array
 {
     return [
-        'general'          => 'Classic Wave (Default)',
-        'modern_lanyard'   => 'Modern Lanyard (Curved Gradient & Pill)',
-        'executive_stripe' => 'Executive Stripe (Bold Accent & Emergency)',
-        'royal_crest'      => 'Royal Crest (Gold Trim & Watermark)',
-        'minimal_tech'     => 'Minimal Tech (High-Contrast & QR)',
+        'general'                => 'Classic Wave (Default)',
+        'modern_lanyard'         => 'Modern Lanyard (Curved Gradient & Pill)',
+        'executive_stripe'       => 'Executive Stripe (Bold Accent & Emergency)',
+        'royal_crest'            => 'Royal Crest (Gold Trim & Watermark)',
+        'minimal_tech'           => 'Minimal Tech (High-Contrast & QR)',
+        'cambridge_campus_badge' => 'Cambridge Smart Badge (Chip + Lanyard)',
+        'madrasah_emerald_crest' => 'Madrasah Emerald Crest (Islamic Arch)',
     ];
 }
 
@@ -95,6 +97,7 @@ foreach ([
     'show_qr' => 'TINYINT(1) NOT NULL DEFAULT 0',
     'qr_side' => "VARCHAR(10) NOT NULL DEFAULT 'Back'",
     'template_style' => "VARCHAR(30) NOT NULL DEFAULT 'general'",
+    'print_sheet_mode' => "VARCHAR(20) NOT NULL DEFAULT 'a4_grid'",
     'show_powered_by' => 'TINYINT(1) NOT NULL DEFAULT 1',
 ] as $idc_col => $idc_def) {
     $idc_has = $pdo->query("SHOW COLUMNS FROM id_card_settings LIKE '$idc_col'")->fetch();
@@ -209,6 +212,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // যা যা টগল/অপশন এবার সিলেক্ট করা হলো সেটা সেভ করে রাখা হচ্ছে (শুধু edit অনুমতি থাকলে)
         if (perm_can_edit($pdo, 'print_student_id_card')) {
             $tpl_style = idc_normalize_style($_POST['template_style'] ?? 'general');
+            $sheet_mode = ($_POST['print_sheet_mode'] ?? 'a4_grid') === 'pvc_cr80_direct' ? 'pvc_cr80_direct' : 'a4_grid';
             $top_color = trim((string) ($_POST['top_color'] ?? '#ef4444'));
             if (!preg_match('/^#[0-9a-fA-F]{6}$/', $top_color)) { $top_color = '#ef4444'; }
             $bot_color = trim((string) ($_POST['bottom_color'] ?? '#1e293b'));
@@ -222,7 +226,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     show_session = ?, show_class_section = ?, show_shift = ?, show_group = ?,
                     show_roll = ?, show_dob = ?, show_blood = ?, show_parent_photo = ?, show_parent_phone = ?,
                     front_part = ?, back_part = ?, orientation = ?, top_color = ?, bottom_color = ?, establishment = ?,
-                    show_qr = ?, qr_side = ?, template_style = ?, show_powered_by = ?
+                    show_qr = ?, qr_side = ?, template_style = ?, print_sheet_mode = ?, show_powered_by = ?
                  WHERE id = 1"
             )->execute([
                 isset($_POST['show_session']) ? 1 : 0,
@@ -243,6 +247,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 isset($_POST['show_qr']) ? 1 : 0,
                 ($_POST['qr_side'] ?? 'Back') === 'Front' ? 'Front' : 'Back',
                 $tpl_style,
+                $sheet_mode,
                 $show_pow,
             ]);
             sec_log_activity($pdo, 'Print', 'Update', 'ID Card সেটিংস আপডেট করা হয়েছে।');
@@ -305,6 +310,12 @@ $view = $_GET['view'] ?? 'config';
     $g_validation_date = icv($g['validation_date'] ?? '');
     $g_orientation = ($g['orientation'] ?? 'Portrait') === 'Landscape' ? 'Landscape' : 'Portrait';
     $g_tpl_style = idc_normalize_style($g['template_style'] ?? ($idc_settings['template_style'] ?? 'general'));
+    $g_sheet_mode = ($g['print_sheet_mode'] ?? ($idc_settings['print_sheet_mode'] ?? 'a4_grid')) === 'pvc_cr80_direct' ? 'pvc_cr80_direct' : 'a4_grid';
+    $idc_page_css = dt_page_print_css(
+        $g_sheet_mode === 'pvc_cr80_direct' ? ($g_orientation === 'Portrait' ? 'CR80_PORTRAIT' : 'CR80_LANDSCAPE') : 'A4',
+        $g_sheet_mode === 'pvc_cr80_direct' ? strtolower($g_orientation) : 'portrait',
+        $g_sheet_mode === 'pvc_cr80_direct' ? 'none' : 'narrow'
+    );
     $g_show_qr = isset($g['show_qr']);
     $g_qr_side = ($g['qr_side'] ?? 'Back') === 'Front' ? 'Front' : 'Back';
     $school_pow = erp_branding_can_school_toggle('id_card')
@@ -372,13 +383,15 @@ $view = $_GET['view'] ?? 'config';
     <style>
         @media print {
             .no-print { display: none !important; }
-            .sidebar, .sticky-top-area { display: none !important; }
-            .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; }
+            .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer { display: none !important; }
+            .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; padding: 0 !important; }
             body { background: #fff !important; margin: 0 !important; }
-            @page { size: A4; margin: 6mm; }
-            .idcard { margin: 2.5mm !important; box-shadow: none !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            <?php echo $idc_page_css; ?>
+            .idcard { margin: <?php echo $g_sheet_mode === 'pvc_cr80_direct' ? '0' : '2.5mm'; ?> !important; box-shadow: none !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+            .idcard.pvc-direct { page-break-after: always; break-after: page; margin: 0 !important; border: none !important; border-radius: 0 !important; }
             .idc-page-break { page-break-before: always; }
         }
+        body.idc-grayscale .idcard { filter: grayscale(100%) contrast(1.08); }
         .idc-section { text-align: center; }
         .idc-page-break { height: 0; }
 
@@ -462,6 +475,38 @@ $view = $_GET['view'] ?? 'config';
         .idcard.tpl-minimal_tech .mt-id-pill { background: <?php echo icv($g_top_color); ?>; color: #fff; font-size: 6.2pt; font-weight: 800; padding: 0.4mm 1.8mm; border-radius: 1mm; letter-spacing: 0.3px; }
         .idcard.tpl-minimal_tech .bottom-bar { background: #0f172a; height: 1.5mm; }
 
+        /* --- Design 6: Cambridge Smart Badge --- */
+        .idcard.tpl-cambridge_campus_badge { border: 0.8pt solid #1e293b; background: linear-gradient(160deg, #f8fafc 0%, #eff6ff 100%); }
+        .idcard.tpl-cambridge_campus_badge .top-bar { display: none; }
+        .idcard.tpl-cambridge_campus_badge .cb-head {
+            background: linear-gradient(90deg, #0f172a 0%, <?php echo icv($g_top_color); ?> 100%);
+            color: #fff; padding: 2.2mm 2.6mm 1.6mm; display: flex; align-items: center; justify-content: space-between; gap: 1.5mm; position: relative; z-index: 2;
+        }
+        .idcard.tpl-cambridge_campus_badge .cb-slot {
+            position: absolute; top: 0.7mm; left: 50%; transform: translateX(-50%);
+            width: 8mm; height: 1.1mm; border-radius: 99px; background: rgba(255,255,255,0.85); border: 0.3pt solid #475569;
+        }
+        .idcard.tpl-cambridge_campus_badge .cb-chip {
+            position: absolute; bottom: 2.8mm; left: 2.8mm; width: 6.2mm; height: 4.5mm; border-radius: 0.9mm;
+            background: linear-gradient(135deg, #fde68a, #d97706); border: 0.4pt solid #92400e; z-index: 2; opacity: 0.88;
+        }
+        .idcard.tpl-cambridge_campus_badge .photo { border: 1.5pt solid <?php echo icv($g_top_color); ?>; border-radius: 2mm; }
+        .idcard.tpl-cambridge_campus_badge .bottom-bar { background: #0f172a; height: 2mm; }
+
+        /* --- Design 7: Madrasah Emerald Crest --- */
+        .idcard.tpl-madrasah_emerald_crest { border: 1pt solid #065f46; background: linear-gradient(180deg, #ecfdf5 0%, #ffffff 55%, #f0fdf4 100%); }
+        .idcard.tpl-madrasah_emerald_crest .top-bar { height: 1.3mm; background: linear-gradient(90deg, #065f46, #d97706, #065f46); }
+        .idcard.tpl-madrasah_emerald_crest .me-head {
+            background: linear-gradient(135deg, #064e3b 0%, #047857 100%);
+            color: #fff; text-align: center; padding: 1.2mm 2.2mm 1.6mm;
+            border-bottom: 1pt solid #d97706; position: relative; z-index: 2;
+            border-bottom-left-radius: 45% 2mm; border-bottom-right-radius: 45% 2mm;
+        }
+        .idcard.tpl-madrasah_emerald_crest .me-bismillah { font-size: 5.5pt; color: #fde68a; letter-spacing: 0.2px; line-height: 1.1; }
+        .idcard.tpl-madrasah_emerald_crest .me-inst { font-size: 7.1pt; font-weight: 800; line-height: 1.15; margin-top: 0.2mm; }
+        .idcard.tpl-madrasah_emerald_crest .photo { border: 1.4pt solid #059669; border-radius: 1.8mm; }
+        .idcard.tpl-madrasah_emerald_crest .bottom-bar { background: linear-gradient(90deg, #064e3b, #047857); border-top: 0.7pt solid #d97706; height: 2.1mm; }
+
         /* --- Back Side & QR --- */
         .idcard.idcard-back .content { flex-direction: column; justify-content: flex-start; text-align: center; padding: 2mm 3mm; gap: 1mm; }
         .idcard.idcard-back .parent-photo-row { display: flex; gap: 2mm; justify-content: center; margin-bottom: 1mm; }
@@ -476,10 +521,14 @@ $view = $_GET['view'] ?? 'config';
         .idc-pow { font-size: 5.2pt; color: #64748b; text-align: center; margin-top: 0.5mm; }
     </style>
 
-    <div class="no-print d-flex justify-content-between align-items-center mb-3">
+    <div class="no-print d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
         <a href="index.php?page=print_student_id_card" class="btn btn-secondary"><i class="fa-solid fa-arrow-left"></i> Back</a>
-        <div class="d-flex align-items-center gap-2">
+        <div class="d-flex align-items-center gap-2 flex-wrap">
             <span class="badge bg-info text-dark">CR80 (85.6mm &times; 54mm) &bull; <?php echo icv(idc_valid_templates()[$g_tpl_style] ?? $g_tpl_style); ?></span>
+            <span class="badge bg-secondary"><?php echo $g_sheet_mode === 'pvc_cr80_direct' ? 'Direct PVC CR80 (1/Page)' : 'A4 Grid Sheet'; ?></span>
+            <label class="form-check form-switch m-0 small d-flex align-items-center gap-1">
+                <input type="checkbox" class="form-check-input" onchange="document.body.classList.toggle('idc-grayscale', this.checked)"> B&amp;W
+            </label>
             <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
         </div>
     </div>
@@ -492,10 +541,11 @@ $view = $_GET['view'] ?? 'config';
             <?php foreach ($students as $st):
                 $qr_payload = 'STU|' . ($st['student_id'] ?? '') . '|C:' . ($st['class_name'] ?? '') . '|S:' . ($st['session_name'] ?? '');
                 $emg_phone = trim((string) ($st['guardian_phone'] ?: ($st['father_phone'] ?: ($st['mobile'] ?? ''))));
+                $pvc_cls = $g_sheet_mode === 'pvc_cr80_direct' ? ' pvc-direct' : '';
             ?>
-                <div class="idcard tpl-<?php echo icv($g_tpl_style); ?><?php echo $g_orientation === 'Portrait' ? ' idcard-portrait' : ''; ?>" style="<?php echo $front_tpl ? "background-image:url('../" . icv($front_tpl['image_path']) . "');" : ''; ?>">
+                <div class="idcard tpl-<?php echo icv($g_tpl_style); ?><?php echo $g_orientation === 'Portrait' ? ' idcard-portrait' : ''; ?><?php echo $pvc_cls; ?>" style="<?php echo $front_tpl ? "background-image:url('../" . icv($front_tpl['image_path']) . "');" : ''; ?>">
                     <div class="top-bar"></div>
-                    <?php if ($logo_src !== '' && ($g_tpl_style === 'royal_crest' || !$front_tpl)): ?>
+                    <?php if ($logo_src !== '' && (in_array($g_tpl_style, ['royal_crest', 'madrasah_emerald_crest'], true) || !$front_tpl)): ?>
                         <img class="idc-watermark" src="<?php echo icv($logo_src); ?>" alt="">
                     <?php endif; ?>
 
@@ -513,6 +563,21 @@ $view = $_GET['view'] ?? 'config';
                         <div class="header">
                             <span style="max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><?php echo icv($inst_name); ?></span>
                             <span class="mt-id-pill">ID: <?php echo icv($st['student_id']); ?></span>
+                        </div>
+                    <?php elseif ($g_tpl_style === 'cambridge_campus_badge'): ?>
+                        <div class="cb-head">
+                            <span class="cb-slot"></span>
+                            <div style="min-width:0;flex:1;">
+                                <div style="font-size:6.9pt;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><?php echo icv($inst_name); ?></div>
+                                <div style="font-size:5.1pt;opacity:0.85;letter-spacing:0.6px;text-transform:uppercase;">SMART STUDENT PASS</div>
+                            </div>
+                            <?php if ($logo_src !== ''): ?><img src="<?php echo icv($logo_src); ?>" style="height:5mm;width:auto;background:#fff;border-radius:1mm;padding:0.3mm;" alt=""><?php endif; ?>
+                        </div>
+                        <div class="cb-chip" aria-hidden="true"></div>
+                    <?php elseif ($g_tpl_style === 'madrasah_emerald_crest'): ?>
+                        <div class="me-head">
+                            <div class="me-bismillah">&#1576;&#1587;&#1605; &#1575;&#1604;&#1604;&#1607; &#1575;&#1604;&#1585;&#1581;&#1605;&#1606; &#1575;&#1604;&#1585;&#1581;&#1610;&#1605;</div>
+                            <div class="me-inst"><?php echo icv($inst_name); ?></div>
                         </div>
                     <?php else: ?>
                         <div class="header"><?php echo icv($inst_name); ?></div>
@@ -579,7 +644,7 @@ $view = $_GET['view'] ?? 'config';
             <?php foreach ($students as $st):
                 $qr_payload = 'STU|' . ($st['student_id'] ?? '') . '|C:' . ($st['class_name'] ?? '') . '|S:' . ($st['session_name'] ?? '');
             ?>
-                <div class="idcard idcard-back tpl-<?php echo icv($g_tpl_style); ?><?php echo $g_orientation === 'Portrait' ? ' idcard-portrait' : ''; ?>" style="<?php echo $back_tpl ? "background-image:url('../" . icv($back_tpl['image_path']) . "');" : 'background:#f8fafc;'; ?>">
+                <div class="idcard idcard-back tpl-<?php echo icv($g_tpl_style); ?><?php echo $g_orientation === 'Portrait' ? ' idcard-portrait' : ''; ?><?php echo $g_sheet_mode === 'pvc_cr80_direct' ? ' pvc-direct' : ''; ?>" style="<?php echo $back_tpl ? "background-image:url('../" . icv($back_tpl['image_path']) . "');" : 'background:#f8fafc;'; ?>">
                     <div class="top-bar"></div>
                     <?php if ($logo_src !== ''): ?><img class="idc-watermark" src="<?php echo icv($logo_src); ?>" alt=""><?php endif; ?>
                     <div class="content">
@@ -846,6 +911,13 @@ $view = $_GET['view'] ?? 'config';
                 <div class="col-sm-10 d-flex gap-4 align-items-center flex-wrap">
                     <label>Top: <input type="color" name="top_color" value="<?php echo icv($idc_settings['top_color'] ?? '#ef4444'); ?>"></label>
                     <label>Bottom: <input type="color" name="bottom_color" value="<?php echo icv($idc_settings['bottom_color'] ?? '#1e293b'); ?>"></label>
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="small fw-bold">Print Sheet:</span>
+                        <select name="print_sheet_mode" class="form-select form-select-sm" style="width:auto;">
+                            <option value="a4_grid" <?php echo ($idc_settings['print_sheet_mode'] ?? 'a4_grid') === 'a4_grid' ? 'selected' : ''; ?>>A4 Grid Sheet (Cut-Out)</option>
+                            <option value="pvc_cr80_direct" <?php echo ($idc_settings['print_sheet_mode'] ?? 'a4_grid') === 'pvc_cr80_direct' ? 'selected' : ''; ?>>Direct CR80 PVC Printer (1/Page)</option>
+                        </select>
+                    </div>
                     <?php
                     $idc_pow_can = erp_branding_can_school_toggle('id_card');
                     $idc_pow_eff = erp_branding_resolve_show('id_card', !isset($idc_settings['show_powered_by']) || !empty($idc_settings['show_powered_by']));
