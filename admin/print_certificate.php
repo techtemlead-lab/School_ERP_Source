@@ -3,57 +3,82 @@ if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_p
     http_response_code(403);
     exit('Access denied.');
 }
-// admin/print_certificate.php - Print Certificate (প্রত্যয়নপত্র)
+// admin/print_certificate.php - Enterprise Multi-Size General Certificate & Bonafide Suite (প্রত্যয়নপত্র ও সনদপত্র)
 require_once __DIR__ . '/../config/document_templates.php';
 require_once __DIR__ . '/../config/branding_policy.php';
 
-function gcv(?string $val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+function gcv($val): string
+{
+    return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8');
+}
 
 function gc_pronouns(?string $gender): array
 {
     $g = strtolower(trim((string) ($gender ?? '')));
     if (in_array($g, ['female', 'f', 'girl', 'woman'], true)) {
-        return ['subj' => 'she', 'Subj' => 'She', 'poss' => 'her', 'obj' => 'her'];
+        return ['subj' => 'she', 'Subj' => 'She', 'poss' => 'her', 'Poss' => 'Her', 'obj' => 'her'];
     }
     if (in_array($g, ['male', 'm', 'boy', 'man'], true)) {
-        return ['subj' => 'he', 'Subj' => 'He', 'poss' => 'his', 'obj' => 'him'];
+        return ['subj' => 'he', 'Subj' => 'He', 'poss' => 'his', 'Poss' => 'His', 'obj' => 'him'];
     }
-    return ['subj' => 'he/she', 'Subj' => 'He/She', 'poss' => 'his/her', 'obj' => 'him/her'];
+    return ['subj' => 'he/she', 'Subj' => 'He/She', 'poss' => 'his/her', 'Poss' => 'His/Her', 'obj' => 'him/her'];
 }
 
-// ব্রাউজারের Back বাটনে চাপলে যাতে bfcache থেকে পুরনো (ফর্মে ভরা/আগের আউটপুট)
-// পেজ না দেখিয়ে সার্ভার থেকে টাটকা/ফাঁকা পেজ রিলোড হয়, সেজন্য no-cache header
+function gc_normalize_template(?string $style): string
+{
+    $s = trim((string) ($style ?? ''));
+    $legacy_map = [
+        'style1'                => 'cert_landscape_merit',
+        'style7'                => 'cert_landscape_merit',
+        'style9_guilloche_gold' => 'cert_landscape_merit',
+        'style2'                => 'cert_landscape_madrasah',
+        'style10_emerald_crest' => 'cert_landscape_madrasah',
+        'style3'                => 'cert_portrait_bonafide',
+        'style8_ribbon_seal'    => 'cert_portrait_bonafide',
+        'style4'                => 'cert_landscape_achievement',
+        'style5'                => 'cert_portrait_conduct',
+        'style6'                => 'cert_appreciation_honors',
+        'blank'                 => 'custom',
+    ];
+    if (isset($legacy_map[$s])) {
+        $s = $legacy_map[$s];
+    }
+    $valid = dt_cert_templates();
+    return array_key_exists($s, $valid) ? $s : 'cert_landscape_merit';
+}
+
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
 
-// -----------------------------------------------------------
-// টেবিল না থাকলে অটো-তৈরি (certificate_config) — Transfer Certificate/Testimonial এর
-// নিজস্ব টেবিল থেকে আলাদা, যাতে সেটিংস একে অপরের সাথে conflict না করে
-// -----------------------------------------------------------
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS certificate_config (
-        id INT PRIMARY KEY DEFAULT 1,
-        template_style VARCHAR(40) NOT NULL DEFAULT 'style1',
-        custom_template_path VARCHAR(255) NULL,
-        positions_json TEXT NULL,
-        show_powered_by TINYINT(1) NOT NULL DEFAULT 1,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
+dt_ensure_doc_settings_table($pdo, 'certificate_config', 'cert_landscape_merit');
+
 try {
-    $gc_col = $pdo->query("SHOW COLUMNS FROM certificate_config LIKE 'template_style'")->fetch();
-    if ($gc_col && stripos((string) ($gc_col['Type'] ?? ''), 'varchar(40)') === false) {
-        $pdo->exec("ALTER TABLE certificate_config MODIFY COLUMN template_style VARCHAR(40) NOT NULL DEFAULT 'style1'");
-    }
-    $gc_pow_col = $pdo->query("SHOW COLUMNS FROM certificate_config LIKE 'show_powered_by'")->fetch();
-    if (!$gc_pow_col) {
-        $pdo->exec("ALTER TABLE certificate_config ADD COLUMN show_powered_by TINYINT(1) NOT NULL DEFAULT 1");
+    $gc_inst_cols = $pdo->query("SHOW COLUMNS FROM institute_settings")->fetchAll(PDO::FETCH_COLUMN);
+    if (!in_array('website', $gc_inst_cols, true)) {
+        $pdo->exec("ALTER TABLE institute_settings ADD COLUMN website VARCHAR(150) NULL");
     }
 } catch (Throwable $e) {}
-if ((int) $pdo->query("SELECT COUNT(*) FROM certificate_config")->fetchColumn() === 0) {
-    $pdo->exec("INSERT INTO certificate_config (id) VALUES (1)");
-}
 
+$inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch() ?: [];
+$inst_name = (string) ($inst['institute_name'] ?? 'School Name');
+$logo_src  = dt_logo_src($inst['logo_path'] ?? '', '../');
+
+$fr_bid2 = branch_current_id();
+if ($fr_bid2 !== null) {
+    $branch_stmt2 = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
+    $branch_stmt2->execute([$fr_bid2]);
+    $branch = $branch_stmt2->fetch();
+} else {
+    $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
+}
+$addr_line = $branch ? implode(', ', array_filter([
+    trim((string) ($branch['address'] ?? '')),
+    trim((string) ($branch['city'] ?? '')),
+    trim((string) ($branch['zip_code'] ?? '')),
+])) : '';
+$sig_img_src = ($branch && !empty($branch['signature_path'])) ? dt_logo_src((string) $branch['signature_path'], '../') : null;
+
+$cert_templates = dt_cert_templates();
 $view = $_GET['view'] ?? 'config';
 
 $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
@@ -61,7 +86,6 @@ $classes  = $pdo->query("SELECT id, class_name FROM academic_classes ORDER BY ra
 $sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections ORDER BY section_name ASC")->fetchAll();
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts ORDER BY shift_name ASC")->fetchAll();
 
-// একটা Class-এ কোন কোন Shift আছে (Class সিলেক্ট না করা পর্যন্ত Shift/Section বন্ধ থাকবে)
 $gc_class_shifts = [];
 foreach ($sections as $sec) {
     if ($sec['shift_id']) {
@@ -74,7 +98,8 @@ $gc_stu_params = [];
 branch_apply_filter($gc_stu_where, $gc_stu_params, 'students.branch_id');
 $gc_stu_stmt = $pdo->prepare(
     "SELECT students.id, students.name_en, students.name_bn, students.student_id, students.roll_no,
-            students.class_id, students.section_id, students.shift_id,
+            students.class_id, students.section_id, students.shift_id, students.father_name, students.mother_name,
+            students.dob, students.gender, students.photo_path,
             academic_classes.class_name, academic_sections.section_name, academic_sessions.session_name
      FROM students
      LEFT JOIN academic_classes ON academic_classes.id = students.class_id
@@ -85,10 +110,6 @@ $gc_stu_stmt = $pdo->prepare(
 $gc_stu_stmt->execute($gc_stu_params);
 $all_students = $gc_stu_stmt->fetchAll();
 
-// -----------------------------------------------------------
-// সনদের ধরন — প্রতিটার নিজস্ব বাংলা/ইংরেজি শিরোনাম ও ডিফল্ট কারণ (reason) আছে,
-// তবে ব্যবহারকারী ফর্মে চাইলে reason টেক্সট বদলে নিজের মতো লিখতে পারবে
-// -----------------------------------------------------------
 $cert_types = [
     'merit'         => ['label' => 'Certificate of Merit (মেধা সনদ)',
                          'title_en' => 'CERTIFICATE OF MERIT', 'title_bn' => 'মেধা সনদপত্র',
@@ -98,13 +119,7 @@ $cert_types = [
                          'reason_en' => 'notable achievement in academic and co-curricular activities', 'reason_bn' => 'শিক্ষা ও সহশিক্ষা কার্যক্রমে উল্লেখযোগ্য কৃতিত্বের'],
     'appreciation'  => ['label' => 'Certificate of Appreciation (সম্মাননা সনদ)',
                          'title_en' => 'CERTIFICATE OF APPRECIATION', 'title_bn' => 'সম্মাননা সনদপত্র',
-                         'reason_en' => 'valuable contribution to the institution', 'reason_bn' => 'প্রতিষ্ঠানে মূল্যবান অবদানের'],
-    'excellence'    => ['label' => 'Certificate of Excellence (শ্রেষ্ঠত্ব সনদ)',
-                         'title_en' => 'CERTIFICATE OF EXCELLENCE', 'title_bn' => 'শ্রেষ্ঠত্ব সনদপত্র',
-                         'reason_en' => 'excellence in overall academic performance', 'reason_bn' => 'সার্বিক একাডেমিক ফলাফলে শ্রেষ্ঠত্বের'],
-    'sports'        => ['label' => 'Sports Certificate (ক্রীড়া সনদ)',
-                         'title_en' => 'SPORTS CERTIFICATE', 'title_bn' => 'ক্রীড়া সনদপত্র',
-                         'reason_en' => 'outstanding performance in the annual sports competition', 'reason_bn' => 'বার্ষিক ক্রীড়া প্রতিযোগিতায় অসামান্য পারফরম্যান্সের'],
+                         'reason_en' => 'valuable contribution and dedication', 'reason_bn' => 'মূল্যবান অবদান ও নিষ্ঠার'],
     'participation' => ['label' => 'Certificate of Participation (অংশগ্রহণ সনদ)',
                          'title_en' => 'CERTIFICATE OF PARTICIPATION', 'title_bn' => 'অংশগ্রহণ সনদপত্র',
                          'reason_en' => 'active participation in the program', 'reason_bn' => 'কর্মসূচিতে সক্রিয় অংশগ্রহণের'],
@@ -122,7 +137,6 @@ $cert_types = [
                          'reason_en' => 'this special recognition', 'reason_bn' => 'এই বিশেষ স্বীকৃতির'],
 ];
 
-// সনদের মূল বডি টেক্সট তৈরি — $reason ফাঁকা থাকলে ধরনভিত্তিক ডিফল্ট reason বসবে
 function gc_build_body(string $type, string $lang, array $cert_types, string $name, string $sid, string $class_name, string $section_name, string $session_name, string $reason, string $gender = ''): string
 {
     $t = $cert_types[$type] ?? $cert_types['custom'];
@@ -159,42 +173,49 @@ function gc_build_body(string $type, string $lang, array $cert_types, string $na
          . "<br><br>We appreciate {$pr['poss']} sincere effort and dedication, and wish {$pr['obj']} continued success in all future endeavors.";
 }
 
-// ডিফল্ট পজিশন (ইঞ্চিতে, A4 পেজের উপর-বাম কোণ থেকে) — "Blank/Pre-printed Card" মোডে ব্যবহার হয়
 $default_positions = [
     'header_top' => 0.5, 'header_left' => 1.0, 'header_visible' => 1,
-    'title_top'  => 2.2, 'title_left'  => 1.0,
-    'body_top'   => 2.8, 'body_left'   => 1.0, 'body_width' => 6.5,
-    'date_top'   => 1.85, 'date_right'  => 0.6,
-    'sign_top'   => 6.5, 'sign_left'   => 5.5,
+    'title_top'  => 2.2, 'date_top' => 1.85, 'date_right' => 0.6,
+    'body_top'   => 2.8, 'body_left' => 1.0, 'body_width' => 6.5,
+    'sign_top'   => 6.5, 'sign_left' => 5.5,
 ];
 
-// -----------------------------------------------------------
-// কাস্টম টেমপ্লেট (background/letterhead) আপলোড হেল্পার
-// -----------------------------------------------------------
 function gc_handle_upload(string $field): array
 {
     if (!isset($_FILES[$field]) || $_FILES[$field]['error'] === UPLOAD_ERR_NO_FILE) {
         return ['ok' => true, 'path' => null, 'error' => null];
     }
     $file = $_FILES[$field];
-    if ($file['error'] !== UPLOAD_ERR_OK) return ['ok' => false, 'path' => null, 'error' => 'ফাইল আপলোডে সমস্যা হয়েছে।'];
-    if ($file['size'] > 3 * 1024 * 1024) return ['ok' => false, 'path' => null, 'error' => 'ফাইলের সাইজ সর্বোচ্চ 3MB হতে হবে।'];
+    if ($file['error'] !== UPLOAD_ERR_OK) {
+        return ['ok' => false, 'path' => null, 'error' => 'ফাইল আপলোডে সমস্যা হয়েছে।'];
+    }
+    if ($file['size'] > 3 * 1024 * 1024) {
+        return ['ok' => false, 'path' => null, 'error' => 'ফাইলের সাইজ সর্বোচ্চ 3MB হতে হবে।'];
+    }
     $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
     $allowed_mimes = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png'];
-    if (!isset($allowed_mimes[$ext])) return ['ok' => false, 'path' => null, 'error' => 'শুধু jpg/png ছবি আপলোড করা যাবে।'];
+    if (!isset($allowed_mimes[$ext])) {
+        return ['ok' => false, 'path' => null, 'error' => 'শুধু jpg/png ছবি আপলোড করা যাবে।'];
+    }
     $finfo = finfo_open(FILEINFO_MIME_TYPE);
     $mime = finfo_file($finfo, $file['tmp_name']);
     finfo_close($finfo);
-    if ($mime !== $allowed_mimes[$ext]) return ['ok' => false, 'path' => null, 'error' => 'ফাইলের প্রকৃত কনটেন্ট এক্সটেনশনের সাথে মিলছে না।'];
+    if ($mime !== $allowed_mimes[$ext]) {
+        return ['ok' => false, 'path' => null, 'error' => 'ফাইলের প্রকৃত কনটেন্ট এক্সটেনশনের সাথে মিলছে না।'];
+    }
     $upload_dir = tenant_upload_abs(__DIR__ . '/..', 'general_certificate_templates');
-    if (!is_dir($upload_dir)) mkdir($upload_dir, 0755, true);
+    if (!is_dir($upload_dir)) {
+        mkdir($upload_dir, 0755, true);
+    }
     $random_name = bin2hex(random_bytes(16)) . '.' . $ext;
-    if (!move_uploaded_file($file['tmp_name'], $upload_dir . $random_name)) return ['ok' => false, 'path' => null, 'error' => 'ফাইল সেভ করা যায়নি।'];
+    if (!move_uploaded_file($file['tmp_name'], $upload_dir . $random_name)) {
+        return ['ok' => false, 'path' => null, 'error' => 'ফাইল সেভ করা যায়নি।'];
+    }
     return ['ok' => true, 'path' => tenant_upload_rel('general_certificate_templates') . '/' . $random_name, 'error' => null];
 }
 
 // -----------------------------------------------------------
-// টেমপ্লেট + পজিশন সেভ করা
+// POST: Save Studio Template Settings
 // -----------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_template_settings'])) {
     if (!perm_can_edit($pdo, 'print_certificate')) {
@@ -208,13 +229,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_template_setting
         exit();
     }
 
-    $style = $_POST['template_style'] ?? 'style1';
-    $allowed_styles = [
-        'style1', 'style2', 'style3', 'style4', 'style5', 'style6', 'style7',
-        'style8_ribbon_seal', 'style9_guilloche_gold', 'style10_emerald_crest',
-        'custom', 'blank',
-    ];
-    if (!in_array($style, $allowed_styles, true)) $style = 'style1';
+    $style = gc_normalize_template($_POST['template_style'] ?? 'cert_landscape_merit');
+    $raw_paper = strtoupper(trim((string) ($_POST['paper_size'] ?? 'A4')));
+    $paper_size = in_array($raw_paper, ['A4', 'LETTER', 'LEGAL'], true) ? $raw_paper : 'A4';
+    if ($paper_size === 'LETTER') { $paper_size = 'Letter'; }
+    if ($paper_size === 'LEGAL') { $paper_size = 'Legal'; }
+    $raw_ori = trim((string) ($_POST['orientation'] ?? 'auto'));
+    $orientation = in_array($raw_ori, ['auto', 'portrait', 'landscape'], true) ? $raw_ori : 'auto';
+    $color_mode = ($_POST['color_mode'] ?? 'color') === 'grayscale' ? 'grayscale' : 'color';
+    $raw_margin = trim((string) ($_POST['page_margin'] ?? 'normal'));
+    $page_margin = in_array($raw_margin, ['normal', 'narrow', 'wide', 'none'], true) ? $raw_margin : 'normal';
+    $show_photo = isset($_POST['show_student_photo']) ? 1 : 0;
+    $show_qr    = isset($_POST['show_qr_code']) ? 1 : 0;
+    $show_wm    = isset($_POST['show_watermark']) ? 1 : 0;
+    $sig_count  = max(1, min(3, (int) ($_POST['signature_count'] ?? 2)));
 
     $positions = $default_positions;
     foreach (array_keys($default_positions) as $key) {
@@ -242,28 +270,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_template_setting
         : $prev_pow;
 
     $stmt = $pdo->prepare(
-        "UPDATE certificate_config SET template_style = ?, custom_template_path = COALESCE(?, custom_template_path), positions_json = ?, show_powered_by = ? WHERE id = 1"
+        "UPDATE certificate_config
+         SET template_style = ?, paper_size = ?, orientation = ?, color_mode = ?, page_margin = ?,
+             show_student_photo = ?, show_qr_code = ?, show_watermark = ?, signature_count = ?,
+             custom_template_path = COALESCE(?, custom_template_path), positions_json = ?, show_powered_by = ?
+         WHERE id = 1"
     );
-    $stmt->execute([$style, $custom_path, json_encode($positions), $show_pow]);
-    $_SESSION['gc_msg'] = 'টেমপ্লেট সেটিংস সেভ করা হয়েছে।';
-    sec_log_activity($pdo, 'Print', 'Update', "Certificate টেমপ্লেট সেটিংস আপডেট করা হয়েছে ({$style})।");
+    $stmt->execute([
+        $style, $paper_size, $orientation, $color_mode, $page_margin,
+        $show_photo, $show_qr, $show_wm, $sig_count,
+        $custom_path, json_encode($positions), $show_pow,
+    ]);
+    $_SESSION['gc_msg'] = 'Certificate Studio সেটিংস সেভ করা হয়েছে।';
+    sec_log_activity($pdo, 'Print', 'Update', "Certificate টেমপ্লেট সেটিংস আপডেট ({$style} / {$paper_size})।");
     header('Location: index.php?page=print_certificate');
     exit();
 }
 
-// -----------------------------------------------------------
-// কাস্টম টেমপ্লেট মুছে ফেলা
-// -----------------------------------------------------------
+// Remove Custom Template
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['remove_certificate_template'])) {
     if (!perm_can_delete($pdo, 'print_certificate')) {
         $_SESSION['gc_err'] = 'আপনার কাস্টম টেমপ্লেট মুছে ফেলার অনুমতি নেই।';
     } elseif (csrf_verify($_POST['csrf_token'] ?? null)) {
         $old = $pdo->query("SELECT custom_template_path FROM certificate_config WHERE id = 1")->fetch();
         if (!empty($old['custom_template_path'])) {
-            $old_abs = __DIR__ . '/../' . $old['custom_template_path'];
+            $old_abs = __DIR__ . '/../' . ltrim(str_replace('\\', '/', $old['custom_template_path']), '/');
             if (is_file($old_abs)) { @unlink($old_abs); }
         }
-        $pdo->prepare("UPDATE certificate_config SET custom_template_path = NULL, template_style = IF(template_style = 'custom', 'style1', template_style) WHERE id = 1")->execute();
+        $pdo->prepare("UPDATE certificate_config SET custom_template_path = NULL, template_style = IF(template_style = 'custom', 'cert_landscape_merit', template_style) WHERE id = 1")->execute();
         $_SESSION['gc_msg'] = 'কাস্টম টেমপ্লেট মুছে ফেলা হয়েছে।';
         sec_log_activity($pdo, 'Print', 'Delete', 'কাস্টম সার্টিফিকেট টেমপ্লেট মুছে ফেলা হয়েছে।');
     }
@@ -271,9 +305,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['remove_certificate_te
     exit();
 }
 
-// -----------------------------------------------------------
-// Generate (Print) সাবমিট
-// -----------------------------------------------------------
+// POST: Generate
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_certificate'])) {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['gc_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
@@ -281,29 +313,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_certificate'
         exit();
     }
     $_SESSION['gc_generate'] = $_POST;
+    $_SESSION['gc_last_generate'] = $_POST;
     header('Location: index.php?page=print_certificate&view=output');
     exit();
 }
 
-$config = $pdo->query("SELECT * FROM certificate_config WHERE id = 1")->fetch();
-if (!$config) $config = ['template_style' => 'style1', 'custom_template_path' => null, 'positions_json' => null];
-$saved_positions = $config['positions_json'] ? json_decode($config['positions_json'], true) : $default_positions;
+$config = $pdo->query("SELECT * FROM certificate_config WHERE id = 1")->fetch() ?: [];
+$active_style = gc_normalize_template($config['template_style'] ?? 'cert_landscape_merit');
+$saved_positions = !empty($config['positions_json']) ? json_decode($config['positions_json'], true) : $default_positions;
 $saved_positions = array_merge($default_positions, $saved_positions ?: []);
 ?>
 <script>
-    // ব্রাউজার bfcache থেকে এই পেজ দেখালে (event.persisted === true) জোর করে
-    // সার্ভার থেকে রিলোড করাচ্ছে, যাতে Back বাটনে সবসময় টাটকা/ফাঁকা পেজ আসে
     window.addEventListener('pageshow', function (event) {
-        if (event.persisted) {
-            window.location.reload();
-        }
+        if (event.persisted) { window.location.reload(); }
     });
 </script>
 
-<?php if ($view === 'output' && !empty($_SESSION['gc_generate'])): ?>
-    <?php
-    $g = $_SESSION['gc_generate'];
-    unset($_SESSION['gc_generate']);
+<?php
+$use_last_gen = ($view === 'output' && empty($_SESSION['gc_generate']) && !empty($_GET['use_last']) && !empty($_SESSION['gc_last_generate']));
+if ($view === 'output' && (!empty($_SESSION['gc_generate']) || $use_last_gen)):
+    if (!empty($_SESSION['gc_generate'])) {
+        $g = $_SESSION['gc_generate'];
+        $_SESSION['gc_last_generate'] = $g;
+        unset($_SESSION['gc_generate']);
+    } else {
+        $g = $_SESSION['gc_last_generate'];
+    }
 
     $g_session = (int) ($g['session_id'] ?? 0);
     $g_class   = (int) ($g['class_id'] ?? 0);
@@ -334,301 +369,349 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
     $stmt->execute($params);
     $students = $stmt->fetchAll();
 
-    $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch() ?: [];
-    $inst_name = (string) ($inst['institute_name'] ?? '');
-    $logo_src = dt_logo_src($inst['logo_path'] ?? '', '../');
-    $fr_bid2 = branch_current_id();
-    if ($fr_bid2 !== null) {
-        $branch_stmt2 = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
-        $branch_stmt2->execute([$fr_bid2]);
-        $branch = $branch_stmt2->fetch();
-    } else {
-        $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
-    }
-    $addr_line = $branch ? implode(', ', array_filter([trim((string) ($branch['address'] ?? '')), trim((string) ($branch['city'] ?? '')), trim((string) ($branch['zip_code'] ?? ''))])) : '';
+    $style = isset($_GET['tpl']) ? gc_normalize_template((string) $_GET['tpl']) : $active_style;
+    $tpl_meta = $cert_templates[$style] ?? $cert_templates['cert_landscape_merit'];
+    $paper_sz = isset($_GET['paper']) && in_array(strtoupper((string) $_GET['paper']), ['A4', 'LETTER', 'LEGAL'], true)
+        ? strtoupper((string) $_GET['paper'])
+        : strtoupper((string) ($config['paper_size'] ?? 'A4'));
+    $raw_ori = $_GET['ori'] ?? ($config['orientation'] ?? 'auto');
+    $eff_ori = in_array($raw_ori, ['portrait', 'landscape'], true) ? $raw_ori : ($tpl_meta['orientation'] ?? 'landscape');
+    $color_mode = (($_GET['color'] ?? ($config['color_mode'] ?? 'color')) === 'grayscale') ? 'grayscale' : 'color';
+    $margin_mode = (string) ($config['page_margin'] ?? 'normal');
 
-    $style = $config['template_style'];
-    $pos = $saved_positions;
-    $t = $cert_types[$g_type];
-    $title = $g_lang === 'bn' ? $t['title_bn'] : $t['title_en'];
+    $show_photo = !isset($config['show_student_photo']) || !empty($config['show_student_photo']);
+    $show_qr    = !isset($config['show_qr_code']) || !empty($config['show_qr_code']);
+    $show_wm    = !isset($config['show_watermark']) || !empty($config['show_watermark']);
+    $sig_count  = max(1, min(3, (int) ($config['signature_count'] ?? 2)));
+    $pos        = $saved_positions;
+    $t          = $cert_types[$g_type];
+    $title      = $g_lang === 'bn' ? $t['title_bn'] : $t['title_en'];
     $school_pow = !isset($config['show_powered_by']) || !empty($config['show_powered_by']);
     $show_powered = erp_branding_resolve_show('certificate_suite', $school_pow);
-    $is_flagship_gc = in_array($style, ['style8_ribbon_seal', 'style9_guilloche_gold', 'style10_emerald_crest'], true);
+
+    $paper_dims = dt_paper_dims_mm($paper_sz, $eff_ori);
+    $is_landscape = $eff_ori === 'landscape';
+
+    $sign_pool_en = ['Class Teacher', 'Exam Controller / Coordinator', 'Principal / Headmaster'];
+    $sign_pool_bn = ['শ্রেণি শিক্ষক', 'সমন্বয়ক / পরীক্ষক', 'অধ্যক্ষ / প্রধান শিক্ষক'];
+    if ($style === 'cert_landscape_madrasah') {
+        $sign_pool_en[2] = 'Principal / Muhtamim';
+        $sign_pool_bn[2] = 'অধ্যক্ষ / মুহতামিম';
+    }
+    $pool = $g_lang === 'bn' ? $sign_pool_bn : $sign_pool_en;
+    $active_signs = $sig_count === 1 ? [$pool[2]] : ($sig_count === 2 ? [$pool[0], $pool[2]] : $pool);
     ?>
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Great+Vibes&display=swap');
-        @page { size: A4 portrait; margin: 0; }
+        @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&family=Great+Vibes&family=Noto+Sans+Bengali:wght@400;600;700&display=swap');
+        <?php echo dt_page_print_css($paper_sz, $eff_ori, $margin_mode); ?>
         @media print {
             .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer, .sidebar-overlay { display: none !important; }
             html, body { background: #fff !important; margin: 0 !important; padding: 0 !important; height: auto !important; overflow: visible !important; }
             .main-wrapper, .main-wrapper.expanded, .content-body { margin: 0 !important; padding: 0 !important; width: 100% !important; min-height: 0 !important; }
-            * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-            .cert-page { margin: 0 auto !important; min-height: 0 !important; height: auto !important; box-shadow: none !important; page-break-inside: avoid; break-inside: avoid; page-break-after: always; break-after: page; }
-            .cert-page.cert-legacy-fixed { height: 294mm !important; }
-            .cert-page:last-child { page-break-after: auto !important; break-after: auto !important; }
-            .gc-flow-wrap { min-height: 292mm !important; }
+            * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+            .gc-sheet {
+                margin: 0 auto !important;
+                box-shadow: none !important;
+                width: 100% !important;
+                max-width: none !important;
+                min-height: 0 !important;
+                page-break-inside: avoid;
+                break-inside: avoid;
+                page-break-after: always;
+                break-after: page;
+            }
+            .gc-sheet:last-child { page-break-after: auto !important; break-after: auto !important; }
         }
-        .cert-page { width: 8.27in; min-height: 11.69in; margin: 0 auto 30px; background: #fff; position: relative; box-shadow: 0 0 6px rgba(0,0,0,0.25); font-family: Georgia, serif; overflow: hidden; }
-        .cert-page.cert-legacy-fixed { height: 11.69in; }
-        .cert-inner-border { position:absolute; inset:0.3in; border: 3px solid #1d70b8; }
-        .cert-inner-border2 { position:absolute; inset:0.42in; border: 1px solid #1d70b8; }
-        .cert-stripe-top { position:absolute; top:0.3in; left:0.3in; right:0.3in; height:14px; background: repeating-linear-gradient(90deg, #e0559f 0 10px, transparent 10px 20px); }
-        .cert-ribbon { position:absolute; top:0.3in; left:0.3in; right:0.3in; height:8px; }
-        .cert-corner { position:absolute; width:26px; height:26px; border: 3px solid #1d70b8; border-radius:50%; }
-        .cert-corner-bracket { position:absolute; width:36px; height:36px; }
-        .cert-cb-tl { top:0.38in; left:0.38in; border-top:3px solid; border-left:3px solid; }
-        .cert-cb-tr { top:0.38in; right:0.38in; border-top:3px solid; border-right:3px solid; }
-        .cert-cb-bl { bottom:0.38in; left:0.38in; border-bottom:3px solid; border-left:3px solid; }
-        .cert-cb-br { bottom:0.38in; right:0.38in; border-bottom:3px solid; border-right:3px solid; }
-        .cert-diamond { position:absolute; width:12px; height:12px; transform:rotate(45deg); border:2px solid; }
-        .cert-watermark { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); max-width:3.6in; max-height:3.6in; opacity:0.07; object-fit:contain; }
-        .cert-header { position:absolute; text-align:center; width:6.3in; }
-        .cert-header img { max-height: 60px; }
-        .cert-header h3 { font-weight:bold; color:#1e3a5f; margin: 6px 0 2px; }
-        .cert-header p { font-size: 12px; color:#555; margin:0; }
-        .cert-title { position:absolute; left:0; right:0; width:100%; text-align:center; font-weight:bold; font-size: 18px; letter-spacing: 1px; text-decoration: underline; color:#333; }
-        .cert-date { position:absolute; font-size: 12px; color:#555; white-space: nowrap; text-align: right; }
-        .cert-body { position:absolute; font-size: 13.5px; line-height: 2; color:#222; }
-        .cert-sign { position:absolute; text-align:center; font-size:12px; }
-        .cert-sign .line { border-top:1px solid #333; width:180px; margin-bottom:4px; }
+        .gc-sheet {
+            width: <?php echo $paper_dims['w']; ?>mm;
+            min-height: <?php echo round($paper_dims['h'] - 16, 1); ?>mm;
+            margin: 0 auto 24px;
+            background: #fff;
+            position: relative;
+            box-shadow: 0 4px 20px rgba(15, 23, 42, 0.14);
+            box-sizing: border-box;
+            overflow: hidden;
+            font-family: <?php echo $g_lang === 'bn' ? "'Noto Sans Bengali', Georgia, serif" : "Georgia, 'Noto Sans Bengali', serif"; ?>;
+            color: #1e293b;
+        }
+        .gc-sheet.dt-grayscale { filter: grayscale(100%) contrast(108%); }
+        .gc-inner { position: relative; z-index: 2; padding: <?php echo $is_landscape ? '13mm 18mm' : '15mm 16mm'; ?>; display: flex; flex-direction: column; min-height: inherit; box-sizing: border-box; }
+        .gc-recipient { font-family: 'Great Vibes', 'Playfair Display', Georgia, serif; font-size: <?php echo $is_landscape ? '36px' : '30px'; ?>; color: #1e3a8a; text-align: center; margin: 4px 0 8px; line-height: 1.15; }
+        .gc-body { font-size: <?php echo $is_landscape ? '14px' : '14.5px'; ?>; line-height: 1.9; text-align: justify; color: #1e293b; }
+        .gc-photo-frame { width: 76px; height: 90px; border: 1.5px solid #94a3b8; border-radius: 5px; overflow: hidden; background: #f8fafc; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .gc-photo-frame img { width: 100%; height: 100%; object-fit: cover; }
 
-        /* --- Style 7: Ornate Gold Certificate --- */
-        .cert-style7 { background:#faf6ea !important; }
-        .cert-style7-pattern { position:absolute; inset:0; background: repeating-linear-gradient(45deg, rgba(184,134,11,0.06) 0 2px, transparent 2px 16px); }
-        .cert-style7-outer { position:absolute; inset:0.2in; border:2px solid #b8860b; }
-        .cert-style7-band { position:absolute; inset:0.3in; border:1px dotted #b8860b; }
-        .cert-style7-band2 { position:absolute; inset:0.36in; border:1px solid #8a6d1f; }
-        .cert-style7-inner { position:absolute; inset:0.5in; border:1px solid #b8860b; }
-        .cert-style7-flourish {
-            position:absolute; top:0.78in; left:50%; transform:translateX(-50%); width:220px; height:36px;
-            background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 40'%3E%3Cpath d='M10 20 C40 5,60 35,90 20 C95 15,100 15,100 20' stroke='%23b8860b' stroke-width='1.5' fill='none'/%3E%3Cpath d='M190 20 C160 5,140 35,110 20 C105 15,100 15,100 20' stroke='%23b8860b' stroke-width='1.5' fill='none'/%3E%3Ccircle cx='100' cy='20' r='4' fill='%23b8860b'/%3E%3Ccircle cx='60' cy='14' r='2' fill='%23b8860b'/%3E%3Ccircle cx='140' cy='14' r='2' fill='%23b8860b'/%3E%3C/svg%3E") no-repeat center/contain;
-        }
-        .cert-style7 .cert-header h3 { font-family:'Playfair Display', Georgia, serif; color:#7a5c17; letter-spacing:1px; }
-        .cert-style7 .cert-title { font-family:'Playfair Display', Georgia, serif; color:#8a6d1f; letter-spacing:3px; text-decoration:none; border-bottom:1px solid #b8860b; padding-bottom:4px; }
-        .cert-style7 .cert-body { font-family: Georgia, serif; color:#3a3226; }
-        .cert-style7 .cert-body b:nth-of-type(1) { font-family:'Great Vibes', cursive; font-size:26px; color:#8a6d1f; font-weight:normal; }
-        .cert-style7 .cert-sign .line { border-top-color:#8a6d1f; }
-        .cert-seal { width:60px; height:60px; border-radius:50%; margin:0 auto 4px; position:relative;
-            background: repeating-conic-gradient(from 0deg, #b8860b 0deg 11.25deg, #d4af37 11.25deg 22.5deg);
-            box-shadow: 0 0 0 2px #8a6d1f, 0 2px 4px rgba(0,0,0,0.25);
-        }
-        .cert-seal::after { content:''; position:absolute; inset:8px; border-radius:50%; background:#c9a227; box-shadow: inset 0 0 0 1.5px #8a6d1f; }
-        .cert-seal-wrap { position:absolute; text-align:center; font-size:9px; color:#8a6d1f; font-family:'Playfair Display',Georgia,serif; letter-spacing:1px; }
+        /* Sapphire Achievement Corner Accents */
+        .gc-ach-corner-tl { position: absolute; top: 0; left: 0; width: 140px; height: 140px; background: linear-gradient(135deg, #1d4ed8 0%, #1e3a8a 48%, transparent 50%); z-index: 1; }
+        .gc-ach-corner-br { position: absolute; bottom: 0; right: 0; width: 140px; height: 140px; background: linear-gradient(315deg, #d97706 0%, #b45309 48%, transparent 50%); z-index: 1; }
 
-        /* --- Flagship Certificate Templates (Style 8, 9, 10) --- */
-        .gc-flow-wrap { position: relative; z-index: 2; padding: 0.7in 0.78in; display: flex; flex-direction: column; min-height: 11.69in; box-sizing: border-box; }
-        .gc-flow-head { text-align: center; margin-bottom: 14px; }
-        .gc-flow-head img { max-height: 68px; margin-bottom: 6px; }
-        .gc-flow-head h3 { font-family: 'Playfair Display', Georgia, serif; font-weight: 700; color: #1e3a8a; margin: 2px 0; font-size: 22px; }
-        .gc-flow-head p { font-size: 12px; color: #475569; margin: 0; }
-        .gc-meta-strip { display: flex; justify-content: space-between; align-items: center; padding: 6px 14px; background: #f8fafc; border-left: 3px solid #1e3a8a; border-right: 3px solid #eab308; font-size: 12.5px; font-weight: 600; color: #334155; margin: 16px 0 22px; }
-        .gc-flow-body { font-size: 15px; line-height: 2.05; color: #1e293b; text-align: justify; margin-top: 12px; }
-        .gc-flow-footer { margin-top: auto; padding-top: 48px; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; }
-        .gc-sign-box { text-align: center; font-size: 12px; color: #1e293b; }
-        .gc-sign-box .line { border-top: 1px solid #334155; width: 185px; margin-bottom: 5px; }
-        .gc-style8-frame { border: 3px solid #a16207; box-shadow: inset 0 0 0 6px #fff, inset 0 0 0 8px #cbd5e1, inset 0 0 0 11px #eab308; }
-        .gc-style9-bg { background: #fffdf7 !important; }
-        .gc-style10-frame { border: 3px solid #065f46; box-shadow: inset 0 0 0 7px #fff, inset 0 0 0 9px #d97706; background: linear-gradient(180deg, #f0fdf4 0%, #ffffff 30%); }
-        .gc-style10-frame .gc-flow-head h3 { color: #065f46; }
-        .gc-powered-footer { margin-top: 14px; text-align: right; font-size: 10px; color: #64748b; display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
-        .gc-powered-footer img { height: 13px; width: auto; }
+        /* Parchment Appreciation */
+        .gc-parchment { background: #faf6ea !important; }
+
+        /* Bonafide Grid */
+        .gc-bonafide-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #0d9488; padding: 10px 14px; border-radius: 4px; margin: 12px 0; font-size: 12.5px; }
+
+        .gc-powered-footer { margin-top: 8px; text-align: right; font-size: 9.5px; color: #64748b; display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
+        .gc-powered-footer img { height: 12px; width: auto; }
     </style>
 
-    <div class="no-print d-flex justify-content-between align-items-center mb-3">
-        <a href="index.php?page=print_certificate" class="btn btn-secondary"><i class="fa-solid fa-arrow-left"></i> Back</a>
-        <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
+    <div class="no-print card-custom mb-3 py-2 px-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <a href="index.php?page=print_certificate" class="btn btn-sm btn-secondary"><i class="fa-solid fa-arrow-left"></i> Back to Studio</a>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <select class="form-select form-select-sm" style="width:auto;" onchange="gcOutNav('tpl', this.value)">
+                <?php foreach ($cert_templates as $tk => $tm): ?>
+                    <option value="<?php echo gcv($tk); ?>" <?php echo $style === $tk ? 'selected' : ''; ?>><?php echo gcv($tm['name']); ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select class="form-select form-select-sm" style="width:auto;" onchange="gcOutNav('paper', this.value)">
+                <?php foreach (['A4', 'LETTER', 'LEGAL'] as $pk): ?>
+                    <option value="<?php echo $pk; ?>" <?php echo $paper_sz === $pk ? 'selected' : ''; ?>><?php echo $pk; ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select class="form-select form-select-sm" style="width:auto;" onchange="gcOutNav('ori', this.value)">
+                <option value="portrait" <?php echo $eff_ori === 'portrait' ? 'selected' : ''; ?>>Portrait</option>
+                <option value="landscape" <?php echo $eff_ori === 'landscape' ? 'selected' : ''; ?>>Landscape</option>
+            </select>
+            <select class="form-select form-select-sm" style="width:auto;" onchange="gcOutNav('color', this.value)">
+                <option value="color" <?php echo $color_mode === 'color' ? 'selected' : ''; ?>>Full Color</option>
+                <option value="grayscale" <?php echo $color_mode === 'grayscale' ? 'selected' : ''; ?>>Grayscale (B&amp;W)</option>
+            </select>
+            <button type="button" class="btn btn-sm btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print Certificate</button>
+        </div>
     </div>
+    <script>
+        function gcOutNav(param, val) {
+            const u = new URL(window.location.href);
+            u.searchParams.set('use_last', '1');
+            u.searchParams.set(param, val);
+            if (param === 'tpl') u.searchParams.delete('ori');
+            window.location.href = u.toString();
+        }
+    </script>
 
     <?php if (!$students): ?>
         <div class="card-custom"><p class="text-muted mb-0">নির্বাচিত ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি।</p></div>
-    <?php else: foreach ($students as $st):
-        $name = $g_lang === 'bn' ? ($st['name_bn'] ?: $st['name_en']) : $st['name_en'];
-        $body = gc_build_body($g_type, $g_lang, $cert_types, (string) $name, (string) $st['student_id'], (string) ($st['class_name'] ?? ''), (string) ($st['section_name'] ?? ''), (string) ($st['session_name'] ?? ''), $g_reason, (string) ($st['gender'] ?? ''));
-        $sign_label = $g_lang === 'bn' ? 'অধ্যক্ষের স্বাক্ষর' : 'Signature of Principal';
-        $serial_no = 'CERT/' . date('Y') . '/' . str_pad((string) $st['id'], 4, '0', STR_PAD_LEFT);
-        $qr_payload = 'CERT|' . strtoupper($g_type) . '|' . $serial_no . '|ID:' . ($st['student_id'] ?? '') . '|S:' . ($st['session_name'] ?? '') . '|' . date('Y-m-d');
-    ?>
-        <div class="cert-page <?php echo $style === 'style7' ? 'cert-style7' : ''; ?> <?php echo $style === 'style8_ribbon_seal' ? 'gc-style8-frame' : ''; ?> <?php echo $style === 'style9_guilloche_gold' ? 'gc-style9-bg' : ''; ?> <?php echo $style === 'style10_emerald_crest' ? 'gc-style10-frame' : ''; ?> <?php echo !$is_flagship_gc ? 'cert-legacy-fixed' : ''; ?>">
-            <?php if ($is_flagship_gc): ?>
-                <?php if ($style === 'style9_guilloche_gold'): ?>
-                    <?php echo dt_guilloche_frame_svg('#1e3a8a', '#b45309'); ?>
-                <?php elseif ($style === 'style10_emerald_crest'): ?>
-                    <?php echo dt_ornate_corners_svg('#d97706', '#065f46'); ?>
-                <?php endif; ?>
-                <?php echo dt_watermark_html($logo_src, $inst_name, 0.06); ?>
-
-                <div class="gc-flow-wrap">
-                    <div class="gc-flow-head">
-                        <?php if ($logo_src !== ''): ?><img src="<?php echo gcv($logo_src); ?>" alt=""><br><?php endif; ?>
-                        <h3><?php echo gcv($inst_name); ?></h3>
-                        <?php if ($addr_line !== ''): ?><p><?php echo gcv($addr_line); ?></p><?php endif; ?>
-                        <?php
-                        $contact_bits = [];
-                        if (!empty($inst['phone_number'])) { $contact_bits[] = 'Mobile: ' . gcv($inst['phone_number']); }
-                        if (!empty($inst['website'])) { $contact_bits[] = gcv($inst['website']); }
-                        if (!empty($inst['eiin_no'])) { $contact_bits[] = 'EIIN: ' . gcv($inst['eiin_no']); }
-                        if ($contact_bits) { echo '<p>' . implode(' | ', $contact_bits) . '</p>'; }
-                        ?>
-                    </div>
-
-                    <div class="text-center mt-2">
-                        <?php if ($style === 'style8_ribbon_seal'): ?>
-                            <?php echo dt_ribbon_badge($title, 'linear-gradient(135deg, #1d4ed8, #1e3a8a)'); ?>
-                        <?php elseif ($style === 'style10_emerald_crest'): ?>
-                            <?php echo dt_ribbon_badge($title, 'linear-gradient(135deg, #059669, #065f46)'); ?>
-                        <?php else: ?>
-                            <span style="display:inline-block;padding:5px 26px;border-bottom:2px solid #b45309;font-family:'Playfair Display',Georgia,serif;font-size:20px;font-weight:800;letter-spacing:1.4px;color:#1e3a8a;">
-                                <?php echo gcv($title); ?>
-                            </span>
-                        <?php endif; ?>
-                    </div>
-
-                    <div class="gc-meta-strip">
-                        <span><?php echo $g_lang === 'bn' ? 'ক্রমিক নং' : 'Serial No.'; ?>: <?php echo gcv($serial_no); ?></span>
-                        <span><?php echo $g_lang === 'bn' ? 'তারিখ' : 'Date'; ?>: <?php echo date('d F, Y', strtotime($g_date)); ?></span>
-                    </div>
-
-                    <div class="gc-flow-body"><?php echo $body; ?></div>
-
-                    <div class="gc-flow-footer">
-                        <div class="d-flex align-items-end gap-3">
-                            <div>
-                                <?php echo dt_qr_img($qr_payload, 68); ?>
-                                <div style="font-size:9px;color:#64748b;text-align:center;margin-top:2px;">Verify</div>
-                            </div>
-                            <?php if ($style === 'style9_guilloche_gold' || $style === 'style8_ribbon_seal'): ?>
-                            <div class="text-center">
-                                <div class="cert-seal" style="width:50px;height:50px;"></div>
-                                <div style="font-size:8.5px;color:#8a6d1f;letter-spacing:0.8px;"><?php echo $g_lang === 'bn' ? 'অফিসিয়াল সিল' : 'OFFICIAL SEAL'; ?></div>
-                            </div>
-                            <?php endif; ?>
+    <?php else:
+        $gs_cls = $color_mode === 'grayscale' ? 'dt-grayscale' : '';
+        foreach ($students as $st):
+            $body = gc_build_body(
+                $g_type, $g_lang, $cert_types,
+                $st['name_en'] ?? '', $st['student_id'] ?? '',
+                $st['class_name'] ?? '', $st['section_name'] ?? '',
+                $st['session_name'] ?? '', $g_reason, $st['gender'] ?? ''
+            );
+            $cert_date_fmt = date('d F, Y', strtotime($g_date));
+            $ref_no = 'CERT/' . strtoupper(substr($g_type, 0, 3)) . '/' . date('Y', strtotime($g_date)) . '/' . str_pad((string) $st['id'], 4, '0', STR_PAD_LEFT);
+            $qr_payload = 'CERT|' . $ref_no . '|ID:' . ($st['student_id'] ?? '') . '|T:' . $g_type . '|D:' . $g_date;
+            $stu_photo = dt_logo_src($st['photo_path'] ?? '', '../');
+            $render_head = static function (string $accent = '#1e3a8a') use ($logo_src, $inst_name, $addr_line, $inst): string {
+                $h = '<div class="text-center">';
+                if ($logo_src !== '') { $h .= '<img src="' . gcv($logo_src) . '" style="max-height:54px;object-fit:contain;margin-bottom:3px;"><br>'; }
+                $h .= '<h3 style="font-family:\'Playfair Display\',Georgia,serif;font-weight:800;margin:2px 0;font-size:21px;color:' . $accent . ';">' . gcv($inst_name) . '</h3>';
+                if ($addr_line !== '') { $h .= '<p class="mb-0" style="font-size:11px;color:#475569;">' . gcv($addr_line) . (!empty($inst['eiin_no']) ? ' &bull; EIIN: ' . gcv($inst['eiin_no']) : '') . '</p>'; }
+                $h .= '</div>';
+                return $h;
+            };
+            ?>
+            <div class="gc-sheet <?php echo $style === 'cert_appreciation_honors' ? 'gc-parchment' : ''; ?> <?php echo $gs_cls; ?>">
+                <?php if ($style === 'cert_landscape_merit'): ?>
+                    <?php echo $is_landscape ? dt_guilloche_frame_landscape_svg('#1e3a8a', '#b45309') : dt_guilloche_frame_svg('#1e3a8a', '#b45309'); ?>
+                    <?php if ($show_wm) { echo dt_watermark_html($logo_src ?: null, $inst_name, 0.05); } ?>
+                    <div class="gc-inner">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div style="width:74px;"><?php if ($show_qr): echo dt_qr_img($qr_payload, 58); endif; ?></div>
+                            <div class="flex-grow-1"><?php echo $render_head('#1e3a8a'); ?></div>
+                            <div style="width:74px;"><?php if ($show_photo && $stu_photo !== ''): ?><div class="gc-photo-frame" style="width:70px;height:82px;"><img src="<?php echo gcv($stu_photo); ?>" alt=""></div><?php endif; ?></div>
                         </div>
-                        <div class="gc-sign-box"><div class="line"></div><?php echo gcv($sign_label); ?></div>
+                        <div class="text-center my-1 d-flex align-items-center justify-content-center gap-2">
+                            <?php echo dt_laurel_wreath_svg('#b45309', 48, 36); ?>
+                            <span style="font-family:'Playfair Display',Georgia,serif;font-size:22px;font-weight:800;letter-spacing:1.8px;color:#1e3a8a;border-bottom:2px solid #b45309;padding-bottom:2px;"><?php echo gcv($title); ?></span>
+                            <?php echo dt_laurel_wreath_svg('#b45309', 48, 36); ?>
+                        </div>
+                        <div class="gc-recipient"><?php echo gcv($st['name_en']); ?></div>
+                        <div class="d-flex justify-content-between small text-muted mb-2" style="border-bottom:1px solid #e2e8f0;padding-bottom:4px;">
+                            <span>Ref: <b><?php echo gcv($ref_no); ?></b></span>
+                            <span>Award Date: <b><?php echo gcv($cert_date_fmt); ?></b></span>
+                        </div>
+                        <div class="gc-body"><?php echo $body; ?></div>
+                        <div class="d-flex justify-content-between align-items-end mt-auto pt-2">
+                            <div><?php echo dt_gold_seal_svg('MERIT HONOR', 76); ?></div>
+                            <div class="flex-grow-1 ps-4"><?php echo dt_render_signature_bar($active_signs, '#1e3a8a', $sig_img_src); ?></div>
+                        </div>
+                        <?php if ($show_powered): ?><div class="gc-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
                     </div>
 
-                    <?php if ($show_powered): ?>
-                        <div class="gc-powered-footer">
-                            <span>Powered by</span>
-                            <img src="../assets/techteam-logo.svg" alt="TechTeam">
-                            <span>TechTeam</span>
+                <?php elseif ($style === 'cert_landscape_achievement'): ?>
+                    <div class="gc-ach-corner-tl"></div>
+                    <div class="gc-ach-corner-br"></div>
+                    <?php if ($show_wm) { echo dt_watermark_html($logo_src ?: null, $inst_name, 0.045); } ?>
+                    <div class="gc-inner" style="border:2px solid #cbd5e1;margin:9mm;padding:10mm 14mm;">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div style="width:72px;"></div>
+                            <div class="flex-grow-1"><?php echo $render_head('#1d4ed8'); ?></div>
+                            <div style="width:72px;"><?php if ($show_photo && $stu_photo !== ''): ?><div class="gc-photo-frame" style="width:68px;height:80px;"><img src="<?php echo gcv($stu_photo); ?>" alt=""></div><?php endif; ?></div>
                         </div>
+                        <div class="text-center mt-2">
+                            <?php echo dt_ribbon_badge($title, 'linear-gradient(135deg,#1d4ed8,#0f172a)'); ?>
+                        </div>
+                        <div class="gc-recipient" style="color:#b45309;"><?php echo gcv($st['name_en']); ?></div>
+                        <div class="gc-body"><?php echo $body; ?></div>
+                        <div class="d-flex justify-content-between align-items-end mt-auto pt-2">
+                            <div class="d-flex align-items-end gap-3">
+                                <?php if ($show_qr): echo dt_qr_img($qr_payload, 58); endif; ?>
+                                <?php echo dt_gold_seal_svg('EXCELLENCE', 72); ?>
+                            </div>
+                            <div class="flex-grow-1 ps-3"><?php echo dt_render_signature_bar($active_signs, '#1d4ed8', $sig_img_src); ?></div>
+                        </div>
+                        <?php if ($show_powered): ?><div class="gc-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                    </div>
+
+                <?php elseif ($style === 'cert_portrait_bonafide'): ?>
+                    <?php if ($show_wm) { echo dt_watermark_html($logo_src ?: null, $inst_name, 0.05); } ?>
+                    <div class="gc-inner" style="border:3px double #0f766e;margin:9mm;padding:13mm 15mm;">
+                        <div class="d-flex justify-content-between align-items-start gap-2 border-bottom pb-2" style="border-color:#0f766e !important;">
+                            <div style="width:74px;"><?php if ($show_qr): echo dt_qr_img($qr_payload, 62); endif; ?></div>
+                            <div class="flex-grow-1"><?php echo $render_head('#0f766e'); ?></div>
+                            <div style="width:74px;">
+                                <?php if ($show_photo): ?>
+                                    <div class="gc-photo-frame"><?php echo $stu_photo !== '' ? '<img src="' . gcv($stu_photo) . '" alt="">' : '<span class="small text-muted">Photo</span>'; ?></div>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                        <div class="text-center mt-3">
+                            <?php echo dt_ribbon_badge($title, 'linear-gradient(135deg,#0d9488,#0f766e)'); ?>
+                        </div>
+                        <div class="d-flex justify-content-between small fw-bold text-secondary my-2">
+                            <span>Ref No.: <?php echo gcv($ref_no); ?></span>
+                            <span>Issue Date: <?php echo gcv($cert_date_fmt); ?></span>
+                        </div>
+                        <div class="gc-bonafide-grid">
+                            <div><span class="text-muted">Student Name:</span> <b><?php echo gcv($st['name_en']); ?></b></div>
+                            <div><span class="text-muted">Student ID / Roll:</span> <b><?php echo gcv(($st['student_id'] ?? '-') . ' / ' . ($st['roll_no'] ?? '-')); ?></b></div>
+                            <div><span class="text-muted">Father's Name:</span> <b><?php echo gcv($st['father_name'] ?? '-'); ?></b></div>
+                            <div><span class="text-muted">Mother's Name:</span> <b><?php echo gcv($st['mother_name'] ?? '-'); ?></b></div>
+                            <div><span class="text-muted">Class / Section:</span> <b><?php echo gcv(($st['class_name'] ?? '-') . (!empty($st['section_name']) ? ' (' . $st['section_name'] . ')' : '')); ?></b></div>
+                            <div><span class="text-muted">Academic Session:</span> <b><?php echo gcv($st['session_name'] ?? '-'); ?></b></div>
+                        </div>
+                        <div class="gc-body mt-2"><?php echo $body; ?></div>
+                        <?php echo dt_render_signature_bar($active_signs, '#0f766e', $sig_img_src); ?>
+                        <?php if ($show_powered): ?><div class="gc-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                    </div>
+
+                <?php elseif ($style === 'cert_landscape_madrasah'): ?>
+                    <?php echo dt_islamic_arch_frame_svg('#065f46', '#d97706', $is_landscape); ?>
+                    <?php if ($show_wm) { echo dt_watermark_html($logo_src ?: null, $inst_name, 0.055); } ?>
+                    <div class="gc-inner" style="padding:14mm 18mm;">
+                        <?php echo dt_bismillah_calligraphy_svg('#065f46'); ?>
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div style="width:72px;"><?php if ($show_qr): echo dt_qr_img($qr_payload, 58); endif; ?></div>
+                            <div class="flex-grow-1"><?php echo $render_head('#065f46'); ?></div>
+                            <div style="width:72px;"><?php if ($show_photo && $stu_photo !== ''): ?><div class="gc-photo-frame" style="width:68px;height:80px;"><img src="<?php echo gcv($stu_photo); ?>" alt=""></div><?php endif; ?></div>
+                        </div>
+                        <div class="text-center mt-2">
+                            <?php echo dt_ribbon_badge($title, 'linear-gradient(135deg,#065f46,#059669)'); ?>
+                        </div>
+                        <div class="d-flex justify-content-between small text-muted my-2" style="border-bottom:1px solid #a7f3d0;padding-bottom:4px;">
+                            <span>Sanad Ref: <b><?php echo gcv($ref_no); ?></b></span>
+                            <span>Date: <b><?php echo gcv($cert_date_fmt); ?></b></span>
+                        </div>
+                        <div class="gc-body"><?php echo $body; ?></div>
+                        <div class="d-flex justify-content-between align-items-end mt-auto pt-2">
+                            <div><?php echo dt_gold_seal_svg('SANAD SEAL', 74); ?></div>
+                            <div class="flex-grow-1 ps-3"><?php echo dt_render_signature_bar($active_signs, '#065f46', $sig_img_src); ?></div>
+                        </div>
+                        <?php if ($show_powered): ?><div class="gc-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                    </div>
+
+                <?php elseif ($style === 'cert_portrait_conduct'): ?>
+                    <?php echo $is_landscape ? dt_guilloche_frame_landscape_svg('#1e3a8a', '#64748b') : dt_guilloche_frame_svg('#1e3a8a', '#64748b'); ?>
+                    <?php if ($show_wm) { echo dt_watermark_html($logo_src ?: null, $inst_name, 0.05); } ?>
+                    <div class="gc-inner">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div style="width:74px;"><?php if ($show_qr): echo dt_qr_img($qr_payload, 60); endif; ?></div>
+                            <div class="flex-grow-1"><?php echo $render_head('#1e3a8a'); ?></div>
+                            <div style="width:74px;"><?php if ($show_photo && $stu_photo !== ''): ?><div class="gc-photo-frame"><img src="<?php echo gcv($stu_photo); ?>" alt=""></div><?php endif; ?></div>
+                        </div>
+                        <div class="text-center mt-3">
+                            <span style="display:inline-block;padding:5px 26px;border-top:2px solid #1e3a8a;border-bottom:2px solid #1e3a8a;font-size:17px;font-weight:800;letter-spacing:1.4px;color:#1e3a8a;"><?php echo gcv($title); ?></span>
+                        </div>
+                        <div class="d-flex justify-content-between small fw-bold text-secondary my-3" style="border-bottom:1px solid #cbd5e1;padding-bottom:5px;">
+                            <span>Ref: <?php echo gcv($ref_no); ?></span>
+                            <span>Date: <?php echo gcv($cert_date_fmt); ?></span>
+                        </div>
+                        <div class="gc-body"><?php echo $body; ?></div>
+                        <?php echo dt_render_signature_bar($active_signs, '#1e3a8a', $sig_img_src); ?>
+                        <?php if ($show_powered): ?><div class="gc-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                    </div>
+
+                <?php elseif ($style === 'cert_appreciation_honors'): ?>
+                    <?php echo dt_ornate_corners_svg('#a16207', '#1e293b'); ?>
+                    <?php if ($show_wm) { echo dt_watermark_html($logo_src ?: null, $inst_name, 0.045); } ?>
+                    <div class="gc-inner" style="padding:14mm 18mm;">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div style="width:70px;"><?php if ($show_qr): echo dt_qr_img($qr_payload, 56); endif; ?></div>
+                            <div class="flex-grow-1"><?php echo $render_head('#7a5c17'); ?></div>
+                            <div style="width:70px;"><?php if ($show_photo && $stu_photo !== ''): ?><div class="gc-photo-frame" style="width:66px;height:78px;border-color:#b45309;"><img src="<?php echo gcv($stu_photo); ?>" alt=""></div><?php endif; ?></div>
+                        </div>
+                        <div class="text-center mt-1">
+                            <?php echo dt_ribbon_badge($title, 'linear-gradient(135deg,#a16207,#78350f)'); ?>
+                        </div>
+                        <div class="gc-recipient" style="color:#78350f;"><?php echo gcv($st['name_en']); ?></div>
+                        <div class="gc-body"><?php echo $body; ?></div>
+                        <div class="d-flex justify-content-between align-items-end mt-auto pt-2">
+                            <div><?php echo dt_gold_seal_svg('HONORS SEAL', 76); ?></div>
+                            <div class="flex-grow-1 ps-4"><?php echo dt_render_signature_bar($active_signs, '#92400e', $sig_img_src); ?></div>
+                        </div>
+                        <?php if ($show_powered): ?><div class="gc-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                    </div>
+
+                <?php else: /* custom pre-printed stationery */ ?>
+                    <?php if (!empty($config['custom_template_path'])): ?>
+                        <img src="../<?php echo gcv($config['custom_template_path']); ?>" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;">
                     <?php endif; ?>
-                </div>
-            <?php else: ?>
-                <?php if ($style === 'custom' && !empty($config['custom_template_path'])): ?>
-                    <img src="../<?php echo gcv($config['custom_template_path']); ?>" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;">
-                <?php elseif ($style === 'style1'): ?>
-                    <!-- Royal Navy & Gold -->
-                    <div class="cert-ribbon" style="background: repeating-linear-gradient(90deg, #b8860b 0 8px, transparent 8px 16px);"></div>
-                    <div class="cert-inner-border" style="border-color:#1e3a5f; border-width:2px;"></div>
-                    <div class="cert-inner-border2" style="border-color:#b8860b;"></div>
-                    <div class="cert-corner-bracket cert-cb-tl" style="border-color:#b8860b;"></div>
-                    <div class="cert-corner-bracket cert-cb-tr" style="border-color:#b8860b;"></div>
-                    <div class="cert-corner-bracket cert-cb-bl" style="border-color:#b8860b;"></div>
-                    <div class="cert-corner-bracket cert-cb-br" style="border-color:#b8860b;"></div>
-                <?php elseif ($style === 'style2'): ?>
-                    <!-- Emerald Classic -->
-                    <div class="cert-inner-border" style="border-color:#1f4d36; border-width:2.5px;"></div>
-                    <div class="cert-inner-border2" style="border-color:#1f4d36;"></div>
-                    <div class="cert-corner" style="top:0.45in; left:0.45in; border-color:#1f4d36;"></div>
-                    <div class="cert-corner" style="top:0.45in; right:0.45in; border-color:#1f4d36;"></div>
-                    <div class="cert-corner" style="bottom:0.45in; left:0.45in; border-color:#1f4d36;"></div>
-                    <div class="cert-corner" style="bottom:0.45in; right:0.45in; border-color:#1f4d36;"></div>
-                <?php elseif ($style === 'style3'): ?>
-                    <!-- Minimalist Elegant -->
-                    <div class="cert-inner-border" style="border-width:0.75px; border-color:#94a3b8;"></div>
-                <?php elseif ($style === 'style4'): ?>
-                    <!-- Sapphire Frame -->
-                    <div class="cert-inner-border" style="border-width:1px; border-color:#1d4ed8;"></div>
-                    <div class="cert-inner-border2" style="border-color:#1d4ed8;"></div>
-                    <div class="cert-diamond" style="top:0.42in; left:calc(50% - 6px); border-color:#1d4ed8;"></div>
-                    <div class="cert-diamond" style="bottom:0.42in; left:calc(50% - 6px); border-color:#1d4ed8;"></div>
-                <?php elseif ($style === 'style5'): ?>
-                    <!-- Teal Heritage -->
-                    <div class="cert-ribbon" style="background: repeating-linear-gradient(90deg,#0f6466 0 10px, transparent 10px 18px);"></div>
-                    <div class="cert-inner-border" style="border-color:#0f6466; border-width:2px;"></div>
-                    <div class="cert-inner-border2" style="border-color:#0f6466; border-style:dashed;"></div>
-                    <div class="cert-corner-bracket cert-cb-tl" style="border-color:#0f6466;"></div>
-                    <div class="cert-corner-bracket cert-cb-br" style="border-color:#0f6466;"></div>
-                <?php elseif ($style === 'style6'): ?>
-                    <!-- Charcoal & Gold -->
-                    <div class="cert-inner-border" style="border-color:#1f2937; border-width:5px;"></div>
-                    <div class="cert-inner-border2" style="border-color:#b8860b; border-width:1px;"></div>
-                    <div class="cert-corner-bracket cert-cb-tl" style="border-color:#b8860b;"></div>
-                    <div class="cert-corner-bracket cert-cb-tr" style="border-color:#b8860b;"></div>
-                    <div class="cert-corner-bracket cert-cb-bl" style="border-color:#b8860b;"></div>
-                    <div class="cert-corner-bracket cert-cb-br" style="border-color:#b8860b;"></div>
-                <?php elseif ($style === 'style7'): ?>
-                    <!-- Ornate Gold Certificate -->
-                    <div class="cert-style7-pattern"></div>
-                    <div class="cert-style7-outer"></div>
-                    <div class="cert-style7-band"></div>
-                    <div class="cert-style7-band2"></div>
-                    <div class="cert-style7-inner"></div>
-                    <div class="cert-style7-flourish"></div>
-                <?php endif; ?>
-
-                <?php if (!empty($inst['logo_path']) && !in_array($style, ['custom', 'blank', 'style3', 'style7'], true)): ?>
-                    <img src="../<?php echo gcv($inst['logo_path']); ?>" class="cert-watermark">
-                <?php endif; ?>
-
-                <?php if ($pos['header_visible'] || $style !== 'blank'): ?>
-                    <div class="cert-header" style="top:<?php echo $pos['header_top']; ?>in; left:<?php echo $pos['header_left']; ?>in;">
-                        <?php if (!empty($inst['logo_path'])): ?><img src="../<?php echo gcv($inst['logo_path']); ?>"><br><?php endif; ?>
-                        <h3><?php echo gcv($inst_name); ?></h3>
-                        <p><?php echo gcv($addr_line); ?></p>
-                        <?php
-                        $contact_bits = [];
-                        if (!empty($inst['phone_number'])) { $contact_bits[] = 'Mobile: ' . gcv($inst['phone_number']); }
-                        if (!empty($inst['website'])) { $contact_bits[] = gcv($inst['website']); }
-                        if ($contact_bits) { echo '<p>' . implode(' | ', $contact_bits) . '</p>'; }
-                        ?>
+                    <div style="position:relative;z-index:2;width:100%;height:100%;min-height:inherit;">
+                        <?php if (!empty($pos['header_visible'])): ?>
+                            <div style="position:absolute;top:<?php echo (float) $pos['header_top']; ?>in;left:<?php echo (float) $pos['header_left']; ?>in;right:<?php echo (float) $pos['header_left']; ?>in;text-align:center;">
+                                <?php echo $render_head('#1e3a8a'); ?>
+                            </div>
+                        <?php endif; ?>
+                        <div style="position:absolute;top:<?php echo (float) $pos['title_top']; ?>in;left:0;right:0;text-align:center;font-size:18px;font-weight:800;text-decoration:underline;"><?php echo gcv($title); ?></div>
+                        <div style="position:absolute;top:<?php echo (float) $pos['date_top']; ?>in;right:<?php echo (float) $pos['date_right']; ?>in;font-size:12px;">Date: <?php echo gcv($cert_date_fmt); ?></div>
+                        <div style="position:absolute;top:<?php echo (float) $pos['body_top']; ?>in;left:<?php echo (float) $pos['body_left']; ?>in;width:<?php echo (float) $pos['body_width']; ?>in;" class="gc-body"><?php echo $body; ?></div>
+                        <div style="position:absolute;top:<?php echo (float) $pos['sign_top']; ?>in;left:<?php echo (float) $pos['sign_left']; ?>in;text-align:center;font-size:12px;">
+                            <div style="border-top:1px solid #333;width:185px;padding-top:4px;"><?php echo gcv($active_signs[count($active_signs) - 1]); ?></div>
+                        </div>
                     </div>
                 <?php endif; ?>
-
-                <div class="cert-title" style="top:<?php echo $pos['title_top']; ?>in;"><?php echo gcv($title); ?></div>
-                <div class="cert-date" style="top:<?php echo $pos['date_top']; ?>in; right:<?php echo $pos['date_right']; ?>in;"><?php echo $g_lang === 'bn' ? 'তারিখ' : 'Date'; ?>: <?php echo date('d F, Y', strtotime($g_date)); ?></div>
-                <div class="cert-body" style="top:<?php echo $pos['body_top']; ?>in; left:<?php echo $pos['body_left']; ?>in; width:<?php echo $pos['body_width']; ?>in;"><?php echo $body; ?></div>
-                <div class="cert-sign" style="top:<?php echo $pos['sign_top']; ?>in; left:<?php echo $pos['sign_left']; ?>in;">
-                    <div class="line"></div><?php echo gcv($sign_label); ?>
-                </div>
-                <?php if ($style === 'style7'): ?>
-                    <div class="cert-seal-wrap" style="top:<?php echo $pos['sign_top'] - 0.55; ?>in; left:0.9in;">
-                        <div class="cert-seal"></div>
-                        <?php echo $g_lang === 'bn' ? 'অফিসিয়াল সিল' : 'OFFICIAL SEAL'; ?>
-                    </div>
-                <?php endif; ?>
-                <?php if ($show_powered && $style !== 'blank'): ?>
-                    <div class="gc-powered-footer" style="position:absolute;bottom:0.48in;right:0.55in;margin:0;">
-                        <span>Powered by</span>
-                        <img src="../assets/techteam-logo.svg" alt="TechTeam">
-                        <span>TechTeam</span>
-                    </div>
-                <?php endif; ?>
-            <?php endif; ?>
-        </div>
-    <?php endforeach; endif; ?>
-    <?php if ($students && $is_flagship_gc): ?>
-        <?php echo dt_qr_script(); ?>
-    <?php endif; ?>
+            </div>
+        <?php endforeach;
+    endif;
+    if (!empty($students) && $show_qr) {
+        echo dt_qr_script();
+    }
+    ?>
 
 <?php else: ?>
     <?php
     $gc_err = $_SESSION['gc_err'] ?? '';
     $gc_msg = $_SESSION['gc_msg'] ?? '';
     unset($_SESSION['gc_err'], $_SESSION['gc_msg']);
+    $cur_paper  = strtoupper((string) ($config['paper_size'] ?? 'A4'));
+    $cur_ori    = (string) ($config['orientation'] ?? 'auto');
+    $cur_color  = (string) ($config['color_mode'] ?? 'color');
+    $cur_margin = (string) ($config['page_margin'] ?? 'normal');
+    $cur_photo  = !isset($config['show_student_photo']) || !empty($config['show_student_photo']);
+    $cur_qr     = !isset($config['show_qr_code']) || !empty($config['show_qr_code']);
+    $cur_wm     = !isset($config['show_watermark']) || !empty($config['show_watermark']);
+    $cur_sigs   = max(1, min(3, (int) ($config['signature_count'] ?? 2)));
     ?>
     <div class="card-custom">
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <h5 class="fw-normal text-dark mb-0"><i class="fa-solid fa-certificate text-primary me-1"></i> Print Certificate (প্রত্যয়নপত্র)</h5>
-        </div>
         <?php if ($gc_msg): ?><div class="alert alert-success py-2"><?php echo gcv($gc_msg); ?></div><?php endif; ?>
-        <?php if ($gc_err): ?><div class="alert alert-danger py-2"><?php echo htmlspecialchars($gc_err); ?></div><?php endif; ?>
+        <?php if ($gc_err): ?><div class="alert alert-danger py-2"><?php echo gcv($gc_err); ?></div><?php endif; ?>
 
-        <!-- ================= ফিল্টার + সনদের তথ্য ফর্ম ================= -->
         <form method="POST" action="index.php?page=print_certificate" id="gcConfigForm">
             <?php echo csrf_field(); ?>
-            <div class="row">
+            <div class="row g-2">
                 <div class="col-md-2">
                     <label class="form-label small fw-bold">Session</label>
                     <select name="session_id" id="gcSession" class="form-select" onchange="updateGcPreview()">
@@ -660,14 +743,14 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
                 <div class="col-md-4">
                     <label class="form-label small fw-bold">Student</label>
                     <div class="position-relative">
-                        <input type="text" id="gcStudentSearch" class="form-control" placeholder="সবাই (Bulk) — ID/Name/Roll দিয়ে খুঁজুন" autocomplete="off" value="সবাই (Bulk)">
+                        <input type="text" id="gcStudentSearch" class="form-control" placeholder="সবাই (Bulk) — ID/Name/Roll" autocomplete="off" value="সবাই (Bulk)">
                         <input type="hidden" name="student_row_id" id="gcStudentRowId" value="">
                         <div id="gcStudentDropdown" class="list-group position-absolute w-100" style="z-index:1000; max-height:240px; overflow-y:auto; display:none; top:100%;"></div>
                     </div>
                 </div>
             </div>
 
-            <div class="row mt-2">
+            <div class="row g-2 mt-1">
                 <div class="col-md-3">
                     <label class="form-label small fw-bold">Certificate Type <span class="text-danger">*</span></label>
                     <select name="cert_type" id="gcCertType" class="form-select" required onchange="applyGcTypeDefaults(); updateGcPreview();">
@@ -694,209 +777,167 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
             </div>
 
             <div class="d-flex justify-content-end gap-2 mt-3">
-                <button type="button" class="btn btn-outline-secondary" onclick="toggleGcTemplatePanel()" title="Template Settings">
-                    <i class="fa-solid fa-gear"></i>
-                </button>
-                <button type="submit" name="generate_certificate" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;"><i class="fa-solid fa-print"></i> Print</button>
+                <button type="button" class="btn btn-outline-secondary" onclick="toggleGcTemplatePanel()"><i class="fa-solid fa-sliders"></i> Studio Options</button>
+                <button type="submit" name="generate_certificate" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;"><i class="fa-solid fa-print"></i> Generate &amp; Print</button>
             </div>
         </form>
 
-        <!-- ================= লাইভ প্রিভিউ + Template Options (দুই কলাম) ================= -->
-        <div class="row mt-4">
-            <div class="col-lg-8">
+        <div class="row mt-4 g-3">
+            <div class="col-lg-7">
                 <style>
-                    @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Great+Vibes&display=swap');
-                    .gc-live-preview-wrap { display:flex; justify-content:center; background:#eef1f5; padding:20px; border-radius:8px; }
-                    #gcLivePreviewPage {
-                        width: 100%; max-width: 650px; aspect-ratio: 0.707; background:#fff; position:relative;
-                        box-shadow: 0 0 10px rgba(0,0,0,0.15); font-family: Georgia, serif; overflow:hidden;
-                    }
-                    #gcLivePreviewPage.lp-style7 { background:#faf6ea; }
-                    #gcLivePreviewPage .lp-border { position:absolute; inset:5%; border: 3px solid #1d70b8; }
-                    #gcLivePreviewPage .lp-border2 { position:absolute; inset:8%; border: 1px solid #2b8a4a; }
-                    #gcLivePreviewPage .lp-stripe { position:absolute; top:5%; left:5%; right:5%; height:8px; background: repeating-linear-gradient(90deg,#e0559f 0 8px, transparent 8px 16px); }
-                    #gcLivePreviewPage .lp-circle { position:absolute; width:16px; height:16px; border:2px solid #1d70b8; border-radius:50%; }
-                    #gcLivePreviewPage .lp-cb { position:absolute; width:14px; height:14px; }
-                    #gcLivePreviewPage .lp-cb-tl { top:6%; left:6%; border-top:2px solid; border-left:2px solid; }
-                    #gcLivePreviewPage .lp-cb-tr { top:6%; right:6%; border-top:2px solid; border-right:2px solid; }
-                    #gcLivePreviewPage .lp-cb-bl { bottom:6%; left:6%; border-bottom:2px solid; border-left:2px solid; }
-                    #gcLivePreviewPage .lp-cb-br { bottom:6%; right:6%; border-bottom:2px solid; border-right:2px solid; }
-                    #gcLivePreviewPage .lp-diamond { position:absolute; width:8px; height:8px; transform:rotate(45deg); border:1.5px solid; }
-                    #gcLivePreviewPage .lp-watermark { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); max-width:38%; max-height:38%; opacity:0.08; object-fit:contain; }
-                    #gcLivePreviewPage .lp-ornate-outer { position:absolute; inset:5%; border:2px solid #b8860b; }
-                    #gcLivePreviewPage .lp-ornate-band { position:absolute; inset:7%; border:1px dotted #b8860b; }
-                    #gcLivePreviewPage .lp-ornate-band2 { position:absolute; inset:8.5%; border:1px solid #8a6d1f; }
-                    #gcLivePreviewPage .lp-inner-hairline { position:absolute; inset:11%; border:1px solid #b8860b; }
-                    #gcLivePreviewPage.lp-style7 .lp-title { font-family:'Playfair Display', Georgia, serif; color:#8a6d1f; letter-spacing:2px; text-decoration:none; border-bottom:1px solid #b8860b; padding-bottom:2px; }
-                    #gcLivePreviewPage.lp-style7 .lp-header h5 { font-family:'Playfair Display', Georgia, serif; color:#7a5c17; }
-                    #gcLivePreviewPage.lp-style7 .lp-body b:nth-of-type(1) { font-family:'Great Vibes', cursive; font-size:15px; color:#8a6d1f; font-weight:normal; }
-                    #gcLivePreviewPage .lp-header { position:absolute; top:8%; left:15%; right:15%; text-align:center; }
-                    #gcLivePreviewPage .lp-header h5 { font-weight:bold; color:#1e3a5f; margin:4px 0 0; font-size:15px; }
-                    #gcLivePreviewPage .lp-header p { font-size:10px; color:#666; margin:0; }
-                    #gcLivePreviewPage .lp-title { position:absolute; top:26%; left:15%; right:15%; text-align:center; font-weight:bold; font-size:14px; text-decoration:underline; }
-                    #gcLivePreviewPage .lp-date { position:absolute; top:22%; right:8%; font-size:10px; color:#666; }
-                    #gcLivePreviewPage .lp-body { position:absolute; top:33%; left:8%; right:8%; font-size:11px; line-height:1.9; color:#222; }
-                    #gcLivePreviewPage .lp-sign { position:absolute; bottom:10%; right:10%; text-align:center; font-size:10px; }
-                    #gcLivePreviewPage .lp-sign .line { border-top:1px solid #333; width:110px; margin-bottom:4px; }
+                    .gc-live-preview-wrap { display:flex; justify-content:center; align-items:center; background:#eef1f5; padding:22px; border-radius:10px; min-height:430px; }
+                    #gcLivePreviewPage { width:100%; max-width:460px; aspect-ratio:0.707; background:#fff; position:relative; box-shadow:0 4px 18px rgba(15,23,42,0.16); font-family:Georgia,serif; overflow:hidden; transition:all .25s ease; }
+                    #gcLivePreviewPage.lp-landscape { max-width:630px; aspect-ratio:1.414; }
+                    #gcLivePreviewPage.lp-parchment { background:#faf6ea; }
+                    #gcLivePreviewPage.lp-grayscale { filter:grayscale(100%) contrast(108%); }
+                    #gcLivePreviewPage .lp-watermark { position:absolute; top:52%; left:50%; transform:translate(-50%,-50%); max-width:36%; opacity:0.08; pointer-events:none; }
+                    #gcLivePreviewPage .lp-content { position:relative; z-index:2; padding:7%; height:100%; display:flex; flex-direction:column; box-sizing:border-box; }
                 </style>
-                <p class="small text-muted mb-2"><i class="fa-solid fa-eye"></i> লাইভ প্রিভিউ — উপরে তথ্য বদলালে এখানে সাথে সাথে দেখা যাবে। (আসল প্রিন্ট A4 সাইজে হবে, এটা শুধু প্রিভিউ)</p>
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="small text-muted"><i class="fa-solid fa-eye"></i> লাইভ আর্কিটেকচার প্রিভিউ</span>
+                    <span id="gcFormatBadge" class="badge bg-primary-subtle text-primary border border-primary-subtle">Landscape A4</span>
+                </div>
                 <div class="gc-live-preview-wrap">
                     <div id="gcLivePreviewPage">
                         <div id="gcBorderLayer"></div>
-                        <?php if (!empty($inst['logo_path'])): ?>
-                            <img src="../<?php echo gcv($inst['logo_path']); ?>" class="lp-watermark" id="gcWatermark">
-                        <?php endif; ?>
-                        <div class="lp-header" id="gcHeader">
-                            <h5><?php echo gcv($pdo->query("SELECT institute_name FROM institute_settings WHERE id=1")->fetchColumn() ?: ''); ?></h5>
-                            <p><?php echo gcv($branch ? ($branch['address'] . ', ' . $branch['city']) : ''); ?></p>
+                        <?php if ($logo_src !== ''): ?><img src="<?php echo gcv($logo_src); ?>" class="lp-watermark" id="gcWatermark"><?php endif; ?>
+                        <div class="lp-content">
+                            <div class="text-center">
+                                <?php if ($logo_src !== ''): ?><img src="<?php echo gcv($logo_src); ?>" style="max-height:30px;object-fit:contain;"><br><?php endif; ?>
+                                <h6 class="fw-bold text-primary mb-0"><?php echo gcv($inst_name); ?></h6>
+                                <div style="font-size:9px;color:#64748b;"><?php echo gcv($addr_line); ?></div>
+                                <div class="mt-1"><span id="gcTitle" style="display:inline-block;padding:2px 14px;border-radius:5px;background:#1e3a8a;color:#fff;font-size:10.5px;font-weight:700;">CERTIFICATE OF MERIT</span></div>
+                            </div>
+                            <div class="d-flex justify-content-between small text-muted my-1" style="font-size:9px;">
+                                <span>Ref: CERT/MER/<?php echo date('Y'); ?>/0001</span>
+                                <span id="gcDatePreview">Date: <?php echo date('d F, Y'); ?></span>
+                            </div>
+                            <div id="gcBody" style="font-size:10.5px;line-height:1.75;text-align:justify;">শিক্ষার্থী নির্বাচন করুন প্রিভিউ দেখতে...</div>
+                            <div style="margin-top:auto;display:flex;justify-content:space-between;font-size:9.5px;padding-top:14px;">
+                                <div style="border-top:1px dashed #334155;padding-top:3px;min-width:80px;text-align:center;">Class Teacher</div>
+                                <div id="gcSignLabel" style="border-top:1px dashed #334155;padding-top:3px;min-width:95px;text-align:center;">Signature of Principal</div>
+                            </div>
                         </div>
-                        <div class="lp-title" id="gcTitle">CERTIFICATE OF MERIT</div>
-                        <div class="lp-date" id="gcDatePreview">Date: <?php echo date('d F, Y'); ?></div>
-                        <div class="lp-body" id="gcBody">শিক্ষার্থী নির্বাচন করুন প্রিভিউ দেখতে...</div>
-                        <div class="lp-sign"><div class="line"></div><span id="gcSignLabel">Signature of Principal</span></div>
                     </div>
                 </div>
             </div>
 
-            <div class="col-lg-4" id="gcTemplateOptionsPanel">
+            <div class="col-lg-5" id="gcTemplateOptionsPanel">
                 <div class="card-custom">
-                    <h6 class="fw-bold mb-3">Template Options</h6>
+                    <h6 class="fw-bold mb-3"><i class="fa-solid fa-palette me-1 text-primary"></i> Certificate Studio</h6>
                     <form method="POST" action="index.php?page=print_certificate" enctype="multipart/form-data">
                         <?php echo csrf_field(); ?>
-
                         <style>
-                            .gc-tpl-card { display:flex; align-items:center; gap:12px; padding:10px; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:10px; cursor:pointer; }
-                            .gc-tpl-card:hover { border-color:#93c5fd; }
-                            .gc-tpl-card.gc-tpl-selected { border-color:#1d70b8; border-width:2px; background:#f0f7ff; }
-                            .gc-tpl-preview { position:relative; width:90px; height:64px; background:#fff; border:1px solid #cbd5e1; border-radius:4px; overflow:hidden; flex-shrink:0; }
-                            .gc-tpl-preview .gc-tpl-line { position:absolute; }
-                            .gc-tpl-mock-header { top:5px; left:6px; right:6px; height:5px; background:#94a3b8; border-radius:2px; }
-                            .gc-tpl-mock-title { top:14px; left:16px; right:16px; height:4px; background:#334155; border-radius:2px; }
-                            .gc-tpl-mock-text { left:6px; right:6px; height:3px; background:#cbd5e1; border-radius:2px; }
-                            .gc-tpl-p1-stripe { top:2px; left:2px; right:2px; height:4px; background: repeating-linear-gradient(90deg,#b8860b 0 4px, transparent 4px 8px); }
-                            .gc-tpl-p1-border { inset:2px; border:1.5px solid #1e3a5f; }
-                            .gc-tpl-p1-border2 { inset:5px; border:1px solid #b8860b; }
-                            .gc-tpl-p2-border { inset:2px; border:2px solid #1f4d36; }
-                            .gc-tpl-p2-border2 { inset:5px; border:1px solid #1f4d36; }
-                            .gc-tpl-p2-circle { width:7px;height:7px;border:1.5px solid #1f4d36;border-radius:50%; }
-                            .gc-tpl-p4-border { inset:2px; border:1px solid #1d4ed8; }
-                            .gc-tpl-p5-border { inset:4px; border:1px dashed #0f6466; }
-                            .gc-tpl-p5-stripe { top:2px; left:4px; right:4px; height:3px; background: repeating-linear-gradient(90deg,#0f6466 0 4px, transparent 4px 7px); }
-                            .gc-tpl-p6-border { inset:1px; border:3px solid #1f2937; }
-                            .gc-tpl-p6-border2 { inset:5px; border:1px solid #b8860b; }
-                            .gc-tpl-p7-band { inset:2px; border:4px solid #b8860b; opacity:0.55; }
-                            .gc-tpl-p7-inner { inset:9px; border:1px solid #b8860b; }
+                            .gc-tpl-card { display:flex; align-items:flex-start; gap:10px; padding:9px 10px; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:8px; cursor:pointer; background:#fff; }
+                            .gc-tpl-card:hover { border-color:#93c5fd; background:#f8fafc; }
+                            .gc-tpl-card.gc-tpl-selected { border:2px solid #1d4ed8; background:#eff6ff; }
+                            .gc-mini { width:54px; height:40px; border:1px solid #cbd5e1; border-radius:4px; background:#fff; position:relative; flex-shrink:0; overflow:hidden; }
+                            .gc-mini.mini-port { width:34px; height:46px; margin:0 10px; }
                         </style>
-
-                        <div style="max-height:340px; overflow-y:auto;">
-                        <?php
-                        $tpl_options = [
-                            'style1' => 'Royal Navy & Gold', 'style2' => 'Emerald Classic',
-                            'style3' => 'Minimalist Elegant', 'style4' => 'Sapphire Frame',
-                            'style5' => 'Teal Heritage', 'style6' => 'Charcoal & Gold',
-                            'style7' => 'Ornate Gold Certificate',
-                            'style8_ribbon_seal' => 'Ribbon & Seal (Flagship)',
-                            'style9_guilloche_gold' => 'Guilloche Gold & QR',
-                            'style10_emerald_crest' => 'Emerald Crest & Filigree',
-                            'custom' => 'Custom Upload', 'blank'  => 'Blank (Pre-printed Card)',
-                        ];
-                        foreach ($tpl_options as $key => $label):
-                            $selected = $config['template_style'] === $key;
-                        ?>
-                            <label class="gc-tpl-card <?php echo $selected ? 'gc-tpl-selected' : ''; ?>">
-                                <input type="radio" name="template_style" value="<?php echo $key; ?>" <?php echo $selected ? 'checked' : ''; ?>
-                                    onclick="document.querySelectorAll('.gc-tpl-card').forEach(c=>c.classList.remove('gc-tpl-selected'));this.closest('.gc-tpl-card').classList.add('gc-tpl-selected');updateGcPreviewBorder('<?php echo $key; ?>');">
-                                <div class="gc-tpl-preview">
-                                    <?php if ($key === 'style1'): ?>
-                                        <div class="gc-tpl-line gc-tpl-p1-stripe"></div><div class="gc-tpl-line gc-tpl-p1-border"></div><div class="gc-tpl-line gc-tpl-p1-border2"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-header" style="top:14px;"></div><div class="gc-tpl-line gc-tpl-mock-title" style="top:26px;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-text" style="top:38px;"></div><div class="gc-tpl-line gc-tpl-mock-text" style="top:44px;right:30px;"></div>
-                                    <?php elseif ($key === 'style2'): ?>
-                                        <div class="gc-tpl-line gc-tpl-p2-border"></div><div class="gc-tpl-line gc-tpl-p2-border2"></div>
-                                        <div class="gc-tpl-line gc-tpl-p2-circle" style="top:6px;left:6px;"></div><div class="gc-tpl-line gc-tpl-p2-circle" style="top:6px;right:6px;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-header" style="top:16px;"></div><div class="gc-tpl-line gc-tpl-mock-title" style="top:28px;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-text" style="top:40px;"></div><div class="gc-tpl-line gc-tpl-mock-text" style="top:46px;right:30px;"></div>
-                                    <?php elseif ($key === 'style3'): ?>
-                                        <div class="gc-tpl-line gc-tpl-mock-header" style="top:8px;"></div><div class="gc-tpl-line gc-tpl-mock-title" style="top:20px;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-text" style="top:34px;"></div><div class="gc-tpl-line gc-tpl-mock-text" style="top:40px;right:30px;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-text" style="top:46px;right:10px;"></div>
-                                    <?php elseif ($key === 'style4'): ?>
-                                        <div class="gc-tpl-line gc-tpl-p4-border"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-header" style="top:9px;"></div><div class="gc-tpl-line gc-tpl-mock-title" style="top:20px;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-text" style="top:34px;"></div><div class="gc-tpl-line gc-tpl-mock-text" style="top:40px;right:30px;"></div>
-                                    <?php elseif ($key === 'style5'): ?>
-                                        <div class="gc-tpl-line gc-tpl-p5-stripe"></div><div class="gc-tpl-line gc-tpl-p5-border"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-header" style="top:11px;"></div><div class="gc-tpl-line gc-tpl-mock-title" style="top:22px;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-text" style="top:35px;"></div><div class="gc-tpl-line gc-tpl-mock-text" style="top:41px;right:30px;"></div>
-                                    <?php elseif ($key === 'style6'): ?>
-                                        <div class="gc-tpl-line gc-tpl-p6-border"></div><div class="gc-tpl-line gc-tpl-p6-border2"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-header" style="top:10px;"></div><div class="gc-tpl-line gc-tpl-mock-title" style="top:21px;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-text" style="top:34px;"></div><div class="gc-tpl-line gc-tpl-mock-text" style="top:40px;right:30px;"></div>
-                                    <?php elseif ($key === 'style7'): ?>
+                        <div style="max-height:320px; overflow-y:auto; padding-right:4px;" class="mb-3">
+                        <?php foreach ($cert_templates as $tkey => $tmeta):
+                            $sel = $active_style === $tkey;
+                            $is_l = ($tmeta['orientation'] ?? 'portrait') === 'landscape';
+                            ?>
+                            <label class="gc-tpl-card <?php echo $sel ? 'gc-tpl-selected' : ''; ?>">
+                                <input type="radio" class="mt-1" name="template_style" value="<?php echo gcv($tkey); ?>" <?php echo $sel ? 'checked' : ''; ?>
+                                    onclick="document.querySelectorAll('.gc-tpl-card').forEach(c=>c.classList.remove('gc-tpl-selected'));this.closest('.gc-tpl-card').classList.add('gc-tpl-selected');gcUpdatePreviewMode('<?php echo gcv($tkey); ?>','<?php echo gcv($tmeta['orientation']); ?>');">
+                                <div class="gc-mini <?php echo $is_l ? '' : 'mini-port'; ?>">
+                                    <?php if ($tkey === 'cert_landscape_merit'): ?>
+                                        <div style="position:absolute;inset:2px;border:2px solid #1e3a8a;outline:1px solid #b45309;outline-offset:-3px;"></div>
+                                    <?php elseif ($tkey === 'cert_landscape_achievement'): ?>
+                                        <div style="position:absolute;top:0;left:0;width:16px;height:16px;background:linear-gradient(135deg,#1d4ed8 50%,transparent 50%);"></div>
+                                        <div style="position:absolute;bottom:0;right:0;width:16px;height:16px;background:linear-gradient(315deg,#d97706 50%,transparent 50%);"></div>
+                                    <?php elseif ($tkey === 'cert_portrait_bonafide'): ?>
+                                        <div style="position:absolute;inset:2px;border:2px double #0f766e;"></div>
+                                    <?php elseif ($tkey === 'cert_landscape_madrasah'): ?>
+                                        <div style="position:absolute;inset:2px;border:2px solid #065f46;border-radius:4px;"></div>
+                                        <div style="position:absolute;top:5px;left:10px;right:10px;height:3px;background:#d97706;"></div>
+                                    <?php elseif ($tkey === 'cert_portrait_conduct'): ?>
+                                        <div style="position:absolute;inset:2px;border:2px solid #1e3a8a;"></div>
+                                    <?php elseif ($tkey === 'cert_appreciation_honors'): ?>
                                         <div style="position:absolute;inset:0;background:#faf6ea;"></div>
-                                        <div class="gc-tpl-line gc-tpl-p7-band"></div>
-                                        <div class="gc-tpl-line gc-tpl-p7-inner"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-header" style="top:13px;background:#8a6d1f;"></div><div class="gc-tpl-line gc-tpl-mock-title" style="top:24px;background:#8a6d1f;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-text" style="top:38px;background:#d9c48a;"></div><div class="gc-tpl-line gc-tpl-mock-text" style="top:44px;right:30px;background:#d9c48a;"></div>
-                                    <?php elseif ($key === 'style8_ribbon_seal'): ?>
-                                        <div class="gc-tpl-line" style="inset:2px;border:2px solid #a16207;"></div>
-                                        <div class="gc-tpl-line" style="inset:5px;border:1px solid #eab308;"></div>
-                                        <div class="gc-tpl-line" style="top:17px;left:22px;right:22px;height:8px;background:#1d4ed8;border-radius:3px;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-text" style="top:33px;"></div><div class="gc-tpl-line gc-tpl-mock-text" style="top:41px;right:24px;"></div>
-                                    <?php elseif ($key === 'style9_guilloche_gold'): ?>
-                                        <div style="position:absolute;inset:0;background:#fffdf7;"></div>
-                                        <div class="gc-tpl-line" style="inset:2px;border:2px solid #1e3a8a;"></div>
-                                        <div class="gc-tpl-line" style="inset:5px;border:1px dashed #b45309;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-header" style="top:13px;background:#1e3a8a;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-text" style="top:28px;"></div><div class="gc-tpl-line gc-tpl-mock-text" style="top:35px;right:20px;"></div>
-                                    <?php elseif ($key === 'style10_emerald_crest'): ?>
-                                        <div style="position:absolute;inset:0;background:#f0fdf4;"></div>
-                                        <div class="gc-tpl-line" style="inset:2px;border:2px solid #065f46;"></div>
-                                        <div class="gc-tpl-line" style="inset:5px;border:1px solid #d97706;"></div>
-                                        <div class="gc-tpl-line" style="top:17px;left:22px;right:22px;height:8px;background:#059669;border-radius:3px;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-text" style="top:33px;"></div>
-                                    <?php elseif ($key === 'custom'): ?>
-                                        <?php if (!empty($config['custom_template_path'])): ?>
-                                            <img src="../<?php echo gcv($config['custom_template_path']); ?>" style="width:100%;height:100%;object-fit:cover;">
-                                        <?php else: ?>
-                                            <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:9px;">No file</div>
-                                        <?php endif; ?>
-                                    <?php elseif ($key === 'blank'): ?>
-                                        <div class="gc-tpl-line gc-tpl-mock-title" style="top:8px;left:10px;right:30px;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-text" style="top:20px;"></div><div class="gc-tpl-line gc-tpl-mock-text" style="top:26px;right:30px;"></div>
-                                        <div class="gc-tpl-line gc-tpl-mock-text" style="top:38px;"></div>
+                                        <div style="position:absolute;inset:2px;border:1.5px solid #a16207;"></div>
                                     <?php endif; ?>
                                 </div>
-                                <div class="small fw-bold"><?php echo $label; ?></div>
+                                <div>
+                                    <div class="small fw-bold text-dark"><?php echo gcv($tmeta['name']); ?></div>
+                                    <span class="badge bg-light text-secondary border" style="font-size:10px;"><?php echo gcv($tmeta['badge']); ?></span>
+                                    <div class="text-muted" style="font-size:10.5px;line-height:1.35;margin-top:2px;"><?php echo gcv($tmeta['desc']); ?></div>
+                                </div>
                             </label>
                         <?php endforeach; ?>
+                        </div>
+
+                        <div class="row g-2 mb-2">
+                            <div class="col-6">
+                                <label class="form-label small fw-bold mb-0">Paper Size</label>
+                                <select name="paper_size" id="gcPaperSelect" class="form-select form-select-sm" onchange="gcSyncPreviewMode()">
+                                    <?php foreach (['A4', 'Letter', 'Legal'] as $ps): ?>
+                                        <option value="<?php echo $ps; ?>" <?php echo strtoupper($cur_paper) === strtoupper($ps) ? 'selected' : ''; ?>><?php echo $ps; ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small fw-bold mb-0">Orientation</label>
+                                <select name="orientation" id="gcOriSelect" class="form-select form-select-sm" onchange="gcSyncPreviewMode()">
+                                    <option value="auto" <?php echo $cur_ori === 'auto' ? 'selected' : ''; ?>>Template Default (Auto)</option>
+                                    <option value="portrait" <?php echo $cur_ori === 'portrait' ? 'selected' : ''; ?>>Portrait</option>
+                                    <option value="landscape" <?php echo $cur_ori === 'landscape' ? 'selected' : ''; ?>>Landscape</option>
+                                </select>
+                            </div>
+                            <div class="col-4">
+                                <label class="form-label small fw-bold mb-0">Color Mode</label>
+                                <select name="color_mode" id="gcColorSelect" class="form-select form-select-sm" onchange="gcSyncPreviewMode()">
+                                    <option value="color" <?php echo $cur_color === 'color' ? 'selected' : ''; ?>>Full Color</option>
+                                    <option value="grayscale" <?php echo $cur_color === 'grayscale' ? 'selected' : ''; ?>>Grayscale</option>
+                                </select>
+                            </div>
+                            <div class="col-4">
+                                <label class="form-label small fw-bold mb-0">Margins</label>
+                                <select name="page_margin" class="form-select form-select-sm">
+                                    <?php foreach (['normal' => 'Normal', 'narrow' => 'Narrow', 'wide' => 'Wide', 'none' => 'None'] as $mk => $ml): ?>
+                                        <option value="<?php echo $mk; ?>" <?php echo $cur_margin === $mk ? 'selected' : ''; ?>><?php echo $ml; ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="col-4">
+                                <label class="form-label small fw-bold mb-0">Signatures</label>
+                                <select name="signature_count" class="form-select form-select-sm">
+                                    <option value="1" <?php echo $cur_sigs === 1 ? 'selected' : ''; ?>>1 Signature</option>
+                                    <option value="2" <?php echo $cur_sigs === 2 ? 'selected' : ''; ?>>2 Signatures</option>
+                                    <option value="3" <?php echo $cur_sigs === 3 ? 'selected' : ''; ?>>3 Signatures</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="d-flex flex-wrap gap-3 my-2">
+                            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="gcShowPhoto" name="show_student_photo" <?php echo $cur_photo ? 'checked' : ''; ?>><label class="form-check-label small" for="gcShowPhoto">Photo</label></div>
+                            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="gcShowQr" name="show_qr_code" <?php echo $cur_qr ? 'checked' : ''; ?>><label class="form-check-label small" for="gcShowQr">QR Verify</label></div>
+                            <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="gcShowWm" name="show_watermark" <?php echo $cur_wm ? 'checked' : ''; ?> onchange="gcSyncPreviewMode()"><label class="form-check-label small" for="gcShowWm">Watermark</label></div>
                         </div>
 
                         <?php
                         $gc_pow_can = erp_branding_can_school_toggle('certificate_suite');
                         $gc_pow_eff = erp_branding_resolve_show('certificate_suite', !isset($config['show_powered_by']) || !empty($config['show_powered_by']));
                         ?>
-                        <div class="form-check form-switch mt-2 mb-2">
+                        <div class="form-check form-switch mb-2">
                             <input class="form-check-input" type="checkbox" id="gcShowPowered" name="show_powered_by" <?php echo $gc_pow_eff ? 'checked' : ''; ?> <?php echo !$gc_pow_can ? 'disabled' : ''; ?>>
                             <label class="form-check-label small" for="gcShowPowered">Powered by TechTeam দেখাও<?php echo !$gc_pow_can ? ' (Locked)' : ''; ?></label>
                         </div>
 
-                        <?php if (!empty($config['custom_template_path'])): ?>
-                            <div class="d-flex align-items-center gap-2 mb-2 p-2 border rounded">
-                                <div class="flex-grow-1 small text-muted">বর্তমান কাস্টম টেমপ্লেট আপলোড করা আছে</div>
-                                <?php if (perm_can_delete($pdo, 'print_certificate')): ?>
-                                <button type="submit" formaction="index.php?page=print_certificate" name="remove_certificate_template" class="btn btn-sm btn-outline-danger" onclick="return confirm('কাস্টম টেমপ্লেট মুছে ফেলতে চান?');">Remove</button>
+                        <div class="mb-2">
+                            <label class="form-label small mb-1">Custom Stationery Image (jpg/png, max 3MB)</label>
+                            <div class="d-flex gap-2">
+                                <input type="file" name="custom_template" class="form-control form-control-sm" accept=".jpg,.jpeg,.png">
+                                <?php if (!empty($config['custom_template_path']) && perm_can_delete($pdo, 'print_certificate')): ?>
+                                    <button type="submit" name="remove_certificate_template" class="btn btn-sm btn-outline-danger" onclick="return confirm('কাস্টম টেমপ্লেট মুছে ফেলতে চান?');">Remove</button>
                                 <?php endif; ?>
                             </div>
-                        <?php endif; ?>
-
-                        <div class="mb-2 mt-2">
-                            <label class="form-label small">Custom Template Image (jpg/png, max 3MB)</label>
-                            <input type="file" name="custom_template" class="form-control form-control-sm" accept=".jpg,.jpeg,.png">
                         </div>
 
                         <details class="mb-2">
-                            <summary class="small fw-bold" style="cursor:pointer;">Field Position (ইঞ্চিতে) — pre-printed কার্ডের জন্য</summary>
+                            <summary class="small fw-bold" style="cursor:pointer;">Custom Stationery Positions (ইঞ্চিতে)</summary>
                             <div class="form-check form-switch mt-2 mb-2">
                                 <input class="form-check-input" type="checkbox" id="gcPosHeaderVisible" name="pos_header_visible" <?php echo $saved_positions['header_visible'] ? 'checked' : ''; ?>>
                                 <label class="form-check-label small" for="gcPosHeaderVisible">Header প্রিন্ট করুন</label>
@@ -904,16 +945,15 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
                             <div class="row g-2">
                                 <?php
                                 $field_labels = [
-                                    'header_top' => 'Header Top', 'header_left' => 'Header Left',
-                                    'title_top' => 'Title Top',
-                                    'date_top' => 'Date Top', 'date_right' => 'Date Right (ডান কিনারা থেকে)',
-                                    'body_top' => 'Body Top', 'body_left' => 'Body Left', 'body_width' => 'Body Width',
-                                    'sign_top' => 'Sign Top', 'sign_left' => 'Sign Left',
+                                    'header_top' => 'Header Top', 'header_left' => 'Header Margin',
+                                    'title_top'  => 'Title Top', 'date_top' => 'Date Top', 'date_right' => 'Date Right',
+                                    'body_top'   => 'Body Top', 'body_left' => 'Body Left', 'body_width' => 'Body Width',
+                                    'sign_top'   => 'Sign Top', 'sign_left' => 'Sign Left',
                                 ];
                                 foreach ($field_labels as $key => $label): ?>
                                     <div class="col-6">
                                         <label class="form-label small mb-0"><?php echo $label; ?></label>
-                                        <input type="number" step="0.05" name="pos_<?php echo $key; ?>" class="form-control form-control-sm" value="<?php echo gcv((string) $saved_positions[$key]); ?>">
+                                        <input type="number" step="0.05" name="pos_<?php echo $key; ?>" class="form-control form-control-sm" value="<?php echo gcv($saved_positions[$key]); ?>">
                                     </div>
                                 <?php endforeach; ?>
                             </div>
@@ -921,7 +961,7 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
 
                         <?php if (perm_can_edit($pdo, 'print_certificate')): ?>
                         <div class="text-center mt-3">
-                            <button type="submit" name="save_template_settings" class="btn btn-success btn-sm px-4 fw-bold">Save Settings</button>
+                            <button type="submit" name="save_template_settings" class="btn btn-success btn-sm px-4 fw-bold"><i class="fa-solid fa-floppy-disk me-1"></i> Save Studio Settings</button>
                         </div>
                         <?php endif; ?>
                     </form>
@@ -930,6 +970,9 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
         </div>
 
     <script>
+        const gcTplOri = <?php echo json_encode(array_map(static fn($m) => $m['orientation'], $cert_templates)); ?>;
+        let gcCurStyle = <?php echo json_encode($active_style); ?>;
+
         function filterGcSections() {
             const classId = document.getElementById('gcClassSelect').value;
             const shiftId = document.getElementById('gcShiftSelect').value;
@@ -942,11 +985,8 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
                 opt.hidden = !(classOk && shiftOk);
             });
             select.options[0].textContent = classId ? 'Select Section' : 'Select Class first';
-            if (select.value && Array.from(select.options).find(o => o.value === select.value)?.hidden) {
-                select.value = '';
-            }
+            if (select.value && Array.from(select.options).find(o => o.value === select.value)?.hidden) { select.value = ''; }
         }
-
         function filterGcShifts() {
             const classId = document.getElementById('gcClassSelect').value;
             const select = document.getElementById('gcShiftSelect');
@@ -957,9 +997,7 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
                 opt.hidden = !!classId && classesList.length > 0 && !classesList.includes(classId);
             });
             select.options[0].textContent = classId ? 'Select Shift' : 'Select Class first';
-            if (select.value && Array.from(select.options).find(o => o.value === select.value)?.hidden) {
-                select.value = '';
-            }
+            if (select.value && Array.from(select.options).find(o => o.value === select.value)?.hidden) { select.value = ''; }
         }
         filterGcSections();
         filterGcShifts();
@@ -969,21 +1007,16 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
             panel.style.display = (panel.style.display === 'none') ? '' : 'none';
         }
 
-        // ------------------------------------------------------------------
-        // Student সার্চ — সিলেক্ট করা Class/Section অনুযায়ী ফিল্টার হয়,
-        // এবং Student ID / Name / Roll দিয়ে টাইপ করে সার্চও করা যায়
-        // ------------------------------------------------------------------
         const gcAllStudents = <?php echo json_encode(array_map(function ($s) {
             return [
                 'id' => (int) $s['id'], 'name_en' => $s['name_en'], 'name_bn' => $s['name_bn'],
-                'sid' => $s['student_id'], 'roll' => $s['roll_no'],
+                'sid' => $s['student_id'], 'roll' => $s['roll_no'], 'gender' => $s['gender'] ?? '',
                 'class_id' => (int) $s['class_id'], 'section_id' => (int) $s['section_id'], 'shift_id' => (int) $s['shift_id'],
                 'class' => $s['class_name'], 'section' => $s['section_name'], 'session' => $s['session_name'],
             ];
         }, $all_students), JSON_UNESCAPED_UNICODE); ?>;
 
         let gcSelectedStudent = null;
-
         const gcSearchInput = document.getElementById('gcStudentSearch');
         const gcHiddenId = document.getElementById('gcStudentRowId');
         const gcDropdown = document.getElementById('gcStudentDropdown');
@@ -991,186 +1024,106 @@ $saved_positions = array_merge($default_positions, $saved_positions ?: []);
         const gcSectionSelect = document.getElementById('gcSectionSelect');
         const gcShiftSelect = document.getElementById('gcShiftSelect');
 
+        function gcEsc(s) { const d = document.createElement('div'); d.textContent = s || ''; return d.innerHTML; }
         function gcMatchingStudents() {
-            const classId = gcClassSelect.value;
-            const sectionId = gcSectionSelect.value;
-            const shiftId = gcShiftSelect.value;
-            const q = gcSearchInput.value.trim().toLowerCase();
-            const isBulkText = gcSearchInput.value.trim() === 'সবাই (Bulk)';
-            return gcAllStudents.filter(function (s) {
-                if (classId && String(s.class_id) !== classId) return false;
-                if (sectionId && String(s.section_id) !== sectionId) return false;
-                if (shiftId && String(s.shift_id) !== shiftId) return false;
-                if (q === '' || isBulkText) return true;
-                return (s.name_en || '').toLowerCase().includes(q)
-                    || (s.name_bn || '').toLowerCase().includes(q)
-                    || (s.sid || '').toLowerCase().includes(q)
-                    || (s.roll || '').toLowerCase().includes(q);
-            });
+            const cid = gcClassSelect.value, sid = gcSectionSelect.value, shid = gcShiftSelect.value;
+            const q = gcSearchInput.value.trim().toLowerCase(), bulk = gcSearchInput.value.trim() === 'সবাই (Bulk)';
+            return gcAllStudents.filter(s => (!cid || String(s.class_id) === cid) && (!sid || String(s.section_id) === sid) && (!shid || String(s.shift_id) === shid)
+                && (q === '' || bulk || (s.name_en || '').toLowerCase().includes(q) || (s.name_bn || '').toLowerCase().includes(q) || (s.sid || '').toLowerCase().includes(q) || (s.roll || '').toLowerCase().includes(q)));
         }
-
-        function gcEsc(s) {
-            const d = document.createElement('div');
-            d.textContent = s || '';
-            return d.innerHTML;
-        }
-
         function gcRenderDropdown() {
-            const matches = gcMatchingStudents().slice(0, 50);
-            let html = '<button type="button" class="list-group-item list-group-item-action fw-bold" data-id="">সবাই (Bulk)</button>';
-            matches.forEach(function (s) {
-                const label = gcEsc(s.sid) + ' — ' + gcEsc(s.name_en);
-                html += '<button type="button" class="list-group-item list-group-item-action" data-id="' + s.id + '" data-label="' + label.replace(/"/g, '&quot;') + '">'
-                    + gcEsc(s.sid) + ' — ' + gcEsc(s.name_en) + (s.roll ? ' (Roll: ' + gcEsc(s.roll) + ')' : '') + '</button>';
+            const m = gcMatchingStudents().slice(0, 50);
+            let h = '<button type="button" class="list-group-item list-group-item-action fw-bold" data-id="">সবাই (Bulk)</button>';
+            m.forEach(s => {
+                const lbl = gcEsc(s.sid) + ' — ' + gcEsc(s.name_en);
+                h += '<button type="button" class="list-group-item list-group-item-action" data-id="' + s.id + '" data-label="' + lbl.replace(/"/g, '&quot;') + '">' + lbl + (s.roll ? ' (Roll: ' + gcEsc(s.roll) + ')' : '') + '</button>';
             });
-            if (matches.length === 0) {
-                html += '<div class="list-group-item text-muted small">এই Class/Section-এ কোনো স্টুডেন্ট পাওয়া যায়নি।</div>';
-            }
-            gcDropdown.innerHTML = html;
-            gcDropdown.style.display = 'block';
+            gcDropdown.innerHTML = h; gcDropdown.style.display = 'block';
         }
-
-        gcSearchInput.addEventListener('focus', function () {
-            gcRenderDropdown();
-            if (gcSearchInput.value.trim() === 'সবাই (Bulk)') gcSearchInput.select();
-        });
+        gcSearchInput.addEventListener('focus', () => { gcRenderDropdown(); if (gcSearchInput.value.trim() === 'সবাই (Bulk)') gcSearchInput.select(); });
         gcSearchInput.addEventListener('input', gcRenderDropdown);
-        [gcClassSelect, gcSectionSelect, gcShiftSelect].forEach(function (el) {
-            el.addEventListener('change', function () {
-                gcHiddenId.value = '';
-                gcSelectedStudent = null;
-                gcSearchInput.value = 'সবাই (Bulk)';
-                updateGcPreview();
-            });
-        });
-
-        gcDropdown.addEventListener('click', function (e) {
-            const btn = e.target.closest('button[data-id]');
-            if (!btn) return;
-            const id = btn.dataset.id;
-            gcHiddenId.value = id;
+        [gcClassSelect, gcSectionSelect, gcShiftSelect].forEach(el => el.addEventListener('change', () => { gcHiddenId.value = ''; gcSelectedStudent = null; gcSearchInput.value = 'সবাই (Bulk)'; updateGcPreview(); }));
+        gcDropdown.addEventListener('click', e => {
+            const btn = e.target.closest('button[data-id]'); if (!btn) return;
+            const id = btn.dataset.id; gcHiddenId.value = id;
             gcSelectedStudent = id === '' ? null : (gcAllStudents.find(s => String(s.id) === id) || null);
             gcSearchInput.value = id === '' ? 'সবাই (Bulk)' : btn.dataset.label;
-            gcDropdown.style.display = 'none';
-            updateGcPreview();
+            gcDropdown.style.display = 'none'; updateGcPreview();
         });
+        document.addEventListener('click', e => { if (!gcDropdown.contains(e.target) && e.target !== gcSearchInput) gcDropdown.style.display = 'none'; });
 
-        document.addEventListener('click', function (e) {
-            if (!gcDropdown.contains(e.target) && e.target !== gcSearchInput) {
-                gcDropdown.style.display = 'none';
-            }
-        });
-
-        // ------------------------------------------------------------------
-        // Certificate Type বদলালে Reason ফিল্ডে ডিফল্ট টেক্সট বসে (এডিট করা যায়)
-        // ------------------------------------------------------------------
+        const gcCertTitles = <?php echo json_encode(array_map(fn($t) => ['en' => $t['title_en'], 'bn' => $t['title_bn']], $cert_types)); ?>;
         function applyGcTypeDefaults() {
-            const opt = gcCertTypeSelect().selectedOptions[0];
+            const sel = document.getElementById('gcCertType');
+            const opt = sel.options[sel.selectedIndex];
             const lang = document.getElementById('gcLanguage').value;
-            const reasonField = document.getElementById('gcReason');
-            const defaultReason = lang === 'bn' ? opt.dataset.reasonBn : opt.dataset.reasonEn;
-            reasonField.value = defaultReason || '';
+            const r = document.getElementById('gcReason');
+            if (!r.dataset.userEdited || r.value.trim() === '') {
+                r.value = lang === 'bn' ? (opt.dataset.reasonBn || '') : (opt.dataset.reasonEn || '');
+            }
         }
-        function gcCertTypeSelect() { return document.getElementById('gcCertType'); }
-
-        const certTitles = {
-            <?php foreach ($cert_types as $key => $t): ?>
-            <?php echo json_encode($key); ?>: { en: <?php echo json_encode($t['title_en']); ?>, bn: <?php echo json_encode($t['title_bn']); ?> },
-            <?php endforeach; ?>
-        };
-        const certSign = { en: 'Signature of Principal', bn: 'অধ্যক্ষের স্বাক্ষর' };
-
-        function gcBuildBody(type, lang, d, reason) {
-            reason = (reason || '').trim();
-            if (type === 'bonafide') {
-                if (lang === 'bn') {
-                    return `এই মর্মে প্রত্যয়ন করা যাচ্ছে যে, <b>${gcEsc(d.name)}</b> (স্টুডেন্ট আইডি: <b>${gcEsc(d.sid)}</b>), শ্রেণি <b>${gcEsc(d.class)}</b>, শাখা <b>${gcEsc(d.section)}</b>, শিক্ষাবর্ষ <b>${gcEsc(d.session)}</b> — ${gcEsc(reason)} মর্মে এই প্রত্যয়নপত্র প্রদান করা হলো।<br><br>প্রতিষ্ঠানের নথিপত্র অনুযায়ী সে একজন নিয়মিত ও শৃঙ্খলাপরায়ণ শিক্ষার্থী।`;
-                }
-                return `This is to certify that <b>${gcEsc(d.name)}</b> (Student ID: <b>${gcEsc(d.sid)}</b>) is a bona fide student of this institution, studying in Class <b>${gcEsc(d.class)}</b>, Section <b>${gcEsc(d.section)}</b>, during the academic session <b>${gcEsc(d.session)}</b>. This certificate is issued in recognition of ${gcEsc(reason)}.`;
-            }
-            if (type === 'custom') {
-                if (lang === 'bn') {
-                    return `এই মর্মে প্রত্যয়ন করা যাচ্ছে যে, <b>${gcEsc(d.name)}</b> (স্টুডেন্ট আইডি: <b>${gcEsc(d.sid)}</b>), শ্রেণি <b>${gcEsc(d.class)}</b>, শাখা <b>${gcEsc(d.section)}</b>, শিক্ষাবর্ষ <b>${gcEsc(d.session)}</b> — ${gcEsc(reason)}।`;
-                }
-                return `This is to certify that <b>${gcEsc(d.name)}</b> (Student ID: <b>${gcEsc(d.sid)}</b>) of Class <b>${gcEsc(d.class)}</b>, Section <b>${gcEsc(d.section)}</b>, academic session <b>${gcEsc(d.session)}</b> — ${gcEsc(reason)}.`;
-            }
-            if (lang === 'bn') {
-                return `এই মর্মে প্রত্যয়ন করা যাচ্ছে যে, <b>${gcEsc(d.name)}</b> (স্টুডেন্ট আইডি: <b>${gcEsc(d.sid)}</b>), শ্রেণি <b>${gcEsc(d.class)}</b>, শাখা <b>${gcEsc(d.section)}</b> — শিক্ষাবর্ষ <b>${gcEsc(d.session)}</b>-এ ${gcEsc(reason)} জন্য এই সনদপত্র প্রদান করা হলো।<br><br>তার আন্তরিক প্রচেষ্টা ও নিষ্ঠার জন্য আমরা কৃতজ্ঞতা প্রকাশ করছি এবং ভবিষ্যতের সকল কাজে সাফল্য কামনা করছি।`;
-            }
-            return `This is to certify that <b>${gcEsc(d.name)}</b> (Student ID: <b>${gcEsc(d.sid)}</b>) of Class <b>${gcEsc(d.class)}</b>, Section <b>${gcEsc(d.section)}</b>, has been awarded this certificate for ${gcEsc(reason)} during the academic session <b>${gcEsc(d.session)}</b>.<br><br>We appreciate his/her sincere effort and dedication, and wish him/her continued success in all future endeavors.`;
-        }
+        document.getElementById('gcReason').addEventListener('input', function () { this.dataset.userEdited = this.value.trim() !== '' ? '1' : ''; });
 
         function updateGcPreview() {
             const lang = document.getElementById('gcLanguage').value;
-            const type = gcCertTypeSelect().value;
-            const reason = document.getElementById('gcReason').value;
-            const dateVal = document.getElementById('gcDate').value;
-
-            document.getElementById('gcTitle').textContent = (certTitles[type] || certTitles['merit'])[lang];
-            document.getElementById('gcSignLabel').textContent = certSign[lang];
-            document.getElementById('gcDatePreview').textContent = (lang === 'bn' ? 'তারিখ: ' : 'Date: ') + (dateVal ? new Date(dateVal).toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' }) : '');
-
+            const type = document.getElementById('gcCertType').value;
+            const reason = document.getElementById('gcReason').value.trim();
+            const dVal = document.getElementById('gcDate').value;
+            document.getElementById('gcTitle').textContent = (gcCertTitles[type] || gcCertTitles.merit)[lang];
+            document.getElementById('gcSignLabel').textContent = lang === 'bn' ? 'অধ্যক্ষ / প্রধান শিক্ষক' : 'Signature of Principal';
+            if (dVal) {
+                const dt = new Date(dVal + 'T00:00:00');
+                document.getElementById('gcDatePreview').textContent = 'Date: ' + dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+            }
             if (!gcSelectedStudent) {
                 document.getElementById('gcBody').textContent = lang === 'bn' ? 'শিক্ষার্থী নির্বাচন করুন প্রিভিউ দেখতে...' : 'Select a student to preview...';
                 return;
             }
-
             const s = gcSelectedStudent;
-            const d = {
-                name: (lang === 'bn' ? (s.name_bn || s.name_en) : s.name_en) || '',
-                sid: s.sid || '', class: s.class || '', section: s.section || '', session: s.session || '',
-            };
-            document.getElementById('gcBody').innerHTML = gcBuildBody(type, lang, d, reason);
+            document.getElementById('gcBody').innerHTML = lang === 'bn'
+                ? `এই মর্মে প্রত্যয়ন করা যাচ্ছে যে, <b>${gcEsc(s.name_en)}</b> (আইডি: <b>${gcEsc(s.sid)}</b>), শ্রেণি <b>${gcEsc(s.class)}</b>, শিক্ষাবর্ষ <b>${gcEsc(s.session)}</b> — ${gcEsc(reason)} জন্য এই সনদপত্র প্রদান করা হলো।`
+                : `This is to certify that <b>${gcEsc(s.name_en)}</b> (ID: <b>${gcEsc(s.sid)}</b>) of Class <b>${gcEsc(s.class)}</b>, session <b>${gcEsc(s.session)}</b>, has been awarded this certificate for ${gcEsc(reason)}.`;
         }
 
-        function updateGcPreviewBorder(style) {
+        function gcUpdatePreviewMode(style, defaultOri) {
+            gcCurStyle = style;
+            gcSyncPreviewMode();
+        }
+        function gcSyncPreviewMode() {
+            const page = document.getElementById('gcLivePreviewPage');
             const layer = document.getElementById('gcBorderLayer');
             const wm = document.getElementById('gcWatermark');
-            const page = document.getElementById('gcLivePreviewPage');
+            const badge = document.getElementById('gcFormatBadge');
+            const paper = document.getElementById('gcPaperSelect').value;
+            const oriSel = document.getElementById('gcOriSelect').value;
+            const colorSel = document.getElementById('gcColorSelect').value;
+            const wmChecked = document.getElementById('gcShowWm').checked;
+
+            const effOri = oriSel === 'auto' ? (gcTplOri[gcCurStyle] || 'landscape') : oriSel;
+            page.classList.toggle('lp-landscape', effOri === 'landscape');
+            page.classList.toggle('lp-parchment', gcCurStyle === 'cert_appreciation_honors');
+            page.classList.toggle('lp-grayscale', colorSel === 'grayscale');
+            if (wm) wm.style.display = (wmChecked && gcCurStyle !== 'custom') ? '' : 'none';
+            badge.textContent = (effOri === 'landscape' ? 'Landscape ' : 'Portrait ') + paper;
+
             let html = '';
-            if (style === 'style1') {
-                html = '<div class="lp-stripe" style="background: repeating-linear-gradient(90deg,#b8860b 0 6px, transparent 6px 12px);"></div>'
-                     + '<div class="lp-border" style="border-color:#1e3a5f;border-width:2px;"></div>'
-                     + '<div class="lp-border2" style="border-color:#b8860b;"></div>'
-                     + '<div class="lp-cb lp-cb-tl" style="border-color:#b8860b;"></div><div class="lp-cb lp-cb-tr" style="border-color:#b8860b;"></div>'
-                     + '<div class="lp-cb lp-cb-bl" style="border-color:#b8860b;"></div><div class="lp-cb lp-cb-br" style="border-color:#b8860b;"></div>';
-            } else if (style === 'style2') {
-                html = '<div class="lp-border" style="border-color:#1f4d36;border-width:2.5px;"></div><div class="lp-border2" style="border-color:#1f4d36;"></div>'
-                     + '<div class="lp-circle" style="top:6%;left:6%;border-color:#1f4d36;"></div><div class="lp-circle" style="top:6%;right:6%;border-color:#1f4d36;"></div>'
-                     + '<div class="lp-circle" style="bottom:6%;left:6%;border-color:#1f4d36;"></div><div class="lp-circle" style="bottom:6%;right:6%;border-color:#1f4d36;"></div>';
-            } else if (style === 'style3') {
-                html = '<div class="lp-border" style="border-width:1px;border-color:#94a3b8;"></div>';
-            } else if (style === 'style4') {
-                html = '<div class="lp-border" style="border-width:1.5px;border-color:#1d4ed8;"></div><div class="lp-border2" style="border-color:#1d4ed8;"></div>'
-                     + '<div class="lp-diamond" style="top:8%;left:calc(50% - 4px);border-color:#1d4ed8;"></div><div class="lp-diamond" style="bottom:8%;left:calc(50% - 4px);border-color:#1d4ed8;"></div>';
-            } else if (style === 'style5') {
-                html = '<div class="lp-stripe" style="background: repeating-linear-gradient(90deg,#0f6466 0 8px, transparent 8px 16px);"></div>'
-                     + '<div class="lp-border" style="border-color:#0f6466;border-width:2px;"></div><div class="lp-border2" style="border-color:#0f6466;border-style:dashed;"></div>'
-                     + '<div class="lp-cb lp-cb-tl" style="border-color:#0f6466;"></div><div class="lp-cb lp-cb-br" style="border-color:#0f6466;"></div>';
-            } else if (style === 'style6') {
-                html = '<div class="lp-border" style="border-width:5px;border-color:#1f2937;"></div><div class="lp-border2" style="border-color:#b8860b;border-width:1px;"></div>'
-                     + '<div class="lp-cb lp-cb-tl" style="border-color:#b8860b;"></div><div class="lp-cb lp-cb-tr" style="border-color:#b8860b;"></div>'
-                     + '<div class="lp-cb lp-cb-bl" style="border-color:#b8860b;"></div><div class="lp-cb lp-cb-br" style="border-color:#b8860b;"></div>';
-            } else if (style === 'style7') {
-                html = '<div class="lp-ornate-outer"></div><div class="lp-ornate-band"></div><div class="lp-ornate-band2"></div><div class="lp-inner-hairline"></div>';
-            } else if (style === 'style8_ribbon_seal') {
-                html = '<div class="lp-border" style="border-color:#a16207;border-width:2.5px;"></div><div class="lp-border2" style="border-color:#eab308;"></div>';
-            } else if (style === 'style9_guilloche_gold') {
-                html = '<div class="lp-border" style="border-color:#1e3a8a;border-width:3px;"></div><div class="lp-border2" style="border-color:#b45309;border-style:dashed;"></div>';
-            } else if (style === 'style10_emerald_crest') {
-                html = '<div class="lp-border" style="border-color:#065f46;border-width:2.5px;"></div><div class="lp-border2" style="border-color:#d97706;"></div>';
-            } else if (style === 'blank') {
-                document.getElementById('gcHeader').style.display = 'none';
-                html = '';
+            if (gcCurStyle === 'cert_landscape_merit') {
+                html = '<div style="position:absolute;inset:3%;border:3px solid #1e3a8a;"></div><div style="position:absolute;inset:5%;border:1px dashed #b45309;"></div>';
+            } else if (gcCurStyle === 'cert_landscape_achievement') {
+                html = '<div style="position:absolute;top:0;left:0;width:65px;height:65px;background:linear-gradient(135deg,#1d4ed8 50%,transparent 50%);"></div><div style="position:absolute;bottom:0;right:0;width:65px;height:65px;background:linear-gradient(315deg,#d97706 50%,transparent 50%);"></div>';
+            } else if (gcCurStyle === 'cert_portrait_bonafide') {
+                html = '<div style="position:absolute;inset:4%;border:3px double #0f766e;"></div>';
+            } else if (gcCurStyle === 'cert_landscape_madrasah') {
+                html = '<div style="position:absolute;inset:3%;border:2.5px solid #065f46;border-radius:6px;"></div><div style="position:absolute;inset:5%;border:1px solid #d97706;"></div>';
+            } else if (gcCurStyle === 'cert_portrait_conduct') {
+                html = '<div style="position:absolute;inset:3%;border:2px solid #1e3a8a;"></div><div style="position:absolute;inset:5%;border:1px solid #64748b;"></div>';
+            } else if (gcCurStyle === 'cert_appreciation_honors') {
+                html = '<div style="position:absolute;inset:3%;border:2px solid #a16207;border-radius:4px;"></div>';
             }
-            if (style !== 'blank') document.getElementById('gcHeader').style.display = '';
-            if (wm) wm.style.display = (style === 'style3' || style === 'blank' || style === 'custom' || style === 'style7') ? 'none' : '';
-            if (page) page.classList.toggle('lp-style7', style === 'style7');
             layer.innerHTML = html;
         }
-
         applyGcTypeDefaults();
-        updateGcPreviewBorder('<?php echo $config['template_style']; ?>');
+        gcSyncPreviewMode();
         updateGcPreview();
     </script>
     </div>

@@ -94,7 +94,7 @@ db_head = (
 # 2) Inspect seeded data for smart select, privacy, and result tests
 meta_json = php(db_head + r"""
 $branches = $pdo->query("SELECT id, branch_name FROM branches WHERE status='Active' ORDER BY id ASC")->fetchAll();
-$stu = $pdo->query("SELECT id, student_id, roll_no, class_id, session_id, branch_id FROM students WHERE status='Active' ORDER BY id ASC LIMIT 1")->fetch();
+$stu = $pdo->query("SELECT id, student_id, roll_no, class_id, shift_id, section_id, session_id, branch_id FROM students WHERE status='Active' ORDER BY id ASC LIMIT 1")->fetch();
 $emp = $pdo->query("SELECT id, name, mobile, email, present_address FROM employees WHERE type='Teachers' AND status='Active' AND is_current=1 ORDER BY (`rank` IS NULL OR `rank` = 0), `rank` ASC, name ASC LIMIT 1")->fetch();
 $term = $pdo->query("SELECT id, session_id, term_name, website_result_publish FROM exam_terms ORDER BY id ASC LIMIT 1")->fetch();
 $part = $pdo->query("SELECT id, part_name FROM exam_parts ORDER BY id ASC LIMIT 1")->fetch();
@@ -319,17 +319,19 @@ check(emp_name not in pub_home_off and emp_name in pub_tch_on, 'homepage teacher
 # Restore visible homepage teachers
 save_ws({})
 
-# 6) Public Results Lookup (blank roll merit list + individual roll + publish toggle + statistics)
+# 6) Public Results Lookup (strict required fields + cascading filter + individual roll + publish toggle + statistics)
 if meta['term'] and meta['part']:
     sess_id = int(meta['term']['session_id'])
     term_id = int(meta['term']['id'])
     part_id = int(meta['part']['id'])
     cls_id = int(meta['stu']['class_id'])
-    qs_blank = f'/academic_result.php?session_id={sess_id}&class_id={cls_id}&term_id={term_id}&part_id={part_id}&roll_no=&search_result=1'
+    shf_id = int(meta['stu'].get('shift_id') or 0)
+    sec_id = int(meta['stu'].get('section_id') or 0)
+    qs_blank = f'/academic_result.php?session_id={sess_id}&class_id={cls_id}&shift_id={shf_id}&section_id={sec_id}&term_id={term_id}&part_id={part_id}&roll_no=&search_result=1'
     s_res, res_blank, _ = adm.get(qs_blank)
-    check(s_res == 200 and meta['stu']['student_id'].encode() in res_blank, 'academic_result.php renders full merit list when roll is blank')
+    check(s_res == 200 and (b'Roll No / Student ID is required' in res_blank or 'বাধ্যতামূলক'.encode() in res_blank) and meta['stu']['student_id'].encode() not in res_blank, 'academic_result.php rejects blank roll_no as compulsory')
 
-    qs_one = f'/academic_result.php?session_id={sess_id}&class_id={cls_id}&term_id={term_id}&part_id={part_id}&roll_no={urllib.parse.quote(meta["stu"]["student_id"])}&search_result=1'
+    qs_one = f'/academic_result.php?session_id={sess_id}&class_id={cls_id}&shift_id={shf_id}&section_id={sec_id}&term_id={term_id}&part_id={part_id}&roll_no={urllib.parse.quote(meta["stu"]["student_id"])}&search_result=1'
     s_one, res_one, _ = adm.get(qs_one)
     check(s_one == 200 and meta['stu']['student_id'].encode() in res_one and b'Fatal error' not in res_one, 'academic_result.php renders individual student transcript')
 

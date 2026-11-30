@@ -3,6 +3,7 @@
 function rvv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 function fmt_time_rv($t): string { return $t ? date('h:i A', strtotime($t)) : ''; }
 require_once __DIR__ . '/../config/routine_grid.php';
+require_once __DIR__ . '/../config/document_templates.php';
 
 // টেবিল না থাকলে অটো তৈরি (routine_general.php ও routine_dynamic.php একই টেবিল শেয়ার করে)
 $pdo->exec(
@@ -115,9 +116,39 @@ function rv_top_html(array $week_days, array $day_entries): string
     return $h . '</tbody></table></div>';
 }
 
-$inst_name = $pdo->query("SELECT institute_name FROM institute_settings WHERE id = 1")->fetchColumn() ?: '';
+$inst_row = $pdo->query("SELECT institute_name, logo_path FROM institute_settings WHERE id = 1")->fetch() ?: [];
+$inst_name = (string) ($inst_row['institute_name'] ?? '');
+$rv_logo = dt_logo_src($inst_row['logo_path'] ?? '', '../');
+$rv_session = (string) ($pdo->query("SELECT session_name FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetchColumn() ?: '');
+$print_tpl = in_array($_GET['print_tpl'] ?? '', ['executive_color', 'classroom_poster_landscape', 'minimal_bw'], true) ? $_GET['print_tpl'] : 'executive_color';
+$rv_paper  = in_array(strtoupper((string) ($_GET['paper'] ?? 'A4')), ['A4', 'LETTER', 'LEGAL'], true) ? strtoupper((string) $_GET['paper']) : 'A4';
+$rv_orient = isset($_GET['print_orient']) && in_array($_GET['print_orient'], ['landscape', 'portrait'], true)
+    ? $_GET['print_orient']
+    : ($print_tpl === 'classroom_poster_landscape' ? 'landscape' : 'landscape');
+$rv_page_css = dt_page_print_css($rv_paper, $rv_orient, 'narrow');
 echo rg_css();
 ?>
+<style>
+    .rv-crest-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 4px; }
+    .rv-crest-row img { height: 42px; width: auto; object-fit: contain; }
+    .rv-sig-strip { display: none; }
+    .rv-tpl-executive_color table.rg-grid thead th { background: #1e3a8a; color: #fff; border-color: #1e3a8a; }
+    .rv-tpl-executive_color table.rg-grid td.rg-day { background: #eff6ff; color: #1e3a8a; }
+    .rv-tpl-classroom_poster_landscape table.rg-grid thead th { background: #0f766e; color: #fff; border-color: #0f766e; font-size: 13px; }
+    .rv-tpl-classroom_poster_landscape table.rg-grid td { padding: 10px 7px; font-size: 13px; }
+    .rv-tpl-minimal_bw, body.rv-grayscale .rg-block { filter: grayscale(100%) contrast(1.06); }
+    .rv-tpl-minimal_bw table.rg-grid thead th { background: #f1f5f9 !important; color: #0f172a !important; border-color: #334155 !important; }
+    .rv-tpl-minimal_bw table.rg-grid th, .rv-tpl-minimal_bw table.rg-grid td { border-color: #475569 !important; }
+    @media print {
+        .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer { display: none !important; }
+        .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; padding: 0 !important; }
+        .content-body, .card-custom { padding: 0 !important; margin: 0 !important; border: none !important; box-shadow: none !important; }
+        .rv-sig-strip { display: block !important; margin-top: 8mm; }
+        .rg-block { break-inside: avoid; page-break-inside: avoid; }
+        .rg-block + .rg-block { page-break-before: always; break-before: page; }
+    }
+</style>
+<style id="rvDynamicPageStyle">@media print { <?php echo $rv_page_css; ?> }</style>
 
 <div class="card-custom no-print">
     <form method="GET" action="index.php" class="row g-3 align-items-end">
@@ -151,15 +182,37 @@ echo rg_css();
                 <div class="form-check"><input class="form-check-input" type="radio" name="routine_type" id="rvTypeTop" value="top" <?php echo $routine_type === 'top' ? 'checked' : ''; ?>><label class="form-check-label" for="rvTypeTop">Time Slot</label></div>
             </div>
         </div>
-        <div class="col-12">
-            <button type="submit" name="view_routine" value="1" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;">View Routine</button>
-            <?php if ($is_searched): ?><button type="button" class="btn btn-outline-secondary" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button><?php endif; ?>
-            <a href="index.php?page=routine_view" class="btn btn-danger">Cancel</a>
+        <div class="col-12 d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <div class="d-flex flex-wrap gap-2">
+                <button type="submit" name="view_routine" value="1" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;">View Routine</button>
+                <a href="index.php?page=routine_view" class="btn btn-danger">Cancel</a>
+            </div>
+            <?php if ($is_searched && $blocks): ?>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <select name="print_tpl" id="rvPrintTpl" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="rvUpdatePrintMode()" title="Print Style">
+                    <option value="executive_color" <?php echo $print_tpl === 'executive_color' ? 'selected' : ''; ?>>Executive Color Grid</option>
+                    <option value="classroom_poster_landscape" <?php echo $print_tpl === 'classroom_poster_landscape' ? 'selected' : ''; ?>>Classroom Wall Poster</option>
+                    <option value="minimal_bw" <?php echo $print_tpl === 'minimal_bw' ? 'selected' : ''; ?>>Minimal B&amp;W Ink-Saver</option>
+                </select>
+                <select name="paper" id="rvPaperSel" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="rvUpdatePrintMode()" title="Paper Size">
+                    <option value="A4" <?php echo $rv_paper === 'A4' ? 'selected' : ''; ?>>A4</option>
+                    <option value="legal" <?php echo $rv_paper === 'LEGAL' ? 'selected' : ''; ?>>Legal</option>
+                    <option value="letter" <?php echo $rv_paper === 'LETTER' ? 'selected' : ''; ?>>Letter</option>
+                </select>
+                <select name="print_orient" id="rvOrientSel" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="rvUpdatePrintMode()" title="Orientation">
+                    <option value="landscape" <?php echo $rv_orient === 'landscape' ? 'selected' : ''; ?>>Landscape</option>
+                    <option value="portrait" <?php echo $rv_orient === 'portrait' ? 'selected' : ''; ?>>Portrait</option>
+                </select>
+                <button type="button" class="btn btn-outline-primary btn-sm fw-bold" onclick="rvUpdatePrintMode(); window.print()"><i class="fa-solid fa-print"></i> Print</button>
+            </div>
+            <?php elseif ($is_searched): ?>
+                <button type="button" class="btn btn-outline-secondary" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
+            <?php endif; ?>
         </div>
     </form>
 </div>
 
-<div class="card-custom mt-3">
+<div class="card-custom mt-3 rv-tpl-<?php echo rvv($print_tpl); ?>" id="rvPrintArea">
     <?php if (!$is_searched): ?>
         <p class="text-muted text-center py-4 mb-0">উপরে Class, Shift, Section বাছাই করে "View Routine" চাপুন। সব ক্লাসের রুটিন একসাথে দেখতে Class-এ "All Classes" বাছুন।</p>
     <?php elseif (!$blocks): ?>
@@ -168,10 +221,19 @@ echo rg_css();
         <?php foreach ($blocks as $b): ?>
             <div class="rg-block mb-4">
                 <div class="rg-title">
-                    <h5><?php echo rvv($inst_name); ?></h5>
-                    <p>Class: <?php echo rvv($b['class']); ?> &nbsp;|&nbsp; Shift: <?php echo rvv($b['shift'] ?: 'All'); ?> &nbsp;|&nbsp; Section: <?php echo rvv($b['section']); ?></p>
+                    <div class="rv-crest-row">
+                        <?php if ($rv_logo !== ''): ?><img src="<?php echo rvv($rv_logo); ?>" alt="Logo"><?php endif; ?>
+                        <div>
+                            <h5 class="mb-0"><?php echo rvv($inst_name); ?></h5>
+                            <div class="small text-muted">Weekly Class Routine<?php echo $rv_session !== '' ? ' &mdash; Session ' . rvv($rv_session) : ''; ?></div>
+                        </div>
+                    </div>
+                    <p>Class: <strong><?php echo rvv($b['class']); ?></strong> &nbsp;|&nbsp; Shift: <?php echo rvv($b['shift'] ?: 'All'); ?> &nbsp;|&nbsp; Section: <strong><?php echo rvv($b['section']); ?></strong></p>
                 </div>
                 <?php echo $routine_type === 'top' ? rv_top_html($week_days, $b['days']) : rg_grid_html($week_days, $b['days']); ?>
+                <div class="rv-sig-strip px-2">
+                    <?php echo dt_render_signature_bar(['Academic Coordinator', 'Principal / Headmaster'], '#1e3a8a'); ?>
+                </div>
             </div>
         <?php endforeach; ?>
         <?php if ($all_classes): ?><p class="text-muted small no-print mb-0">মোট <?php echo count($blocks); ?> টি Class/Section-এর রুটিন দেখানো হচ্ছে। Print চাপলে প্রতিটা আলাদা পাতায় প্রিন্ট হবে।</p><?php endif; ?>
@@ -179,6 +241,20 @@ echo rg_css();
 </div>
 
 <script>
+    function rvUpdatePrintMode() {
+        var area = document.getElementById('rvPrintArea');
+        var tpl = (document.getElementById('rvPrintTpl') || {}).value || 'executive_color';
+        var paper = (document.getElementById('rvPaperSel') || {}).value || 'A4';
+        var orient = (document.getElementById('rvOrientSel') || {}).value || 'landscape';
+        if (area) {
+            area.classList.remove('rv-tpl-executive_color', 'rv-tpl-classroom_poster_landscape', 'rv-tpl-minimal_bw');
+            area.classList.add('rv-tpl-' + tpl);
+        }
+        var st = document.getElementById('rvDynamicPageStyle');
+        if (st) {
+            st.textContent = '@media print { @page { size: ' + paper + ' ' + orient + '; margin: 6mm; } }';
+        }
+    }
     function filterRvSections() {
         const classId = document.getElementById('rvClassSelect').value;
         const isAll = classId === 'all';

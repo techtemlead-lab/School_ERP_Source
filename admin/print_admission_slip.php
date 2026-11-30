@@ -3,26 +3,31 @@ if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_p
     http_response_code(403);
     exit('Access denied.');
 }
-// admin/print_admission_slip.php - Admission Module > Applied Student List > Print Admission Slip
-// Applicant List থেকে "Print Admission Slip" বাটনে ক্লিক করলে এই পেজ ওপেন হয় — public admission_slip.php-এর
-// মতোই লেআউট, কিন্তু এটা admin session দিয়ে সরাসরি id ধরে প্রিন্ট করার জন্য (token লাগে না)।
+// admin/print_admission_slip.php - Enterprise Multi-Size Admission Slip (4 Layouts)
 require_once __DIR__ . '/../config/document_templates.php';
 require_once __DIR__ . '/../config/branding_policy.php';
 
 function apsv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
-$aps_layout = ($_GET['layout'] ?? 'classic') === 'modern_executive' ? 'modern_executive' : 'classic';
+$aps_layouts = [
+    'classic'              => 'Classic Formal Slip (Portrait A4)',
+    'modern_executive'     => 'Modern Executive (Pill + QR)',
+    'dual_counterfoil'     => 'Dual 2-Up (Office Copy + Applicant Copy)',
+    'compact_a5_landscape' => 'Compact A5 Landscape Card',
+];
+$aps_layout = isset($aps_layouts[$_GET['layout'] ?? '']) ? (string) $_GET['layout'] : 'classic';
+$aps_color  = (($_GET['color'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color';
 $show_powered = erp_branding_resolve_show('certificate_suite', true);
 
-// institute_settings এ website কলাম না থাকলে নিরাপদে যোগ করে দেওয়া হচ্ছে
-// (পাবলিক admission_slip.php-তে এই চেক আছে, admin কপিতে ছিল না — সেই কারণে crash করতো)
-$aps_col_chk = $pdo->prepare(
-    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'institute_settings' AND COLUMN_NAME = 'website'"
-);
-$aps_col_chk->execute();
-if (!$aps_col_chk->fetch()) {
-    $pdo->exec("ALTER TABLE institute_settings ADD COLUMN website VARCHAR(255) NULL");
-}
+try {
+    $aps_col_chk = $pdo->prepare(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'institute_settings' AND COLUMN_NAME = 'website'"
+    );
+    $aps_col_chk->execute();
+    if (!$aps_col_chk->fetch()) {
+        $pdo->exec("ALTER TABLE institute_settings ADD COLUMN website VARCHAR(255) NULL");
+    }
+} catch (Throwable $e) {}
 
 $id = (int) ($_GET['id'] ?? 0);
 $student = null;
@@ -55,128 +60,132 @@ if ($fr_bid2 !== null) {
 } else {
     $branch = $pdo->query("SELECT * FROM branches WHERE status = 'Active' ORDER BY id ASC LIMIT 1")->fetch();
 }
+$aps_paper = $aps_layout === 'compact_a5_landscape' ? 'A5' : 'A4';
+$aps_ori   = $aps_layout === 'compact_a5_landscape' ? 'landscape' : 'portrait';
 ?>
 <style>
-    @media print { .no-print { display: none !important; } body { background: #fff; } }
-    .aps-wrap { max-width: 760px; margin: 0 auto; }
-    .aps-card { background: #fff; border: 1px solid #e0e4e8; border-radius: 6px; padding: 26px 30px; position: relative; }
+    <?php echo dt_page_print_css($aps_paper, $aps_ori, $aps_layout === 'dual_counterfoil' ? 'narrow' : 'normal'); ?>
+    @media print {
+        * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+        .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer { display: none !important; }
+        .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; width: 100% !important; min-height: 0 !important; }
+        .content-body { padding: 0 !important; margin: 0 !important; }
+        body { background: #fff !important; }
+        .aps-card { box-shadow: none !important; }
+    }
+    .aps-wrap { max-width: <?php echo $aps_layout === 'compact_a5_landscape' ? '200mm' : '820px'; ?>; margin: 0 auto; }
+    .aps-wrap.dt-grayscale { filter: grayscale(100%) contrast(108%); }
+    .aps-card { background: #fff; border: 1px solid #e0e4e8; border-radius: 6px; padding: <?php echo $aps_layout === 'dual_counterfoil' ? '14px 20px' : '24px 28px'; ?>; position: relative; }
     .aps-header { text-align: center; }
-    .aps-logo { position: absolute; left: 24px; top: 24px; max-width: 60px; max-height: 60px; }
-    .aps-photo { position: absolute; right: 24px; top: 24px; width: 70px; height: 80px; border: 1px solid #ccc; object-fit: cover; background: #eee; }
-    .aps-photo-placeholder { position: absolute; right: 24px; top: 24px; width: 70px; height: 80px; border: 1px solid #ccc; background: #eee; display: flex; align-items: center; justify-content: center; color: #aaa; font-size: 30px; }
-    .aps-school-name { color: #0a2540; font-weight: 800; font-size: 21px; margin: 4px 0 2px; }
-    .aps-school-meta { font-size: 12.5px; color: #555; margin: 2px 0; }
-    .aps-slip-title { margin-top: 14px; font-weight: 700; text-decoration: underline; font-size: 15px; }
-    table.aps-table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 14px; }
-    table.aps-table td { border: 1px solid #d7dde3; padding: 10px 14px; }
-    table.aps-table td.aps-label { background: #f1f6fb; font-weight: 700; width: 25%; }
-    .aps-sign { text-align: right; margin-top: 40px; padding-top: 6px; border-top: 1px solid #333; width: 220px; margin-left: auto; font-size: 12.5px; color: #333; }
-
-    /* --- Modern Executive Layout --- */
-    .aps-card.tpl-modern_executive {
-        border: 1px solid #cbd5e1; border-top: 6px solid #1e3a8a; border-radius: 10px;
-        box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
+    .aps-logo { position: absolute; left: 20px; top: 18px; max-width: 56px; max-height: 56px; object-fit: contain; }
+    .aps-photo { position: absolute; right: 20px; top: 18px; width: 66px; height: 76px; border: 1px solid #ccc; object-fit: cover; background: #eee; }
+    .aps-photo-placeholder { position: absolute; right: 20px; top: 18px; width: 66px; height: 76px; border: 1px solid #ccc; background: #eee; display: flex; align-items: center; justify-content: center; color: #aaa; font-size: 26px; }
+    .aps-school-name { color: #0a2540; font-weight: 800; font-size: 20px; margin: 2px 0; }
+    .aps-school-meta { font-size: 12px; color: #555; margin: 1px 0; }
+    .aps-slip-title { margin-top: 12px; font-weight: 700; text-decoration: underline; font-size: 15px; }
+    table.aps-table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
+    table.aps-table td { border: 1px solid #d7dde3; padding: <?php echo $aps_layout === 'dual_counterfoil' ? '6px 10px' : '9px 13px'; ?>; }
+    table.aps-table td.aps-label { background: #f1f6fb; font-weight: 700; width: 22%; }
+    .aps-sign { text-align: right; margin-top: 20px; padding-top: 5px; border-top: 1px solid #333; width: 210px; margin-left: auto; font-size: 12px; color: #333; }
+    .aps-card.tpl-modern_executive, .aps-card.tpl-dual_counterfoil, .aps-card.tpl-compact_a5_landscape {
+        border: 1.5px solid #cbd5e1; border-top: 5px solid #1e3a8a; border-radius: 8px; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
     }
-    .aps-card.tpl-modern_executive .aps-photo,
-    .aps-card.tpl-modern_executive .aps-photo-placeholder {
-        border-radius: 10px; border: 2px solid #1e3a8a; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
-    }
-    .aps-card.tpl-modern_executive table.aps-table td.aps-label {
-        background: #eff6ff; color: #1e3a8a;
-    }
-    .aps-card.tpl-classic .aps-exec-only { display: none !important; }
-    .aps-card.tpl-modern_executive .aps-classic-only { display: none !important; }
-    .aps-footer-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 28px; }
-    .aps-powered { margin-top: 12px; text-align: right; font-size: 10px; color: #64748b; }
+    .aps-card.tpl-modern_executive table.aps-table td.aps-label,
+    .aps-card.tpl-compact_a5_landscape table.aps-table td.aps-label { background: #eff6ff; color: #1e3a8a; }
+    .aps-footer-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 18px; }
+    .aps-powered { margin-top: 8px; text-align: right; font-size: 10px; color: #64748b; }
 </style>
 
-<div class="aps-wrap">
+<div class="aps-wrap <?php echo $aps_color === 'grayscale' ? 'dt-grayscale' : ''; ?>">
 <?php if (!$student): ?>
     <div class="alert alert-danger">Applicant খুঁজে পাওয়া যায়নি।</div>
     <a href="index.php?page=admission_applicants" class="btn btn-outline-secondary btn-sm no-print"><i class="fa-solid fa-arrow-left"></i> Applicant List</a>
 <?php else:
     $aps_qr_payload = 'ADMS|' . ($student['student_id'] ?? $id) . '|S:' . ($student['session_name'] ?? '');
+    $render_slip_card = static function (string $copy_lbl = '') use ($aps_layout, $inst, $branch, $student, $aps_qr_payload, $show_powered): string {
+        $is_classic = ($aps_layout === 'classic');
+        ob_start(); ?>
+        <div class="aps-card tpl-<?php echo apsv($aps_layout); ?>">
+            <?php if (!empty($inst['logo_path'])): ?><img src="../<?php echo apsv($inst['logo_path']); ?>" class="aps-logo" alt=""><?php endif; ?>
+            <?php if (!empty($student['photo_path'])): ?>
+                <img src="../<?php echo apsv($student['photo_path']); ?>" class="aps-photo" alt="">
+            <?php else: ?>
+                <div class="aps-photo-placeholder">&#128100;</div>
+            <?php endif; ?>
+
+            <div class="aps-header">
+                <div class="aps-school-name"><?php echo apsv($inst['institute_name']); ?></div>
+                <?php if ($branch && !empty($branch['address'])): ?>
+                    <div class="aps-school-meta">(<?php echo apsv($branch['address']); ?><?php echo $branch['city'] ? ', ' . apsv($branch['city']) : ''; ?><?php echo $branch['zip_code'] ? '-' . apsv($branch['zip_code']) : ''; ?>)</div>
+                <?php endif; ?>
+                <?php $phone = $inst['phone_number'] ?: ($branch['phone'] ?? ''); ?>
+                <?php if ($phone): ?><div class="aps-school-meta">Phone: <?php echo apsv($phone); ?></div><?php endif; ?>
+                <?php if ($is_classic): ?>
+                    <div class="aps-slip-title">Admission Slip for Session : <?php echo apsv($student['session_name']); ?></div>
+                <?php else: ?>
+                    <div class="mt-2"><?php echo dt_ribbon_badge('Admission Slip — Session ' . ($student['session_name'] ?? '') . ($copy_lbl ? ' (' . $copy_lbl . ')' : ''), 'linear-gradient(135deg, #1d4ed8, #1e3a8a)'); ?></div>
+                <?php endif; ?>
+            </div>
+
+            <table class="aps-table">
+                <tr>
+                    <td class="aps-label">Applicant ID</td><td><strong><?php echo apsv($student['student_id']); ?></strong></td>
+                    <td class="aps-label">Applicant Name</td><td><strong><?php echo apsv($student['name_en']); ?></strong></td>
+                </tr>
+                <tr>
+                    <td class="aps-label">Medium / Shift</td><td><?php echo apsv(($student['medium_name'] ?: 'N/A') . ' / ' . ($student['shift_name'] ?: '-')); ?></td>
+                    <td class="aps-label">Class / Roll</td><td><?php echo apsv($student['class_name'] ?? '-'); ?> &bull; <?php echo $student['roll_no'] !== '' ? apsv($student['roll_no']) : 'Pending'; ?></td>
+                </tr>
+                <tr>
+                    <td class="aps-label">Section / Group</td><td><?php echo apsv(($student['section_name'] ?: '-') . ' / ' . ($student['group_name'] ?: 'N/A')); ?></td>
+                    <td class="aps-label">Mobile / Status</td><td><?php echo apsv(($student['mobile'] ?: $student['guardian_phone']) . ' — ' . $student['status']); ?></td>
+                </tr>
+            </table>
+
+            <div class="aps-footer-row">
+                <div>
+                    <?php if (!$is_classic): ?>
+                        <?php echo dt_qr_img($aps_qr_payload, 56); ?>
+                        <div style="font-size:9px;color:#64748b;margin-top:2px;">Verify Slip</div>
+                    <?php endif; ?>
+                </div>
+                <div class="aps-sign" style="margin-top:0;">Signature of Authority</div>
+            </div>
+            <?php if ($show_powered): ?><div class="aps-powered">Powered by TechTeam</div><?php endif; ?>
+        </div>
+        <?php return (string) ob_get_clean();
+    };
 ?>
     <div class="d-flex justify-content-between align-items-center mb-3 no-print flex-wrap gap-2">
         <a href="index.php?page=admission_applicants" class="btn btn-outline-secondary btn-sm"><i class="fa-solid fa-arrow-left"></i> Applicant List</a>
-        <div class="d-flex align-items-center gap-2">
-            <select id="apsLayoutSelect" class="form-select form-select-sm" style="width:auto;" onchange="switchApsLayout(this.value)">
-                <option value="classic" <?php echo $aps_layout === 'classic' ? 'selected' : ''; ?>>Classic Layout</option>
-                <option value="modern_executive" <?php echo $aps_layout === 'modern_executive' ? 'selected' : ''; ?>>Modern Executive (Pill + QR)</option>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <select id="apsLayoutSelect" class="form-select form-select-sm" style="width:auto;" onchange="apsNav('layout', this.value)">
+                <?php foreach ($aps_layouts as $lk => $ll): ?>
+                    <option value="<?php echo apsv($lk); ?>" <?php echo $aps_layout === $lk ? 'selected' : ''; ?>><?php echo apsv($ll); ?></option>
+                <?php endforeach; ?>
             </select>
-            <button type="button" class="btn btn-primary btn-sm" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
+            <select class="form-select form-select-sm" style="width:auto;" onchange="apsNav('color', this.value)">
+                <option value="color" <?php echo $aps_color === 'color' ? 'selected' : ''; ?>>Full Color</option>
+                <option value="grayscale" <?php echo $aps_color === 'grayscale' ? 'selected' : ''; ?>>Grayscale (B&amp;W)</option>
+            </select>
+            <button type="button" class="btn btn-primary btn-sm fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
         </div>
     </div>
-
-    <div id="apsCard" class="aps-card tpl-<?php echo apsv($aps_layout); ?>">
-        <?php if (!empty($inst['logo_path'])): ?><img src="../<?php echo apsv($inst['logo_path']); ?>" class="aps-logo"><?php endif; ?>
-        <?php if (!empty($student['photo_path'])): ?>
-            <img src="../<?php echo apsv($student['photo_path']); ?>" class="aps-photo">
-        <?php else: ?>
-            <div class="aps-photo-placeholder">&#128100;</div>
-        <?php endif; ?>
-
-        <div class="aps-header">
-            <div class="aps-school-name"><?php echo apsv($inst['institute_name']); ?></div>
-            <?php if ($branch && !empty($branch['address'])): ?>
-                <div class="aps-school-meta">(<?php echo apsv($branch['address']); ?><?php echo $branch['city'] ? ', ' . apsv($branch['city']) : ''; ?><?php echo $branch['zip_code'] ? '-' . apsv($branch['zip_code']) : ''; ?>)</div>
-            <?php endif; ?>
-            <?php $phone = $inst['phone_number'] ?: ($branch['phone'] ?? ''); ?>
-            <?php if ($phone): ?><div class="aps-school-meta">Phone: <?php echo apsv($phone); ?></div><?php endif; ?>
-            <?php if (!empty($inst['website'])): ?><div class="aps-school-meta" style="color:#1565c0;"><?php echo apsv($inst['website']); ?></div><?php endif; ?>
-            <div class="aps-slip-title aps-classic-only">Admission Slip for Session : <?php echo apsv($student['session_name']); ?></div>
-            <div class="aps-exec-only mt-2">
-                <?php echo dt_ribbon_badge('Admission Slip — Session ' . ($student['session_name'] ?? ''), 'linear-gradient(135deg, #1d4ed8, #1e3a8a)'); ?>
-            </div>
-        </div>
-
-        <table class="aps-table">
-            <tr>
-                <td class="aps-label">Applicant ID</td><td><?php echo apsv($student['student_id']); ?></td>
-                <td class="aps-label">Applicant Name</td><td><?php echo apsv($student['name_en']); ?></td>
-            </tr>
-            <tr>
-                <td class="aps-label">Medium</td><td><?php echo apsv($student['medium_name'] ?: 'N/A'); ?></td>
-                <td class="aps-label">Shift</td><td><?php echo apsv($student['shift_name']); ?></td>
-            </tr>
-            <tr>
-                <td class="aps-label">Class</td><td><?php echo apsv($student['class_name']); ?></td>
-                <td class="aps-label">App. No (Roll)</td><td><?php echo $student['roll_no'] !== '' ? apsv($student['roll_no']) : 'পরে জানানো হবে (মেধাক্রম/লটারি অনুযায়ী)'; ?></td>
-            </tr>
-            <tr>
-                <td class="aps-label">Section</td><td><?php echo apsv($student['section_name']); ?></td>
-                <td class="aps-label">Group</td><td><?php echo apsv($student['group_name'] ?: 'N/A'); ?></td>
-            </tr>
-            <tr>
-                <td class="aps-label">Mobile</td><td><?php echo apsv($student['mobile'] ?: $student['guardian_phone']); ?></td>
-                <td class="aps-label">Status</td><td><?php echo apsv($student['status']); ?></td>
-            </tr>
-        </table>
-
-        <div class="aps-footer-row">
-            <div class="aps-exec-only text-center">
-                <?php echo dt_qr_img($aps_qr_payload, 64); ?>
-                <div style="font-size:9.5px;color:#64748b;margin-top:2px;">Verify Slip</div>
-            </div>
-            <div class="aps-sign" style="margin-top:0;">Signature of Authority</div>
-        </div>
-        <?php if ($show_powered): ?>
-            <div class="aps-powered">Powered by TechTeam</div>
-        <?php endif; ?>
-    </div>
-    <?php echo dt_qr_script(); ?>
     <script>
-        function switchApsLayout(layout) {
-            const card = document.getElementById('apsCard');
-            if (!card) return;
-            card.classList.remove('tpl-classic', 'tpl-modern_executive');
-            card.classList.add('tpl-' + (layout === 'modern_executive' ? 'modern_executive' : 'classic'));
-            try {
-                const u = new URL(window.location.href);
-                u.searchParams.set('layout', layout);
-                window.history.replaceState({}, '', u.toString());
-            } catch (e) {}
+        function apsNav(k, v) {
+            const u = new URL(window.location.href);
+            u.searchParams.set(k, v);
+            window.location.href = u.toString();
         }
     </script>
+
+    <?php if ($aps_layout === 'dual_counterfoil'): ?>
+        <?php echo $render_slip_card('Applicant Copy'); ?>
+        <?php echo dt_counterfoil_cut_line_svg('CUT HERE — OFFICE ADMISSION ARCHIVE STUB BELOW'); ?>
+        <?php echo $render_slip_card('Office Copy'); ?>
+    <?php else: ?>
+        <?php echo $render_slip_card(); ?>
+    <?php endif; ?>
+    <?php echo dt_qr_script(); ?>
 <?php endif; ?>
 </div>

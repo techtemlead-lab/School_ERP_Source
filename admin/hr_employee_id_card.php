@@ -12,11 +12,13 @@ function idc_esc($val): string { return htmlspecialchars((string) ($val ?? ''), 
 function emp_idc_valid_templates(): array
 {
     return [
-        'general'          => 'Classic Wave (Default)',
-        'modern_lanyard'   => 'Modern Lanyard (Curved Gradient & Pill)',
-        'executive_stripe' => 'Executive Stripe (Bold Accent & Emergency)',
-        'royal_crest'      => 'Royal Crest (Gold Trim & Watermark)',
-        'minimal_tech'     => 'Minimal Tech (High-Contrast & QR)',
+        'general'                => 'Classic Wave (Default)',
+        'modern_lanyard'         => 'Modern Lanyard (Curved Gradient & Pill)',
+        'executive_stripe'       => 'Executive Stripe (Bold Accent & Emergency)',
+        'royal_crest'            => 'Royal Crest (Gold Trim & Watermark)',
+        'minimal_tech'           => 'Minimal Tech (High-Contrast & QR)',
+        'cambridge_campus_badge' => 'Cambridge Smart Badge (Chip + Lanyard)',
+        'madrasah_emerald_crest' => 'Madrasah Emerald Crest (Islamic Arch)',
     ];
 }
 
@@ -66,6 +68,7 @@ $emp_idc_cols = [
     'signature_label'        => "VARCHAR(100) NOT NULL DEFAULT 'Signature of Headmaster'",
     'orientation'            => "VARCHAR(15) NOT NULL DEFAULT 'Portrait'",
     'template_style'         => "VARCHAR(30) NOT NULL DEFAULT 'general'",
+    'print_sheet_mode'       => "VARCHAR(20) NOT NULL DEFAULT 'a4_grid'",
     'show_powered_by'        => 'TINYINT(1) NOT NULL DEFAULT 1',
 ];
 foreach ($emp_idc_cols as $col => $def) {
@@ -172,6 +175,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_id_card_settings
                 'signature_label'        => substr($sig_label, 0, 100),
                 'orientation'            => ($_POST['orientation'] ?? 'Portrait') === 'Landscape' ? 'Landscape' : 'Portrait',
                 'template_style'         => emp_idc_normalize_style($_POST['template_style'] ?? 'general'),
+                'print_sheet_mode'       => ($_POST['print_sheet_mode'] ?? 'a4_grid') === 'pvc_cr80_direct' ? 'pvc_cr80_direct' : 'a4_grid',
                 'show_powered_by'        => $show_pow,
             ];
             if ($front['path']) { $set['front_template_path'] = $front['path']; }
@@ -211,6 +215,14 @@ $eff_style = isset($_GET['f_tpl']) && $_GET['f_tpl'] !== ''
 $eff_orientation = isset($_GET['f_ori']) && in_array($_GET['f_ori'], ['Portrait', 'Landscape'], true)
     ? $_GET['f_ori']
     : (($settings['orientation'] ?? 'Portrait') === 'Landscape' ? 'Landscape' : 'Portrait');
+$eff_sheet_mode = isset($_GET['f_sheet']) && in_array($_GET['f_sheet'], ['a4_grid', 'pvc_cr80_direct'], true)
+    ? $_GET['f_sheet']
+    : (($settings['print_sheet_mode'] ?? 'a4_grid') === 'pvc_cr80_direct' ? 'pvc_cr80_direct' : 'a4_grid');
+$emp_page_css = dt_page_print_css(
+    $eff_sheet_mode === 'pvc_cr80_direct' ? ($eff_orientation === 'Portrait' ? 'CR80_PORTRAIT' : 'CR80_LANDSCAPE') : 'A4',
+    $eff_sheet_mode === 'pvc_cr80_direct' ? strtolower($eff_orientation) : 'portrait',
+    $eff_sheet_mode === 'pvc_cr80_direct' ? 'none' : 'narrow'
+);
 
 $hr_opts = csf_hr_options_for_role($pdo, $f_type === 'ALL' ? '' : $f_type);
 $shifts  = $hr_opts['shifts'];
@@ -327,21 +339,54 @@ $can_edit_settings = perm_can_edit($pdo, 'hr_employee_id_card') || perm_can_add(
     .idc-card.tpl-minimal_tech .mt-head { background: #0f172a; color: #f8fafc; padding: 1.4mm 2.5mm; display: flex; justify-content: space-between; align-items: center; font-weight: 800; font-size: 7.2pt; position: relative; z-index: 2; }
     .idc-card.tpl-minimal_tech .mt-badge { background: <?php echo idc_esc($accent); ?>; color: #fff; font-size: 5.8pt; padding: 0.3mm 1.6mm; border-radius: 1mm; }
 
+    /* Design 6: Cambridge Smart Badge */
+    .idc-card.tpl-cambridge_campus_badge { border: 0.8pt solid #1e293b; background: linear-gradient(160deg, #f8fafc 0%, #eff6ff 100%); }
+    .idc-card.tpl-cambridge_campus_badge .cb-head {
+        background: linear-gradient(90deg, #0f172a 0%, <?php echo idc_esc($accent); ?> 100%);
+        color: #fff; padding: 2.2mm 2.6mm 1.5mm; display: flex; align-items: center; justify-content: space-between; gap: 1.5mm; position: relative; z-index: 2;
+    }
+    .idc-card.tpl-cambridge_campus_badge .cb-slot {
+        position: absolute; top: 0.7mm; left: 50%; transform: translateX(-50%);
+        width: 8mm; height: 1.1mm; border-radius: 99px; background: rgba(255,255,255,0.85); border: 0.3pt solid #475569;
+    }
+    .idc-card.tpl-cambridge_campus_badge .cb-chip {
+        position: absolute; bottom: 2.6mm; left: 2.6mm; width: 6mm; height: 4.3mm; border-radius: 0.9mm;
+        background: linear-gradient(135deg, #fde68a, #d97706); border: 0.4pt solid #92400e; z-index: 2; opacity: 0.88;
+    }
+    .idc-card.tpl-cambridge_campus_badge .idc-photo { border: 1.5pt solid <?php echo idc_esc($accent); ?>; border-radius: 2mm; }
+    .idc-card.tpl-cambridge_campus_badge .idc-sig { background: #0f172a; color: #f8fafc; border-top: none; }
+
+    /* Design 7: Madrasah Emerald Crest */
+    .idc-card.tpl-madrasah_emerald_crest { border: 1pt solid #065f46; background: linear-gradient(180deg, #ecfdf5 0%, #ffffff 55%, #f0fdf4 100%); }
+    .idc-card.tpl-madrasah_emerald_crest .me-head {
+        background: linear-gradient(135deg, #064e3b 0%, #047857 100%);
+        color: #fff; text-align: center; padding: 1.2mm 2.2mm 1.6mm;
+        border-bottom: 1pt solid #d97706; position: relative; z-index: 2;
+        border-bottom-left-radius: 45% 2mm; border-bottom-right-radius: 45% 2mm;
+    }
+    .idc-card.tpl-madrasah_emerald_crest .me-bismillah { font-size: 5.5pt; color: #fde68a; letter-spacing: 0.2px; line-height: 1.1; }
+    .idc-card.tpl-madrasah_emerald_crest .me-inst { font-size: 7.1pt; font-weight: 800; line-height: 1.15; margin-top: 0.2mm; }
+    .idc-card.tpl-madrasah_emerald_crest .idc-photo { border: 1.4pt solid #059669; border-radius: 1.8mm; }
+    .idc-card.tpl-madrasah_emerald_crest .idc-sig { border-top: 0.5pt solid #d97706; color: #064e3b; background: #ecfdf5; }
+
     /* Back Side */
     .idc-back { padding: 2mm 2.8mm; text-align: center; font-size: 6.4pt; line-height: 1.3; flex: 1; display: flex; flex-direction: column; position: relative; z-index: 2; }
     .idc-back .idc-underline { text-decoration: underline; font-weight: 700; color: #0f172a; }
     .idc-back-logo { width: 8mm; height: 8mm; object-fit: contain; margin: 1mm auto; display: block; }
     .idc-qr-wrap { position: absolute; bottom: 2mm; right: 2mm; z-index: 3; background: #fff; border-radius: 1mm; line-height: 0; }
     .emp-pow { font-size: 5pt; color: #64748b; margin-top: auto; padding-top: 0.5mm; text-align: center; }
+    body.emp-idc-grayscale .idc-card { filter: grayscale(100%) contrast(1.08); }
 
     @media print {
         .no-print { display: none !important; }
-        .sidebar, .sticky-top-area { display: none !important; }
-        .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; }
+        .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer { display: none !important; }
+        .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; padding: 0 !important; }
         body { background: #fff !important; margin: 0 !important; }
-        @page { size: A4; margin: 6mm; }
+        <?php echo $emp_page_css; ?>
         .idc-pair { page-break-inside: avoid; margin: 2mm !important; }
+        .idc-pair.pvc-direct-pair { display: block !important; margin: 0 !important; page-break-inside: auto !important; }
         .idc-card { box-shadow: none !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .idc-card.pvc-direct { page-break-after: always; break-after: page; margin: 0 !important; border: none !important; border-radius: 0 !important; }
     }
 </style>
 
@@ -433,6 +478,14 @@ $can_edit_settings = perm_can_edit($pdo, 'hr_employee_id_card') || perm_can_add(
             <div class="col-md-4">
                 <label class="form-label small fw-bold mb-1">Signature Label</label>
                 <input type="text" name="signature_label" class="form-control" value="<?php echo idc_esc($settings['signature_label'] ?? 'Signature of Headmaster'); ?>">
+            </div>
+
+            <div class="col-md-4">
+                <label class="form-label small fw-bold mb-1">Print Sheet Mode</label>
+                <select name="print_sheet_mode" class="form-select">
+                    <option value="a4_grid" <?php echo ($settings['print_sheet_mode'] ?? 'a4_grid') === 'a4_grid' ? 'selected' : ''; ?>>A4 Grid Sheet (Cut-Out)</option>
+                    <option value="pvc_cr80_direct" <?php echo ($settings['print_sheet_mode'] ?? 'a4_grid') === 'pvc_cr80_direct' ? 'selected' : ''; ?>>Direct CR80 PVC Printer (1/Page)</option>
+                </select>
             </div>
 
             <div class="col-md-6">
@@ -528,10 +581,16 @@ $can_edit_settings = perm_can_edit($pdo, 'hr_employee_id_card') || perm_can_add(
                     <?php endforeach; ?>
                 </select>
             </div>
-            <div class="col-sm-3">
+            <div class="col-sm-2">
                 <select name="f_ori" class="form-select">
                     <option value="Portrait" <?php echo $eff_orientation === 'Portrait' ? 'selected' : ''; ?>>Portrait (54mm &times; 85.6mm)</option>
                     <option value="Landscape" <?php echo $eff_orientation === 'Landscape' ? 'selected' : ''; ?>>Landscape (85.6mm &times; 54mm)</option>
+                </select>
+            </div>
+            <div class="col-sm-2">
+                <select name="f_sheet" class="form-select">
+                    <option value="a4_grid" <?php echo $eff_sheet_mode === 'a4_grid' ? 'selected' : ''; ?>>A4 Grid Sheet</option>
+                    <option value="pvc_cr80_direct" <?php echo $eff_sheet_mode === 'pvc_cr80_direct' ? 'selected' : ''; ?>>Direct PVC CR80</option>
                 </select>
             </div>
         </div>
@@ -545,11 +604,19 @@ $can_edit_settings = perm_can_edit($pdo, 'hr_employee_id_card') || perm_can_add(
 </div>
 
 <?php if ($searched): ?>
-    <div class="d-flex justify-content-between align-items-center mb-2 no-print">
-        <span class="badge bg-info text-dark">CR80 (85.6mm &times; 54mm) &bull; <?php echo idc_esc(emp_idc_valid_templates()[$eff_style] ?? $eff_style); ?></span>
-        <button type="button" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;" onclick="window.print()">
-            <i class="fa-solid fa-print"></i> Print
-        </button>
+    <div class="d-flex justify-content-between align-items-center mb-2 no-print flex-wrap gap-2">
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="badge bg-info text-dark">CR80 (85.6mm &times; 54mm) &bull; <?php echo idc_esc(emp_idc_valid_templates()[$eff_style] ?? $eff_style); ?></span>
+            <span class="badge bg-secondary"><?php echo $eff_sheet_mode === 'pvc_cr80_direct' ? 'Direct PVC CR80 (1/Page)' : 'A4 Grid Sheet'; ?></span>
+        </div>
+        <div class="d-flex align-items-center gap-3">
+            <label class="form-check form-switch m-0 small d-flex align-items-center gap-1">
+                <input type="checkbox" class="form-check-input" onchange="document.body.classList.toggle('emp-idc-grayscale', this.checked)"> B&amp;W
+            </label>
+            <button type="button" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;" onclick="window.print()">
+                <i class="fa-solid fa-print"></i> Print
+            </button>
+        </div>
     </div>
 
     <div class="card-custom">
@@ -559,12 +626,13 @@ $can_edit_settings = perm_can_edit($pdo, 'hr_employee_id_card') || perm_can_add(
         <?php foreach ($cards as $emp):
             $qr_payload = 'EMP|' . ($emp['employee_id'] ?? '') . '|R:' . ($emp['type'] ?? '');
             $is_port = ($eff_orientation === 'Portrait');
+            $pvc_cls = $eff_sheet_mode === 'pvc_cr80_direct' ? ' pvc-direct' : '';
             $photo_src = !empty($emp['photo_path']) ? '../' . idc_esc($emp['photo_path']) : "data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='76'%3E%3Crect width='64' height='76' fill='%23e2e8f0'/%3E%3Ctext x='50%25' y='52%25' text-anchor='middle' fill='%2364748b' font-size='10'%3EPhoto%3C/text%3E%3C/svg%3E";
         ?>
-            <div class="idc-pair">
+            <div class="idc-pair<?php echo $eff_sheet_mode === 'pvc_cr80_direct' ? ' pvc-direct-pair' : ''; ?>">
                 <!-- FRONT -->
-                <div class="idc-card tpl-<?php echo idc_esc($eff_style); ?><?php echo $is_port ? ' idc-portrait' : ''; ?>" style="<?php echo !empty($settings['front_template_path']) ? "background-image:url('../" . idc_esc($settings['front_template_path']) . "');" : ''; ?>">
-                    <?php if ($logo_src !== '' && ($eff_style === 'royal_crest' || empty($settings['front_template_path']))): ?>
+                <div class="idc-card tpl-<?php echo idc_esc($eff_style); ?><?php echo $is_port ? ' idc-portrait' : ''; ?><?php echo $pvc_cls; ?>" style="<?php echo !empty($settings['front_template_path']) ? "background-image:url('../" . idc_esc($settings['front_template_path']) . "');" : ''; ?>">
+                    <?php if ($logo_src !== '' && (in_array($eff_style, ['royal_crest', 'madrasah_emerald_crest'], true) || empty($settings['front_template_path']))): ?>
                         <img class="emp-wm" src="<?php echo idc_esc($logo_src); ?>" alt="">
                     <?php endif; ?>
 
@@ -583,6 +651,21 @@ $can_edit_settings = perm_can_edit($pdo, 'hr_employee_id_card') || perm_can_add(
                         <div class="mt-head">
                             <span style="max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><?php echo idc_esc($inst_name ?: ($branch['branch_name'] ?? '')); ?></span>
                             <span class="mt-badge">ID: <?php echo idc_esc($emp['employee_id']); ?></span>
+                        </div>
+                    <?php elseif ($eff_style === 'cambridge_campus_badge'): ?>
+                        <div class="cb-head">
+                            <span class="cb-slot"></span>
+                            <div style="min-width:0;flex:1;">
+                                <div style="font-size:6.8pt;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><?php echo idc_esc($inst_name ?: ($branch['branch_name'] ?? '')); ?></div>
+                                <div style="font-size:5pt;opacity:0.85;letter-spacing:0.6px;text-transform:uppercase;"><?php echo idc_esc($emp['type'] ?: 'STAFF PASS'); ?></div>
+                            </div>
+                            <?php if (!empty($settings['show_logo']) && $logo_src !== ''): ?><img src="<?php echo idc_esc($logo_src); ?>" style="height:5mm;width:auto;background:#fff;border-radius:1mm;padding:0.3mm;" alt=""><?php endif; ?>
+                        </div>
+                        <div class="cb-chip" aria-hidden="true"></div>
+                    <?php elseif ($eff_style === 'madrasah_emerald_crest'): ?>
+                        <div class="me-head">
+                            <div class="me-bismillah">&#1576;&#1587;&#1605; &#1575;&#1604;&#1604;&#1607; &#1575;&#1604;&#1585;&#1581;&#1605;&#1606; &#1575;&#1604;&#1585;&#1581;&#1610;&#1605;</div>
+                            <div class="me-inst"><?php echo idc_esc($inst_name ?: ($branch['branch_name'] ?? '')); ?></div>
                         </div>
                     <?php else: ?>
                         <div class="idc-card-front-header"><span class="idc-title">Identity Card</span></div>
@@ -650,7 +733,7 @@ $can_edit_settings = perm_can_edit($pdo, 'hr_employee_id_card') || perm_can_add(
                 </div>
 
                 <!-- BACK -->
-                <div class="idc-card tpl-<?php echo idc_esc($eff_style); ?><?php echo $is_port ? ' idc-portrait' : ''; ?>" style="<?php echo !empty($settings['back_template_path']) ? "background-image:url('../" . idc_esc($settings['back_template_path']) . "');" : 'background:#f8fafc;'; ?>">
+                <div class="idc-card tpl-<?php echo idc_esc($eff_style); ?><?php echo $is_port ? ' idc-portrait' : ''; ?><?php echo $pvc_cls; ?>" style="<?php echo !empty($settings['back_template_path']) ? "background-image:url('../" . idc_esc($settings['back_template_path']) . "');" : 'background:#f8fafc;'; ?>">
                     <?php if ($logo_src !== ''): ?><img class="emp-wm" src="<?php echo idc_esc($logo_src); ?>" alt=""><?php endif; ?>
                     <div class="idc-back">
                         <div class="fw-bold" style="color:#0f172a;">Personal Information :</div>

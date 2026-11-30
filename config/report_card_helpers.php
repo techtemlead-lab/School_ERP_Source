@@ -1500,11 +1500,12 @@ if (!function_exists('rc_report_card_templates')) {
 function rc_report_card_templates(): array
 {
     return [
-        'Govt. / MPO'                  => 'Portrait standard academic transcript with grade table & signature bar',
-        'School (Classic)'             => 'Landscape maroon & gold heritage transcript with crest watermark',
-        'Framed Crest & Highest Marks' => 'Portrait olive/gold framed marksheet with Subject Highest Marks',
-        'Multi-Term Grand Final'       => 'Landscape multi-term marksheet with term comparison & grand final',
+        'Govt. / MPO'                    => 'Portrait standard academic transcript with grade table & signature bar',
+        'School (Classic)'               => 'Landscape maroon & gold heritage transcript with crest watermark',
+        'Framed Crest & Highest Marks'   => 'Portrait olive/gold framed marksheet with Subject Highest Marks',
+        'Multi-Term Grand Final'         => 'Landscape multi-term marksheet with term comparison & grand final',
         'International (IB / Cambridge)' => 'Portrait corporate navy/slate transcript with progress bars & QR verification',
+        'Madrasah Bilingual Crest'       => 'Emerald & gold Islamic arch border, Arabic Bismillah calligraphy, subject highest marks, attendance & triple signatures.',
     ];
 }
 }

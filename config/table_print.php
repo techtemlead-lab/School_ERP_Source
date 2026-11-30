@@ -155,7 +155,7 @@ if (!function_exists('tprint_all_url')) {
 }
 
 if (!function_exists('tprint_back_url')) {
-    function tprint_back_url(array $strip_keys = ['print_all', 'print_orient']): string
+    function tprint_back_url(array $strip_keys = ['print_all', 'print_orient', 'print_paper', 'print_theme']): string
     {
         $q = [];
         foreach ($_GET as $k => $v) {
@@ -180,6 +180,18 @@ if (!function_exists('tprint_controls')) {
         }
         $orient = $orient === 'landscape' ? 'landscape' : 'portrait';
 
+        $paper = strtoupper(trim((string) ($opts['paper'] ?? 'A4')));
+        if (isset($_GET['print_paper']) && in_array(strtoupper((string) $_GET['print_paper']), ['A4', 'LETTER', 'LEGAL'], true)) {
+            $paper = strtoupper((string) $_GET['print_paper']);
+        }
+        if (!in_array($paper, ['A4', 'LETTER', 'LEGAL'], true)) { $paper = 'A4'; }
+
+        $theme = strtolower(trim((string) ($opts['theme'] ?? 'enterprise')));
+        if (isset($_GET['print_theme']) && in_array($_GET['print_theme'], ['enterprise', 'bordered', 'bw'], true)) {
+            $theme = $_GET['print_theme'];
+        }
+        if (!in_array($theme, ['enterprise', 'bordered', 'bw'], true)) { $theme = 'enterprise'; }
+
         $wrap         = array_key_exists('wrap', $opts) ? (bool) $opts['wrap'] : true;
         $printAllUrl  = (string) ($opts['print_all_url'] ?? '');
         $totalCount   = (int) ($opts['total_count'] ?? 0);
@@ -199,6 +211,16 @@ if (!function_exists('tprint_controls')) {
         $out .= '<select class="form-select form-select-sm tprint-orient-select" data-ss="off" style="width:auto;">';
         $out .= '<option value="portrait"' . ($orient === 'portrait' ? ' selected' : '') . '>Portrait</option>';
         $out .= '<option value="landscape"' . ($orient === 'landscape' ? ' selected' : '') . '>Landscape</option>';
+        $out .= '</select>';
+        $out .= '<select class="form-select form-select-sm tprint-paper-select" data-ss="off" style="width:auto;" title="Paper Size">';
+        $out .= '<option value="A4"' . ($paper === 'A4' ? ' selected' : '') . '>A4</option>';
+        $out .= '<option value="legal"' . ($paper === 'LEGAL' ? ' selected' : '') . '>Legal</option>';
+        $out .= '<option value="letter"' . ($paper === 'LETTER' ? ' selected' : '') . '>Letter</option>';
+        $out .= '</select>';
+        $out .= '<select class="form-select form-select-sm tprint-theme-select" data-ss="off" style="width:auto;" title="Print Theme">';
+        $out .= '<option value="enterprise"' . ($theme === 'enterprise' ? ' selected' : '') . '>Enterprise</option>';
+        $out .= '<option value="bordered"' . ($theme === 'bordered' ? ' selected' : '') . '>Bordered</option>';
+        $out .= '<option value="bw"' . ($theme === 'bw' ? ' selected' : '') . '>Ink-Saver B&amp;W</option>';
         $out .= '</select>';
         $out .= '<button type="button" class="btn btn-sm btn-primary fw-bold tprint-btn" style="background-color:#1e3a8a;"'
               . ($fontPx > 0 ? ' data-font-px="' . $fontPx . '"' : '')
@@ -230,9 +252,14 @@ if (!function_exists('tprint_page_css')) {
         if (isset($_GET['print_orient']) && in_array($_GET['print_orient'], ['portrait', 'landscape'], true)) {
             $o = $_GET['print_orient'];
         }
+        $p = 'A4';
+        if (isset($_GET['print_paper']) && in_array(strtolower((string) $_GET['print_paper']), ['a4', 'letter', 'legal'], true)) {
+            $pv = strtolower((string) $_GET['print_paper']);
+            $p = $pv === 'a4' ? 'A4' : $pv;
+        }
         $font_px = max(8, min(14, $font_px));
         return '<style class="tprint-default-page-style">@media print {
-            @page { size: A4 ' . $o . '; margin: 8mm; }
+            @page { size: ' . $p . ' ' . $o . '; margin: 8mm; }
             html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
             .no-print, .tprint-toolbar, .pagination, nav[aria-label], .nav-tabs, .alert:not(.tprint-keep-alert) { display: none !important; }
             .card-custom { box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 0 10px 0 !important; }
@@ -478,17 +505,40 @@ CSS;
         return (sel && sel.value === 'landscape') ? 'landscape' : 'portrait';
     }
 
-    function applyPageStyle(orient, fontPx) {
+    function getPaper(el) {
+        var bar = el ? el.closest('.tprint-toolbar') : document.querySelector('.tprint-toolbar');
+        var sel = bar ? bar.querySelector('.tprint-paper-select') : null;
+        if (!sel) { sel = document.querySelector('.tprint-paper-select'); }
+        var v = sel ? String(sel.value || '').toLowerCase() : 'a4';
+        return (v === 'legal' || v === 'letter') ? v : 'A4';
+    }
+
+    function getTheme(el) {
+        var bar = el ? el.closest('.tprint-toolbar') : document.querySelector('.tprint-toolbar');
+        var sel = bar ? bar.querySelector('.tprint-theme-select') : null;
+        if (!sel) { sel = document.querySelector('.tprint-theme-select'); }
+        var v = sel ? String(sel.value || '').toLowerCase() : 'enterprise';
+        return (v === 'bordered' || v === 'bw') ? v : 'enterprise';
+    }
+
+    function applyPageStyle(orient, fontPx, paper, theme) {
         var s = document.getElementById('tprintPageStyle');
         if (!s) {
             s = document.createElement('style');
             s.id = 'tprintPageStyle';
         }
-        // Always append at end of body so user-selected orientation overrides inline page styles
+        // Always append at end of body so user-selected orientation/paper/theme overrides inline page styles
         (document.body || document.head).appendChild(s);
-        var css = '@page { size: A4 ' + orient + '; margin: 8mm; }';
+        var pg = paper || 'A4';
+        var th = theme || 'enterprise';
+        var css = '@page { size: ' + pg + ' ' + orient + '; margin: 8mm; }';
         if (fontPx && fontPx > 0) {
             css += ' @media print { .card-custom table { font-size: ' + fontPx + 'px !important; } }';
+        }
+        if (th === 'bordered') {
+            css += ' @media print { .card-custom table, .card-custom table th, .card-custom table td { border: 1px solid #334155 !important; } .card-custom table th { background: #e2e8f0 !important; color: #0f172a !important; } }';
+        } else if (th === 'bw') {
+            css += ' @media print { html, body { filter: grayscale(100%) contrast(1.08); } .card-custom table, .card-custom table th, .card-custom table td { border: 1px solid #475569 !important; } .card-custom table th { background: #f1f5f9 !important; color: #0f172a !important; } }';
         }
         s.textContent = css;
     }
@@ -706,8 +756,10 @@ CSS;
 
     window.erpTablePrint = function (btn) {
         var orient = getOrient(btn);
+        var paper = getPaper(btn);
+        var theme = getTheme(btn);
         var fontPx = btn && btn.dataset && btn.dataset.fontPx ? parseInt(btn.dataset.fontPx, 10) : 0;
-        applyPageStyle(orient, fontPx);
+        applyPageStyle(orient, fontPx, paper, theme);
         if (autoBarActive || (btn && btn.closest('.tprint-auto-bar'))) {
             prepareAutoPrint();
         }
@@ -719,9 +771,13 @@ CSS;
     window.erpTablePrintAll = function (anchor) {
         if (!anchor) { return true; }
         var orient = getOrient(anchor);
+        var paper = getPaper(anchor);
+        var theme = getTheme(anchor);
         try {
             var u = new URL(anchor.getAttribute('href'), window.location.href);
             u.searchParams.set('print_orient', orient);
+            u.searchParams.set('print_paper', paper);
+            u.searchParams.set('print_theme', theme);
             anchor.setAttribute('href', u.toString());
         } catch (e) { /* keep original href */ }
         return true;
@@ -732,7 +788,7 @@ CSS;
             var bars = Array.prototype.slice.call(document.querySelectorAll('.tprint-auto-bar'));
             var visBar = bars.find(isVisibleEl) || bars[0];
             var sel = visBar ? visBar.querySelector('.tprint-orient-select') : null;
-            applyPageStyle((sel && sel.value === 'landscape') ? 'landscape' : 'portrait', 0);
+            applyPageStyle((sel && sel.value === 'landscape') ? 'landscape' : 'portrait', 0, getPaper(visBar), getTheme(visBar));
             prepareAutoPrint();
             document.body.classList.add('tprint-printing');
         }
@@ -767,6 +823,16 @@ CSS;
             '<select class="form-select form-select-sm tprint-orient-select" data-ss="off" style="width:auto;">' +
                 '<option value="portrait"' + (autoCfg.orient === 'portrait' ? ' selected' : '') + '>Portrait</option>' +
                 '<option value="landscape"' + (autoCfg.orient === 'landscape' ? ' selected' : '') + '>Landscape</option>' +
+            '</select>' +
+            '<select class="form-select form-select-sm tprint-paper-select" data-ss="off" style="width:auto;" title="Paper Size">' +
+                '<option value="A4" selected>A4</option>' +
+                '<option value="legal">Legal</option>' +
+                '<option value="letter">Letter</option>' +
+            '</select>' +
+            '<select class="form-select form-select-sm tprint-theme-select" data-ss="off" style="width:auto;" title="Print Theme">' +
+                '<option value="enterprise" selected>Enterprise</option>' +
+                '<option value="bordered">Bordered</option>' +
+                '<option value="bw">Ink-Saver B&amp;W</option>' +
             '</select>' +
             '<button type="button" class="btn btn-sm btn-primary fw-bold tprint-btn tprint-auto-btn" style="background-color:#1e3a8a;" onclick="return window.erpTablePrint(this);">' +
                 '<i class="fa-solid fa-print me-1"></i> Print</button>';

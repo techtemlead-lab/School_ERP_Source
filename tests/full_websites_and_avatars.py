@@ -124,7 +124,7 @@ for tpl, pal, hdr_mark, ftr_mark, expects_about_in_nav in shells:
         assert sc == 200, f'{tpl} {route} returned HTTP {sc}'
         assert hdr_mark in html, f'{tpl} {route} missing distinct header marker {hdr_mark!r}'
         assert ftr_mark in html, f'{tpl} {route} missing distinct footer marker {ftr_mark!r}'
-        assert b'ttl-credit-popover' in html and b'TechTeamLead' in html and b'techteamlead.com' in html, f'{tpl} {route} missing TechTeamLead hover credit footer'
+        assert b'ttl-credit-popover' in html and b'TechTeamLead' in html and b'techteamlead.com' in html and b'techteam-logo-horizontal.svg' in html and b'Developed by' in html, f'{tpl} {route} missing TechTeam hover credit footer'
         assert b'href="#"' not in html, f'{tpl} {route} contains dead href="#"'
         assert b'Fatal error' not in html and b'Uncaught' not in html
     # Distinct page sets in navbar

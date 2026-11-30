@@ -291,7 +291,7 @@ if ($searched && $f_class_id && $f_term_id) {
                 $class_position = null; $class_total_count = null; $class_pass_count = null; $class_fail_count = null;
                 $arabic_position = null;
                 $subject_highest_map = [];
-                $need_cohort = $show_merit || ($rc_template === 'Framed Crest & Highest Marks');
+                $need_cohort = $show_merit || in_array($rc_template, ['Framed Crest & Highest Marks', 'Madrasah Bilingual Crest'], true);
                 if ($need_cohort) {
                     $stu_group_id = (int) ($stu_row['group_id'] ?? 0);
                     $cls_stu_stmt = $pdo->prepare(
@@ -445,6 +445,11 @@ if ($searched) {
     .rc-blank-box { border: 1px dashed #999; border-radius: 4px; padding: 10px 12px; margin-top: 12px; font-size: 13px; min-height: 34px; }
 
     /* ---- Print: must stay LAST so it overrides the base rules above ---- */
+    body.rc-grayscale .rc-wrap,
+    body.rc-grayscale .fc-sheet,
+    body.rc-grayscale .mc-sheet,
+    body.rc-grayscale .sc-sheet,
+    body.rc-grayscale .intl-sheet { filter: grayscale(100%) contrast(1.06); }
     @media print {
         @page { size: <?php echo in_array($rc_template, ['School (Classic)', 'Multi-Term Grand Final'], true) ? 'A4 landscape' : 'A4 portrait'; ?>; margin: 8mm; }
         * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -681,9 +686,26 @@ if ($searched) {
                     </select>
                 </form>
                 <?php endif; ?>
-                <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print <?php echo count($reports) > 1 ? 'All' : ''; ?></button>
+                <select id="rcPaperSel" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="rcUpdatePrintPage()" title="Paper Size">
+                    <option value="A4">A4</option>
+                    <option value="legal">Legal</option>
+                    <option value="letter">Letter</option>
+                </select>
+                <label class="form-check form-switch m-0 small d-flex align-items-center gap-1" title="Grayscale Ink-Saver">
+                    <input type="checkbox" class="form-check-input" onchange="document.body.classList.toggle('rc-grayscale', this.checked)"> B&amp;W
+                </label>
+                <button type="button" class="btn btn-primary fw-bold" onclick="rcUpdatePrintPage(); window.print()"><i class="fa-solid fa-print"></i> Print <?php echo count($reports) > 1 ? 'All' : ''; ?></button>
             </div>
         </div>
+        <style id="rcDynamicPageStyle"></style>
+        <script>
+            function rcUpdatePrintPage() {
+                var p = (document.getElementById('rcPaperSel') || {}).value || 'A4';
+                var o = <?php echo in_array($rc_template, ['School (Classic)', 'Multi-Term Grand Final'], true) ? "'landscape'" : "'portrait'"; ?>;
+                var st = document.getElementById('rcDynamicPageStyle');
+                if (st) { st.textContent = '@media print { @page { size: ' + p + ' ' + o + '; margin: 8mm; } }'; }
+            }
+        </script>
 
         <?php
         $mt_session_term_ids = [];
@@ -724,6 +746,8 @@ if ($searched) {
         <?php include __DIR__ . '/partials/report_card_classic.php'; ?>
         <?php elseif ($rc_template === 'Framed Crest & Highest Marks'): ?>
         <?php include __DIR__ . '/partials/report_card_framed_crest.php'; ?>
+        <?php elseif ($rc_template === 'Madrasah Bilingual Crest'): ?>
+        <?php include __DIR__ . '/partials/report_card_madrasah.php'; ?>
         <?php elseif ($rc_template === 'Multi-Term Grand Final'): ?>
         <?php
             $mt_data = rc_build_multiterm_sheet_data(
