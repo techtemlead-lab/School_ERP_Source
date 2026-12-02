@@ -17,6 +17,55 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
+      - name: Enforce PR-to-stable policy (only green main)
+        if: github.event_name == 'pull_request' && github.base_ref == 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - << 'PY'
+          import json, os, sys, urllib.request
+          repo = os.environ['REPO']
+          head_ref = os.environ['HEAD_REF']
+          head_repo = os.environ['HEAD_REPO']
+          head_sha = os.environ['HEAD_SHA']
+          tok = os.environ['GH_TOKEN']
+
+          if head_repo != repo or head_ref != 'main':
+              sys.stderr.write(
+                  f'ERROR: Direct PRs to stable from "{head_repo}:{head_ref}" are forbidden. '
+                  f'Only PRs from "{repo}:main" are allowed.\n'
+              )
+              sys.exit(1)
+
+          req = urllib.request.Request(
+              f'https://api.github.com/repos/{repo}/commits/{head_sha}/check-runs',
+              headers={
+                  'Authorization': f'Bearer {tok}',
+                  'Accept': 'application/vnd.github+json',
+                  'X-GitHub-Api-Version': '2022-11-28',
+              },
+          )
+          with urllib.request.urlopen(req, timeout=30) as r:
+              runs = json.load(r).get('check_runs', [])
+
+          if not any(
+              cr.get('name') == 'verify'
+              and cr.get('status') == 'completed'
+              and cr.get('conclusion') == 'success'
+              for cr in runs
+          ):
+              sys.stderr.write(
+                  f'ERROR: Source branch main ({head_sha[:8]}) does not have a completed green "verify" check yet. '
+                  f'Wait for main CI to pass before opening/merging a PR to stable.\n'
+              )
+              sys.exit(1)
+
+          print(f'Verified PR source is {repo}:main ({head_sha[:8]}) with a green verify check.')
+          PY
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Prepare disposable local test data
         run: |
@@ -82,12 +131,18 @@ jobs:
           if not prs:
               sys.stderr.write(f'ERROR: Commit {sha} did not land on stable via a merged Pull Request. Direct pushes to stable are forbidden.\n')
               sys.exit(1)
-          head_sha = prs[0]['head']['sha']
-          runs = api(f'commits/{head_sha}/check-runs').get('check_runs', [])
-          if not any(cr.get('name') == 'verify' and cr.get('conclusion') == 'success' for cr in runs):
-              sys.stderr.write(f'ERROR: PR #{prs[0]["number"]} source commit {head_sha} does not have a green "verify" check.\n')
+          pr = prs[0]
+          head_ref = pr.get('head', {}).get('ref')
+          head_repo = (pr.get('head', {}).get('repo') or {}).get('full_name')
+          if head_repo != repo or head_ref != 'main':
+              sys.stderr.write(f'ERROR: PR #{pr["number"]} merged into stable from "{head_repo}:{head_ref}". Only PRs from "{repo}:main" are allowed.\n')
               sys.exit(1)
-          print(f'Verified PR #{prs[0]["number"]} ({head_sha[:8]}) passed verify before merging to stable.')
+          head_sha = pr['head']['sha']
+          runs = api(f'commits/{head_sha}/check-runs').get('check_runs', [])
+          if not any(cr.get('name') == 'verify' and cr.get('status') == 'completed' and cr.get('conclusion') == 'success' for cr in runs):
+              sys.stderr.write(f'ERROR: PR #{pr["number"]} source commit {head_sha} does not have a completed green "verify" check.\n')
+              sys.exit(1)
+          print(f'Verified PR #{pr["number"]} ({head_sha[:8]}) from main passed verify before merging to stable.')
           PY
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - name: Deploy tested commit without replacing school data
