@@ -87,6 +87,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['ep_msg'] = 'নতুন Exam Part যোগ করা হয়েছে।';
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $ts_stmt = $pdo->prepare("SELECT part_name, status FROM exam_parts WHERE id = ? AND session_id = ?");
+        $ts_stmt->execute([$id, $current_session_id]);
+        $ts_row = $ts_stmt->fetch();
+        if ($ts_row) {
+            $new_status = $ts_row['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE exam_parts SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            sec_log_activity($pdo, 'Result', 'Update', "Exam Part স্ট্যাটাস পরিবর্তন: " . $ts_row['part_name'] . " → $new_status");
+            $_SESSION['ep_msg'] = 'Exam Part স্ট্যাটাস ' . $new_status . ' করা হয়েছে।';
+        }
     } elseif (isset($_POST['delete_part'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $pdo->prepare("DELETE FROM exam_parts WHERE id = ?")->execute([$id]);
@@ -310,7 +321,13 @@ $view = $_GET['view'] ?? 'list';
                                 <td><?php echo epv($row['calc_method']); ?></td>
                                 <td><?php echo $row['term_combine_method'] === 'None' ? '<span class="text-muted">None</span>' : '<span class="badge bg-primary">' . epv($row['term_combine_method']) . '</span>'; ?></td>
                                 <td><?php echo $row['attach_scope'] === 'Final Term Only' ? '<span class="badge bg-warning text-dark">Final Term Only</span>' : '<span class="badge bg-secondary">Every Term</span>'; ?></td>
-                                <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                <td><?php
+                                    $st_active = $row['status'] === 'Active';
+                                    $st_cls = $st_active ? 'bg-success' : 'bg-secondary';
+                                    $st_lbl = $st_active ? 'Active' : 'Inactive';
+                                    if (perm_can_edit($pdo, 'result_exam_parts')): ?>
+                                    <button type="button" class="badge border-0 <?php echo $st_cls; ?>" title="Click to make <?php echo $st_active ? 'Inactive' : 'Active'; ?>" onclick="return wcRowAction('index.php?page=result_exam_parts', 'toggle_status', <?php echo (int) $row['id']; ?>, 'স্ট্যাটাস <?php echo $st_active ? 'Inactive' : 'Active'; ?> করবেন?');"><?php echo $st_lbl; ?></button>
+                                    <?php else: ?><span class="badge <?php echo $st_cls; ?>"><?php echo $st_lbl; ?></span><?php endif; ?></td>
                                 <td class="text-nowrap">
                                     <a href="index.php?page=result_exam_parts&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
                                     <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=result_exam_parts', 'delete_part', <?php echo (int) $row['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>

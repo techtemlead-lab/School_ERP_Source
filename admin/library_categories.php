@@ -72,6 +72,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['lc_msg'] = 'নতুন Category যোগ করা হয়েছে।';
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $cur_stmt = $pdo->prepare("SELECT category_name, status FROM library_categories WHERE id = ?");
+        $cur_stmt->execute([$id]);
+        $cur_cat = $cur_stmt->fetch();
+        if (!$cur_cat) {
+            $_SESSION['lc_err'] = 'Category পাওয়া যায়নি।';
+        } else {
+            $new_status = $cur_cat['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE library_categories SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            sec_log_activity($pdo, 'Library', 'Update', "Library Category স্ট্যাটাস {$new_status} করা হয়েছে: {$cur_cat['category_name']}");
+            $_SESSION['lc_msg'] = "স্ট্যাটাস {$new_status} করা হয়েছে।";
+        }
     } elseif (isset($_POST['delete_category'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $check = $pdo->prepare("SELECT COUNT(*) c FROM library_books WHERE category_id = ?");
@@ -182,7 +195,18 @@ $view = $_GET['view'] ?? 'list';
                             <td><?php echo $srl++; ?></td>
                             <td><?php echo lv($row['category_name']); ?></td>
                             <td><span class="badge bg-info text-dark"><?php echo (int) $row['book_count']; ?></span></td>
-                            <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                            <td>
+                                <?php $is_act = $row['status'] === 'Active'; ?>
+                                <?php if (perm_can_edit($pdo, 'library_categories')): ?>
+                                <form method="POST" action="index.php?page=library_categories" class="d-inline" onsubmit="return confirm('<?php echo $is_act ? 'স্ট্যাটাস Inactive করবেন?' : 'স্ট্যাটাস Active করবেন?'; ?>');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
+                                    <input type="hidden" name="id" value="<?php echo (int) $row['id']; ?>">
+                                    <button type="submit" name="toggle_status" value="1" class="badge border-0 <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>" title="Click to make <?php echo $is_act ? 'Inactive' : 'Active'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></button>
+                                </form>
+                                <?php else: ?>
+                                <span class="badge <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></span>
+                                <?php endif; ?>
+                            </td>
                             <td class="text-nowrap">
                                 <?php if (perm_action_allowed($pdo, 'library_categories', 'edit')): ?>
                                 <a href="index.php?page=library_categories&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>

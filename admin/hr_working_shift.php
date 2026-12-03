@@ -76,6 +76,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 sec_log_activity($pdo, 'HR', 'Create', "নতুন Working Shift যোগ করা হয়েছে: {$name}");
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $tg_row = $pdo->prepare("SELECT name, status FROM employee_shifts WHERE id = ?");
+        $tg_row->execute([$id]);
+        $tg_shift = $tg_row->fetch();
+        if (!$tg_shift) {
+            $_SESSION['ws_err'] = 'Working Shift পাওয়া যায়নি।';
+        } else {
+            $tg_new = ($tg_shift['status'] === 'Active') ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE employee_shifts SET status = ? WHERE id = ?")->execute([$tg_new, $id]);
+            $_SESSION['ws_msg'] = 'Working Shift স্ট্যাটাস ' . $tg_new . ' করা হয়েছে।';
+            sec_log_activity($pdo, 'HR', 'Update', "Working Shift স্ট্যাটাস {$tg_new} করা হয়েছে: " . ($tg_shift['name'] ?: "#$id"));
+        }
     } elseif (isset($_POST['delete_shift'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $del_row = $pdo->prepare("SELECT name FROM employee_shifts WHERE id = ?");
@@ -278,7 +291,15 @@ function ws_time12($t) { return $t ? date('h:i A', strtotime($t)) : ''; }
                                 <td><?php echo (int) $row['green_limit']; ?> min</td>
                                 <td><?php echo (int) $row['orange_limit']; ?> min</td>
                                 <td><?php echo (int) $row['red_limit']; ?> min</td>
-                                <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                <td><?php
+                                    $ws_is_active = $row['status'] === 'Active';
+                                    if (perm_can_edit($pdo, 'hr_working_shift')) {
+                                        $ws_to = $ws_is_active ? 'Inactive' : 'Active';
+                                        echo '<button type="button" class="badge border-0 ' . ($ws_is_active ? 'bg-success' : 'bg-secondary') . '" title="Click to make ' . $ws_to . '" onclick="return wcRowAction(\'index.php?page=hr_working_shift\', \'toggle_status\', ' . (int) $row['id'] . ', \'স্ট্যাটাস ' . $ws_to . ' করবেন?\');">' . ($ws_is_active ? 'Active' : 'Inactive') . '</button>';
+                                    } else {
+                                        echo $ws_is_active ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>';
+                                    }
+                                ?></td>
                                 <td class="text-nowrap">
                                     <a href="index.php?page=hr_working_shift&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View / Edit"><i class="fa-solid fa-eye"></i></a>
                                     <a href="index.php?page=hr_working_shift&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>

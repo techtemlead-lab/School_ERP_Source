@@ -125,6 +125,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 sec_log_activity($pdo, 'Payroll', 'Create', "নতুন Payroll Head যোগ করা হয়েছে: {$ac_code} - {$ac_head} ({$category})");
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        if (!$ph_can_edit) {
+            $_SESSION['ph_err'] = 'আপনার Payroll Head এডিট করার অনুমতি নেই।';
+            header('Location: index.php?page=payroll_head');
+            exit();
+        }
+        $id = (int) ($_POST['id'] ?? 0);
+        if (!$id || !ph_branch_ok($pdo, $id)) {
+            $_SESSION['ph_err'] = 'Payroll Head আপনার Branch-এ পাওয়া যায়নি।';
+        } else {
+            $tg_row = $pdo->prepare("SELECT ac_code, ac_head, status FROM payroll_heads WHERE id = ?");
+            $tg_row->execute([$id]);
+            $tg_head = $tg_row->fetch();
+            if (!$tg_head) {
+                $_SESSION['ph_err'] = 'Payroll Head আপনার Branch-এ পাওয়া যায়নি।';
+            } else {
+                $tg_new = ($tg_head['status'] === 'Active') ? 'Inactive' : 'Active';
+                $pdo->prepare("UPDATE payroll_heads SET status = ? WHERE id = ?")->execute([$tg_new, $id]);
+                $_SESSION['ph_msg'] = 'Payroll Head স্ট্যাটাস ' . $tg_new . ' করা হয়েছে।';
+                sec_log_activity($pdo, 'Payroll', 'Update', "Payroll Head স্ট্যাটাস {$tg_new} করা হয়েছে: {$tg_head['ac_code']} - {$tg_head['ac_head']}");
+            }
+        }
     } elseif (isset($_POST['delete_payroll_head'])) {
         if (!$ph_can_delete) {
             $_SESSION['ph_err'] = 'আপনার Payroll Head ডিলিট করার অনুমতি নেই।';
@@ -427,7 +449,15 @@ function phv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                                 <td><?php echo phv($row['ac_head']); ?></td>
                                 <td><?php echo phv($row['period_type']); ?></td>
                                 <td><?php echo phv($row['has_child']); ?></td>
-                                <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                <td><?php
+                                    $ph_is_active = $row['status'] === 'Active';
+                                    if ($ph_can_edit) {
+                                        $ph_to = $ph_is_active ? 'Inactive' : 'Active';
+                                        echo '<button type="button" class="badge border-0 ' . ($ph_is_active ? 'bg-success' : 'bg-secondary') . '" title="Click to make ' . $ph_to . '" onclick="return wcRowAction(\'index.php?page=payroll_head\', \'toggle_status\', ' . (int) $row['id'] . ', \'স্ট্যাটাস ' . $ph_to . ' করবেন?\');">' . ($ph_is_active ? 'Active' : 'Inactive') . '</button>';
+                                    } else {
+                                        echo $ph_is_active ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>';
+                                    }
+                                ?></td>
                                 <td class="text-nowrap">
                                     <?php if ($ph_can_edit): ?>
                                         <a href="index.php?page=payroll_head&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>

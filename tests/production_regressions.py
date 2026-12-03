@@ -72,6 +72,9 @@ try:
  s,raw,h=school.get('/admin/')
  fields={'csrf_token':token(raw),'login':'1','username':'ci_school_owner','password':school_password,'verification_code':captcha(raw),'branch_id':'1'}
  check(school.get('/admin/',fields)[0]==302,'new real school administrator login')
+ # branch_sql_and() returns [sql, params]; concatenating it into SQL put a literal "Array" in the query
+ s,raw,h=school.get('/admin/index.php?page=device_settings')
+ check(s==200 and 'পেজটি লোড করতে সমস্যা হয়েছে।'.encode() not in raw and b'Live Punch' in raw,'device settings page renders live punch logs')
  s,raw,h=school.get('/admin/index.php?page=website_notice&view=add');csrf=token(raw)
  boundary='ERPRegression'+secrets.token_hex(6)
  fields={'csrf_token':csrf,'save_notice':'1','id':'0','title':'CI private school upload','notice_date':'2026-10-04','body':'<p>Fictional test data</p>','branch_id':'1'}

@@ -145,6 +145,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             sec_log_activity($pdo, 'Result', 'Update', "Exam Term Website Publish টগল করা হয়েছে: আইডি {$id}");
             $_SESSION['et_msg'] = 'Website Result Publish স্ট্যাটাস পরিবর্তন করা হয়েছে।';
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $ts_stmt = $pdo->prepare("SELECT term_name, status FROM exam_terms WHERE id = ? AND session_id = ?");
+        $ts_stmt->execute([$id, $current_session_id]);
+        $ts_row = $ts_stmt->fetch();
+        if ($ts_row) {
+            $new_status = $ts_row['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE exam_terms SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            sec_log_activity($pdo, 'Result', 'Update', "Exam Term স্ট্যাটাস পরিবর্তন: " . $ts_row['term_name'] . " → $new_status");
+            $_SESSION['et_msg'] = 'Exam Term স্ট্যাটাস ' . $new_status . ' করা হয়েছে।';
+        }
     } elseif (isset($_POST['delete_term'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $sub_cnt = $pdo->prepare("SELECT COUNT(*) FROM exam_terms WHERE parent_term_id = ?");
@@ -522,7 +533,13 @@ $view = $_GET['view'] ?? 'list';
                                         <?php echo !empty($row['website_result_publish']) ? 'Published' : 'Hidden'; ?>
                                     </button>
                                 </td>
-                                <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                <td><?php
+                                    $st_active = $row['status'] === 'Active';
+                                    $st_cls = $st_active ? 'bg-success' : 'bg-secondary';
+                                    $st_lbl = $st_active ? 'Active' : 'Inactive';
+                                    if (perm_can_edit($pdo, 'result_exam_terms')): ?>
+                                    <button type="button" class="badge border-0 <?php echo $st_cls; ?>" title="Click to make <?php echo $st_active ? 'Inactive' : 'Active'; ?>" onclick="return wcRowAction('index.php?page=result_exam_terms', 'toggle_status', <?php echo (int) $row['id']; ?>, 'স্ট্যাটাস <?php echo $st_active ? 'Inactive' : 'Active'; ?> করবেন?');"><?php echo $st_lbl; ?></button>
+                                    <?php else: ?><span class="badge <?php echo $st_cls; ?>"><?php echo $st_lbl; ?></span><?php endif; ?></td>
                                 <td class="text-nowrap">
                                     <?php if ($et_model_on && empty($row['parent_term_id']) && in_array($et_model_type, ['nested', 'standalone', 'avg_group'], true)): ?>
                                         <a href="index.php?page=result_exam_terms&view=add&parent=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-success" title="এই Main টার্মের ভেতরে Sub (মাসিক/ক্লাস টেস্ট) যোগ করুন"><i class="fa-solid fa-plus"></i> Sub</a>

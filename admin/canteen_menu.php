@@ -148,6 +148,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header('Location: index.php?page=canteen_menu');
         exit();
 
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $it = canteen_scoped_row($pdo, 'canteen_menu_items', $id, 'id, name, status');
+        if (!$it) {
+            $_SESSION['canteen_err'] = 'Item পাওয়া যায়নি (অথবা অন্য branch-এর)।';
+        } else {
+            $new_status = $it['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE canteen_menu_items SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            sec_log_activity($pdo, 'Canteen', 'Update', "Canteen Item স্ট্যাটাস {$new_status} করা হয়েছে: {$it['name']}");
+            $_SESSION['canteen_msg'] = "স্ট্যাটাস {$new_status} করা হয়েছে।";
+        }
+        header('Location: index.php?page=canteen_menu');
+        exit();
+
     } elseif (isset($_POST['add_recipe_line'])) {
         $menu_item_id    = (int) ($_POST['menu_item_id'] ?? 0);
         $raw_material_id = (int) ($_POST['raw_material_id'] ?? 0);
@@ -471,7 +485,18 @@ if ($edit_id > 0) {
                             <td><?php echo cv($it['unit_name'] ?? '-'); ?></td>
                             <td>৳<?php echo number_format((float) $it['price'], 2); ?></td>
                             <td><?php echo $recipe_count > 0 ? "<span class=\"badge bg-info\">{$recipe_count} items</span>" : '<span class="badge bg-secondary">সেট করা হয়নি</span>'; ?></td>
-                            <td><?php echo $it['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                            <td>
+                                <?php $is_act = $it['status'] === 'Active'; ?>
+                                <?php if (canteen_can_action('edit')): ?>
+                                <form method="POST" action="index.php?page=canteen_menu" class="d-inline" onsubmit="return confirm('<?php echo $is_act ? 'স্ট্যাটাস Inactive করবেন?' : 'স্ট্যাটাস Active করবেন?'; ?>');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
+                                    <input type="hidden" name="id" value="<?php echo (int) $it['id']; ?>">
+                                    <button type="submit" name="toggle_status" value="1" class="badge border-0 <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>" title="Click to make <?php echo $is_act ? 'Inactive' : 'Active'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></button>
+                                </form>
+                                <?php else: ?>
+                                <span class="badge <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></span>
+                                <?php endif; ?>
+                            </td>
                             <td class="text-nowrap">
                                 <?php if (canteen_can_action('edit')): ?>
                                 <a href="index.php?page=canteen_menu&edit=<?php echo (int) $it['id']; ?>" class="btn btn-outline-primary btn-sm">Edit / Recipe</a>
