@@ -102,6 +102,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 sec_log_activity($pdo, 'Payroll', 'Create', "নতুন Salary Chart যোগ করা হয়েছে: {$payrolls_head}");
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        if (!$sc_can_edit) {
+            $_SESSION['sc_err'] = 'আপনার Salary Chart এডিট করার অনুমতি নেই।';
+            header('Location: index.php?page=payroll_salary_chart');
+            exit();
+        }
+        $id = (int) ($_POST['id'] ?? 0);
+        if (!$id || !sc_branch_ok($pdo, $id)) {
+            $_SESSION['sc_err'] = 'Salary Chart আপনার Branch-এ পাওয়া যায়নি।';
+        } else {
+            $tg_row = $pdo->prepare("SELECT payrolls_head, status FROM salary_charts WHERE id = ?");
+            $tg_row->execute([$id]);
+            $tg_chart = $tg_row->fetch();
+            if (!$tg_chart) {
+                $_SESSION['sc_err'] = 'Salary Chart আপনার Branch-এ পাওয়া যায়নি।';
+            } else {
+                $tg_new = ($tg_chart['status'] === 'Active') ? 'Inactive' : 'Active';
+                $pdo->prepare("UPDATE salary_charts SET status = ? WHERE id = ?")->execute([$tg_new, $id]);
+                $_SESSION['sc_msg'] = 'Salary Chart স্ট্যাটাস ' . $tg_new . ' করা হয়েছে।';
+                sec_log_activity($pdo, 'Payroll', 'Update', "Salary Chart স্ট্যাটাস {$tg_new} করা হয়েছে: " . ($tg_chart['payrolls_head'] ?: "#$id"));
+            }
+        }
     } elseif (isset($_POST['delete_salary_chart'])) {
         if (!$sc_can_delete) {
             $_SESSION['sc_err'] = 'আপনার Salary Chart ডিলিট করার অনুমতি নেই।';
@@ -319,7 +341,15 @@ function scv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                                 <td><?php echo scv($row['role_type'] ?: 'All'); ?></td>
                                 <td><?php echo scv($row['employee_type_name'] ?? '—'); ?></td>
                                 <td><?php echo scv($row['payrolls_head']); ?></td>
-                                <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                <td><?php
+                                    $sc_is_active = $row['status'] === 'Active';
+                                    if ($sc_can_edit) {
+                                        $sc_to = $sc_is_active ? 'Inactive' : 'Active';
+                                        echo '<button type="button" class="badge border-0 ' . ($sc_is_active ? 'bg-success' : 'bg-secondary') . '" title="Click to make ' . $sc_to . '" onclick="return wcRowAction(\'index.php?page=payroll_salary_chart\', \'toggle_status\', ' . (int) $row['id'] . ', \'স্ট্যাটাস ' . $sc_to . ' করবেন?\');">' . ($sc_is_active ? 'Active' : 'Inactive') . '</button>';
+                                    } else {
+                                        echo $sc_is_active ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>';
+                                    }
+                                ?></td>
                                 <td class="text-nowrap">
                                     <?php if ($sc_can_edit): ?>
                                         <a href="index.php?page=payroll_salary_chart&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>

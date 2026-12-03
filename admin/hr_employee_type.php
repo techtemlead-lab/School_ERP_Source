@@ -78,6 +78,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 sec_log_activity($pdo, 'HR', 'Create', "নতুন Employee Type যোগ করা হয়েছে: {$name} ({$type})");
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $tg_row = $pdo->prepare("SELECT name, status FROM employee_types WHERE id = ?");
+        $tg_row->execute([$id]);
+        $tg_type = $tg_row->fetch();
+        if (!$tg_type) {
+            $_SESSION['et_err'] = 'Employee Type পাওয়া যায়নি।';
+        } else {
+            $tg_new = ($tg_type['status'] === 'Active') ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE employee_types SET status = ? WHERE id = ?")->execute([$tg_new, $id]);
+            $_SESSION['et_msg'] = 'Employee Type স্ট্যাটাস ' . $tg_new . ' করা হয়েছে।';
+            sec_log_activity($pdo, 'HR', 'Update', "Employee Type স্ট্যাটাস {$tg_new} করা হয়েছে: " . ($tg_type['name'] ?: "#$id"));
+        }
     } elseif (isset($_POST['delete_employee_type'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $del_row = $pdo->prepare("SELECT name FROM employee_types WHERE id = ?");
@@ -330,7 +343,15 @@ function etv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                                 <td><?php echo etv($row['name']); ?></td>
                                 <td><?php echo $row['deduct_salary_on_absent'] ? 'Yes' : 'No'; ?></td>
                                 <td><?php echo $row['has_overtime'] ? 'Yes' : 'No'; ?></td>
-                                <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                <td><?php
+                                    $et_is_active = $row['status'] === 'Active';
+                                    if (perm_can_edit($pdo, 'hr_employee_type')) {
+                                        $et_to = $et_is_active ? 'Inactive' : 'Active';
+                                        echo '<button type="button" class="badge border-0 ' . ($et_is_active ? 'bg-success' : 'bg-secondary') . '" title="Click to make ' . $et_to . '" onclick="return wcRowAction(\'index.php?page=hr_employee_type\', \'toggle_status\', ' . (int) $row['id'] . ', \'স্ট্যাটাস ' . $et_to . ' করবেন?\');">' . ($et_is_active ? 'Active' : 'Inactive') . '</button>';
+                                    } else {
+                                        echo $et_is_active ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>';
+                                    }
+                                ?></td>
                                 <td class="text-nowrap">
                                     <a href="index.php?page=hr_employee_type&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View / Edit"><i class="fa-solid fa-eye"></i></a>
                                     <a href="index.php?page=hr_employee_type&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>

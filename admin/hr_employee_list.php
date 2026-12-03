@@ -26,6 +26,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_employee'])) {
     exit();
 }
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_status'])) {
+    if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+        $_SESSION['el_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+    } else {
+        $id = (int) ($_POST['id'] ?? 0);
+        [$tg_sql, $tg_params] = branch_sql_and('branch_id');
+        $tg_row = $pdo->prepare("SELECT name, employee_id, status FROM employees WHERE id = ?" . $tg_sql);
+        $tg_row->execute(array_merge([$id], $tg_params));
+        $tg_emp = $tg_row->fetch();
+        if (!$tg_emp) {
+            $_SESSION['el_err'] = 'Employee পাওয়া যায়নি।';
+        } else {
+            $tg_new = ($tg_emp['status'] === 'Active') ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE employees SET status = ? WHERE id = ?" . $tg_sql)->execute(array_merge([$tg_new, $id], $tg_params));
+            $_SESSION['el_msg'] = 'Employee স্ট্যাটাস ' . $tg_new . ' করা হয়েছে।';
+            sec_log_activity($pdo, 'HR', 'Update', "Employee স্ট্যাটাস {$tg_new} করা হয়েছে: " . ($tg_emp['name'] ?? "#$id") . (!empty($tg_emp['employee_id']) ? " ({$tg_emp['employee_id']})" : ''));
+        }
+    }
+    header('Location: index.php?page=hr_employee_list' . (($_GET['tab'] ?? '') === 'transport' ? '&tab=transport' : ''));
+    exit();
+}
+
 function elv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
 $hr_role_types = csf_hr_role_types();
@@ -254,7 +276,15 @@ $el_sub = implode(' | ', $el_parts);
                             <td class="fst-italic text-muted"><?php echo elv($row['tracking_id'] ?: '(not set)'); ?></td>
                             <td class="fst-italic text-muted"><?php echo elv($row['rfid_card_no'] ?: '(not set)'); ?></td>
                             <td><?php echo elv($row['mobile']); ?></td>
-                            <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                            <td><?php
+                                $el_is_active = $row['status'] === 'Active';
+                                if (perm_can_edit($pdo, 'hr_employee_list')) {
+                                    $el_to = $el_is_active ? 'Inactive' : 'Active';
+                                    echo '<button type="button" class="badge border-0 ' . ($el_is_active ? 'bg-success' : 'bg-secondary') . '" title="Click to make ' . $el_to . '" onclick="return wcRowAction(\'index.php?page=hr_employee_list' . $tab_qs . '\', \'toggle_status\', ' . (int) $row['id'] . ', \'স্ট্যাটাস ' . $el_to . ' করবেন?\');">' . ($el_is_active ? 'Active' : 'Inactive') . '</button>';
+                                } else {
+                                    echo $el_is_active ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>';
+                                }
+                            ?></td>
                             <td class="text-nowrap no-print">
                                 <a href="index.php?page=hr_employee_view&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View"><i class="fa-solid fa-eye"></i></a>
                                 <a href="index.php?page=hr_employee_add&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
