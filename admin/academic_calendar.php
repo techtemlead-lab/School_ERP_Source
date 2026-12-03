@@ -60,6 +60,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['ac_msg'] = 'নতুন Holiday যোগ করা হয়েছে। এখন থেকে সিস্টেমের সব Working Days ক্যালকুলেশনে এই দিনগুলো বাদ যাবে।';
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $ts_stmt = $pdo->prepare("SELECT holiday_name, status FROM academic_holidays WHERE id = ?");
+        $ts_stmt->execute([$id]);
+        $ts_row = $ts_stmt->fetch();
+        if ($ts_row) {
+            $new_status = $ts_row['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE academic_holidays SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            sec_log_activity($pdo, 'Academic', 'Update', "Holiday স্ট্যাটাস পরিবর্তন: " . $ts_row['holiday_name'] . " → $new_status");
+            $_SESSION['ac_msg'] = 'Holiday স্ট্যাটাস ' . $new_status . ' করা হয়েছে।';
+        }
     } elseif (isset($_POST['delete_holiday'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $del_stmt = $pdo->prepare("SELECT holiday_name FROM academic_holidays WHERE id = ?");
@@ -643,7 +654,13 @@ $view = $_GET['view'] ?? 'list';
                                 <td><?php echo acv($row['end_date']); ?></td>
                                 <td><?php echo $days; ?></td>
                                 <td><span class="badge bg-info text-dark"><?php echo acv($row['holiday_type']); ?></span></td>
-                                <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                <td><?php
+                                    $st_active = $row['status'] === 'Active';
+                                    $st_cls = $st_active ? 'bg-success' : 'bg-secondary';
+                                    $st_lbl = $st_active ? 'Active' : 'Inactive';
+                                    if (perm_can_edit($pdo, 'academic_calendar')): ?>
+                                    <button type="button" class="badge border-0 <?php echo $st_cls; ?>" title="Click to make <?php echo $st_active ? 'Inactive' : 'Active'; ?>" onclick="return wcRowAction('index.php?page=academic_calendar', 'toggle_status', <?php echo (int) $row['id']; ?>, 'স্ট্যাটাস <?php echo $st_active ? 'Inactive' : 'Active'; ?> করবেন?');"><?php echo $st_lbl; ?></button>
+                                    <?php else: ?><span class="badge <?php echo $st_cls; ?>"><?php echo $st_lbl; ?></span><?php endif; ?></td>
                                 <td class="text-nowrap">
                                     <?php if (perm_can_edit($pdo, 'academic_calendar')): ?>
                                     <a href="index.php?page=academic_calendar&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>

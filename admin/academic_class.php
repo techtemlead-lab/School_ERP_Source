@@ -91,6 +91,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             sec_log_activity($pdo, 'Academic', 'Create', "নতুন Class যোগ করা হয়েছে: {$class_name} ({$class_code})");
             $_SESSION['cl_msg'] = 'নতুন Class যোগ করা হয়েছে।';
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $ts_stmt = $pdo->prepare("SELECT class_name, status FROM academic_classes WHERE id = ?");
+        $ts_stmt->execute([$id]);
+        $ts_row = $ts_stmt->fetch();
+        if ($ts_row) {
+            $new_status = $ts_row['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE academic_classes SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            sec_log_activity($pdo, 'Academic', 'Update', "Class স্ট্যাটাস পরিবর্তন: " . $ts_row['class_name'] . " → $new_status");
+            $_SESSION['cl_msg'] = 'Class স্ট্যাটাস ' . $new_status . ' করা হয়েছে।';
+        }
     } elseif (isset($_POST['delete_class'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $del_stmt = $pdo->prepare("SELECT class_name FROM academic_classes WHERE id = ?");
@@ -446,7 +457,13 @@ function clv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                                 <td><?php echo (int) $row['rank']; ?></td>
                                 <td><?php echo clv($row['class_code']); ?></td>
                                 <td><?php echo $row['has_group'] ? 'Yes' : 'No'; ?></td>
-                                <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                <td><?php
+                                    $st_active = $row['status'] === 'Active';
+                                    $st_cls = $st_active ? 'bg-success' : 'bg-secondary';
+                                    $st_lbl = $st_active ? 'Active' : 'Inactive';
+                                    if (perm_can_edit($pdo, 'academic_class')): ?>
+                                    <button type="button" class="badge border-0 <?php echo $st_cls; ?>" title="Click to make <?php echo $st_active ? 'Inactive' : 'Active'; ?>" onclick="return wcRowAction('index.php?page=academic_class', 'toggle_status', <?php echo (int) $row['id']; ?>, 'স্ট্যাটাস <?php echo $st_active ? 'Inactive' : 'Active'; ?> করবেন?');"><?php echo $st_lbl; ?></button>
+                                    <?php else: ?><span class="badge <?php echo $st_cls; ?>"><?php echo $st_lbl; ?></span><?php endif; ?></td>
                                 <td class="text-nowrap">
                                     <a href="index.php?page=academic_class&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View / Edit"><i class="fa-solid fa-eye"></i></a>
                                     <?php if (perm_can_edit($pdo, 'academic_class')): ?>
