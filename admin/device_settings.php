@@ -440,7 +440,8 @@ $form_defaults = $edit_device ?: [
 $branches_list = $pdo->query("SELECT id, short_name FROM branches ORDER BY short_name ASC")->fetchAll();
 
 // সাম্প্রতিক ৫০টা Live Punch Log (থাকলে) — student/employee নাম resolve করে দেখানো হয়
-$recent_logs = $pdo->query(
+[$logBranchSql, $logBranchPar] = branch_sql_and('d.branch_id');
+$recentStmt = $pdo->prepare(
     "SELECT l.*, d.device_name,
         COALESCE(s.name_en, e.name) AS person_name,
         COALESCE(s.student_id, e.employee_id) AS person_code
@@ -448,13 +449,17 @@ $recent_logs = $pdo->query(
      LEFT JOIN attendance_devices d ON d.id = l.device_id
      LEFT JOIN students s ON l.person_type = 'student' AND (s.rfid_card_no = l.person_uid OR s.student_id = l.person_uid OR s.device_serial = l.person_uid OR s.tracking_id = l.person_uid)
      LEFT JOIN employees e ON l.person_type = 'employee' AND (e.rfid_card_no = l.person_uid OR e.employee_id = l.person_uid OR e.device_serial = l.person_uid OR e.tracking_id = l.person_uid)
-     WHERE 1=1 " . branch_sql_and('d.branch_id') . "
+     WHERE 1=1" . $logBranchSql . "
      ORDER BY l.punch_time DESC LIMIT 50"
-)->fetchAll();
+);
+$recentStmt->execute($logBranchPar);
+$recent_logs = $recentStmt->fetchAll();
 
-$pending_count = (int) $pdo->query(
-    "SELECT COUNT(*) FROM device_attendance_logs l LEFT JOIN attendance_devices d ON d.id = l.device_id WHERE l.person_type IS NULL AND l.is_processed = 0 " . branch_sql_and('d.branch_id')
-)->fetchColumn();
+$pendingStmt = $pdo->prepare(
+    "SELECT COUNT(*) FROM device_attendance_logs l LEFT JOIN attendance_devices d ON d.id = l.device_id WHERE l.person_type IS NULL AND l.is_processed = 0" . $logBranchSql
+);
+$pendingStmt->execute($logBranchPar);
+$pending_count = (int) $pendingStmt->fetchColumn();
 
 function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 ?>
