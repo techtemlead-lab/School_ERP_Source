@@ -127,6 +127,18 @@ $edit_id = isset($_GET['edit']) ? (int) $_GET['edit'] : 0;
 $valid_brands    = ['ZKTeco', 'eSSL', 'Hikvision', 'Anviz', 'Realtime', 'ClockOnWork', 'Other'];
 $valid_protocols = ['zkteco_tcp' => 'ZKTeco TCP/UDP (SDK)', 'push_sdk' => 'Push SDK (ADMS)', 'adms' => 'ADMS (HTTP Push)', 'onvif' => 'ONVIF', 'other' => 'Other'];
 
+// "-- No Branch --" দিয়ে সেভ করা ডিভাইস (branch_id NULL) সব branch-এর শেয়ার্ড মেশিন। শুধু
+// branch_sql_and() দিলে কোনো branch সিলেক্ট থাকলে এগুলো লিস্ট থেকে হারিয়ে যেত। দেখা সবাই
+// দেখবে, কিন্তু শেয়ার্ড ডিভাইস বদলানো ($for_write) শুধু Super Admin-এর জন্য।
+function device_branch_scope(string $column, bool $for_write = false): array
+{
+    [$sql, $params] = branch_sql_and($column);
+    if ($params && (!$for_write || branch_is_super_admin())) {
+        return [" AND ($column = ? OR $column IS NULL)", $params];
+    }
+    return [$sql, $params];
+}
+
 // -----------------------------------------------------------
 // একটা Local ডিভাইসের সাথে সরাসরি সংযোগ পরীক্ষা (socket দিয়ে
 // IP:Port খোলা আছে কিনা দেখা) — Cloud ডিভাইসের জন্য API URL এ
@@ -242,7 +254,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['dev_err'] = 'Cloud API Base URL নিরাপদ ও বৈধ HTTP/HTTPS হতে হবে।';
         } else {
             if ($id === 0 && $connection_type === 'local' && $device_serial !== '') {
-                [$dbSql, $dbPar] = branch_sql_and('branch_id');
+                [$dbSql, $dbPar] = device_branch_scope('branch_id', true);
                 $dup = $pdo->prepare("SELECT id FROM attendance_devices WHERE device_serial = ?" . $dbSql . " LIMIT 1");
                 $dup->execute(array_merge([$device_serial], $dbPar));
                 $dup_id = $dup->fetchColumn();
@@ -250,7 +262,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if ($id > 0) {
-                [$ubSql, $ubPar] = branch_sql_and('branch_id');
+                [$ubSql, $ubPar] = device_branch_scope('branch_id', true);
                 $chkOwn = $pdo->prepare("SELECT id FROM attendance_devices WHERE id = ?" . $ubSql . " LIMIT 1");
                 $chkOwn->execute(array_merge([$id], $ubPar));
                 if (!$chkOwn->fetchColumn()) {
@@ -296,7 +308,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     } elseif (isset($_POST['delete_device'])) {
         $id = (int) ($_POST['id'] ?? 0);
-        [$delSql, $delPar] = branch_sql_and('branch_id');
+        [$delSql, $delPar] = device_branch_scope('branch_id', true);
         $del_dev_stmt = $pdo->prepare("SELECT device_name FROM attendance_devices WHERE id = ?" . $delSql . " LIMIT 1");
         $del_dev_stmt->execute(array_merge([$id], $delPar));
         $del_device_name = $del_dev_stmt->fetchColumn();
@@ -312,7 +324,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     } elseif (isset($_POST['toggle_status'])) {
         $id = (int) ($_POST['id'] ?? 0);
-        [$tsSql, $tsPar] = branch_sql_and('branch_id');
+        [$tsSql, $tsPar] = device_branch_scope('branch_id', true);
         $ts_stmt = $pdo->prepare("SELECT device_name, status FROM attendance_devices WHERE id = ?" . $tsSql . " LIMIT 1");
         $ts_stmt->execute(array_merge([$id], $tsPar));
         $ts_row = $ts_stmt->fetch();
@@ -329,7 +341,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     } elseif (isset($_POST['test_connection'])) {
         $id = (int) ($_POST['id'] ?? 0);
-        [$tcSql, $tcPar] = branch_sql_and('branch_id');
+        [$tcSql, $tcPar] = device_branch_scope('branch_id', true);
         $stmt = $pdo->prepare("SELECT * FROM attendance_devices WHERE id = ?" . $tcSql);
         $stmt->execute(array_merge([$id], $tcPar));
         $device = $stmt->fetch();
@@ -357,7 +369,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit();
 
     } elseif (isset($_POST['reprocess_pending'])) {
-        [$rpSql, $rpPar] = branch_sql_and('d.branch_id');
+        [$rpSql, $rpPar] = device_branch_scope('d.branch_id', true);
         $logsStmt = $pdo->prepare("SELECT l.* FROM device_attendance_logs l LEFT JOIN attendance_devices d ON d.id = l.device_id WHERE l.person_type IS NULL AND l.is_processed = 0" . $rpSql . " ORDER BY l.punch_time ASC LIMIT 500");
         $logsStmt->execute($rpPar);
         $logs = $logsStmt->fetchAll();
@@ -415,7 +427,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit();
 
     } elseif (isset($_POST['skip_all_pending'])) {
-        [$skSql, $skPar] = branch_sql_and('d.branch_id');
+        [$skSql, $skPar] = device_branch_scope('d.branch_id', true);
         if ($skSql !== '') {
             $del = $pdo->prepare("DELETE l FROM device_attendance_logs l LEFT JOIN attendance_devices d ON d.id = l.device_id WHERE l.person_type IS NULL AND l.is_processed = 0" . $skSql);
             $del->execute($skPar);
@@ -434,14 +446,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // -----------------------------------------------------------
 // Data fetch
 // -----------------------------------------------------------
-[$devListSql, $devListPar] = branch_sql_and('d.branch_id');
+[$devListSql, $devListPar] = device_branch_scope('d.branch_id');
 $devStmt = $pdo->prepare("SELECT d.*, b.short_name AS branch_name FROM attendance_devices d LEFT JOIN branches b ON b.id = d.branch_id WHERE 1=1" . $devListSql . " ORDER BY d.id DESC");
 $devStmt->execute($devListPar);
 $devices = $devStmt->fetchAll();
 
 $edit_device = null;
 if ($edit_id > 0) {
-    [$edSql, $edPar] = branch_sql_and('branch_id');
+    [$edSql, $edPar] = device_branch_scope('branch_id', true);
     $stmt = $pdo->prepare("SELECT * FROM attendance_devices WHERE id = ?" . $edSql);
     $stmt->execute(array_merge([$edit_id], $edPar));
     $edit_device = $stmt->fetch();
@@ -457,7 +469,7 @@ $form_defaults = $edit_device ?: [
 $branches_list = $pdo->query("SELECT id, short_name FROM branches ORDER BY short_name ASC")->fetchAll();
 
 // সাম্প্রতিক ৫০টা Live Punch Log (থাকলে) — student/employee নাম resolve করে দেখানো হয়
-[$logBranchSql, $logBranchPar] = branch_sql_and('d.branch_id');
+[$logBranchSql, $logBranchPar] = device_branch_scope('d.branch_id');
 $recentStmt = $pdo->prepare(
     "SELECT l.*, d.device_name,
         COALESCE(s.name_en, e.name) AS person_name,
@@ -658,7 +670,7 @@ function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
                                     <tr>
                                         <td>
                                             <strong><?php echo dv($d['device_name']); ?></strong><br>
-                                            <small class="text-muted"><?php echo dv($d['brand']); ?><?php echo $d['device_model'] ? ' / ' . dv($d['device_model']) : ''; ?><?php echo $d['branch_name'] ? ' • ' . dv($d['branch_name']) : ''; ?></small>
+                                            <small class="text-muted"><?php echo dv($d['brand']); ?><?php echo $d['device_model'] ? ' / ' . dv($d['device_model']) : ''; ?><?php echo $d['branch_name'] ? ' • ' . dv($d['branch_name']) : ($d['branch_id'] === null ? ' • Shared (সব branch)' : ''); ?></small>
                                         </td>
                                         <td>
                                             <?php if ($d['connection_type'] === 'cloud'): ?>
@@ -668,8 +680,12 @@ function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
                                             <?php endif; ?>
                                         </td>
                                         <td>
-                                            <?php $dev_active = $d['status'] === 'Active'; ?>
-                                            <?php if (perm_can_edit($pdo, 'device_settings')): ?>
+                                            <?php
+                                            $dev_active = $d['status'] === 'Active';
+                                            // শেয়ার্ড (No Branch) ডিভাইস branch admin শুধু দেখবে — বদলাতে পারবে Super Admin
+                                            $dev_modifiable = $d['branch_id'] !== null || branch_is_super_admin();
+                                            ?>
+                                            <?php if ($dev_modifiable && perm_can_edit($pdo, 'device_settings')): ?>
                                             <form method="POST" action="index.php?page=device_settings" class="d-inline" onsubmit="return confirm('<?php echo $dev_active ? 'ডিভাইসটি Inactive করবেন?' : 'ডিভাইসটি Active করবেন?'; ?>');">
                                                 <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                                 <input type="hidden" name="id" value="<?php echo (int) $d['id']; ?>">
@@ -688,7 +704,7 @@ function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
                                             ?>
                                         </td>
                                         <td class="text-end">
-                                            <?php if (perm_can_edit($pdo, 'device_settings')): ?>
+                                            <?php if ($dev_modifiable && perm_can_edit($pdo, 'device_settings')): ?>
                                             <form method="POST" action="index.php?page=device_settings" class="d-inline">
                                                 <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                                 <input type="hidden" name="id" value="<?php echo (int) $d['id']; ?>">
@@ -696,7 +712,7 @@ function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
                                             </form>
                                             <a href="index.php?page=device_settings&edit=<?php echo (int) $d['id']; ?>" class="btn btn-outline-primary btn-sm">Edit</a>
                                             <?php endif; ?>
-                                            <?php if (perm_can_delete($pdo, 'device_settings')): ?>
+                                            <?php if ($dev_modifiable && perm_can_delete($pdo, 'device_settings')): ?>
                                             <form method="POST" action="index.php?page=device_settings" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                                 <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                                 <input type="hidden" name="id" value="<?php echo (int) $d['id']; ?>">
