@@ -310,6 +310,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header('Location: index.php?page=device_settings');
         exit();
 
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        [$tsSql, $tsPar] = branch_sql_and('branch_id');
+        $ts_stmt = $pdo->prepare("SELECT device_name, status FROM attendance_devices WHERE id = ?" . $tsSql . " LIMIT 1");
+        $ts_stmt->execute(array_merge([$id], $tsPar));
+        $ts_row = $ts_stmt->fetch();
+        if (!$ts_row) {
+            $_SESSION['dev_err'] = 'ডিভাইস খুঁজে পাওয়া যায়নি বা অনুমতি নেই।';
+        } else {
+            $new_status = $ts_row['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE attendance_devices SET status = ? WHERE id = ?" . $tsSql)->execute(array_merge([$new_status, $id], $tsPar));
+            sec_log_activity($pdo, 'Device Settings', 'Update', "ডিভাইসের স্ট্যাটাস {$new_status} করা হয়েছে: {$ts_row['device_name']}");
+            $_SESSION['dev_msg'] = "ডিভাইসের স্ট্যাটাস {$new_status} করা হয়েছে।";
+        }
+        header('Location: index.php?page=device_settings');
+        exit();
+
     } elseif (isset($_POST['test_connection'])) {
         $id = (int) ($_POST['id'] ?? 0);
         [$tcSql, $tcPar] = branch_sql_and('branch_id');
@@ -650,7 +667,18 @@ function dv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
                                                 <span class="badge bg-secondary"><i class="fa-solid fa-network-wired"></i> Local</span>
                                             <?php endif; ?>
                                         </td>
-                                        <td><?php echo $d['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                        <td>
+                                            <?php $dev_active = $d['status'] === 'Active'; ?>
+                                            <?php if (perm_can_edit($pdo, 'device_settings')): ?>
+                                            <form method="POST" action="index.php?page=device_settings" class="d-inline" onsubmit="return confirm('<?php echo $dev_active ? 'ডিভাইসটি Inactive করবেন?' : 'ডিভাইসটি Active করবেন?'; ?>');">
+                                                <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
+                                                <input type="hidden" name="id" value="<?php echo (int) $d['id']; ?>">
+                                                <button type="submit" name="toggle_status" class="badge border-0 <?php echo $dev_active ? 'bg-success' : 'bg-secondary'; ?>" title="Click to make <?php echo $dev_active ? 'Inactive' : 'Active'; ?>"><?php echo $dev_active ? 'Active' : 'Inactive'; ?></button>
+                                            </form>
+                                            <?php else: ?>
+                                            <?php echo $dev_active ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?>
+                                            <?php endif; ?>
+                                        </td>
                                         <td>
                                             <?php
                                             $ls = $d['live_status'];
