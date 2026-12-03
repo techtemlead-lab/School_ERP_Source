@@ -51,6 +51,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 sec_log_activity($pdo, 'Transport', 'Create', "নতুন ট্রান্সপোর্ট রুট তৈরি করা হয়েছে: {$route_name} ({$route_no})");
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $cur_route = tr_scoped($pdo, 'transport_routes', $id);
+        if (!$cur_route) {
+            $_SESSION['tr_err'] = 'রুট খুঁজে পাওয়া যায়নি।';
+        } else {
+            $new_status = $cur_route['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE transport_routes SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            $_SESSION['tr_msg'] = "স্ট্যাটাস {$new_status} করা হয়েছে।";
+            sec_log_activity($pdo, 'Transport', 'Update', "ট্রান্সপোর্ট রুটের স্ট্যাটাস {$new_status} করা হয়েছে: {$cur_route['route_name']} ({$cur_route['route_no']})");
+        }
     } elseif (isset($_POST['delete_route'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $del_route = tr_scoped($pdo, 'transport_routes', $id);
@@ -213,7 +224,18 @@ $vehicles = $__vs->fetchAll();
                             <td><span class="badge bg-primary"><?php echo (int) $row['student_count']; ?></span></td>
                             <td><span class="badge bg-secondary"><?php echo (int) $row['staff_count']; ?></span></td>
                             <td>৳<?php echo number_format((float) $row['monthly_fee'], 2); ?></td>
-                            <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                            <td>
+                                <?php $is_act = $row['status'] === 'Active'; ?>
+                                <?php if (perm_can_edit($pdo, 'transport_routes')): ?>
+                                <form method="POST" action="index.php?page=transport_routes" class="d-inline" onsubmit="return confirm('<?php echo $is_act ? 'স্ট্যাটাস Inactive করবেন?' : 'স্ট্যাটাস Active করবেন?'; ?>');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
+                                    <input type="hidden" name="id" value="<?php echo (int) $row['id']; ?>">
+                                    <button type="submit" name="toggle_status" value="1" class="badge border-0 <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>" title="Click to make <?php echo $is_act ? 'Inactive' : 'Active'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></button>
+                                </form>
+                                <?php else: ?>
+                                <span class="badge <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></span>
+                                <?php endif; ?>
+                            </td>
                             <td class="text-nowrap">
                                 <a href="index.php?page=transport_stops&route_id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="Manage Stops"><i class="fa-solid fa-map-pin"></i></a>
                                 <?php if (perm_action_allowed($pdo, 'transport_routes', 'edit')): ?>

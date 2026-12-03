@@ -74,6 +74,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 sec_log_activity($pdo, 'Promotional', 'Create', "{$added} টি Contact যোগ করা হয়েছে (Group ID: {$group_id})");
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $cur_stmt = $pdo->prepare("SELECT mobile, status FROM promo_contacts WHERE id = ?");
+        $cur_stmt->execute([$id]);
+        $cur_contact = $cur_stmt->fetch();
+        if (!$cur_contact) {
+            $_SESSION['pc_err'] = 'Contact পাওয়া যায়নি।';
+        } else {
+            $new_status = $cur_contact['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE promo_contacts SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            $_SESSION['pc_msg'] = "স্ট্যাটাস {$new_status} করা হয়েছে।";
+            sec_log_activity($pdo, 'Promotional', 'Update', "Contact স্ট্যাটাস {$new_status} করা হয়েছে: {$cur_contact['mobile']}");
+        }
     } elseif (isset($_POST['delete_contact'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $del_contact_row = $pdo->prepare("SELECT mobile FROM promo_contacts WHERE id = ?");
@@ -250,7 +263,14 @@ $view = $_GET['view'] ?? 'list';
                                 <td><?php echo $srl++; ?></td>
                                 <td><?php echo pc_esc($row['group_name'] ?? '-'); ?></td>
                                 <td><?php echo pc_esc($row['mobile']); ?></td>
-                                <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                <td>
+                                    <?php $is_act = $row['status'] === 'Active'; ?>
+                                    <?php if (perm_can_edit($pdo, 'promo_contacts')): ?>
+                                        <button type="button" class="badge border-0 <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>" title="Click to make <?php echo $is_act ? 'Inactive' : 'Active'; ?>" onclick="return wcRowAction('index.php?page=promo_contacts', 'toggle_status', <?php echo (int) $row['id']; ?>, '<?php echo $is_act ? 'স্ট্যাটাস Inactive করবেন?' : 'স্ট্যাটাস Active করবেন?'; ?>');"><?php echo $is_act ? 'Active' : 'Inactive'; ?></button>
+                                    <?php else: ?>
+                                        <span class="badge <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></span>
+                                    <?php endif; ?>
+                                </td>
                                 <td class="text-nowrap">
                                     <?php if (perm_can_delete($pdo, 'promo_contacts')): ?>
                                     <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=promo_contacts', 'delete_contact', <?php echo (int) $row['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>

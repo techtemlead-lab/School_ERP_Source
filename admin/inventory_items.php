@@ -94,6 +94,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
+        if (isset($_POST['toggle_status'])) {
+            $tid = (int) ($_POST['item_id'] ?? 0);
+            $row = inv_scoped_row($pdo, 'inventory_items', $tid, 'id, name, status');
+            if (!$row) {
+                $error_msg = "Item পাওয়া যায়নি!";
+            } else {
+                $new_status = ($row['status'] ?? 'Active') === 'Active' ? 'Inactive' : 'Active';
+                $pdo->prepare("UPDATE inventory_items SET status=? WHERE id=?")->execute([$new_status, $tid]);
+                sec_log_activity($pdo, 'Inventory', 'Update', "Item স্ট্যাটাস {$new_status} করা হয়েছে: {$row['name']} (#{$tid})");
+                $success_msg = "স্ট্যাটাস {$new_status} করা হয়েছে।";
+            }
+        }
+
         if (isset($_POST['delete_item'])) {
             $did = (int) ($_POST['item_id'] ?? 0);
             $row = inv_scoped_row($pdo, 'inventory_items', $did, 'id, name');
@@ -312,7 +325,18 @@ $all_items = $ii_stmt->fetchAll();
                                 <span class="badge <?php echo $low ? 'bg-danger' : 'bg-success'; ?> fs-6"><?php echo (int)$it['stock_qty']; ?></span>
                                 <?php if ($low): ?><br><span class="badge bg-warning text-dark mt-1">Low Stock</span><?php endif; ?>
                             </td>
-                            <td><span class="badge <?php echo ($it['status'] ?? 'Active') === 'Active' ? 'bg-success' : 'bg-secondary'; ?>"><?php echo htmlspecialchars($it['status'] ?? 'Active'); ?></span></td>
+                            <td>
+                                <?php $is_act = ($it['status'] ?? 'Active') === 'Active'; ?>
+                                <?php if (perm_can_edit($pdo, 'inventory_items')): ?>
+                                <form method="POST" class="d-inline" onsubmit="return confirm('<?php echo $is_act ? 'স্ট্যাটাস Inactive করবেন?' : 'স্ট্যাটাস Active করবেন?'; ?>');">
+                                    <?php echo csrf_field(); ?>
+                                    <input type="hidden" name="item_id" value="<?php echo (int)$it['id']; ?>">
+                                    <button type="submit" name="toggle_status" value="1" class="badge border-0 <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>" title="Click to make <?php echo $is_act ? 'Inactive' : 'Active'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></button>
+                                </form>
+                                <?php else: ?>
+                                <span class="badge <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></span>
+                                <?php endif; ?>
+                            </td>
                             <td class="text-nowrap">
                                 <?php if (perm_action_allowed($pdo, 'inventory_items', 'edit')): ?>
                                 <button type="button" class="btn btn-sm btn-outline-primary" onclick='invEditItem(<?php echo json_encode(["id"=>(int)$it["id"],"name"=>$it["name"],"code"=>$it["item_code"],"cat"=>(int)$it["category_id"],"sub"=>(int)$it["subcategory_id"],"unit"=>(int)$it["unit_id"],"cost"=>(float)$it["cost_price"],"price"=>(float)$it["sale_price"],"reorder"=>(int)$it["reorder_level"],"status"=>$it["status"] ?? "Active"], JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_HEX_TAG); ?>)'>Edit</button>

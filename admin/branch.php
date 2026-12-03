@@ -142,6 +142,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        // ব্রাঞ্চের স্ট্যাটাস বদলানো শুধু Super Admin পারে (এডিট ফর্মের নিয়মের মতোই)
+        if (!$is_super_admin) {
+            $_SESSION['branch_err'] = 'ব্রাঞ্চের স্ট্যাটাস বদলানোর অনুমতি শুধু Super Admin-এর আছে।';
+            header('Location: index.php?page=branch');
+            exit();
+        }
+        $id = (int) ($_POST['id'] ?? 0);
+        $cur_stmt = $pdo->prepare("SELECT branch_name, short_name, status FROM branches WHERE id = ?");
+        $cur_stmt->execute([$id]);
+        $cur_branch = $cur_stmt->fetch();
+        if (!$cur_branch) {
+            $_SESSION['branch_err'] = 'ব্রাঞ্চ পাওয়া যায়নি।';
+        } else {
+            $new_status = $cur_branch['status'] === 'Active' ? 'Inactive' : 'Active';
+            $last_active = false;
+            if ($new_status === 'Inactive') {
+                // রিপোর্ট/প্রিন্টের হেডার প্রথম Active ব্রাঞ্চ থেকে আসে — শেষ Active ব্রাঞ্চ বন্ধ করা যাবে না
+                $act_cnt = (int) $pdo->query("SELECT COUNT(*) FROM branches WHERE status = 'Active'")->fetchColumn();
+                $last_active = $act_cnt <= 1;
+            }
+            if ($last_active) {
+                $_SESSION['branch_err'] = 'এটি একমাত্র Active ব্রাঞ্চ, তাই Inactive করা যাবে না।';
+            } else {
+                $pdo->prepare("UPDATE branches SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+                sec_log_activity($pdo, 'Branch', 'Update', "ব্রাঞ্চের স্ট্যাটাস {$new_status} করা হয়েছে: {$cur_branch['branch_name']} ({$cur_branch['short_name']})");
+                $_SESSION['branch_msg'] = "স্ট্যাটাস {$new_status} করা হয়েছে।";
+            }
+        }
     } elseif (isset($_POST['delete_branch'])) {
         if (!$is_super_admin) {
             $_SESSION['branch_err'] = 'ব্রাঞ্চ ডিলিট করার অনুমতি শুধু Super Admin-এর আছে।';
@@ -353,7 +382,18 @@ $show_form = $edit_branch || $add_mode;
                             <td class="small"><?php echo bv($b['fax']); ?></td>
                             <td class="small"><?php echo bv($b['email']); ?></td>
                             <td class="small"><?php echo bv(str_replace(',', ', ', $b['weekly_holidays'])); ?></td>
-                            <td><?php echo $b['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                            <td>
+                                <?php $is_act = $b['status'] === 'Active'; ?>
+                                <?php if ($is_super_admin && perm_can_edit($pdo, 'branch')): ?>
+                                <form method="POST" action="index.php?page=branch" class="d-inline" onsubmit="return confirm('<?php echo $is_act ? 'স্ট্যাটাস Inactive করবেন?' : 'স্ট্যাটাস Active করবেন?'; ?>');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
+                                    <input type="hidden" name="id" value="<?php echo (int) $b['id']; ?>">
+                                    <button type="submit" name="toggle_status" value="1" class="badge border-0 <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>" title="Click to make <?php echo $is_act ? 'Inactive' : 'Active'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></button>
+                                </form>
+                                <?php else: ?>
+                                <span class="badge <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></span>
+                                <?php endif; ?>
+                            </td>
                             <td class="text-end text-nowrap">
                                 <?php if (perm_can_edit($pdo, 'branch')): ?>
                                 <a href="index.php?page=branch&edit=<?php echo (int) $b['id']; ?>" class="btn btn-outline-primary btn-sm">Edit</a>

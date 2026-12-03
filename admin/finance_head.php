@@ -92,6 +92,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         header('Location: index.php?page=finance_head&view=' . ($id > 0 ? 'edit&id=' . $id : 'add'));
         exit();
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $cur_stmt = $pdo->prepare("SELECT ac_code, ac_head, status FROM finance_account_heads WHERE id = ?");
+        $cur_stmt->execute([$id]);
+        $cur_row = $cur_stmt->fetch();
+        if ($cur_row) {
+            $new_status = $cur_row['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE finance_account_heads SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            sec_log_activity($pdo, 'Finance', 'Update', "A/C Head স্ট্যাটাস {$new_status} করা হয়েছে: {$cur_row['ac_code']} - {$cur_row['ac_head']}");
+            $_SESSION['fh_msg'] = "স্ট্যাটাস {$new_status} করা হয়েছে।";
+        } else {
+            $_SESSION['fh_err'] = 'A/C Head পাওয়া যায়নি।';
+        }
+        header('Location: index.php?page=finance_head');
+        exit();
     } elseif (isset($_POST['delete_ac_head'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $child_stmt = $pdo->prepare("SELECT COUNT(*) FROM finance_account_heads WHERE parent_id = ?");
@@ -426,8 +441,15 @@ $fh_auto_code = str_pad((string) (((int) $fh_max_code) + 1), 3, '0', STR_PAD_LEF
                                 <td><?php echo fhv($row['period_type']); ?></td>
                                 <td><?php echo fhv($row['has_child']); ?></td>
                                 <td>
+                                    <?php $fh_can_edit = perm_can_edit($pdo, 'finance_head'); ?>
                                     <?php if ($row['status'] === 'Active'): ?>
-                                        <span class="badge bg-success">Active</span>
+                                        <?php if ($fh_can_edit): ?>
+                                            <button type="button" class="badge border-0 bg-success" title="Click to make Inactive" onclick="return wcRowAction('index.php?page=finance_head', 'toggle_status', <?php echo (int) $row['id']; ?>, 'স্ট্যাটাস Inactive করবেন?');">Active</button>
+                                        <?php else: ?>
+                                            <span class="badge bg-success">Active</span>
+                                        <?php endif; ?>
+                                    <?php elseif ($fh_can_edit): ?>
+                                        <button type="button" class="badge border-0 bg-secondary" title="Click to make Active" onclick="return wcRowAction('index.php?page=finance_head', 'toggle_status', <?php echo (int) $row['id']; ?>, 'স্ট্যাটাস Active করবেন?');">Inactive</button>
                                     <?php else: ?>
                                         <span class="badge bg-secondary">Inactive</span>
                                     <?php endif; ?>

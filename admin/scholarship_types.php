@@ -39,6 +39,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['st_msg'] = 'নতুন স্কলারশিপ টাইপ তৈরি করা হয়েছে।';
             sec_log_activity($pdo, 'Scholarship', 'Create', "নতুন স্কলারশিপ টাইপ তৈরি করা হয়েছে: {$name} ({$category})");
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $cur_stmt = $pdo->prepare("SELECT name, status FROM scholarship_types WHERE id = ?");
+        $cur_stmt->execute([$id]);
+        $cur_type = $cur_stmt->fetch();
+        if (!$cur_type) {
+            $_SESSION['st_err'] = 'স্কলারশিপ টাইপ পাওয়া যায়নি।';
+        } else {
+            $new_status = $cur_type['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE scholarship_types SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            $_SESSION['st_msg'] = "স্ট্যাটাস {$new_status} করা হয়েছে।";
+            sec_log_activity($pdo, 'Scholarship', 'Update', "স্কলারশিপ টাইপের স্ট্যাটাস {$new_status} করা হয়েছে: {$cur_type['name']}");
+        }
     } elseif (isset($_POST['delete_type'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $in_use = $pdo->prepare("SELECT COUNT(*) FROM scholarship_awards WHERE scholarship_type_id = ?");
@@ -133,7 +146,18 @@ $c = $edit_row ?: ['id' => 0, 'name' => '', 'category' => 'Government', 'descrip
                             <td class="fw-bold"><?php echo stv($row['name']); ?></td>
                             <td><?php echo stv(sch_category_label($row['category'])); ?></td>
                             <td class="text-muted small"><?php echo stv($row['description']); ?></td>
-                            <td><span class="badge <?php echo $row['status'] === 'Active' ? 'bg-success' : 'bg-secondary'; ?>"><?php echo stv($row['status']); ?></span></td>
+                            <td>
+                                <?php $is_act = $row['status'] === 'Active'; ?>
+                                <?php if (perm_can_edit($pdo, 'scholarship_types')): ?>
+                                <form method="POST" action="index.php?page=scholarship_types" class="d-inline" onsubmit="return confirm('<?php echo $is_act ? 'স্ট্যাটাস Inactive করবেন?' : 'স্ট্যাটাস Active করবেন?'; ?>');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
+                                    <input type="hidden" name="id" value="<?php echo (int) $row['id']; ?>">
+                                    <button type="submit" name="toggle_status" value="1" class="badge border-0 <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>" title="Click to make <?php echo $is_act ? 'Inactive' : 'Active'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></button>
+                                </form>
+                                <?php else: ?>
+                                <span class="badge <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>"><?php echo stv($row['status']); ?></span>
+                                <?php endif; ?>
+                            </td>
                             <td class="text-nowrap">
                                 <a href="index.php?page=scholarship_types&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
                                 <form method="POST" action="index.php?page=scholarship_types" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
