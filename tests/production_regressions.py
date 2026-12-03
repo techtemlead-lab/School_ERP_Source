@@ -75,6 +75,10 @@ try:
  # branch_sql_and() returns [sql, params]; concatenating it into SQL put a literal "Array" in the query
  s,raw,h=school.get('/admin/index.php?page=device_settings')
  check(s==200 and 'পেজটি লোড করতে সমস্যা হয়েছে।'.encode() not in raw and b'Live Punch' in raw,'device settings page renders live punch logs')
+ # A device saved with "-- No Branch --" (branch_id NULL) is shared and must stay visible while a branch is selected
+ school.get('/admin/index.php?page=device_settings',{'csrf_token':token(raw),'save_device':'1','id':'0','device_name':'CI Shared Device','connection_type':'local','ip_address':'10.0.0.9','port':'4370','status':'Active','branch_id':''})
+ s,raw,h=school.get('/admin/index.php?page=device_settings')
+ check(b'CI Shared Device' in raw,'shared no-branch device stays listed under a selected branch')
  s,raw,h=school.get('/admin/index.php?page=website_notice&view=add');csrf=token(raw)
  boundary='ERPRegression'+secrets.token_hex(6)
  fields={'csrf_token':csrf,'save_notice':'1','id':'0','title':'CI private school upload','notice_date':'2026-10-04','body':'<p>Fictional test data</p>','branch_id':'1'}
