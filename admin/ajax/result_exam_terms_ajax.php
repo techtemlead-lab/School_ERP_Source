@@ -170,7 +170,13 @@ if ($et_model_on) { $rows = rc_term_tree_order($rows); }
                                 <?php echo !empty($row['website_result_publish']) ? 'Published' : 'Hidden'; ?>
                             </button>
                         </td>
-                        <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                        <td><?php
+                            $st_active = $row['status'] === 'Active';
+                            $st_cls = $st_active ? 'bg-success' : 'bg-secondary';
+                            $st_lbl = $st_active ? 'Active' : 'Inactive';
+                            if (perm_can_edit($pdo, 'result_exam_terms')): ?>
+                            <button type="button" class="badge border-0 <?php echo $st_cls; ?>" title="Click to make <?php echo $st_active ? 'Inactive' : 'Active'; ?>" onclick="return wcRowAction('index.php?page=result_exam_terms', 'toggle_status', <?php echo (int) $row['id']; ?>, 'স্ট্যাটাস <?php echo $st_active ? 'Inactive' : 'Active'; ?> করবেন?');"><?php echo $st_lbl; ?></button>
+                            <?php else: ?><span class="badge <?php echo $st_cls; ?>"><?php echo $st_lbl; ?></span><?php endif; ?></td>
                         <td class="text-nowrap">
                             <?php if ($et_model_on && empty($row['parent_term_id']) && in_array($et_model_type, ['nested', 'standalone', 'avg_group'], true)): ?>
                                 <a href="index.php?page=result_exam_terms&view=add&parent=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-success" title="এই Main টার্মের ভেতরে Sub (মাসিক/ক্লাস টেস্ট) যোগ করুন"><i class="fa-solid fa-plus"></i> Sub</a>

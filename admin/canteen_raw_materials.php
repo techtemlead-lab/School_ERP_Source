@@ -82,6 +82,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $mat = canteen_scoped_row($pdo, 'canteen_raw_materials', $id, 'id, name, status');
+        if (!$mat) {
+            $_SESSION['canteen_err'] = 'কাঁচামাল পাওয়া যায়নি (অথবা অন্য branch-এর)।';
+        } else {
+            $new_status = $mat['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE canteen_raw_materials SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            sec_log_activity($pdo, 'Canteen', 'Update', "কাঁচামালের স্ট্যাটাস {$new_status} করা হয়েছে: {$mat['name']}");
+            $_SESSION['canteen_msg'] = "স্ট্যাটাস {$new_status} করা হয়েছে।";
+        }
     } elseif (isset($_POST['save_unit'])) {
         $uname = trim($_POST['unit_name'] ?? '');
         if ($uname !== '') {
@@ -207,7 +218,18 @@ $show_form = $edit_material || $add_mode;
                         <td><?php echo number_format((float) $m['current_stock'], 3); ?></td>
                         <td><?php echo number_format((float) $m['reorder_level'], 3); ?></td>
                         <td>৳<?php echo number_format((float) $m['unit_cost'], 2); ?></td>
-                        <td><?php echo $m['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                        <td>
+                            <?php $is_act = $m['status'] === 'Active'; ?>
+                            <?php if (canteen_can_action('edit')): ?>
+                            <form method="POST" action="index.php?page=canteen_raw_materials" class="d-inline" onsubmit="return confirm('<?php echo $is_act ? 'স্ট্যাটাস Inactive করবেন?' : 'স্ট্যাটাস Active করবেন?'; ?>');">
+                                <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
+                                <input type="hidden" name="id" value="<?php echo (int) $m['id']; ?>">
+                                <button type="submit" name="toggle_status" value="1" class="badge border-0 <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>" title="Click to make <?php echo $is_act ? 'Inactive' : 'Active'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></button>
+                            </form>
+                            <?php else: ?>
+                            <span class="badge <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></span>
+                            <?php endif; ?>
+                        </td>
                         <td class="text-end text-nowrap">
                             <?php if (canteen_can_action('edit')): ?>
                             <a href="index.php?page=canteen_raw_materials&edit=<?php echo (int) $m['id']; ?>" class="btn btn-outline-primary btn-sm">Edit</a>

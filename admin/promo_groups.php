@@ -87,6 +87,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $cur_stmt = $pdo->prepare("SELECT group_name, status FROM promo_groups WHERE id = ?");
+        $cur_stmt->execute([$id]);
+        $cur_group = $cur_stmt->fetch();
+        if (!$cur_group) {
+            $_SESSION['pg_err'] = 'Group পাওয়া যায়নি।';
+        } else {
+            $new_status = $cur_group['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE promo_groups SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            $_SESSION['pg_msg'] = "স্ট্যাটাস {$new_status} করা হয়েছে।";
+            sec_log_activity($pdo, 'Promotional', 'Update', "Group স্ট্যাটাস {$new_status} করা হয়েছে: {$cur_group['group_name']}");
+        }
     } elseif (isset($_POST['delete_group'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $del_group_row = $pdo->prepare("SELECT group_name FROM promo_groups WHERE id = ?");
@@ -257,7 +270,14 @@ $view = $_GET['view'] ?? 'list';
                                 <td><?php if ($row['image_path']): ?><img src="../<?php echo pg_esc($row['image_path']); ?>" style="width:36px;height:36px;object-fit:cover;border-radius:6px;"><?php else: ?>-<?php endif; ?></td>
                                 <td><?php echo pg_esc($row['group_name']); ?></td>
                                 <td><span class="badge bg-info text-dark"><?php echo (int) $row['contact_count']; ?></span></td>
-                                <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                <td>
+                                    <?php $is_act = $row['status'] === 'Active'; ?>
+                                    <?php if (perm_can_edit($pdo, 'promo_groups')): ?>
+                                        <button type="button" class="badge border-0 <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>" title="Click to make <?php echo $is_act ? 'Inactive' : 'Active'; ?>" onclick="return wcRowAction('index.php?page=promo_groups', 'toggle_status', <?php echo (int) $row['id']; ?>, '<?php echo $is_act ? 'স্ট্যাটাস Inactive করবেন?' : 'স্ট্যাটাস Active করবেন?'; ?>');"><?php echo $is_act ? 'Active' : 'Inactive'; ?></button>
+                                    <?php else: ?>
+                                        <span class="badge <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></span>
+                                    <?php endif; ?>
+                                </td>
                                 <td class="text-nowrap">
                                     <?php if (perm_can_edit($pdo, 'promo_groups')): ?>
                                     <a href="index.php?page=promo_groups&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>

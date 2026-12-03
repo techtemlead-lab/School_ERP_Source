@@ -47,6 +47,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['lt_msg'] = 'নতুন Leave Type যোগ করা হয়েছে।';
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $tg_stmt = $pdo->prepare("SELECT title, status FROM leave_types WHERE id = ?");
+        $tg_stmt->execute([$id]);
+        $tg_type = $tg_stmt->fetch();
+        if (!$tg_type) {
+            $_SESSION['lt_err'] = 'Leave Type পাওয়া যায়নি।';
+        } else {
+            $tg_new = ($tg_type['status'] === 'Active') ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE leave_types SET status = ? WHERE id = ?")->execute([$tg_new, $id]);
+            sec_log_activity($pdo, 'Leave', 'Update', "Leave Type স্ট্যাটাস {$tg_new} করা হয়েছে: " . ($tg_type['title'] ?: "#$id"));
+            $_SESSION['lt_msg'] = 'Leave Type স্ট্যাটাস ' . $tg_new . ' করা হয়েছে।';
+        }
     } elseif (isset($_POST['delete_leave_type'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $del_title_stmt = $pdo->prepare("SELECT title FROM leave_types WHERE id = ?");
@@ -233,7 +246,15 @@ $employee_types = $pdo->query("SELECT id, name FROM employee_types WHERE status 
                                 <td><?php echo ltv($row['title']); ?></td>
                                 <td><?php echo ltv($row['short_title']); ?></td>
                                 <td><?php echo (int) $row['leave_days']; ?></td>
-                                <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                <td><?php
+                                    $lt_is_active = $row['status'] === 'Active';
+                                    if (perm_can_edit($pdo, 'leave_types')) {
+                                        $lt_to = $lt_is_active ? 'Inactive' : 'Active';
+                                        echo '<button type="button" class="badge border-0 ' . ($lt_is_active ? 'bg-success' : 'bg-secondary') . '" title="Click to make ' . $lt_to . '" onclick="return wcRowAction(\'index.php?page=leave_types\', \'toggle_status\', ' . (int) $row['id'] . ', \'স্ট্যাটাস ' . $lt_to . ' করবেন?\');">' . ($lt_is_active ? 'Active' : 'Inactive') . '</button>';
+                                    } else {
+                                        echo $lt_is_active ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>';
+                                    }
+                                ?></td>
                                 <td class="text-nowrap">
                                     <a href="index.php?page=leave_types&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View / Edit"><i class="fa-solid fa-eye"></i></a>
                                     <a href="index.php?page=leave_types&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>

@@ -141,6 +141,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $_SESSION['lb_err'] = 'বই সংরক্ষণ করা যায়নি (Book Code ডুপ্লিকেট হতে পারে)।';
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $cur_stmt = $pdo->prepare("SELECT title, book_code, status FROM library_books WHERE id = ?");
+        $cur_stmt->execute([$id]);
+        $cur_book = $cur_stmt->fetch();
+        if (!$cur_book) {
+            $_SESSION['lb_err'] = 'বই খুঁজে পাওয়া যায়নি।';
+        } else {
+            $new_status = $cur_book['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE library_books SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            sec_log_activity($pdo, 'Library', 'Update', "বইয়ের স্ট্যাটাস {$new_status} করা হয়েছে: {$cur_book['title']} (Code: {$cur_book['book_code']})");
+            $_SESSION['lb_msg'] = "স্ট্যাটাস {$new_status} করা হয়েছে।";
+        }
     } elseif (isset($_POST['delete_book'])) {
         $id = (int) ($_POST['id'] ?? 0);
         try {
@@ -405,7 +418,18 @@ $categories = $pdo->query("SELECT id, category_name FROM library_categories WHER
                                 <span class="badge <?php echo $row['available_copies'] > 0 ? 'bg-success' : 'bg-danger'; ?>"><?php echo (int) $row['available_copies']; ?></span>
                                 / <?php echo (int) $row['total_copies']; ?>
                             </td>
-                            <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                            <td>
+                                <?php $is_act = $row['status'] === 'Active'; ?>
+                                <?php if (perm_can_edit($pdo, 'library_books')): ?>
+                                <form method="POST" action="index.php?page=library_books" class="d-inline" onsubmit="return confirm('<?php echo $is_act ? 'স্ট্যাটাস Inactive করবেন?' : 'স্ট্যাটাস Active করবেন?'; ?>');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
+                                    <input type="hidden" name="id" value="<?php echo (int) $row['id']; ?>">
+                                    <button type="submit" name="toggle_status" value="1" class="badge border-0 <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>" title="Click to make <?php echo $is_act ? 'Inactive' : 'Active'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></button>
+                                </form>
+                                <?php else: ?>
+                                <span class="badge <?php echo $is_act ? 'bg-success' : 'bg-secondary'; ?>"><?php echo $is_act ? 'Active' : 'Inactive'; ?></span>
+                                <?php endif; ?>
+                            </td>
                             <td class="text-nowrap">
                                 <?php if ((int) $row['available_copies'] > 0 && perm_page_allowed($pdo, 'library_issue') && perm_action_allowed($pdo, 'library_issue', 'add')): ?>
                                 <a href="index.php?page=library_issue&book_id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-success" title="Issue এই বই"><i class="fa-solid fa-arrow-right-from-bracket"></i></a>

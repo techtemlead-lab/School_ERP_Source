@@ -145,6 +145,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         }
+    } elseif (isset($_POST['toggle_status'])) {
+        if (!$ps_can_edit) {
+            $_SESSION['ps_err'] = 'আপনার Payscale এডিট করার অনুমতি নেই।';
+            header('Location: index.php?page=payroll_employee_payscale');
+            exit();
+        }
+        $id = (int) ($_POST['id'] ?? 0);
+        if (!$id || !ps_branch_ok($pdo, $id)) {
+            $_SESSION['ps_err'] = 'Payscale আপনার Branch-এ পাওয়া যায়নি।';
+        } else {
+            $tg_row = $pdo->prepare("SELECT title, status FROM payroll_payscales WHERE id = ?");
+            $tg_row->execute([$id]);
+            $tg_scale = $tg_row->fetch();
+            if (!$tg_scale) {
+                $_SESSION['ps_err'] = 'Payscale আপনার Branch-এ পাওয়া যায়নি।';
+            } else {
+                $tg_new = ($tg_scale['status'] === 'Active') ? 'Inactive' : 'Active';
+                $pdo->prepare("UPDATE payroll_payscales SET status = ? WHERE id = ?")->execute([$tg_new, $id]);
+                $_SESSION['ps_msg'] = 'Payscale স্ট্যাটাস ' . $tg_new . ' করা হয়েছে।';
+                sec_log_activity($pdo, 'Payroll', 'Update', "Payscale স্ট্যাটাস {$tg_new} করা হয়েছে: " . ($tg_scale['title'] ?: "#$id"));
+            }
+        }
     } elseif (isset($_POST['delete_payscale'])) {
         if (!$ps_can_delete) {
             $_SESSION['ps_err'] = 'আপনার Payscale ডিলিট করার অনুমতি নেই।';
@@ -522,7 +544,15 @@ function psv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                                 <td><?php echo psv($row['employee_type_name'] ?? '—'); ?></td>
                                 <td><?php echo psv($row['grade_name'] ?? '—'); ?></td>
                                 <td><?php echo number_format((float) $row['basic_salary'], 2); ?></td>
-                                <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                <td><?php
+                                    $ps_is_active = $row['status'] === 'Active';
+                                    if ($ps_can_edit) {
+                                        $ps_to = $ps_is_active ? 'Inactive' : 'Active';
+                                        echo '<button type="button" class="badge border-0 ' . ($ps_is_active ? 'bg-success' : 'bg-secondary') . '" title="Click to make ' . $ps_to . '" onclick="return wcRowAction(\'index.php?page=payroll_employee_payscale\', \'toggle_status\', ' . (int) $row['id'] . ', \'স্ট্যাটাস ' . $ps_to . ' করবেন?\');">' . ($ps_is_active ? 'Active' : 'Inactive') . '</button>';
+                                    } else {
+                                        echo $ps_is_active ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>';
+                                    }
+                                ?></td>
                                 <td class="text-nowrap">
                                     <?php if ($ps_can_edit): ?>
                                         <a href="index.php?page=payroll_employee_payscale&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>

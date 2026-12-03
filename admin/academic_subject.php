@@ -228,6 +228,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $q = $_POST['back'] ?? '';
         header('Location: index.php?page=academic_subject' . ($q !== '' ? '&' . preg_replace('/[^A-Za-z0-9_=&%.\-]/', '', $q) : ''));
         exit();
+    } elseif (isset($_POST['toggle_status'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $ts_stmt = $pdo->prepare("SELECT subject_name, status FROM academic_subjects WHERE id = ?");
+        $ts_stmt->execute([$id]);
+        $ts_row = $ts_stmt->fetch();
+        if ($ts_row) {
+            $new_status = $ts_row['status'] === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE academic_subjects SET status = ? WHERE id = ?")->execute([$new_status, $id]);
+            sec_log_activity($pdo, 'Academic', 'Update', "Subject স্ট্যাটাস পরিবর্তন: " . $ts_row['subject_name'] . " → $new_status");
+            $_SESSION['sub_msg'] = 'Subject স্ট্যাটাস ' . $new_status . ' করা হয়েছে।';
+        }
     } elseif (isset($_POST['delete_subject'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $del_stmt = $pdo->prepare("SELECT subject_name FROM academic_subjects WHERE id = ?");
@@ -1027,7 +1038,13 @@ function sjv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
                                 <td><?php echo $row['group_name'] ? sjv($row['group_name']) : 'No Group'; ?></td>
                                 <td><?php echo sjv($row['subject_type']); ?><?php echo (($row['result_block'] ?? 'main') === 'arabic') ? ' <span class="badge bg-success">আরবি</span>' : ''; ?><?php if (sr_norm($row['religion'] ?? '') !== ''): ?> <span class="badge bg-info text-dark"><?php echo htmlspecialchars(sr_norm($row['religion']), ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?></td>
                                 <td><?php echo ($row['subject_type'] === 'Optional') ? 'GP − ' . ($row['optional_count'] !== null ? (int) $row['optional_count'] : 2) : '-'; ?></td>
-                                <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                                <td><?php
+                                    $st_active = $row['status'] === 'Active';
+                                    $st_cls = $st_active ? 'bg-success' : 'bg-secondary';
+                                    $st_lbl = $st_active ? 'Active' : 'Inactive';
+                                    if (perm_can_edit($pdo, 'academic_subject')): ?>
+                                    <button type="button" class="badge border-0 <?php echo $st_cls; ?>" title="Click to make <?php echo $st_active ? 'Inactive' : 'Active'; ?>" onclick="return sjToggleRow(<?php echo (int) $row['id']; ?>, 'স্ট্যাটাস <?php echo $st_active ? 'Inactive' : 'Active'; ?> করবেন?');"><?php echo $st_lbl; ?></button>
+                                    <?php else: ?><span class="badge <?php echo $st_cls; ?>"><?php echo $st_lbl; ?></span><?php endif; ?></td>
                                 <td class="text-nowrap">
                                     <a href="index.php?page=academic_subject&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View / Edit"><i class="fa-solid fa-eye"></i></a>
                                     <a href="index.php?page=academic_subject&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
@@ -1059,6 +1076,19 @@ function sjv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
             <input type="hidden" name="id" id="sjDeleteId">
             <input type="hidden" name="delete_subject" value="1">
         </form>
+        <form method="POST" action="index.php?page=academic_subject" id="sjToggleForm" class="d-none">
+            <?php echo csrf_field(); ?>
+            <input type="hidden" name="id" id="sjToggleId">
+            <input type="hidden" name="toggle_status" value="1">
+        </form>
+        <script>
+            function sjToggleRow(id, msg) {
+                if (!confirm(msg)) return false;
+                document.getElementById('sjToggleId').value = id;
+                document.getElementById('sjToggleForm').submit();
+                return false;
+            }
+        </script>
         <form method="POST" action="index.php?page=academic_subject" id="sjMoveForm" class="d-none">
             <?php echo csrf_field(); ?>
             <input type="hidden" name="id" id="sjMoveId">

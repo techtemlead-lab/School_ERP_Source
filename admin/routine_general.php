@@ -82,6 +82,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_routine'])) {
     }
     header('Location: index.php?page=routine_general');
     exit();
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_status'])) {
+    if (csrf_verify($_POST['csrf_token'] ?? null)) {
+        $rt_ts_id = (int) ($_POST['id'] ?? 0);
+        [$rt_bf, $rt_bp] = branch_sql_and('branch_id');
+        $rt_ts = $pdo->prepare("SELECT status FROM routines WHERE id = ?" . $rt_bf);
+        $rt_ts->execute(array_merge([$rt_ts_id], $rt_bp));
+        $rt_ts_cur = $rt_ts->fetchColumn();
+        if ($rt_ts_cur !== false) {
+            $rt_ts_new = $rt_ts_cur === 'Active' ? 'Inactive' : 'Active';
+            $pdo->prepare("UPDATE routines SET status = ? WHERE id = ?")->execute([$rt_ts_new, $rt_ts_id]);
+            sec_log_activity($pdo, 'Routine', 'Update', "রুটিন স্ট্যাটাস পরিবর্তন: আইডি {$rt_ts_id} → {$rt_ts_new}");
+            $_SESSION['rt_msg'] = 'রুটিন স্ট্যাটাস ' . $rt_ts_new . ' করা হয়েছে।';
+        }
+    }
+    header('Location: index.php?page=routine_general');
+    exit();
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_routine'])) {
     if (csrf_verify($_POST['csrf_token'] ?? null)) {
         $rt_del_id = (int) ($_POST['id'] ?? 0);
@@ -643,7 +659,17 @@ $week_days = ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'
                             <td class="small"><?php echo fmt_time_rt($row['start_time']); ?> - <?php echo fmt_time_rt($row['end_time']); ?></td>
                             <td><?php echo (!empty($row['has_break']) && empty($row['subject_name'])) ? '<b>Break / Tiffin</b>' : rtv($row['subject_name'] ?? '-'); ?></td>
                             <td><?php echo (!empty($row['has_break']) && empty($row['subject_name'])) ? '—' : rtv($row['teacher_name'] ?? '-'); ?></td>
-                            <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
+                            <td><?php
+                                $st_active = $row['status'] === 'Active';
+                                $st_cls = $st_active ? 'bg-success' : 'bg-secondary';
+                                $st_lbl = $st_active ? 'Active' : 'Inactive';
+                                if (perm_can_edit($pdo, 'routine_general')): ?>
+                                <form method="POST" action="index.php?page=routine_general" class="d-inline" onsubmit="return confirm('স্ট্যাটাস <?php echo $st_active ? 'Inactive' : 'Active'; ?> করবেন?');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
+                                    <input type="hidden" name="id" value="<?php echo (int) $row['id']; ?>">
+                                    <button type="submit" name="toggle_status" value="1" class="badge border-0 <?php echo $st_cls; ?>" title="Click to make <?php echo $st_active ? 'Inactive' : 'Active'; ?>"><?php echo $st_lbl; ?></button>
+                                </form>
+                                <?php else: ?><span class="badge <?php echo $st_cls; ?>"><?php echo $st_lbl; ?></span><?php endif; ?></td>
                             <td class="text-end">
                                 <a href="index.php?page=routine_general&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-pen"></i></a>
                                 <form method="POST" action="index.php?page=routine_general" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
