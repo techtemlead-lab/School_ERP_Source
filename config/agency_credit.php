@@ -50,11 +50,29 @@ if (!function_exists('erp_render_agency_footer_credit')) {
 .ttl-credit-wrap {
     position: relative;
     display: inline-flex;
+    flex-direction: column;
     align-items: center;
-    gap: 6px;
+    gap: 2px;
     font-family: inherit;
     z-index: 40;
 }
+.ttl-credit-top-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.ttl-credit-under-url {
+    display: block;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.15;
+    text-decoration: none !important;
+    letter-spacing: 0.15px;
+}
+.ttl-credit-dark .ttl-credit-under-url { color: #94a3b8 !important; }
+.ttl-credit-dark .ttl-credit-under-url:hover { color: #5eead4 !important; }
+.ttl-credit-light .ttl-credit-under-url { color: #16285B !important; }
+.ttl-credit-light .ttl-credit-under-url:hover { color: #0f766e !important; }
 .ttl-credit-prefix {
     font-size: 12px;
     opacity: 0.85;
@@ -246,6 +264,21 @@ if (!function_exists('erp_render_agency_footer_credit')) {
     .ttl-credit-popover {
         display: none !important;
     }
+    .ttl-print-footer {
+        display: block !important;
+        position: fixed !important;
+        bottom: 0 !important;
+        left: 0 !important;
+        right: 0 !important;
+        background: #ffffff !important;
+        border-top: 1px solid #cbd5e1 !important;
+        padding: 3px 8px 0 !important;
+        text-align: right !important;
+        z-index: 9999 !important;
+    }
+}
+.ttl-print-footer {
+    display: none;
 }
 </style>
 <script>
@@ -319,11 +352,14 @@ if (!function_exists('erp_render_agency_footer_credit')) {
         endif;
         ?>
 <span class="ttl-credit-wrap <?php echo $esc($theme_cls); ?>" id="<?php echo $esc($uid); ?>">
-    <span class="ttl-credit-prefix">Developed by</span>
-    <a href="<?php echo $esc($agency_url); ?>" target="_blank" rel="noopener noreferrer" class="ttl-credit-trigger" aria-label="<?php echo $esc($agency_name); ?>" aria-describedby="<?php echo $esc($uid . '_pop'); ?>">
-        <img src="<?php echo $esc($wordmark_url); ?>" alt="TechTeam" class="ttl-credit-wordmark">
-        <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" style="opacity:0.8;flex-shrink:0;" aria-hidden="true"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/><path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0"/></svg>
-    </a>
+    <span class="ttl-credit-top-row">
+        <span class="ttl-credit-prefix">Developed by</span>
+        <a href="<?php echo $esc($agency_url); ?>" target="_blank" rel="noopener noreferrer" class="ttl-credit-trigger" aria-label="<?php echo $esc($agency_name); ?>" aria-describedby="<?php echo $esc($uid . '_pop'); ?>">
+            <img src="<?php echo $esc($wordmark_url); ?>" alt="TechTeam" class="ttl-credit-wordmark">
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" style="opacity:0.8;flex-shrink:0;" aria-hidden="true"><path d="M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m0 1A8 8 0 1 0 8 0a8 8 0 0 0 0 16"/><path d="m8.93 6.588-2.29.287-.082.38.45.083c.294.07.352.176.288.469l-.738 3.468c-.194.897.105 1.319.808 1.319.545 0 1.178-.252 1.465-.598l.088-.416c-.2.176-.492.246-.686.246-.275 0-.375-.193-.304-.533zM9 4.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0"/></svg>
+        </a>
+    </span>
+    <a href="<?php echo $esc($agency_url); ?>" target="_blank" rel="noopener noreferrer" class="ttl-credit-under-url"><?php echo $esc($agency_host); ?></a>
     <div class="ttl-credit-popover" id="<?php echo $esc($uid . '_pop'); ?>" role="tooltip">
         <div class="ttl-pop-head">
             <span class="ttl-pop-logo-pill">
@@ -358,6 +394,7 @@ if (!function_exists('erp_render_agency_footer_credit')) {
         <a href="<?php echo $esc($demo_url); ?>" target="_blank" rel="noopener noreferrer" class="ttl-pop-cta">Get School ERP / Contact Us &rarr;</a>
     </div>
 </span>
+<?php echo erp_render_powered_by_block(['surface' => 'public_website_footer', 'logo_prefix' => $asset_prefix, 'size' => 'full', 'class' => 'ttl-print-footer', 'include_css' => true]); ?>
         <?php
         return trim((string) ob_get_clean());
     }
