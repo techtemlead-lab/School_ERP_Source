@@ -85,7 +85,11 @@ $qr_payload = 'INV|' . $sale['invoice_no'] . '|AMT:' . number_format((float) $sa
         * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
         body { font-family: 'Segoe UI', Tahoma, sans-serif; background: #f1f5f9; padding: 20px; }
         .dt-grayscale { filter: grayscale(100%) contrast(108%); }
-        .invoice-box { max-width: <?php echo $tpl === 'cash_memo_a5' ? '140mm' : ($tpl === 'thermal_80mm' ? '80mm' : '820px'); ?>; margin: 0 auto; background: #fff; padding: <?php echo $tpl === 'thermal_80mm' ? '4mm' : ($tpl === 'cash_memo_a5' ? '18px' : '32px'); ?>; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); position: relative; overflow: hidden; }
+        .invoice-box { max-width: <?php echo $tpl === 'cash_memo_a5' ? '140mm' : ($tpl === 'thermal_80mm' ? '80mm' : '820px'); ?>; margin: 0 auto; background: #fff; padding: <?php echo $tpl === 'thermal_80mm' ? '4mm' : ($tpl === 'cash_memo_a5' ? '18px' : '32px'); ?>; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); position: relative; overflow: hidden; display: flex; flex-direction: column; box-sizing: border-box; min-height: <?php echo $tpl === 'corporate_a4' ? '274mm' : ($tpl === 'cash_memo_a5' ? '190mm' : 'auto'); ?>; }
+        .inv-body-outer { position: relative; flex: 1 1 auto; display: flex; flex-direction: column; }
+        .inv-body-inner { position: relative; z-index: 2; flex: 1 1 auto; display: flex; flex-direction: column; }
+        .inv-bottom-dock { margin-top: auto; width: 100%; padding-top: 10px; break-inside: avoid; page-break-inside: avoid; }
+        .invoice-box .dt-cut-line { margin: 8px 0 !important; }
         .invoice-head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #0d6efd; padding-bottom: 12px; margin-bottom: 16px; }
         .invoice-head h2 { font-weight: 800; color: #0a2540; margin: 0; font-size: <?php echo $tpl === 'cash_memo_a5' ? '17px' : '22px'; ?>; }
         .invoice-head .badge-invoice { text-align: right; }
@@ -100,11 +104,12 @@ $qr_payload = 'INV|' . $sale['invoice_no'] . '|AMT:' . number_format((float) $sa
         .footer-note { text-align: center; color: #94a3b8; font-size: 11px; margin-top: 18px; }
         .pos-80 { font-family: 'Courier New', monospace; font-size: 11px; color: #000; }
         .pos-dash { border-top: 1px dashed #000; margin: 5px 0; }
-        .dual-copy { border: 1.5px solid #334155; border-radius: 6px; padding: 12px 16px; }
+        .dual-copy { border: 1.5px solid #334155; border-radius: 6px; padding: 12px 16px; display: flex; flex-direction: column; min-height: 134mm; box-sizing: border-box; }
         .no-print { max-width: 820px; margin: 0 auto 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
         @media print {
             body { background: #fff; padding: 0; margin: 0; }
-            .invoice-box { box-shadow: none; padding: 0; max-width: <?php echo $tpl === 'thermal_80mm' ? '80mm' : '100%'; ?>; border-radius: 0; }
+            .invoice-box { box-shadow: none; padding: 0; max-width: <?php echo $tpl === 'thermal_80mm' ? '80mm' : '100%'; ?>; border-radius: 0; min-height: <?php echo $tpl === 'corporate_a4' ? '274mm' : ($tpl === 'cash_memo_a5' ? '190mm' : 'auto'); ?>; }
+            .dual-copy { min-height: 134mm !important; }
             .no-print { display: none !important; }
         }
     </style>
@@ -138,10 +143,11 @@ $qr_payload = 'INV|' . $sale['invoice_no'] . '|AMT:' . number_format((float) $sa
 
     <?php
     $render_inv_body = static function (string $copy_lbl = '') use ($sale, $lines, $student_info, $institute_name, $subtotal, $logo_src, $qr_payload, $show_powered, $tpl): string {
+        $pow_sz = ($tpl === 'corporate_a4') ? 'full' : 'half';
         ob_start(); ?>
-        <div style="position:relative;">
+        <div class="inv-body-outer">
             <?php if ($tpl !== 'dual_a4_2up') { echo dt_watermark_html($logo_src ?: null, (string) $institute_name, 0.045); } ?>
-            <div style="position:relative;z-index:2;">
+            <div class="inv-body-inner">
                 <div class="invoice-head">
                     <div class="d-flex align-items-center gap-3">
                         <?php if ($logo_src !== ''): ?><img src="<?php echo ipv($logo_src); ?>" alt="Logo" style="height:<?php echo $tpl === 'dual_a4_2up' ? '40px' : '52px'; ?>; width:auto;object-fit:contain;"><?php endif; ?>
@@ -197,7 +203,10 @@ $qr_payload = 'INV|' . $sale['invoice_no'] . '|AMT:' . number_format((float) $sa
                         <div class="row-line due"><span>Due</span><span>৳<?php echo number_format((float) $sale['due_amount'], 2); ?></span></div>
                     </div>
                 </div>
-                <p class="footer-note mb-0">এই রশিদটি কম্পিউটার-জেনারেটেড। ধন্যবাদ!<?php echo $show_powered ? ' &bull; Powered by TechTeam' : ''; ?></p>
+                <div class="inv-bottom-dock">
+                    <p class="footer-note mb-0">এই রশিদটি কম্পিউটার-জেনারেটেড। ধন্যবাদ!</p>
+                    <?php echo erp_render_powered_by_block(['surface' => 'money_receipt', 'school_pref' => $show_powered, 'logo_prefix' => '../', 'size' => $pow_sz, 'border_top' => true]); ?>
+                </div>
             </div>
         </div>
         <?php return (string) ob_get_clean();
@@ -230,6 +239,7 @@ $qr_payload = 'INV|' . $sale['invoice_no'] . '|AMT:' . number_format((float) $sa
                 <div class="d-flex justify-content-between"><span>Paid / Due:</span><span><?php echo number_format((float) $sale['paid_amount'], 2); ?> / <?php echo number_format((float) $sale['due_amount'], 2); ?></span></div>
                 <div class="text-center mt-2"><?php echo dt_qr_img($qr_payload, 56); ?></div>
                 <div class="text-center mt-1" style="font-size:10px;">Thank you!</div>
+                <?php echo erp_render_powered_by_block(['surface' => 'money_receipt', 'school_pref' => $show_powered, 'logo_prefix' => '../', 'size' => 'pos', 'border_top' => true]); ?>
             </div>
         <?php elseif ($tpl === 'dual_a4_2up'): ?>
             <div class="dual-copy"><?php echo $render_inv_body('Customer Copy'); ?></div>

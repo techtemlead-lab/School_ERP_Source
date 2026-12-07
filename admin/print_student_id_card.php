@@ -465,7 +465,8 @@ $view = $_GET['view'] ?? 'config';
         .idcard.tpl-royal_crest .top-bar { height: 1.5mm; background: linear-gradient(90deg, #b45309, #eab308, #b45309); }
         .idcard.tpl-royal_crest .header { color: #78350f; border-bottom: 0.6pt solid #eab308; padding-bottom: 1mm; display: flex; align-items: center; justify-content: center; gap: 1.5mm; }
         .idcard.tpl-royal_crest .header img.rc-crest { height: 4.5mm; width: auto; }
-        .idcard.tpl-royal_crest .rc-sig-strip { font-size: 5.8pt; color: #78350f; font-weight: 700; text-align: right; padding: 0.6mm 2.8mm 1mm; border-top: 0.4pt dashed #d97706; position: relative; z-index: 2; }
+        .idcard.tpl-royal_crest .rc-sig-strip { font-size: 5.8pt; color: #78350f; font-weight: 700; text-align: right; padding: 5mm 2.8mm 0.8mm; margin-top: auto; position: relative; z-index: 2; }
+        .idcard.tpl-royal_crest .rc-sig-rule { display: inline-block; border-top: 0.4pt dashed #d97706; padding-top: 0.5mm; min-width: 24mm; text-align: center; }
         .idcard.tpl-royal_crest .bottom-bar { background: #78350f; height: 1.8mm; }
 
         /* --- Design 5: Minimal Tech --- */
@@ -518,7 +519,7 @@ $view = $_GET['view'] ?? 'config';
         .idc-back-footer .idc-lost-inst { font-weight: 700; color: #0f172a; font-size: 6.5pt; }
         .idc-back-footer .idc-web-link { color: #1d4ed8; font-weight: 700; }
         .idc-qr-wrap { position: absolute; bottom: 2.6mm; right: 2mm; z-index: 3; background: #fff; border-radius: 1mm; line-height: 0; }
-        .idc-pow { font-size: 5.2pt; color: #64748b; text-align: center; margin-top: 0.5mm; }
+        .idb-sign { border-top: 0.6pt solid #64748b; padding-top: 0.8mm; width: 30mm; margin: 5mm auto 0; font-size: 6.2pt; font-weight: 700; }
     </style>
 
     <div class="no-print d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
@@ -631,7 +632,7 @@ $view = $_GET['view'] ?? 'config';
                     <?php endif; ?>
 
                     <?php if ($g_tpl_style === 'royal_crest'): ?>
-                        <div class="rc-sig-strip">Principal / Authority</div>
+                        <div class="rc-sig-strip"><span class="rc-sig-rule">Principal / Authority</span></div>
                     <?php endif; ?>
                     <div class="bottom-bar"></div>
                 </div>
@@ -678,7 +679,7 @@ $view = $_GET['view'] ?? 'config';
                             <div class="info" style="text-align:center;">
                                 <?php if ($g_establishment): ?><div>Established: <strong><?php echo $g_establishment; ?></strong></div><?php endif; ?>
                                 <?php if ($g_validation_date): ?><div>Valid Until: <strong><?php echo $g_validation_date; ?></strong></div><?php endif; ?>
-                                <div style="border-top:0.6pt solid #64748b; padding-top:0.8mm; width:30mm; margin:3mm auto 0; font-size:6.2pt; font-weight:700;">Authority Signature</div>
+                                <div class="idb-sign">Authority Signature</div>
                             </div>
                         <?php endif; ?>
 
@@ -694,9 +695,7 @@ $view = $_GET['view'] ?? 'config';
                                 <?php if (!empty($inst['email'])): ?><div>Email: <?php echo icv($inst['email']); ?></div><?php endif; ?>
                                 <?php if (!empty($inst['website'])): ?><div class="idc-web-link">Web: <?php echo icv($inst['website']); ?></div><?php endif; ?>
                             </div>
-                            <?php if ($show_powered): ?>
-                                <div class="idc-pow">Powered by TechTeam</div>
-                            <?php endif; ?>
+                            <?php echo erp_render_powered_by_block(['surface' => 'id_card', 'school_pref' => $school_pow, 'size' => 'micro', 'align' => 'center']); ?>
                         </div>
                     </div>
                     <?php if ($g_show_qr && $g_qr_side === 'Back'): ?>

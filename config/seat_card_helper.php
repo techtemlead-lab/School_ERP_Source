@@ -31,9 +31,10 @@ if (!function_exists('sc_css')) {
     function sc_css(string $template = 'modern_card'): string
     {
         $tpl = sc_normalize_seat_template($template);
-        $css = <<<'CSS'
-<style>
-@page { size: A4 portrait; margin: 0; }
+        $page_css = $tpl === 'room_matrix'
+            ? '@page { size: A4 portrait; margin: 8mm 8mm 14mm 8mm; }'
+            : '@page { size: A4 portrait; margin: 0; }';
+        $css = '<style>' . "\n" . $page_css . "\n" . <<<'CSS'
 @media print {
     /* অ্যাডমিন/স্টুডেন্ট লেআউট ও ব্রাউজার হেডার-ফুটার প্রিন্টে বাদ — শুধু সিট কার্ড ছাপা হবে */
     .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer, .sidebar-overlay { display: none !important; }
@@ -47,6 +48,7 @@ if (!function_exists('sc_css')) {
     .sc-page-10up:last-child, .sc-page-8up:last-child { page-break-after: auto; break-after: auto; }
     .sc-room-block { box-shadow: none !important; border: 1px solid #94a3b8 !important; page-break-inside: avoid; break-inside: avoid; }
     .sc-room-block + .sc-room-block { page-break-before: always; break-before: page; }
+    .sc-rm-foot { position: fixed !important; bottom: 0 !important; left: 0 !important; right: 0 !important; background: #ffffff !important; border-top: 1px solid #cbd5e1 !important; padding: 3px 2px 0 !important; margin: 0 !important; z-index: 9999 !important; }
 }
 .sc-grid { display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: 16px; }
 .seatcard {
@@ -294,11 +296,11 @@ if (!function_exists('sc_card')) {
             </div>
             <div class="sc-foot">
                 <div class="sc-sid"><span><?php echo $is_adm ? 'Applicant ID' : 'Student ID'; ?></span><b><?php echo sc_e($d['student_id'] ?? ''); ?></b></div>
-                <?php if ($show_powered): ?>
-                <div class="sc-brand">
-                    <span class="sc-pow-lbl">Powered by</span>
-                    <img class="sc-pow-logo" src="../assets/techteam-logo.svg" alt="TechTeam">
-                </div>
+                <?php
+                $sc_pow_html = erp_render_powered_by_block(['surface' => 'seat_plan', 'school_pref' => $school_pow, 'size' => 'pos', 'align' => 'right']);
+                if ($sc_pow_html !== ''):
+                ?>
+                <div style="flex:0 0 auto;"><?php echo $sc_pow_html; ?></div>
                 <?php endif; ?>
             </div>
         </div>
@@ -350,10 +352,13 @@ if (!function_exists('sc_card_ribbon_10up')) {
                 <div class="sc-rib-kv"><span><?php echo $is_adm ? 'App. No' : 'Roll'; ?>: </span><b><?php echo sc_e(($d['roll'] ?? '') ?: '-'); ?></b></div>
                 <div class="sc-rib-kv"><span>Section: </span><b><?php echo sc_e(($d['section'] ?? '') ?: '-'); ?></b></div>
             </div>
-            <div class="sc-rib-foot">
+            <div class="sc-rib-foot" style="align-items:flex-end;">
                 <span>Shift: <strong><?php echo sc_e(($d['shift'] ?? '') ?: '—'); ?></strong></span>
-                <?php if ($show_powered): ?>
-                <span class="sc-rib-pow"><em>Powered by</em> <img src="../assets/techteam-logo.svg" alt="TechTeam"></span>
+                <?php
+                $sc_pow_html = erp_render_powered_by_block(['surface' => 'seat_plan', 'school_pref' => $school_pow, 'size' => 'pos', 'align' => 'right']);
+                if ($sc_pow_html !== ''):
+                ?>
+                <span style="flex:0 0 auto;"><?php echo $sc_pow_html; ?></span>
                 <?php endif; ?>
             </div>
         </div>
@@ -405,10 +410,13 @@ if (!function_exists('sc_card_bench_bold_8up')) {
                 </div>
                 <?php endif; ?>
             </div>
-            <div class="sc-bench-foot">
+            <div class="sc-bench-foot" style="align-items:flex-end;">
                 <span>ID: <?php echo sc_e(($d['student_id'] ?? '') ?: '—'); ?></span>
-                <?php if ($show_powered): ?>
-                <span class="sc-rib-pow"><em>Powered by</em> <img src="../assets/techteam-logo.svg" alt="TechTeam"></span>
+                <?php
+                $sc_pow_html = erp_render_powered_by_block(['surface' => 'seat_plan', 'school_pref' => $school_pow, 'size' => 'pos', 'align' => 'right']);
+                if ($sc_pow_html !== ''):
+                ?>
+                <span style="flex:0 0 auto;"><?php echo $sc_pow_html; ?></span>
                 <?php endif; ?>
             </div>
         </div>
@@ -485,8 +493,9 @@ if (!function_exists('sc_render_seat_plan')) {
                 }
                 $html .= '</tbody></table>';
                 $html .= '<div class="sc-rm-foot"><span>Printed: ' . sc_e(date('d/m/Y')) . '</span>';
-                if ($show_powered) {
-                    $html .= '<span class="sc-rib-pow"><em>Powered by</em> <img src="../assets/techteam-logo.svg" alt="TechTeam"></span>';
+                $rm_pow_html = erp_render_powered_by_block(['surface' => 'seat_plan', 'school_pref' => $school_pow, 'size' => 'full', 'align' => 'right']);
+                if ($rm_pow_html !== '') {
+                    $html .= '<div style="flex:0 0 auto;">' . $rm_pow_html . '</div>';
                 }
                 $html .= '</div></div>';
             }
@@ -1749,12 +1758,11 @@ if (!function_exists('ac_css')) {
 .admitcard2 .ad-qr img, .admitcard2 .ad-qr canvas { width: 100% !important; height: 100% !important; }
 .admitcard2 .ad-foot {
     display: flex; justify-content: space-between; align-items: flex-end; gap: 10px;
-    padding: 18px 14px 7px; background: #f8fafc; border-top: 1px solid #e2e8f0;
+    padding: 6px 14px 6px; background: #f8fafc;
 }
-.admitcard2 .ad-foot.has-sig-img { padding-top: 5px; }
 .admitcard2 .ad-sign { flex: 1; text-align: center; font-size: 9.5px; color: #475569; }
-.admitcard2 .ad-sign-img { height: 22px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 2px; }
-.admitcard2 .ad-sign-img img { max-height: 20px; max-width: 90px; object-fit: contain; }
+.admitcard2 .ad-sign-img { height: 28px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 2px; }
+.admitcard2 .ad-sign-img img { max-height: 25px; max-width: 90px; object-fit: contain; }
 .admitcard2 .ad-sign-line { border-top: 1px solid #64748b; padding-top: 2px; }
 .admitcard2 .ad-sign-name { font-weight: 700; color: #0f172a; font-size: 9.5px; line-height: 1.15; }
 .admitcard2 .ad-note { text-align: center; font-size: 8.5px; color: #64748b; padding: 0 8px 6px; background: #f8fafc; }
@@ -1834,8 +1842,8 @@ if (!function_exists('ac_css')) {
     display: flex; justify-content: space-between; align-items: flex-end; gap: 36px; padding: 2px 32px 6px;
 }
 .admit-half .ah-sig { width: 40%; text-align: center; }
-.admit-half .ah-sig-img { height: 28px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 2px; }
-.admit-half .ah-sig-img img { max-height: 26px; max-width: 140px; object-fit: contain; }
+.admit-half .ah-sig-img { height: 34px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 2px; }
+.admit-half .ah-sig-img img { max-height: 30px; max-width: 140px; object-fit: contain; }
 .admit-half .ah-sig-line {
     border-top: 1.2px solid #111827; padding-top: 3px; font-size: 11.5px; font-weight: 600; color: #111827;
 }
@@ -1907,9 +1915,10 @@ if (!function_exists('ac_css')) {
 }
 .admit-full .af-msig {
     flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
-    padding: 4px 6px 5px; text-align: center; min-height: 44px;
+    padding: 8px 6px 5px; text-align: center; min-height: 54px;
 }
 .admit-full .af-msig img { max-height: 26px; max-width: 120px; object-fit: contain; margin-bottom: 2px; }
+.admit-full .af-msig-rule { border-top: 1px dashed #334155; padding-top: 3px; min-width: 130px; margin-top: 2px; }
 .admit-full .af-msig-name { font-size: 9.5px; font-weight: 700; color: #0f172a; line-height: 1.15; }
 .admit-full .af-msig-lbl { font-size: 9.5px; font-weight: 700; color: #1f2937; }
 .admit-full .af-col-right { display: flex; flex-direction: column; min-width: 0; }
@@ -2131,8 +2140,8 @@ if (!function_exists('ac_css')) {
     margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; gap: 18px; padding-top: 4px;
 }
 .admit-ornate .ao-sig { width: 155px; text-align: center; }
-.admit-ornate .ao-sig-img { height: 22px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 2px; }
-.admit-ornate .ao-sig-img img { max-height: 20px; max-width: 110px; object-fit: contain; }
+.admit-ornate .ao-sig-img { height: 34px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 2px; }
+.admit-ornate .ao-sig-img img { max-height: 30px; max-width: 110px; object-fit: contain; }
 .admit-ornate .ao-sig-line { border-top: 1.1px solid #334155; padding-top: 2px; font-size: 9.5px; font-weight: 700; color: #1e293b; }
 .admit-ornate .ao-sig-name { font-size: 9px; font-weight: 700; color: #0f172a; line-height: 1.1; }
 .admit-ornate .ao-pow { text-align: center; font-size: 7.5px; color: #64748b; }
@@ -2194,11 +2203,11 @@ if (!function_exists('ac_css')) {
 .admit-m2 .am2-rt-tbl th { background: #e2e8f0; color: #0f172a; font-weight: 700; }
 .admit-m2 .am2-foot {
     margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px;
-    border-top: 1px solid #e2e8f0; padding-top: 4px;
+    padding-top: 4px;
 }
 .admit-m2 .am2-sig { width: 135px; text-align: center; }
-.admit-m2 .am2-sig-img { height: 20px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 1px; }
-.admit-m2 .am2-sig-img img { max-height: 18px; max-width: 100px; object-fit: contain; }
+.admit-m2 .am2-sig-img { height: 34px; display: flex; align-items: flex-end; justify-content: center; margin-bottom: 1px; }
+.admit-m2 .am2-sig-img img { max-height: 30px; max-width: 100px; object-fit: contain; }
 .admit-m2 .am2-sig-line { border-top: 1px solid #334155; padding-top: 2px; font-size: 9px; font-weight: 700; color: #0f172a; }
 .admit-m2 .am2-pow { text-align: center; font-size: 7.5px; color: #64748b; }
 .admit-m2 .am2-pow img { height: 12px; width: auto; display: block; margin: 1px auto 0; }
@@ -2404,7 +2413,12 @@ if (!function_exists('ac_card_half')) {
                 <?php endforeach; ?>
             </div>
             <?php endif; ?>
-            <?php if ($nb_text !== ''): ?><div class="ah-nb"><?php echo sc_e($nb_text); ?></div><?php endif; ?>
+            <?php
+            $school_pow_half = (!isset($S['show_powered_by_classic']) || !empty($S['show_powered_by_classic'])) && (!isset($S['show_powered_by']) || !empty($S['show_powered_by']));
+            $ah_pow_html = erp_render_powered_by_block(['surface' => 'admit_1full_classic', 'school_pref' => $school_pow_half, 'size' => 'half', 'align' => 'right']);
+            ?>
+            <?php if ($nb_text !== ''): ?><div class="ah-nb"<?php echo $ah_pow_html !== '' ? ' style="margin-bottom:4px;"' : ''; ?>><?php echo sc_e($nb_text); ?></div><?php endif; ?>
+            <?php if ($ah_pow_html !== ''): ?><div style="padding:0 12px 5px;<?php echo (!$sigs && $nb_text === '') ? 'margin-top:auto;' : ''; ?>"><?php echo $ah_pow_html; ?></div><?php endif; ?>
         </div></div>
         <?php
         return ob_get_clean();
@@ -2772,14 +2786,11 @@ if (!function_exists('ac_card_full_modern')) {
                     <?php if ($inst !== ''): ?><div style="font-style:italic;">This admit card is the official property of <?php echo sc_e($inst); ?></div><?php endif; ?>
                 </div>
                 <?php
-                $school_pow_mod = !isset($S['show_powered_by_modern']) || !empty($S['show_powered_by_modern']);
-                if (erp_branding_resolve_show('admit_1full_modern', $school_pow_mod)):
+                $school_pow_mod = (!isset($S['show_powered_by_modern']) || !empty($S['show_powered_by_modern'])) && (!isset($S['show_powered_by']) || !empty($S['show_powered_by']));
+                $am_pow_html = erp_render_powered_by_block(['surface' => 'admit_1full_modern', 'school_pref' => $school_pow_mod, 'size' => 'full', 'align' => 'right']);
+                if ($am_pow_html !== ''):
                 ?>
-                <div class="am-foot-right">
-                    <div class="am-pow-lbl">Powered by</div>
-                    <img class="am-pow-logo" src="../assets/techteam-logo.svg" alt="TechTeam">
-                    <div class="am-pow-url">techteamlead.com</div>
-                </div>
+                <div style="flex:0 0 auto;"><?php echo $am_pow_html; ?></div>
                 <?php endif; ?>
             </div>
         </div></div>
@@ -2976,9 +2987,11 @@ if (!function_exists('ac_card_full')) {
                     <?php endif; ?>
                     <?php if (!empty($S['show_sig_principal'])): ?>
                     <div class="af-msig">
-                        <?php if ($H['sig_p_img'] !== ''): ?><img src="<?php echo sc_e($H['sig_p_img']); ?>" alt="Authority Signature"><?php endif; ?>
-                        <?php if ($H['sig_p_name'] !== ''): ?><div class="af-msig-name"><?php echo sc_e($H['sig_p_name']); ?></div><?php endif; ?>
-                        <div class="af-msig-lbl"><?php echo sc_e($sig_principal_lbl); ?></div>
+                        <?php if ($H['sig_p_img'] !== ''): ?><img src="<?php echo sc_e($H['sig_p_img']); ?>" alt="Authority Signature"><?php else: ?><div style="height:28px;"></div><?php endif; ?>
+                        <div class="af-msig-rule">
+                            <?php if ($H['sig_p_name'] !== ''): ?><div class="af-msig-name"><?php echo sc_e($H['sig_p_name']); ?></div><?php endif; ?>
+                            <div class="af-msig-lbl"><?php echo sc_e($sig_principal_lbl); ?></div>
+                        </div>
                     </div>
                     <?php endif; ?>
                 </div>
@@ -3046,14 +3059,11 @@ if (!function_exists('ac_card_full')) {
                     <?php if ($inst !== ''): ?><div style="font-style:italic;">This admit card is the official property of <?php echo sc_e($inst); ?></div><?php endif; ?>
                 </div>
                 <?php
-                $school_pow_cls = !isset($S['show_powered_by_classic']) || !empty($S['show_powered_by_classic']);
-                if (erp_branding_resolve_show('admit_1full_classic', $school_pow_cls)):
+                $school_pow_cls = (!isset($S['show_powered_by_classic']) || !empty($S['show_powered_by_classic'])) && (!isset($S['show_powered_by']) || !empty($S['show_powered_by']));
+                $af_pow_html = erp_render_powered_by_block(['surface' => 'admit_1full_classic', 'school_pref' => $school_pow_cls, 'size' => 'full', 'align' => 'right']);
+                if ($af_pow_html !== ''):
                 ?>
-                <div class="af-foot-right">
-                    <div class="af-pow-lbl">Powered by</div>
-                    <img class="af-pow-logo" src="../assets/techteam-logo.svg" alt="TechTeam">
-                    <div class="af-pow-url">techteamlead.com</div>
-                </div>
+                <div style="flex:0 0 auto;"><?php echo $af_pow_html; ?></div>
                 <?php endif; ?>
             </div>
         </div></div>
@@ -3109,8 +3119,7 @@ if (!function_exists('ac_card_ornate_filigree')) {
 
         $sig_sec_lbl = $H['sig_s_label'] ?: "Class Teacher's Signature";
         $sig_pri_lbl = $H['sig_p_label'] ?: "Headmaster's / Principal Signature";
-        $school_pow = !isset($S['show_powered_by_classic']) || !empty($S['show_powered_by_classic']);
-        $show_powered = erp_branding_resolve_show('admit_1full_classic', $school_pow);
+        $school_pow = (!isset($S['show_powered_by_classic']) || !empty($S['show_powered_by_classic'])) && (!isset($S['show_powered_by']) || !empty($S['show_powered_by']));
 
         $ao_dense_cls = count($subjects) > 9 ? ' ao-dense' : '';
         ob_start(); ?>
@@ -3209,11 +3218,11 @@ if (!function_exists('ac_card_ornate_filigree')) {
                     </div>
                     <?php else: ?><div></div><?php endif; ?>
 
-                    <?php if ($show_powered): ?>
-                    <div class="ao-pow">
-                        <span>Powered by</span>
-                        <img src="../assets/techteam-logo.svg" alt="TechTeam">
-                    </div>
+                    <?php
+                    $ao_pow_html = erp_render_powered_by_block(['surface' => 'admit_1full_classic', 'school_pref' => $school_pow, 'size' => 'half', 'align' => 'center']);
+                    if ($ao_pow_html !== ''):
+                    ?>
+                    <div style="flex:0 0 auto;"><?php echo $ao_pow_html; ?></div>
                     <?php endif; ?>
 
                     <?php if (!empty($S['show_sig_principal'])): ?>
@@ -3273,8 +3282,7 @@ if (!function_exists('ac_card_modern_qr_2up')) {
 
         $sig_sec_lbl = $H['sig_s_label'] ?: 'Class Teacher';
         $sig_pri_lbl = $H['sig_p_label'] ?: 'Principal';
-        $school_pow = !isset($S['show_powered_by_modern']) || !empty($S['show_powered_by_modern']);
-        $show_powered = erp_branding_resolve_show('admit_1full_modern', $school_pow);
+        $school_pow = (!isset($S['show_powered_by_modern']) || !empty($S['show_powered_by_modern'])) && (!isset($S['show_powered_by']) || !empty($S['show_powered_by']));
 
         $am2_dense_cls = count($routine_rows) > 8 ? ' am2-dense' : '';
         ob_start(); ?>
@@ -3359,8 +3367,11 @@ if (!function_exists('ac_card_modern_qr_2up')) {
                 </div>
                 <?php else: ?><div></div><?php endif; ?>
 
-                <?php if ($show_powered): ?>
-                <div class="am2-pow"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"></div>
+                <?php
+                $am2_pow_html = erp_render_powered_by_block(['surface' => 'admit_1full_modern', 'school_pref' => $school_pow, 'size' => 'half', 'align' => 'center']);
+                if ($am2_pow_html !== ''):
+                ?>
+                <div style="flex:0 0 auto;"><?php echo $am2_pow_html; ?></div>
                 <?php endif; ?>
 
                 <?php if (!empty($S['show_sig_principal'])): ?>
@@ -3485,9 +3496,7 @@ if (!function_exists('ac_card')) {
             <div class="ad-foot<?php echo $has_sig_img ? ' has-sig-img' : ''; ?>">
                 <?php foreach ($sigs as $sg): ?>
                 <div class="ad-sign">
-                    <?php if ($has_sig_img): ?>
-                        <div class="ad-sign-img"><?php if ($sg['img'] !== ''): ?><img src="<?php echo sc_e($sg['img']); ?>" alt="Signature"><?php endif; ?></div>
-                    <?php endif; ?>
+                    <div class="ad-sign-img"><?php if ($sg['img'] !== ''): ?><img src="<?php echo sc_e($sg['img']); ?>" alt="Signature"><?php endif; ?></div>
                     <div class="ad-sign-line">
                         <?php if ($sg['name'] !== ''): ?><div class="ad-sign-name"><?php echo sc_e($sg['name']); ?></div><?php endif; ?>
                         <?php echo sc_e($sg['label']); ?>
@@ -3497,6 +3506,13 @@ if (!function_exists('ac_card')) {
             </div>
             <?php endif; ?>
             <?php if ($compact_note !== ''): ?><div class="ad-note"><?php echo sc_e($compact_note); ?></div><?php endif; ?>
+            <?php
+            $school_pow_multi = (!isset($S['show_powered_by_modern']) || !empty($S['show_powered_by_modern'])) && (!isset($S['show_powered_by']) || !empty($S['show_powered_by']));
+            $ad_pow_html = erp_render_powered_by_block(['surface' => 'admit_1full_modern', 'school_pref' => $school_pow_multi, 'size' => 'pos', 'align' => 'right']);
+            if ($ad_pow_html !== ''):
+            ?>
+            <div style="padding:2px 8px 4px;background:#f8fafc;<?php echo (!$sigs && $compact_note === '') ? 'margin-top:auto;' : ''; ?>"><?php echo $ad_pow_html; ?></div>
+            <?php endif; ?>
         </div></div>
         <?php
         return ob_get_clean();

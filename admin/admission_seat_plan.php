@@ -61,7 +61,8 @@ $adsp_inst_name = trim((string) ($adsp_ac_settings['custom_institute_name'] ?? '
     ?: (trim((string) ($adsp_branch['branch_name'] ?? '')) ?: trim((string) ($institute['institute_name'] ?? '')));
 $adsp_logo_path = trim((string) ($adsp_ac_settings['logo_path'] ?? ''))
     ?: trim((string) ($institute['logo_path'] ?? ''));
-$adsp_show_powered = erp_branding_resolve_show('seat_plan', !isset($adsp_ac_settings['show_powered_by_seat']) || !empty($adsp_ac_settings['show_powered_by_seat']));
+$adsp_school_pow = !isset($adsp_ac_settings['show_powered_by_seat']) || !empty($adsp_ac_settings['show_powered_by_seat']);
+$adsp_show_powered = erp_branding_resolve_show('seat_plan', $adsp_school_pow);
 $adsp_templates = [
     'modern_card' => 'Modern Card (QR + Photo)',
     'ribbon_10up' => 'Ribbon Compact (2×5 — 10 Cards/Page)',
@@ -283,11 +284,15 @@ if ($view === 'cards'):
                             <span><strong>Applicant ID :</strong> <?php echo adsp_v($st['student_id']); ?></span>
                         </div>
                     </div>
-                    <?php if ($adsp_show_powered): ?>
-                    <div style="text-align:right;font-size:8px;color:#64748b;margin-top:4px;border-top:1px solid #f1f5f9;padding-top:3px;">
-                        <em>Powered by TechTeam</em>
-                    </div>
-                    <?php endif; ?>
+                    <?php
+                    echo erp_render_powered_by_block([
+                        'surface'     => 'seat_plan',
+                        'school_pref' => $adsp_school_pow,
+                        'size'        => 'pos',
+                        'align'       => 'right',
+                        'border_top'  => true,
+                    ]);
+                    ?>
                 </div>
             <?php endforeach; ?>
         </div>

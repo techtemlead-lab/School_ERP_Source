@@ -5,6 +5,8 @@
 // প্রথম = IN, শেষ = OUT (২টার বেশি/২টা হলে), মাঝেরগুলো = Middle Punch।
 // ম্যাচিং: rfid_card_no / employee_id / tracking_id / device_serial — চারটার যেকোনোটা।
 
+require_once __DIR__ . '/../config/branding_policy.php';
+
 if (!function_exists('ea_uids')) {
     function ea_uids(array $emp): array
     {
@@ -100,6 +102,17 @@ if (!function_exists('ea_print_header')) {
         if ($phone !== '') { echo '<div style="font-size:12px;color:#555;">Phone: ' . $e($phone) . '</div>'; }
         echo '<div style="margin-top:8px;font-weight:700;font-size:14px;color:#334155;">' . $e($title) . '</div></div>';
         if (!$always) { echo '<style>@media print{.ea-print-header{display:block !important;}}</style>'; }
+        static $ea_pow_emitted = false;
+        if (!$ea_pow_emitted) {
+            $ea_pow_emitted = true;
+            echo erp_render_powered_by_block([
+                'surface'     => 'table_print',
+                'size'        => 'full',
+                'fixed_print' => true,
+                'print_only'  => true,
+                'class'       => 'ea-pow-footer',
+            ]);
+        }
     }
 }
 
@@ -118,7 +131,7 @@ if (!function_exists('ea_print_controls')) {
            . ($wrap ? '</div>' : '</span>')
            . '<script>function eaPrint(){var o=document.getElementById("eaOrient").value;var s=document.getElementById("eaPageStyle");'
            . 'if(!s){s=document.createElement("style");s.id="eaPageStyle";document.head.appendChild(s);}'
-           . 's.textContent="@page{size:A4 "+o+";margin:8mm;}";window.print();}</script>';
+           . 's.textContent="@page{size:A4 "+o+";margin:8mm 8mm 14mm 8mm;}";window.print();}</script>';
     }
 }
 
@@ -138,7 +151,7 @@ if (!function_exists('ea_print_css')) {
     {
         $o = $orientation === 'landscape' ? 'landscape' : 'portrait';
         echo '<style>@media print {
-        @page { size: A4 ' . $o . '; margin: 8mm; }
+        @page { size: A4 ' . $o . '; margin: 8mm 8mm 14mm 8mm; }
         html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
         .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, .right-sidebar, footer { display: none !important; }
         .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; width: 100% !important; min-height: 0 !important; }

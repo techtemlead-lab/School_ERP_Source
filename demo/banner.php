@@ -11,7 +11,7 @@ if (!erp_is_demo()) { return; }
 <style>
 body:has(#demo-notice) .sidebar{top:var(--demo-banner-height,80px);height:calc(100vh - var(--demo-banner-height,80px))}
 body:has(#demo-notice) .sticky-top-area{top:var(--demo-banner-height,80px)}
-@media(max-width:767px){
+@media screen and (max-width:767px){
 body:has(#demo-notice) .main-wrapper{margin-left:64px!important;min-width:0}
 body:has(#demo-notice) .sidebar.collapsed{width:64px}
 body:has(#demo-notice) .sidebar:not(.collapsed){width:260px;box-shadow:8px 0 24px #0005}
@@ -19,7 +19,7 @@ body:has(#demo-notice) .content-area{padding:12px}
 body:has(#demo-notice) .card-custom{padding:12px;overflow:auto}
 body:has(#demo-notice) .breadcrumb-bar{flex-wrap:wrap}
 }
-@media print{#demo-notice,.sidebar,.sticky-top-area{display:none!important}.main-wrapper{margin-left:0!important}}
+@media print{#demo-notice,.sidebar,.sticky-top-area{display:none!important}.main-wrapper,body:has(#demo-notice) .main-wrapper{margin-left:0!important}}
 </style>
 <script>
 (function(){const banner=document.getElementById('demo-notice');new ResizeObserver(()=>document.documentElement.style.setProperty('--demo-banner-height',banner.offsetHeight+'px')).observe(banner)})();

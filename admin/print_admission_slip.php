@@ -62,6 +62,7 @@ if ($fr_bid2 !== null) {
 }
 $aps_paper = $aps_layout === 'compact_a5_landscape' ? 'A5' : 'A4';
 $aps_ori   = $aps_layout === 'compact_a5_landscape' ? 'landscape' : 'portrait';
+$is_compact_or_2up = in_array($aps_layout, ['dual_counterfoil', 'compact_a5_landscape'], true);
 ?>
 <style>
     <?php echo dt_page_print_css($aps_paper, $aps_ori, $aps_layout === 'dual_counterfoil' ? 'narrow' : 'normal'); ?>
@@ -75,7 +76,8 @@ $aps_ori   = $aps_layout === 'compact_a5_landscape' ? 'landscape' : 'portrait';
     }
     .aps-wrap { max-width: <?php echo $aps_layout === 'compact_a5_landscape' ? '200mm' : '820px'; ?>; margin: 0 auto; }
     .aps-wrap.dt-grayscale { filter: grayscale(100%) contrast(108%); }
-    .aps-card { background: #fff; border: 1px solid #e0e4e8; border-radius: 6px; padding: <?php echo $aps_layout === 'dual_counterfoil' ? '14px 20px' : '24px 28px'; ?>; position: relative; }
+    .aps-card { background: #fff; border: 1px solid #e0e4e8; border-radius: 6px; padding: <?php echo $aps_layout === 'dual_counterfoil' ? '14px 20px' : '24px 28px'; ?>; position: relative; display: flex; flex-direction: column; box-sizing: border-box; min-height: <?php echo $aps_layout === 'compact_a5_landscape' ? '128mm' : '134mm'; ?>; page-break-inside: avoid; break-inside: avoid; }
+    .aps-wrap .dt-cut-line { margin: 6px 0 !important; }
     .aps-header { text-align: center; }
     .aps-logo { position: absolute; left: 20px; top: 18px; max-width: 56px; max-height: 56px; object-fit: contain; }
     .aps-photo { position: absolute; right: 20px; top: 18px; width: 66px; height: 76px; border: 1px solid #ccc; object-fit: cover; background: #eee; }
@@ -86,14 +88,13 @@ $aps_ori   = $aps_layout === 'compact_a5_landscape' ? 'landscape' : 'portrait';
     table.aps-table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 13px; }
     table.aps-table td { border: 1px solid #d7dde3; padding: <?php echo $aps_layout === 'dual_counterfoil' ? '6px 10px' : '9px 13px'; ?>; }
     table.aps-table td.aps-label { background: #f1f6fb; font-weight: 700; width: 22%; }
-    .aps-sign { text-align: right; margin-top: 20px; padding-top: 5px; border-top: 1px solid #333; width: 210px; margin-left: auto; font-size: 12px; color: #333; }
+    .aps-sign { text-align: center; margin-top: <?php echo $is_compact_or_2up ? '36px' : '46px'; ?>; padding-top: 5px; border-top: 1px solid #333; width: 210px; margin-left: auto; font-size: 12px; color: #333; }
     .aps-card.tpl-modern_executive, .aps-card.tpl-dual_counterfoil, .aps-card.tpl-compact_a5_landscape {
         border: 1.5px solid #cbd5e1; border-top: 5px solid #1e3a8a; border-radius: 8px; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
     }
     .aps-card.tpl-modern_executive table.aps-table td.aps-label,
     .aps-card.tpl-compact_a5_landscape table.aps-table td.aps-label { background: #eff6ff; color: #1e3a8a; }
-    .aps-footer-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 18px; }
-    .aps-powered { margin-top: 8px; text-align: right; font-size: 10px; color: #64748b; }
+    .aps-footer-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: auto; padding-top: 10px; page-break-inside: avoid; break-inside: avoid; }
 </style>
 
 <div class="aps-wrap <?php echo $aps_color === 'grayscale' ? 'dt-grayscale' : ''; ?>">
@@ -102,7 +103,7 @@ $aps_ori   = $aps_layout === 'compact_a5_landscape' ? 'landscape' : 'portrait';
     <a href="index.php?page=admission_applicants" class="btn btn-outline-secondary btn-sm no-print"><i class="fa-solid fa-arrow-left"></i> Applicant List</a>
 <?php else:
     $aps_qr_payload = 'ADMS|' . ($student['student_id'] ?? $id) . '|S:' . ($student['session_name'] ?? '');
-    $render_slip_card = static function (string $copy_lbl = '') use ($aps_layout, $inst, $branch, $student, $aps_qr_payload, $show_powered): string {
+    $render_slip_card = static function (string $copy_lbl = '') use ($aps_layout, $inst, $branch, $student, $aps_qr_payload, $show_powered, $is_compact_or_2up): string {
         $is_classic = ($aps_layout === 'classic');
         ob_start(); ?>
         <div class="aps-card tpl-<?php echo apsv($aps_layout); ?>">
@@ -149,9 +150,9 @@ $aps_ori   = $aps_layout === 'compact_a5_landscape' ? 'landscape' : 'portrait';
                         <div style="font-size:9px;color:#64748b;margin-top:2px;">Verify Slip</div>
                     <?php endif; ?>
                 </div>
-                <div class="aps-sign" style="margin-top:0;">Signature of Authority</div>
+                <div class="aps-sign">Signature of Authority</div>
             </div>
-            <?php if ($show_powered): ?><div class="aps-powered">Powered by TechTeam</div><?php endif; ?>
+            <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $show_powered, 'size' => ($is_compact_or_2up ? 'half' : 'full'), 'class' => 'mt-2']); ?>
         </div>
         <?php return (string) ob_get_clean();
     };

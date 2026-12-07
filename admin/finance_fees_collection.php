@@ -6,6 +6,7 @@
 
 require_once __DIR__ . '/../config/fee_collection_sms.php';    // fc_send_receipt_sms() — কালেকশনের পর Money Receipt লিংকসহ SMS
 require_once __DIR__ . '/../config/fees_period_resolver.php';  // sfc_resolve_period() — ajax/fees_dues_preview_ajax.php-এর সাথে শেয়ার করা
+require_once __DIR__ . '/../config/branding_policy.php';       // erp_render_powered_by_block()
 
 function sfcv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 function sfc_money($n): string { return number_format((float) $n, 2); }
@@ -803,14 +804,27 @@ try { $sfc_inst_name = (string) ($pdo->query("SELECT institute_name FROM institu
     }
 
     // বর্তমান ভিউ (Summary বা Details) প্রিন্ট
+    var sfcPowHtml = <?php echo json_encode(erp_render_powered_by_block(['surface' => 'money_receipt', 'size' => 'full', 'border_top' => true]), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?>;
     function sfcDuePrint() {
         if (!sfcDueState.ok) { return; }
         var w = window.open('', '_blank', 'width=800,height=900');
         if (!w) { alert('পপআপ ব্লক করা আছে — অনুমতি দিন।'); return; }
-        var css = 'body{font-family:Arial,Helvetica,sans-serif;font-size:13px;margin:24px;color:#000}table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:5px 8px}table.table-borderless td,table.table-borderless th{border:0;padding:2px 6px}th{background:#f0f0f0}.text-end{text-align:right}.text-center{text-align:center}.fw-bold{font-weight:bold}.text-danger{color:#c00}.text-success{color:#070}.fs-5{font-size:18px}.sig{margin-top:50px;display:flex;justify-content:space-between}.sig div{border-top:1px solid #000;padding-top:4px;width:30%;text-align:center}';
-        w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Due Statement</title><style>' + css + '</style></head><body>'
-            + sfcDueState.header + (sfcDueState.view === 'details' ? sfcDueState.detailsHtml : sfcDueState.summaryHtml)
-            + '<div class="sig"><div>Guardian</div><div>Accounts</div><div>Principal</div></div></body></html>');
+        var baseHref = window.location.href.split('#')[0].split('?')[0].replace(/[^/]*$/, '');
+        var css = '@page{size:A4 portrait;margin:10mm;}'
+            + '*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}'
+            + 'html,body{font-family:Arial,Helvetica,sans-serif;font-size:13px;margin:0;padding:0;color:#000;}'
+            + '.sfc-print-wrap{min-height:274mm;display:flex;flex-direction:column;}'
+            + 'table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:5px 8px}'
+            + 'table.table-borderless td,table.table-borderless th{border:0;padding:2px 6px}'
+            + 'th{background:#f0f0f0}.text-end{text-align:right}.text-center{text-align:center}.fw-bold{font-weight:bold}.text-danger{color:#c00}.text-success{color:#070}.fs-5{font-size:18px}'
+            + '.sfc-bottom-dock{margin-top:auto;width:100%;break-inside:avoid;page-break-inside:avoid;}'
+            + '.sig{margin-top:auto;padding-top:56px;display:flex;justify-content:space-between;break-inside:avoid;page-break-inside:avoid;}'
+            + '.sig div{border-top:1px solid #000;padding-top:4px;width:30%;text-align:center}';
+        w.document.write('<!doctype html><html><head><meta charset="utf-8"><base href="' + sfcEsc(baseHref) + '"><title>Due Statement</title><style>' + css + '</style></head><body>'
+            + '<div class="sfc-print-wrap">'
+            + '<div>' + sfcDueState.header + (sfcDueState.view === 'details' ? sfcDueState.detailsHtml : sfcDueState.summaryHtml) + '</div>'
+            + '<div class="sfc-bottom-dock"><div class="sig"><div>Guardian</div><div>Accounts</div><div>Principal</div></div>' + sfcPowHtml + '</div>'
+            + '</div></body></html>');
         w.document.close(); w.focus();
         setTimeout(function () { w.print(); }, 300);
     }

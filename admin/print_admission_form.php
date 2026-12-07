@@ -88,6 +88,7 @@ function pf_check(string $label_en, string $label_bn, array $options, ?string $s
 
 <style>
     <?php echo dt_page_print_css($pf_paper, 'portrait', $pf_layout === 'compact_single_page' ? 'narrow' : 'normal'); ?>
+    @page { margin-bottom: 14mm; }
     @media print {
         * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
         .no-print { display: none !important; }
@@ -139,7 +140,6 @@ function pf_check(string $label_en, string $label_bn, array $options, ?string $s
     .print-form-wrap:not(.tpl-classic) .pf-classic-only { display: none !important; }
     .print-form-wrap:not(.tpl-international_dossier) .pf-intl-only { display: none !important; }
     .print-form-wrap:not(.tpl-compact_single_page) .pf-tearoff-only { display: none !important; }
-    .pf-powered { margin-top: 12px; text-align: right; font-size: 10px; color: #64748b; }
 </style>
 
 <div class="no-print d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
@@ -301,13 +301,13 @@ $pf_qr_payload = 'ADMF|' . ($stu ? ($stu['student_id'] ?? $pf_id) : 'BLANK') . '
         <span class="ms-2">[ ] Birth Reg &nbsp; [ ] Prev Marksheet/TC &nbsp; [ ] 2x Photos &nbsp; [ ] Medical Fit</span>
     </div>
 
-    <div class="d-flex justify-content-between mt-5">
+    <div class="d-flex justify-content-between mt-5" style="page-break-inside:avoid;break-inside:avoid;">
         <div class="pf-signature" data-en="Signature of Student" data-bn="শিক্ষার্থীর স্বাক্ষর"></div>
         <div class="pf-signature" data-en="Signature of Guardian" data-bn="অভিভাবকের স্বাক্ষর"></div>
         <div class="pf-signature" data-en="Signature of Teacher" data-bn="শিক্ষকের স্বাক্ষর"></div>
     </div>
 
-    <div class="pf-tearoff-only mt-3">
+    <div class="pf-tearoff-only mt-3" style="page-break-inside:avoid;break-inside:avoid;">
         <?php echo dt_counterfoil_cut_line_svg('TEAR OFF — APPLICANT ACKNOWLEDGEMENT SLIP'); ?>
         <div class="border rounded p-2 d-flex justify-content-between align-items-center small bg-light">
             <div>
@@ -315,13 +315,11 @@ $pf_qr_payload = 'ADMF|' . ($stu ? ($stu['student_id'] ?? $pf_id) : 'BLANK') . '
                 Applicant: <strong><?php echo pv($stu['name_en'] ?? '______________________'); ?></strong> &bull; ID: <strong><?php echo pv($stu['student_id'] ?? '__________'); ?></strong>
             </div>
             <div class="text-end">
-                <div style="border-top:1px solid #333;width:150px;margin-top:18px;padding-top:2px;font-size:11px;text-align:center;">Receiving Officer</div>
+                <div style="border-top:1px solid #333;width:150px;margin-top:40px;padding-top:2px;font-size:11px;text-align:center;">Receiving Officer</div>
             </div>
         </div>
     </div>
-    <?php if ($show_powered): ?>
-        <div class="pf-powered">Powered by TechTeam</div>
-    <?php endif; ?>
+    <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $show_powered, 'size' => 'full', 'fixed_print' => true, 'class' => 'mt-3']); ?>
 </div>
 
 <?php echo dt_qr_script(); ?>

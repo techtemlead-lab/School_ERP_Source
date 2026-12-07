@@ -207,6 +207,8 @@ $GLOBALS['mr_qr_ids'] = [];
         <?php
         $ctx = compact('first', 'rows', 'folio_no', 'total_amount', 'mr_waiver_on', 'mr_wv_office', 'mr_wv_student', 'mr_row_fin', 'total_fee', 'total_waiver', 'period_due_total', 'paid_for_label', 'class_label', 'inst', 'addr_line') + [
             'receipt_template' => $mr_template,
+            'paper_size' => $mr_paper,
+            'copy_count' => count($mr_copies),
             'show_logo' => (int) $mr_settings['show_logo'] === 1,
             'show_signature' => (int) $mr_settings['show_signature'] === 1,
             'show_powered_by' => !isset($mr_settings['show_powered_by']) || !empty($mr_settings['show_powered_by']),

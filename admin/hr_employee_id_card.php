@@ -304,7 +304,9 @@ $can_edit_settings = perm_can_edit($pdo, 'hr_employee_id_card') || perm_can_add(
     .idc-card.idc-portrait .idc-desig { text-align: center; }
     .idc-info { font-size: 6.6pt; line-height: 1.32; color: #1e293b; }
     .idc-banner { background-color: <?php echo idc_esc($accent); ?>; color: #fff; text-align: center; font-weight: 700; padding: 0.8mm 2mm; font-size: 6.8pt; line-height: 1.15; position: relative; z-index: 2; }
-    .idc-sig { text-align: center; padding: 0.7mm 2mm; font-size: 6pt; border-top: 0.4pt solid #e2e8f0; color: #334155; font-weight: 600; margin-top: auto; position: relative; z-index: 2; }
+    .idc-sig-wrap { margin-top: auto; position: relative; z-index: 2; }
+    .idc-sig-space { height: 4.8mm; }
+    .idc-sig { text-align: center; padding: 0.7mm 2mm; font-size: 6pt; border-top: 0.4pt solid #94a3b8; color: #334155; font-weight: 600; position: relative; z-index: 2; }
 
     /* Design 2: Modern Lanyard */
     .idc-card.tpl-modern_lanyard .ml-hero {
@@ -374,7 +376,6 @@ $can_edit_settings = perm_can_edit($pdo, 'hr_employee_id_card') || perm_can_add(
     .idc-back .idc-underline { text-decoration: underline; font-weight: 700; color: #0f172a; }
     .idc-back-logo { width: 8mm; height: 8mm; object-fit: contain; margin: 1mm auto; display: block; }
     .idc-qr-wrap { position: absolute; bottom: 2mm; right: 2mm; z-index: 3; background: #fff; border-radius: 1mm; line-height: 0; }
-    .emp-pow { font-size: 5pt; color: #64748b; margin-top: auto; padding-top: 0.5mm; text-align: center; }
     body.emp-idc-grayscale .idc-card { filter: grayscale(100%) contrast(1.08); }
 
     @media print {
@@ -721,12 +722,15 @@ $can_edit_settings = perm_can_edit($pdo, 'hr_employee_id_card') || perm_can_add(
                         </div>
                     <?php endif; ?>
 
+                    <div class="idc-sig-wrap">
+                        <div class="idc-sig-space"></div>
+                        <div class="idc-sig"><?php echo idc_esc($settings['signature_label'] ?? 'Signature of Headmaster'); ?></div>
+                    </div>
                     <?php if (!empty($settings['show_school_name_front']) && !in_array($eff_style, ['modern_lanyard', 'minimal_tech'], true)): ?>
                         <div class="idc-banner">
                             <?php echo idc_esc($branch['branch_name'] ?? $inst_name); ?>
                         </div>
                     <?php endif; ?>
-                    <div class="idc-sig"><?php echo idc_esc($settings['signature_label'] ?? 'Signature of Headmaster'); ?></div>
                     <?php if (!empty($settings['show_qr']) && ($settings['qr_side'] ?? 'Back') === 'Front'): ?>
                         <div class="idc-qr-wrap"><?php echo dt_qr_img($qr_payload, 44); ?></div>
                     <?php endif; ?>
@@ -754,8 +758,11 @@ $can_edit_settings = perm_can_edit($pdo, 'hr_employee_id_card') || perm_can_add(
                         <?php if (!empty($branch['phone'])): ?><div>Phone : <?php echo idc_esc($branch['phone']); ?></div><?php endif; ?>
                         <?php if (!empty($institute['email'])): ?><div>Email : <?php echo idc_esc($institute['email']); ?></div><?php endif; ?>
                         <?php if (!empty($institute['website'])): ?><div>Web : <?php echo idc_esc($institute['website']); ?></div><?php endif; ?>
-                        <?php if ($show_powered): ?>
-                            <div class="emp-pow">Powered by TechTeam</div>
+                        <?php
+                        $emp_pow_html = erp_render_powered_by_block(['surface' => 'id_card', 'school_pref' => $school_pow, 'size' => 'micro', 'align' => 'center']);
+                        if ($emp_pow_html !== ''):
+                        ?>
+                            <div style="margin-top:auto;padding-top:0.5mm;"><?php echo $emp_pow_html; ?></div>
                         <?php endif; ?>
                     </div>
                     <?php if (!empty($settings['show_qr']) && ($settings['qr_side'] ?? 'Back') === 'Back'): ?>

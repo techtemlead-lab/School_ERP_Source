@@ -12,6 +12,7 @@ erp_session_start();
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/config/branch_scope.php';
 require_once __DIR__ . '/config/permissions.php';
+require_once __DIR__ . '/config/branding_policy.php';
 require_once __DIR__ . '/config/scholarship_application_helpers.php';
 
 require_once __DIR__ . '/config/portal_access.php';
@@ -71,7 +72,7 @@ function sa_box(bool $checked): string { return '<span class="cb">' . ($checked 
         .bar { max-width: 210mm; margin: 0 auto 14px; display: flex; justify-content: flex-end; }
         .page { width: 210mm; min-height: 290mm; margin: 0 auto 20px; background: #fff; padding: 8mm; box-sizing: border-box; box-shadow: 0 0 8px rgba(0,0,0,.15); }
         /* সজ্জিত বর্ডার — ফর্মের নকশার মতো X-প্যাটার্ন */
-        .frame { position: relative; min-height: 274mm; box-sizing: border-box; padding: 6mm 7mm 5mm; display: flex; flex-direction: column;
+        .frame { position: relative; min-height: 277mm; box-sizing: border-box; padding: 6mm 7mm 5mm; display: flex; flex-direction: column;
                  border: 11px solid transparent;
                  border-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='33' height='33'><g stroke='%23222' stroke-width='1.2' fill='none'><path d='M1 1l9 9M10 1l-9 9M12 1l9 9M21 1l-9 9M23 1l9 9M32 1l-9 9M1 12l9 9M10 12l-9 9M23 12l9 9M32 12l-9 9M1 23l9 9M10 23l-9 9M12 23l9 9M21 23l-9 9M23 23l9 9M32 23l-9 9'/></g></svg>") 11 round; }
         .wm { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 120mm; max-height: 120mm; object-fit: contain; opacity: .09; z-index: 0; }
@@ -89,10 +90,10 @@ function sa_box(bool $checked): string { return '<span class="cb">' . ($checked 
         table.kids { width: 100%; border-collapse: collapse; margin: 3px 0 4px; line-height: 1.5; }
         table.kids th, table.kids td { border: 1px solid #000; padding: 3px 6px; font-size: 12.5px; }
         table.kids th { text-align: center; font-weight: 700; }
-        .sign { margin-top: 10px; padding-left: 40px; line-height: 2; }
-        .office { margin-top: auto; border: 1px solid #333; padding: 6px 10px; font-size: 12px; line-height: 1.8; background: rgba(248,250,252,.9); }
+        .sign { margin-top: 50px; padding-left: 40px; line-height: 2; page-break-inside: avoid; break-inside: avoid; }
+        .office { margin-top: 14px; border: 1px solid #333; padding: 6px 10px; font-size: 12px; line-height: 1.8; background: rgba(248,250,252,.9); page-break-inside: avoid; break-inside: avoid; }
         .office .ttl { font-weight: 700; text-decoration: underline; }
-        .foot { display: flex; justify-content: space-between; border-top: 1px solid #5b8db8; margin-top: 8px; padding-top: 4px; font-size: 12px; }
+        .foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; border-top: 1px solid #5b8db8; margin-top: auto; padding-top: 5px; font-size: 12px; }
         @media (max-width: 800px) { body { padding: 8px; overflow-x: auto; } }
         @media print { body { background: #fff; padding: 0; } .bar { display: none; } .page { box-shadow: none; margin: 0; padding: 0; width: auto; min-height: 0; } }
         @page { size: A4 portrait; margin: 8mm; }
@@ -181,13 +182,16 @@ function sa_box(bool $checked): string { return '<span class="cb">' . ($checked 
             <?php endif; ?>
             <?php if ($a['reviewed_at']): ?> · তারিখ <?php echo sa_e(date('d/m/Y', strtotime($a['reviewed_at']))); ?><?php endif; ?>
             <?php if (trim((string) $a['admin_remarks']) !== ''): ?><br>মন্তব্যঃ <?php echo sa_e($a['admin_remarks']); ?><?php endif; ?>
-            <div style="text-align:right;margin-top:14px;"><span style="border-top:1px solid #000;padding:0 20px;">অধ্যক্ষ / কর্তৃপক্ষের স্বাক্ষর</span></div>
+            <div style="text-align:right;margin-top:44px;"><span style="border-top:1px solid #000;padding:0 20px;">অধ্যক্ষ / কর্তৃপক্ষের স্বাক্ষর</span></div>
         </div>
 
         <div class="foot">
-            <span>&#9742; <?php echo sa_e($inst['phone_number'] ?? ''); ?></span>
-            <span><?php echo sa_e($inst['website'] ?? ''); ?></span>
-            <span><?php echo sa_e($inst['email'] ?? ''); ?></span>
+            <div class="d-flex flex-wrap gap-3 align-items-center">
+                <span>&#9742; <?php echo sa_e($inst['phone_number'] ?? ''); ?></span>
+                <span><?php echo sa_e($inst['website'] ?? ''); ?></span>
+                <span><?php echo sa_e($inst['email'] ?? ''); ?></span>
+            </div>
+            <div style="flex:0 0 auto;"><?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'size' => 'full', 'logo_prefix' => '']); ?></div>
         </div>
     </div>
   </div>
