@@ -57,6 +57,7 @@ $pdo->exec(
         enable_merit_tiebreaker TINYINT(1) NOT NULL DEFAULT 1,
         aggregate_result_type VARCHAR(50) NOT NULL DEFAULT 'Terms Wise Percentage',
         report_card_template VARCHAR(50) NOT NULL DEFAULT 'Govt. / MPO',
+        report_card_columns_json TEXT NULL,
         left_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Teacher',
         middle_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Coordinator',
         right_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Headmaster',
@@ -70,6 +71,7 @@ $pdo->exec(
         remarks_progress_color VARCHAR(10) NOT NULL DEFAULT '#00B1E1',
         table_footer_color VARCHAR(10) NOT NULL DEFAULT '#00B1E1',
         fail_part_marks_color VARCHAR(10) NOT NULL DEFAULT '#ff0000',
+        show_powered_by TINYINT(1) NOT NULL DEFAULT 1,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
@@ -99,6 +101,7 @@ $toggle_fields = [
     'show_result_remarks', 'show_working_days_attend_absent', 'show_absent_count',
     'show_discipline_cleanliness', 'show_interpretation', 'show_total_subject_fail_count',
     'show_part_marks_calculation', 'calculate_merit_position_by_marks', 'enable_merit_tiebreaker',
+    'show_powered_by',
 ];
 $text_fields = [
     'left_signature', 'middle_signature', 'right_signature',
@@ -271,6 +274,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $set_parts = [];
         $params = [];
         foreach ($toggle_fields as $f) {
+            if ($f === 'show_powered_by' && !erp_branding_can_school_toggle('report_card')) {
+                continue;
+            }
             $set_parts[] = "$f = ?";
             $params[] = isset($_POST[$f]) && $_POST[$f] === '1' ? 1 : 0;
         }
@@ -287,6 +293,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $set_parts[] = "report_card_template = ?";  $params[] = $report_card_template;
         $set_parts[] = "body_font_style = ?";        $params[] = $body_font_style;
         $set_parts[] = "body_font_size = ?";         $params[] = $body_font_size;
+
+        if (isset($_POST['rc_cols_present']) && $_POST['rc_cols_present'] === '1') {
+            $cur_sid_post = (int) ($pdo->query("SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetchColumn() ?: 0);
+            $avail_cols_post = rc_available_result_columns($pdo, $cur_sid_post);
+            $norm_cols_post  = rc_normalize_selected_columns($_POST['report_card_columns'] ?? [], $avail_cols_post);
+            $set_parts[] = "report_card_columns_json = ?";
+            $params[]    = json_encode($norm_cols_post, JSON_UNESCAPED_UNICODE);
+        }
 
         $sql = "UPDATE exam_result_settings SET " . implode(', ', $set_parts) . " WHERE id = 1";
         $stmt = $pdo->prepare($sql);
@@ -467,6 +481,15 @@ function render_color(string $name, string $label, string $val): void
         render_yn('show_part_marks_calculation', 'Show Part Marks Calculation (%)', $settings['show_part_marks_calculation']);
         render_yn('calculate_merit_position_by_marks', 'Calculate Merit Position By Marks', $settings['calculate_merit_position_by_marks']);
         render_yn('enable_merit_tiebreaker', 'Enable Merit Tie-Breaker (সমান Total-এ ক্রাইটেরিয়া দিয়ে কাটাকাটি)', $settings['enable_merit_tiebreaker']);
+        if (erp_branding_can_school_toggle('report_card')) {
+            render_yn('show_powered_by', 'Show Powered by TechTeam (Report Card / Result Print Footer)', $settings['show_powered_by'] ?? 1);
+        } else {
+            $rc_brand_pol = erp_branding_surface_policy('report_card');
+            echo '<div class="row mb-3 align-items-center yn-row">
+                <div class="col-auto"><span class="badge bg-secondary">' . ($rc_brand_pol === 'force_on' ? 'Locked ON' : 'White-label OFF') . '</span></div>
+                <div class="col text-muted">Show Powered by TechTeam (Controlled by Master Branding Policy)</div>
+            </div>';
+        }
         ?>
         </div>
         <div class="form-text mb-2">
@@ -593,6 +616,55 @@ function render_color(string $name, string $label, string $val): void
             </div>
         </div>
 
+        <?php
+        $rs_avail_cols = rc_available_result_columns($pdo, $current_session_id);
+        $rs_saved_cols = !empty($settings['report_card_columns_json'])
+            ? rc_normalize_selected_columns($settings['report_card_columns_json'], $rs_avail_cols)
+            : rc_default_custom_columns();
+        ?>
+        <div class="row mb-4 align-items-start">
+            <label class="col-sm-3 col-form-label text-end fw-bold">Custom Report Card Columns<br><small class="text-muted fw-normal">(চেকমার্ক অনুযায়ী কলাম নির্বাচন)</small></label>
+            <div class="col-sm-8">
+                <input type="hidden" name="rc_cols_present" value="1">
+                <div class="border rounded p-3 bg-light">
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        <button type="button" class="btn btn-sm btn-outline-primary fw-semibold" onclick="rsApplyRcColPreset(['formative','written','oral','monthly','total'])">
+                            School Preset (Formative, Written, Oral, Monthly, Total)
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-success fw-semibold" onclick="rsApplyRcColPreset(['formative','written','oral','monthly','total','letter_grade','grade_point'])">
+                            School Preset + Grade &amp; GP
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-dark fw-semibold" onclick="rsApplyRcColPreset(['written','mcq','practical','total','letter_grade','grade_point'])">
+                            NCTB Preset (Written, MCQ, Practical, Total, Grade, GP)
+                        </button>
+                    </div>
+                    <div class="mb-2 small fw-bold text-primary">Mark Components (নম্বরের অংশ)</div>
+                    <div class="row g-2 mb-3">
+                        <?php foreach ($rs_avail_cols as $ck => $cmeta): if ($cmeta['group'] !== 'component') continue; ?>
+                            <div class="col-6 col-md-4 col-lg-3">
+                                <div class="form-check">
+                                    <input class="form-check-input rs-rc-col-chk" type="checkbox" name="report_card_columns[]" id="rs_col_<?php echo rsv($ck); ?>" value="<?php echo rsv($ck); ?>" <?php echo in_array($ck, $rs_saved_cols, true) ? 'checked' : ''; ?>>
+                                    <label class="form-check-label small" for="rs_col_<?php echo rsv($ck); ?>"><?php echo rsv($cmeta['label']); ?></label>
+                                </div>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                    <div class="mb-2 small fw-bold text-primary">Summary &amp; Grading Columns</div>
+                    <div class="row g-2">
+                        <?php foreach ($rs_avail_cols as $ck => $cmeta): if ($cmeta['group'] !== 'summary') continue; ?>
+                            <div class="col-6 col-md-4 col-lg-3">
+                                <div class="form-check">
+                                    <input class="form-check-input rs-rc-col-chk" type="checkbox" name="report_card_columns[]" id="rs_col_<?php echo rsv($ck); ?>" value="<?php echo rsv($ck); ?>" <?php echo in_array($ck, $rs_saved_cols, true) ? 'checked' : ''; ?>>
+                                    <label class="form-check-label small" for="rs_col_<?php echo rsv($ck); ?>"><?php echo rsv($cmeta['label']); ?></label>
+                                </div>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                    <div class="form-text mt-2">Select <strong>Custom Column Breakdown</strong> above to use these columns as default on Admin Report Cards, Public Results &amp; Bulk PDF Export.</div>
+                </div>
+            </div>
+        </div>
+
         </div><!-- /templates -->
 
         <div class="rs-pane d-none" data-rs-pane="signatures">
@@ -703,6 +775,13 @@ function ynToggle(btn) {
     if (btn.getAttribute('data-target') === 'enable_merit_tiebreaker_h') {
         document.getElementById('tbPanel').style.display = isYes ? 'none' : '';
     }
+}
+function rsApplyRcColPreset(keys) {
+    var set = {};
+    keys.forEach(function (k) { set[k] = true; });
+    document.querySelectorAll('.rs-rc-col-chk').forEach(function (chk) {
+        chk.checked = !!set[chk.value];
+    });
 }
 
 // ---------------- শতকরা/গড় মডেল: সিলেক্ট করলে ব্যাখ্যা + টার্ম কাঠামোর অবস্থা দেখায় ----------------

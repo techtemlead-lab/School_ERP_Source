@@ -114,6 +114,10 @@ $official_view = !empty($_GET['official']) && (string) $_GET['official'] === '1'
 .sp-rc-official-stage { overflow-x: auto; padding: 6px 2px; }
 @media print {
     .sp-rc-card-shell { border: none !important; box-shadow: none !important; padding: 0 !important; background: transparent !important; }
+    <?php if (!$official_view): ?>
+    @page { size: A4 portrait; margin: 8mm 8mm 14mm 8mm; }
+    .sp-rc-card-shell { padding-bottom: 14mm !important; }
+    <?php endif; ?>
 }
 </style>
 <div class="card-custom sp-rc-card-shell">
@@ -234,6 +238,23 @@ $official_view = !empty($_GET['official']) && (string) $_GET['official'] === '1'
                     </tbody>
                 </table>
             </div>
+            <?php
+            $sp_rc_show_pow = true;
+            try {
+                if ($pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch()) {
+                    rc_ensure_result_settings_schema($pdo);
+                    $sp_pow_val = $pdo->query("SELECT show_powered_by FROM exam_result_settings WHERE id = 1")->fetchColumn();
+                    if ($sp_pow_val !== false) { $sp_rc_show_pow = ((int) $sp_pow_val === 1); }
+                }
+            } catch (Throwable $e) {}
+            echo erp_render_powered_by_block([
+                'surface'     => 'report_card',
+                'school_pref' => $sp_rc_show_pow,
+                'size'        => 'full',
+                'fixed_print' => true,
+                'print_only'  => true,
+            ]);
+            ?>
         <?php endif; ?>
     <?php endif; ?>
 </div>

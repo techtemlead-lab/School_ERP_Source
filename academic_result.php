@@ -333,7 +333,12 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
     .rc-subj-pass { color: #15803d; font-weight: 700; }
     .rc-overall { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; font-size: 16px; font-weight: 700; margin: 18px 0 4px; padding: 14px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0; }
     .no-print button { margin-bottom: 14px; background: var(--navy); color: #fff; border: none; padding: 9px 22px; border-radius: 6px; font-weight: 700; cursor: pointer; }
-    @media print { .top-bar, .header-brand, .navbar, .breaking-news-bar, .hdr-quick-actions, .ar-banner, .no-print, .ar-back, footer, .ps-footer { display: none !important; } .ar-wrap { margin: 0; max-width: 100%; padding: 0; } .ar-card { box-shadow: none; border: none; } }
+    @media print {
+        @page { margin: 8mm 8mm 14mm 8mm; }
+        .top-bar, .header-brand, .navbar, .breaking-news-bar, .hdr-quick-actions, .ar-banner, .no-print, .ar-back, footer, .ps-footer { display: none !important; }
+        .ar-wrap { margin: 0; max-width: 100%; padding: 0 0 14mm 0 !important; }
+        .ar-card { box-shadow: none; border: none; }
+    }
 </style>
 </head>
 <body>
@@ -382,6 +387,135 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
                         <div class="row-line"><div class="lbl"><?php echo t('ar_class_lbl'); ?></div>:&nbsp;<?php echo arv($class_name); ?><?php echo $section_name ? ' (' . arv($section_name) . ($shift_name ? ' — ' . arv($shift_name) : '') . ')' : ''; ?></div>
                     </div>
                     <?php if ($calc['has_subjects']): ?>
+                    <?php
+                    $ar_custom_cols = null;
+                    $ar_avail_cols  = [];
+                    $ar_resolved    = null;
+                    $ar_highest     = [];
+                    try {
+                        if ($pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch()) {
+                            rc_ensure_result_settings_schema($pdo);
+                            $ar_rs = $pdo->query("SELECT report_card_template, report_card_columns_json FROM exam_result_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC) ?: [];
+                            if (($ar_rs['report_card_template'] ?? '') === 'Custom Column Breakdown') {
+                                $ar_avail_cols  = rc_available_result_columns($pdo, $f_session, $f_class, $f_term);
+                                $ar_custom_cols = !empty($ar_rs['report_card_columns_json'])
+                                    ? rc_normalize_selected_columns($ar_rs['report_card_columns_json'], $ar_avail_cols)
+                                    : rc_default_custom_columns();
+                                $ar_stu_id   = (int) ($stu['id'] ?? 0);
+                                $ar_group_id = (int) ($stu['group_id'] ?? 0);
+                                $ar_defs_orig = rc_get_subject_defs($pdo, $f_class, $f_term, $f_part, $ar_group_id);
+                                $ar_sids = array_keys($ar_defs_orig);
+                                $ar_marks_orig = [];
+                                $ar_att_orig = [];
+                                if ($ar_sids) {
+                                    $in_as = implode(',', array_fill(0, count($ar_sids), '?'));
+                                    $amk_sql = "SELECT subject_id, part_id, marks_obtained FROM exam_marks WHERE term_id = ? AND subject_id IN ($in_as) AND student_id = ?";
+                                    $amk_p = array_merge([$f_term], $ar_sids, [$ar_stu_id]);
+                                    if ($f_part > 0) { $amk_sql .= " AND part_id = ?"; $amk_p[] = $f_part; }
+                                    $amk = $pdo->prepare($amk_sql);
+                                    $amk->execute($amk_p);
+                                    foreach ($amk->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                                        $ar_marks_orig[(int) $r['subject_id']][(int) $r['part_id']] = $r['marks_obtained'];
+                                    }
+                                    $aat_sql = "SELECT subject_id, part_id, status FROM exam_attendance_subject WHERE term_id = ? AND subject_id IN ($in_as) AND student_id = ?";
+                                    $aat = $pdo->prepare($aat_sql . ($f_part > 0 ? " AND part_id = ?" : ''));
+                                    $aat->execute($amk_p);
+                                    foreach ($aat->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                                        $ar_att_orig[(int) $r['subject_id']][(int) $r['part_id']] = $r['status'];
+                                    }
+                                    if (in_array('highest_marks', $ar_custom_cols, true)) {
+                                        $ahi_sql = "SELECT subject_id, MAX(total_m) AS hi FROM (SELECT student_id, subject_id, SUM(marks_obtained) AS total_m FROM exam_marks WHERE term_id = ? AND class_id = ? AND subject_id IN ($in_as)" . ($f_part > 0 ? " AND part_id = ?" : '') . " GROUP BY student_id, subject_id) t GROUP BY subject_id";
+                                        $ahi_p = array_merge([$f_term, $f_class], $ar_sids);
+                                        if ($f_part > 0) { $ahi_p[] = $f_part; }
+                                        $ahi = $pdo->prepare($ahi_sql);
+                                        $ahi->execute($ahi_p);
+                                        foreach ($ahi->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                                            $ar_highest[(int) $r['subject_id']] = (float) $r['hi'];
+                                        }
+                                    }
+                                }
+                                $ar_rc_comp = ($f_part === 0) ? rc_term_composition($pdo, $f_term, $f_class) : null;
+                                $ar_comp_marks = [];
+                                if ($ar_rc_comp) {
+                                    [, $ar_cm_all,] = rc_compose_term($pdo, $ar_rc_comp, $f_class, $ar_defs_orig, [$ar_stu_id => $ar_marks_orig], [$ar_stu_id => $ar_att_orig], [$ar_stu_id]);
+                                    $ar_comp_marks = $ar_cm_all[$ar_stu_id] ?? [];
+                                }
+                                $ar_subm_all = ($f_part === 0) ? rc_load_subterm_monthly_marks($pdo, $f_term, $f_class, [$ar_stu_id]) : [];
+                                $ar_resolved = rc_resolve_subject_component_cells(
+                                    $pdo, $f_session, $f_class, $f_term,
+                                    $ar_defs_orig, $ar_marks_orig, $ar_att_orig,
+                                    $ar_rc_comp, $ar_comp_marks, $ar_subm_all[$ar_stu_id] ?? [],
+                                    $ar_custom_cols
+                                );
+                            }
+                        }
+                    } catch (Throwable $e) {
+                        $ar_custom_cols = null;
+                    }
+                    $ar_fmt = static fn($n): string => floor((float) $n) == (float) $n ? number_format((float) $n, 0) : number_format((float) $n, 2);
+                    $ar_summary_keys = ['full_marks', 'highest_marks', 'total', 'percentage', 'letter_grade', 'grade_point', 'gpa', 'remarks'];
+                    ?>
+                    <?php if ($ar_custom_cols !== null): ?>
+                    <table class="rc-subj-table">
+                        <thead>
+                            <tr>
+                                <th><?php echo t('ar_sl_th'); ?></th>
+                                <th><?php echo t('ar_subject_th'); ?></th>
+                                <?php foreach ($ar_custom_cols as $ck):
+                                    $lbl = $ar_avail_cols[$ck]['label'] ?? ucfirst(str_replace('_', ' ', $ck));
+                                    $hint = (!in_array($ck, $ar_summary_keys, true) && isset($ar_resolved['col_full'][$ck]) && $ar_resolved['col_full'][$ck] !== null)
+                                        ? ' (' . $ar_fmt($ar_resolved['col_full'][$ck]) . ')'
+                                        : '';
+                                ?>
+                                    <th><?php echo arv($lbl . $hint); ?></th>
+                                <?php endforeach; ?>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        <?php $ar_n = max(1, count($calc['subject_rows'])); $ar_ri = 0; foreach ($calc['subject_rows'] as $sr):
+                            $sid_s = (int) ($sr['subject_id'] ?? 0);
+                            $nt = !empty($sr['not_taken']);
+                        ?>
+                            <tr>
+                                <td><?php echo (int) $sr['sl']; ?></td>
+                                <td><?php echo arv($sr['name']); ?><?php echo !empty($sr['optional']) ? ' <small style="color:#64748b;">(4th)</small>' : ''; ?></td>
+                                <?php foreach ($ar_custom_cols as $ck): ?>
+                                    <?php if ($ck === 'full_marks'): ?>
+                                        <td><?php echo $nt ? '-' : $ar_fmt($sr['full'] ?? 0); ?></td>
+                                    <?php elseif ($ck === 'highest_marks'): ?>
+                                        <td><?php echo (!$nt && isset($ar_highest[$sid_s])) ? $ar_fmt($ar_highest[$sid_s]) : '—'; ?></td>
+                                    <?php elseif ($ck === 'total'): ?>
+                                        <td><strong><?php echo $nt ? '-' : $ar_fmt($sr['obtained'] ?? 0); ?></strong></td>
+                                    <?php elseif ($ck === 'percentage'): ?>
+                                        <td><?php echo ($nt || ($sr['full'] ?? 0) <= 0) ? '-' : number_format(((float) $sr['obtained'] / (float) $sr['full']) * 100, 1) . '%'; ?></td>
+                                    <?php elseif ($ck === 'letter_grade'): ?>
+                                        <td class="<?php echo !empty($sr['fail']) ? 'rc-subj-fail' : 'rc-subj-pass'; ?>"><?php echo $nt ? '-' : (!empty($sr['fail']) ? 'F' : arv($sr['gl'])); ?></td>
+                                    <?php elseif ($ck === 'grade_point'): ?>
+                                        <td><?php echo $nt ? '-' : number_format((float) ($sr['gp'] ?? 0), 2); ?></td>
+                                    <?php elseif ($ck === 'gpa'): ?>
+                                        <?php if ($ar_ri === 0): ?>
+                                            <td rowspan="<?php echo $ar_n; ?>" style="vertical-align:middle;font-weight:700;"><?php echo $calc['fail'] ? '0.00 (F)' : number_format((float) $calc['gpa'], 2) . ' (' . arv($calc['gl']) . ')'; ?></td>
+                                        <?php endif; ?>
+                                    <?php elseif ($ck === 'remarks'): ?>
+                                        <td class="<?php echo !empty($sr['fail']) ? 'rc-subj-fail' : 'rc-subj-pass'; ?>"><?php echo $nt ? 'Not Taken' : (!empty($sr['fail']) ? t('ar_fail') : t('ar_pass')); ?></td>
+                                    <?php else: ?>
+                                        <?php $cell = $ar_resolved['cells'][$sid_s][$ck] ?? ['value' => null, 'absent' => false, 'applicable' => false, 'full' => 0.0]; ?>
+                                        <?php if ($nt || empty($cell['applicable']) || (float) ($cell['full'] ?? 0) <= 0): ?>
+                                            <td style="color:#94a3b8;">—</td>
+                                        <?php elseif (!empty($cell['absent'])): ?>
+                                            <td class="rc-subj-fail">Ab</td>
+                                        <?php elseif ($cell['value'] === null): ?>
+                                            <td>-</td>
+                                        <?php else: ?>
+                                            <td><?php echo $ar_fmt($cell['value']); ?></td>
+                                        <?php endif; ?>
+                                    <?php endif; ?>
+                                <?php endforeach; ?>
+                            </tr>
+                        <?php $ar_ri++; endforeach; ?>
+                        </tbody>
+                    </table>
+                    <?php else: ?>
                     <table class="rc-subj-table">
                         <thead>
                             <tr>
@@ -406,6 +540,7 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
                         <?php endforeach; ?>
                         </tbody>
                     </table>
+                    <?php endif; ?>
                     <div class="rc-overall">
                         <span><?php echo t('ar_result_lbl'); ?>: <span class="<?php echo $calc['fail'] ? 'badge-fail' : 'badge-pass'; ?>"><?php echo $calc['fail'] ? t('ar_fail') : t('ar_pass'); ?></span></span>
                         <span>Total: <?php echo number_format((float) $calc['obtained_total'], 2); ?> / <?php echo number_format((float) $calc['full_total'], 2); ?></span>

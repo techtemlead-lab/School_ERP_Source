@@ -37,8 +37,10 @@ $pdo->exec(
         show_total_subject_fail_count TINYINT(1) NOT NULL DEFAULT 0,
         show_part_marks_calculation TINYINT(1) NOT NULL DEFAULT 1,
         calculate_merit_position_by_marks TINYINT(1) NOT NULL DEFAULT 0,
+        enable_merit_tiebreaker TINYINT(1) NOT NULL DEFAULT 1,
         aggregate_result_type VARCHAR(50) NOT NULL DEFAULT 'Terms Wise Percentage',
         report_card_template VARCHAR(50) NOT NULL DEFAULT 'Govt. / MPO',
+        report_card_columns_json TEXT NULL,
         left_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Teacher',
         middle_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Coordinator',
         right_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Headmaster',
@@ -52,6 +54,7 @@ $pdo->exec(
         remarks_progress_color VARCHAR(10) NOT NULL DEFAULT '#00B1E1',
         table_footer_color VARCHAR(10) NOT NULL DEFAULT '#00B1E1',
         fail_part_marks_color VARCHAR(10) NOT NULL DEFAULT '#ff0000',
+        show_powered_by TINYINT(1) NOT NULL DEFAULT 1,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
@@ -107,8 +110,9 @@ $RC_INTERPRET     = rcs($rc_settings, 'show_interpretation');
 $RC_FAIL_COUNT    = rcs($rc_settings, 'show_total_subject_fail_count', 0);
 $RC_PART_PERCENT  = rcs($rc_settings, 'show_part_marks_calculation');
 $RC_RANK_BY_MARKS = rcs($rc_settings, 'calculate_merit_position_by_marks', 1);
+$rc_show_powered  = erp_branding_resolve_show('report_card', rcs($rc_settings, 'show_powered_by', 1));
 
-// Master Setting > "Report Card Template" — 5টি প্রিমিয়াম টেমপ্লেট সাপোর্ট (প্রয়োজনে URL ?template= দিয়ে প্রিভিউ করা যায়)
+// Master Setting > "Report Card Template" — টেমপ্লেট সাপোর্ট (প্রয়োজনে URL ?template= দিয়ে প্রিভিউ করা যায়)
 $rc_template_catalog = rc_report_card_templates();
 $rc_template = $rc_settings['report_card_template'] ?? 'Govt. / MPO';
 if (!$RC_STUDENT_VIEW && !empty($_GET['template']) && array_key_exists((string) $_GET['template'], $rc_template_catalog)) {
@@ -181,6 +185,18 @@ $f_student_id = (int) ($_GET['student_id'] ?? 0);
 $arabic_mode  = array_key_exists($_GET['arabic_mode'] ?? '', rc_arabic_modes()) ? $_GET['arabic_mode'] : 'separate';
 $show_merit   = isset($_GET['search_result']) ? isset($_GET['show_merit']) : true;
 $searched     = isset($_GET['search_result']);
+
+// Dynamic selectable columns (Custom Column Breakdown বা cols_custom=1)
+$rc_avail_cols = rc_available_result_columns($pdo, $f_session_id ?: $current_session_id, $f_class_id, $f_term_id);
+$rc_saved_cols = !empty($rc_settings['report_card_columns_json'])
+    ? rc_normalize_selected_columns($rc_settings['report_card_columns_json'], $rc_avail_cols)
+    : rc_default_custom_columns();
+$rc_cols_custom = !$RC_STUDENT_VIEW && (($_GET['cols_custom'] ?? '') === '1');
+$selected_cols  = ($rc_cols_custom || (!$RC_STUDENT_VIEW && isset($_GET['cols']) && is_array($_GET['cols'])))
+    ? rc_normalize_selected_columns($_GET['cols'] ?? [], $rc_avail_cols)
+    : $rc_saved_cols;
+$use_custom_col_tpl = ($rc_template === 'Custom Column Breakdown' || $rc_cols_custom);
+$rc_is_landscape    = in_array($rc_template, ['School (Classic)', 'Multi-Term Grand Final'], true) || ($use_custom_col_tpl && count($selected_cols) > 10);
 // Class Teacher স্কোপে অন্য ক্লাসের স্টুডেন্ট আইডি দিলে ব্লক
 if ($f_student_id && function_exists('ct_scope_active') && ct_scope_active()
     && !in_array($f_student_id, array_map('intval', array_column($all_students, 'id')), true)) {
@@ -248,9 +264,14 @@ if ($searched && $f_class_id && $f_term_id) {
             foreach ($at->fetchAll() as $row) { $att_all[$row['student_id']][$row['subject_id']][$row['part_id']] = $row['status']; }
 
             // Monthly + Term + Formative আলাদা ভাগ (Exam Terms-এ Sub টার্ম ওয়েট / Formative ওয়েট দেওয়া থাকলে; Part ফিল্টার না থাকলে)
-            $defs_orig = $defs;
+            $defs_orig  = $defs;
+            $marks_orig = $marks_all;
+            $att_orig   = $att_all;
             $rc_comp = ($f_part_id === 0) ? rc_term_composition($pdo, (int) $f_term_id, (int) $f_class_id) : null;
-            if ($rc_comp) { [$defs, $marks_all, $att_all] = rc_compose_term($pdo, $rc_comp, (int) $f_class_id, $defs_orig, $marks_all, $att_all, $target_student_ids); }
+            if ($rc_comp) { [$defs, $marks_all, $att_all] = rc_compose_term($pdo, $rc_comp, (int) $f_class_id, $defs_orig, $marks_orig, $att_orig, $target_student_ids); }
+            $subterm_monthly_all = ($f_part_id === 0)
+                ? rc_load_subterm_monthly_marks($pdo, (int) $f_term_id, (int) $f_class_id, array_map('intval', $target_student_ids))
+                : [];
 
             $stu_info_stmt = $pdo->prepare(
                 "SELECT s.*, ac.class_name, ash.shift_name, asec.section_name, ag.group_name, am.medium_name
@@ -291,7 +312,9 @@ if ($searched && $f_class_id && $f_term_id) {
                 $class_position = null; $class_total_count = null; $class_pass_count = null; $class_fail_count = null;
                 $arabic_position = null;
                 $subject_highest_map = [];
-                $need_cohort = $show_merit || in_array($rc_template, ['Framed Crest & Highest Marks', 'Madrasah Bilingual Crest'], true);
+                $need_cohort = $show_merit
+                    || in_array($rc_template, ['Framed Crest & Highest Marks', 'Madrasah Bilingual Crest', 'Custom Column Breakdown'], true)
+                    || ($use_custom_col_tpl && in_array('highest_marks', $selected_cols, true));
                 if ($need_cohort) {
                     $stu_group_id = (int) ($stu_row['group_id'] ?? 0);
                     $cls_stu_stmt = $pdo->prepare(
@@ -376,6 +399,7 @@ if ($searched && $f_class_id && $f_term_id) {
                     'present_days' => $present_days, 'absent_days' => $absent_days, 'working_days' => $working_days,
                     'arabic_position' => $arabic_position,
                     'comp' => $rc_comp, 'comp_marks' => $marks_all[$sid_target] ?? [],
+                    'marks_orig' => $marks_orig[$sid_target] ?? [], 'att_orig' => $att_orig[$sid_target] ?? [],
                     'class_position' => $class_position, 'class_total_count' => $class_total_count,
                     'class_pass_count' => $class_pass_count, 'class_fail_count' => $class_fail_count,
                 ]);
@@ -396,7 +420,7 @@ if ($searched) {
 
 ?>
 <style>
-    .rc-wrap { border: 2px solid #333; padding: 24px; max-width: 950px; margin: 0 auto; }
+    .rc-wrap { border: 2px solid #333; padding: 20px 24px; max-width: 950px; min-height: 278mm; margin: 0 auto 20px; box-sizing: border-box; display: flex; flex-direction: column; background: #fff; }
     .rc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
     .rc-center { text-align: center; flex: 1; }
     .rc-center h4 { font-weight: bold; color: #1e3a8a; margin-bottom: 4px; }
@@ -423,8 +447,10 @@ if ($searched) {
     .rc-subj-table td:nth-child(2) { text-align: left; }
     .rc-subj-fail { color: #dc2626; font-weight: 700; }
     .rc-subj-pass { color: #16a34a; font-weight: 700; }
-    .rc-signatures { display: flex; justify-content: space-between; margin-top: 60px; font-size: 13px; }
-    .rc-signatures div { border-top: 1px solid #333; padding-top: 4px; width: 28%; text-align: center; }
+    .rc-bottom-dock { margin-top: auto; padding-top: 10px; break-inside: avoid; page-break-inside: avoid; }
+    .rc-signatures { display: flex; justify-content: space-between; margin-top: 0; font-size: 13px; gap: 18px; }
+    .rc-sig-item { flex: 1; text-align: center; }
+    .rc-sig-line { margin-top: 52px; border-top: 1px solid #333; padding-top: 4px; width: 88%; margin-left: auto; margin-right: auto; }
     .rc-position { text-align: center; margin-top: 10px; font-size: 14px; font-weight: 600; }
     .rc-wrap.rc-watermark { position: relative; }
     .rc-wrap.rc-watermark::before {
@@ -449,16 +475,19 @@ if ($searched) {
     body.rc-grayscale .fc-sheet,
     body.rc-grayscale .mc-sheet,
     body.rc-grayscale .sc-sheet,
+    body.rc-grayscale .mt-sheet,
+    body.rc-grayscale .ib-sheet,
+    body.rc-grayscale .cc-sheet,
     body.rc-grayscale .intl-sheet { filter: grayscale(100%) contrast(1.06); }
     @media print {
-        @page { size: <?php echo in_array($rc_template, ['School (Classic)', 'Multi-Term Grand Final'], true) ? 'A4 landscape' : 'A4 portrait'; ?>; margin: 8mm; }
+        @page { size: <?php echo $rc_is_landscape ? 'A4 landscape' : 'A4 portrait'; ?>; margin: 8mm; }
         * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
         .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer, .alert { display: none !important; }
         .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; width: 100% !important; min-height: 0 !important; padding: 0 !important; }
         .content-body { padding: 0 !important; margin: 0 !important; }
         .card-custom { box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 !important; }
-        .rc-wrap { page-break-inside: avoid; break-inside: avoid; }
+        .rc-wrap { page-break-inside: avoid; break-inside: avoid; display: flex !important; flex-direction: column !important; min-height: 278mm !important; }
         .rc-wrap + .rc-wrap { page-break-before: always; }
         .sc-sheet { margin: 0 auto !important; page-break-inside: avoid; }
         .rc-wrap { max-width: none !important; width: 100%; box-sizing: border-box; padding: 10px 12px !important; margin: 0 !important; overflow: hidden; }
@@ -479,12 +508,13 @@ if ($searched) {
         .rc-subj-table tr { page-break-inside: avoid; break-inside: avoid; }
         .rc-extra-row, .rc-summary-box, .rc-remarks, .rc-blank-box { margin-top: 6px; font-size: 11px; padding: 4px 8px; min-height: 0; gap: 6px; }
         .rc-extra-row { padding: 0; }
-        .rc-signatures { margin-top: 28px; font-size: 11px; page-break-inside: avoid; }
+        .rc-bottom-dock { margin-top: auto !important; }
+        .rc-signatures { margin-top: 0; font-size: 11px; page-break-inside: avoid; }
+        .rc-sig-line { margin-top: 52px !important; }
         .rc-position { margin-top: 6px; font-size: 12px; }
     }
     /* same compact sizing while JS measures height (beforeprint) */
-    body.rc-printing .rc-wrap { width: 194mm; }
-    body.rc-printing .rc-wrap { max-width: none !important; width: 100%; box-sizing: border-box; padding: 10px 12px !important; margin: 0 !important; overflow: hidden; }
+    body.rc-printing .rc-wrap { max-width: none !important; width: 194mm; min-height: 278mm !important; display: flex !important; flex-direction: column !important; box-sizing: border-box; padding: 10px 12px !important; margin: 0 !important; overflow: hidden; }
     body.rc-printing .rc-top { gap: 8px; }
     body.rc-printing .rc-center h4 { font-size: 18px; margin-bottom: 2px; }
     body.rc-printing .rc-center .addr,body.rc-printing .rc-center .phone,body.rc-printing .rc-center .web { font-size: 11px; margin-bottom: 1px; line-height: 1.25; }
@@ -502,9 +532,10 @@ if ($searched) {
     body.rc-printing .rc-subj-table tr { page-break-inside: avoid; break-inside: avoid; }
     body.rc-printing .rc-extra-row,body.rc-printing .rc-summary-box,body.rc-printing .rc-remarks,body.rc-printing .rc-blank-box { margin-top: 6px; font-size: 11px; padding: 4px 8px; min-height: 0; gap: 6px; }
     body.rc-printing .rc-extra-row { padding: 0; }
-    body.rc-printing .rc-signatures { margin-top: 28px; font-size: 11px; page-break-inside: avoid; }
+    body.rc-printing .rc-bottom-dock { margin-top: auto !important; }
+    body.rc-printing .rc-signatures { margin-top: 0; font-size: 11px; page-break-inside: avoid; }
+    body.rc-printing .rc-sig-line { margin-top: 52px !important; }
     body.rc-printing .rc-position { margin-top: 6px; font-size: 12px; }
-    body.rc-printing .rc-wrap { width: 194mm; }
 </style>
 
 <?php if (!$RC_STUDENT_VIEW): ?>
@@ -637,6 +668,26 @@ if ($searched) {
             </div>
         </div>
 
+        <input type="hidden" name="cols_custom" id="rcFilterColsCustom" value="<?php echo $rc_cols_custom ? '1' : '0'; ?>">
+        <div class="border rounded p-2 px-3 mb-3 bg-light">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                <span class="fw-bold small text-primary"><i class="fa-solid fa-table-columns me-1"></i> Select Report Columns (কলাম নির্বাচন)</span>
+                <div class="d-flex flex-wrap gap-1">
+                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size:11px;" onclick="rcApplyColPreset('rcFilterForm','rcFilterColsCustom',['formative','written','oral','monthly','total'])">Formative + Written + Oral + Monthly + Total</button>
+                    <button type="button" class="btn btn-outline-success btn-sm py-0 px-2" style="font-size:11px;" onclick="rcApplyColPreset('rcFilterForm','rcFilterColsCustom',['formative','written','oral','monthly','total','letter_grade','grade_point'])">+ Grade/GP</button>
+                    <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2" style="font-size:11px;" onclick="rcApplyColPreset('rcFilterForm','rcFilterColsCustom',['written','mcq','practical','total','letter_grade','grade_point'])">NCTB</button>
+                </div>
+            </div>
+            <div class="d-flex flex-wrap gap-3">
+                <?php foreach ($rc_avail_cols as $ck => $cmeta): ?>
+                    <div class="form-check form-check-inline m-0">
+                        <input class="form-check-input rc-col-chk" type="checkbox" name="cols[]" id="rc_fcol_<?php echo rcv($ck); ?>" value="<?php echo rcv($ck); ?>" <?php echo in_array($ck, $selected_cols, true) ? 'checked' : ''; ?> onchange="document.getElementById('rcFilterColsCustom').value='1';">
+                        <label class="form-check-label small" for="rc_fcol_<?php echo rcv($ck); ?>"><?php echo rcv($cmeta['label']); ?></label>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        </div>
+
         <div class="text-center mt-2">
             <button type="submit" name="search_result" value="1" class="btn btn-primary fw-bold px-4" style="background-color:#1e3a8a;"><i class="fa-solid fa-magnifying-glass"></i> Search Result</button>
             <a href="index.php?page=result_students_report_card" class="btn btn-danger fw-bold px-4"><i class="fa-solid fa-xmark"></i> Cancel</a>
@@ -676,15 +727,25 @@ if ($searched) {
             <div class="d-flex align-items-center gap-2 flex-wrap">
                 <?php if (!$RC_STUDENT_VIEW): ?>
                 <form method="GET" action="index.php" class="d-inline-flex align-items-center gap-1">
-                    <?php foreach ($_GET as $gk => $gv): if ($gk === 'template' || is_array($gv)) continue; ?>
-                        <input type="hidden" name="<?php echo rcv($gk); ?>" value="<?php echo rcv($gv); ?>">
-                    <?php endforeach; ?>
+                    <?php foreach ($_GET as $gk => $gv):
+                        if ($gk === 'template') continue;
+                        if (is_array($gv)):
+                            foreach ($gv as $gvv): ?>
+                                <input type="hidden" name="<?php echo rcv($gk); ?>[]" value="<?php echo rcv($gvv); ?>">
+                            <?php endforeach;
+                        else: ?>
+                            <input type="hidden" name="<?php echo rcv($gk); ?>" value="<?php echo rcv($gv); ?>">
+                        <?php endif;
+                    endforeach; ?>
                     <select name="template" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="this.form.submit()" title="Report Card Template">
                         <?php foreach ($rc_template_catalog as $tk => $tdesc): ?>
                             <option value="<?php echo rcv($tk); ?>"<?php echo $rc_template === $tk ? ' selected' : ''; ?>><?php echo rcv($tk); ?></option>
                         <?php endforeach; ?>
                     </select>
                 </form>
+                <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" onclick="var p=document.getElementById('rcOutColsPanel'); if(p){p.style.display=p.style.display==='none'?'':'none';}">
+                    <i class="fa-solid fa-table-columns me-1"></i> Select Columns
+                </button>
                 <?php endif; ?>
                 <select id="rcPaperSel" data-ss="off" class="form-select form-select-sm" style="width:auto;" onchange="rcUpdatePrintPage()" title="Paper Size">
                     <option value="A4">A4</option>
@@ -697,11 +758,38 @@ if ($searched) {
                 <button type="button" class="btn btn-primary fw-bold" onclick="rcUpdatePrintPage(); window.print()"><i class="fa-solid fa-print"></i> Print <?php echo count($reports) > 1 ? 'All' : ''; ?></button>
             </div>
         </div>
+        <?php if (!$RC_STUDENT_VIEW): ?>
+        <div id="rcOutColsPanel" class="no-print border rounded p-2 px-3 mb-3 bg-light" style="<?php echo $use_custom_col_tpl ? '' : 'display:none;'; ?>">
+            <form method="GET" action="index.php" id="rcOutColsForm">
+                <?php foreach ($_GET as $gk => $gv): if ($gk === 'cols' || $gk === 'cols_custom' || is_array($gv)) continue; ?>
+                    <input type="hidden" name="<?php echo rcv($gk); ?>" value="<?php echo rcv($gv); ?>">
+                <?php endforeach; ?>
+                <input type="hidden" name="cols_custom" id="rcOutColsCustom" value="1">
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                    <span class="fw-bold small text-primary"><i class="fa-solid fa-table-columns me-1"></i> Select Report Columns (কলাম নির্বাচন)</span>
+                    <div class="d-flex flex-wrap gap-1 align-items-center">
+                        <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size:11px;" onclick="rcApplyColPreset('rcOutColsForm','rcOutColsCustom',['formative','written','oral','monthly','total'],true)">Formative + Written + Oral + Monthly + Total</button>
+                        <button type="button" class="btn btn-outline-success btn-sm py-0 px-2" style="font-size:11px;" onclick="rcApplyColPreset('rcOutColsForm','rcOutColsCustom',['formative','written','oral','monthly','total','letter_grade','grade_point'],true)">+ Grade/GP</button>
+                        <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2" style="font-size:11px;" onclick="rcApplyColPreset('rcOutColsForm','rcOutColsCustom',['written','mcq','practical','total','letter_grade','grade_point'],true)">NCTB</button>
+                        <button type="submit" class="btn btn-primary btn-sm py-0 px-3 fw-bold" style="background:#1e3a8a;">Apply</button>
+                    </div>
+                </div>
+                <div class="d-flex flex-wrap gap-3">
+                    <?php foreach ($rc_avail_cols as $ck => $cmeta): ?>
+                        <div class="form-check form-check-inline m-0">
+                            <input class="form-check-input rc-col-chk" type="checkbox" name="cols[]" id="rc_ocol_<?php echo rcv($ck); ?>" value="<?php echo rcv($ck); ?>" <?php echo in_array($ck, $selected_cols, true) ? 'checked' : ''; ?>>
+                            <label class="form-check-label small" for="rc_ocol_<?php echo rcv($ck); ?>"><?php echo rcv($cmeta['label']); ?></label>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </form>
+        </div>
+        <?php endif; ?>
         <style id="rcDynamicPageStyle"></style>
         <script>
             function rcUpdatePrintPage() {
                 var p = (document.getElementById('rcPaperSel') || {}).value || 'A4';
-                var o = <?php echo in_array($rc_template, ['School (Classic)', 'Multi-Term Grand Final'], true) ? "'landscape'" : "'portrait'"; ?>;
+                var o = <?php echo $rc_is_landscape ? "'landscape'" : "'portrait'"; ?>;
                 var st = document.getElementById('rcDynamicPageStyle');
                 if (st) { st.textContent = '@media print { @page { size: ' + p + ' ' + o + '; margin: 8mm; } }'; }
             }
@@ -742,7 +830,25 @@ if ($searched) {
             $class_pass_count = $rep['class_pass_count'];
             $class_fail_count = $rep['class_fail_count'];
         ?>
-        <?php if ($rc_template === 'School (Classic)'): ?>
+        <?php if ($use_custom_col_tpl): ?>
+        <?php
+            $cc_stu_id = (int) ($student['id'] ?? 0);
+            $cc_resolved = rc_resolve_subject_component_cells(
+                $pdo,
+                (int) $f_session_id,
+                (int) ($student['class_id'] ?? $f_class_id),
+                (int) $f_term_id,
+                $defs_orig,
+                $rep['marks_orig'] ?? [],
+                $rep['att_orig'] ?? [],
+                $rc_comp_r,
+                $rc_cm,
+                $subterm_monthly_all[$cc_stu_id] ?? [],
+                $selected_cols
+            );
+            include __DIR__ . '/partials/report_card_custom_columns.php';
+        ?>
+        <?php elseif ($rc_template === 'School (Classic)'): ?>
         <?php include __DIR__ . '/partials/report_card_classic.php'; ?>
         <?php elseif ($rc_template === 'Framed Crest & Highest Marks'): ?>
         <?php include __DIR__ . '/partials/report_card_framed_crest.php'; ?>
@@ -939,10 +1045,15 @@ if ($searched) {
                 <p class="rc-position">Position in Class : <?php echo (int) $class_position; ?></p>
             <?php endif; ?>
 
-            <div class="rc-signatures">
-                <div><?php echo rcv($rc_settings['left_signature'] ?? 'Signature of Teacher'); ?></div>
-                <div><?php echo rcv($rc_settings['middle_signature'] ?? 'Signature of Coordinator'); ?></div>
-                <div><?php echo rcv($rc_settings['right_signature'] ?? 'Signature of Headmaster'); ?></div>
+            <div class="rc-bottom-dock">
+                <div class="rc-signatures">
+                    <div class="rc-sig-item"><div class="rc-sig-line"><?php echo rcv($rc_settings['left_signature'] ?? 'Signature of Teacher'); ?></div></div>
+                    <div class="rc-sig-item"><div class="rc-sig-line"><?php echo rcv($rc_settings['middle_signature'] ?? 'Signature of Coordinator'); ?></div></div>
+                    <div class="rc-sig-item"><div class="rc-sig-line"><?php echo rcv($rc_settings['right_signature'] ?? 'Signature of Headmaster'); ?></div></div>
+                </div>
+                <div style="margin-top:8px;">
+                    <?php echo erp_render_powered_by_block(['surface' => 'report_card', 'school_pref' => $rc_show_powered, 'size' => 'full']); ?>
+                </div>
             </div>
         </div>
         <?php endif; ?>
@@ -951,10 +1062,10 @@ if ($searched) {
 
         <script>
         (function () {
-            var PX = 96 / 25.4, availH = (297 - 16) * PX - 6;
+            var PX = 96 / 25.4, availH = (<?php echo $rc_is_landscape ? '210' : '297'; ?> - 16) * PX - 6;
             function fit() {
                 document.body.classList.add('rc-printing');
-                document.querySelectorAll('.rc-wrap').forEach(function (w) {
+                document.querySelectorAll('.rc-wrap, .cc-sheet').forEach(function (w) {
                     w.style.zoom = 1; w.style.width = '';
                     var h = w.scrollHeight;
                     if (h > availH) {
@@ -966,7 +1077,7 @@ if ($searched) {
             }
             function reset() {
                 document.body.classList.remove('rc-printing');
-                document.querySelectorAll('.rc-wrap').forEach(function (w) { w.style.zoom = ''; w.style.width = ''; });
+                document.querySelectorAll('.rc-wrap, .cc-sheet').forEach(function (w) { w.style.zoom = ''; w.style.width = ''; });
             }
             window.addEventListener('beforeprint', fit);
             window.addEventListener('afterprint', reset);
@@ -1033,5 +1144,17 @@ if ($searched) {
         });
     }
     filterRcDependents();
+    function rcApplyColPreset(formId, customFlagId, keys, autoSubmit) {
+        var form = document.getElementById(formId);
+        if (!form) { return; }
+        var set = {};
+        keys.forEach(function (k) { set[k] = true; });
+        form.querySelectorAll('.rc-col-chk').forEach(function (chk) {
+            chk.checked = !!set[chk.value];
+        });
+        var flag = document.getElementById(customFlagId);
+        if (flag) { flag.value = '1'; }
+        if (autoSubmit) { form.submit(); }
+    }
 </script>
 <?php endif; ?>
