@@ -176,7 +176,11 @@ if ($searched && !$setup_incomplete) {
     table.rs-table th, table.rs-table td { padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: left; font-size: 14px; }
     table.rs-table th { background: #f8fafc; color: var(--navy); }
     .rs-back { display: inline-block; margin-top: 4px; color: var(--navy); text-decoration: none; font-weight: 600; font-size: 14px; }
-    @media print { .top-bar, .header-brand, .navbar, .breaking-news-bar, .hdr-quick-actions, .rs-banner, .rs-back, .no-print, footer, .ps-footer { display: none !important; } .rs-wrap { margin: 0; max-width: 100%; } }
+    @media print {
+        @page { margin: 8mm 8mm 14mm 8mm; }
+        .top-bar, .header-brand, .navbar, .breaking-news-bar, .hdr-quick-actions, .rs-banner, .rs-back, .no-print, footer, .ps-footer { display: none !important; }
+        .rs-wrap { margin: 0; max-width: 100%; padding-bottom: 14mm !important; }
+    }
 </style>
 </head>
 <body>

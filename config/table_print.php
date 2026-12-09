@@ -11,6 +11,8 @@
  *   tprint_assets($pdo, $page, $portal) when a printable data table is present.
  */
 
+require_once __DIR__ . '/branding_policy.php';
+
 if (!function_exists('tprint_esc')) {
     function tprint_esc($val): string
     {
@@ -91,6 +93,39 @@ if (!function_exists('tprint_meta')) {
     }
 }
 
+if (!function_exists('tprint_footer_html')) {
+    /**
+     * Render print-only fixed bottom footer (school name + printed timestamp on left,
+     * Powered by TechTeam on right). Idempotent per request.
+     */
+    function tprint_footer_html(?PDO $pdo, string $logo_prefix = '../'): string
+    {
+        if (!empty($GLOBALS['__tprint_footer_emitted'])) {
+            return '';
+        }
+        $pow_html = erp_render_powered_by_block([
+            'surface'     => 'table_print',
+            'logo_prefix' => $logo_prefix,
+            'size'        => 'full',
+        ]);
+        if ($pow_html === '') {
+            return '';
+        }
+        $GLOBALS['__tprint_footer_emitted'] = true;
+        $m = tprint_meta($pdo, $logo_prefix);
+        $left_parts = [];
+        if (!empty($m['name'])) {
+            $left_parts[] = $m['name'];
+        }
+        $left_parts[] = 'Printed: ' . date('d M Y, h:i A');
+        $left_txt = implode(' • ', $left_parts);
+        return '<div class="tprint-pow-footer">'
+            . '<div class="tprint-pow-left">' . tprint_esc($left_txt) . '</div>'
+            . '<div class="tprint-pow-right">' . $pow_html . '</div>'
+            . '</div>';
+    }
+}
+
 if (!function_exists('tprint_header_html')) {
     /**
      * Render institutional print header block with title, optional filter/meta subtitle, and timestamp.
@@ -128,6 +163,7 @@ if (!function_exists('tprint_header_html')) {
         }
         $html .= '<div class="tprint-printed">Printed: ' . tprint_esc(date('d M Y, h:i A')) . '</div>';
         $html .= '</div>';
+        $html .= tprint_footer_html($pdo, $logo_prefix);
         return $html;
     }
 }
@@ -258,8 +294,8 @@ if (!function_exists('tprint_page_css')) {
             $p = $pv === 'a4' ? 'A4' : $pv;
         }
         $font_px = max(8, min(14, $font_px));
-        return '<style class="tprint-default-page-style">@media print {
-            @page { size: ' . $p . ' ' . $o . '; margin: 8mm; }
+        return '<style class="tprint-default-page-style">.tprint-pow-footer { display: none; } @media print {
+            @page { size: ' . $p . ' ' . $o . '; margin: 8mm 8mm 14mm 8mm; }
             html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
             .no-print, .tprint-toolbar, .pagination, nav[aria-label], .nav-tabs, .alert:not(.tprint-keep-alert) { display: none !important; }
             .card-custom { box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 0 10px 0 !important; }
@@ -270,6 +306,10 @@ if (!function_exists('tprint_page_css')) {
             .card-custom table tr { page-break-inside: avoid; }
             .card-custom table img { max-width: 18px !important; max-height: 18px !important; }
             .tprint-header { display: block !important; text-align: center; margin-bottom: 12px; }
+            .tprint-pow-footer { display: flex !important; position: fixed !important; bottom: 0 !important; left: 0 !important; right: 0 !important; width: 100% !important; justify-content: space-between !important; align-items: flex-end !important; gap: 12px !important; background: #ffffff !important; border-top: 1px solid #cbd5e1 !important; padding: 3px 2px 0 !important; margin: 0 !important; z-index: 9999 !important; box-sizing: border-box !important; }
+            .tprint-pow-left { font-size: 8.5px !important; color: #64748b !important; line-height: 1.25 !important; text-align: left !important; white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }
+            .tprint-pow-right { flex: 0 0 auto !important; }
+            .tprint-pow-right .erp-pow-wrap { width: auto !important; }
             * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         }</style>';
     }
@@ -432,6 +472,7 @@ if (!function_exists('tprint_assets')) {
         $autoMap  = tprint_auto_pages($portal);
         $viewMode = (string) ($_GET['view'] ?? '');
         $autoCfg  = null;
+        $footerHtml = empty($GLOBALS['__tprint_footer_emitted']) ? tprint_footer_html($pdo) : '';
         if (isset($autoMap[$page]) && !in_array($viewMode, ['add', 'edit'], true)) {
             $entry = $autoMap[$page];
             $autoCfg = [
@@ -444,10 +485,12 @@ if (!function_exists('tprint_assets')) {
         $cfgJson = $autoCfg
             ? json_encode($autoCfg, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS)
             : 'null';
+        $footerHtmlJson = json_encode($footerHtml, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 
         $css = <<<'CSS'
 <style id="tprint-style">
 .tprint-header { display: none; }
+.tprint-pow-footer { display: none; }
 .tprint-header.tprint-header-always { display: block; text-align: center; margin-bottom: 12px; }
 .tprint-top { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 4px; }
 .tprint-logo { height: 56px; width: auto; max-width: 140px; object-fit: contain; }
@@ -462,6 +505,34 @@ if (!function_exists('tprint_assets')) {
 @media print {
     .no-print, .tprint-toolbar, .tprint-hide-print { display: none !important; }
     .tprint-header { display: block !important; text-align: center; margin-bottom: 12px; }
+    .tprint-pow-footer {
+        display: flex !important;
+        position: fixed !important;
+        bottom: 0 !important;
+        left: 0 !important;
+        right: 0 !important;
+        width: 100% !important;
+        justify-content: space-between !important;
+        align-items: flex-end !important;
+        gap: 12px !important;
+        background: #ffffff !important;
+        border-top: 1px solid #cbd5e1 !important;
+        padding: 3px 2px 0 !important;
+        margin: 0 !important;
+        z-index: 9999 !important;
+        box-sizing: border-box !important;
+    }
+    .tprint-pow-left {
+        font-size: 8.5px !important;
+        color: #64748b !important;
+        line-height: 1.25 !important;
+        text-align: left !important;
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+    }
+    .tprint-pow-right { flex: 0 0 auto !important; }
+    .tprint-pow-right .erp-pow-wrap { width: auto !important; }
 
     body.tprint-printing { background: #fff !important; height: auto !important; overflow: visible !important; }
     body.tprint-printing .pagination,
@@ -496,7 +567,19 @@ CSS;
     window.__tprintInit = true;
 
     var autoCfg = {$cfgJson};
+    var tprintFooterHtml = {$footerHtmlJson};
     var autoBarActive = false;
+
+    function ensurePrintFooter() {
+        if (!tprintFooterHtml || document.querySelector('.tprint-pow-footer')) { return; }
+        var hasTablePrint = autoBarActive || !!document.querySelector('.tprint-toolbar, .tprint-header, style.tprint-default-page-style');
+        if (!hasTablePrint || !document.body) { return; }
+        var fw = document.createElement('div');
+        fw.innerHTML = tprintFooterHtml;
+        while (fw.firstElementChild) {
+            document.body.appendChild(fw.firstElementChild);
+        }
+    }
 
     function getOrient(el) {
         var bar = el ? el.closest('.tprint-toolbar') : document.querySelector('.tprint-toolbar');
@@ -531,7 +614,7 @@ CSS;
         (document.body || document.head).appendChild(s);
         var pg = paper || 'A4';
         var th = theme || 'enterprise';
-        var css = '@page { size: ' + pg + ' ' + orient + '; margin: 8mm; }';
+        var css = '@page { size: ' + pg + ' ' + orient + '; margin: 8mm 8mm 14mm 8mm; }';
         if (fontPx && fontPx > 0) {
             css += ' @media print { .card-custom table { font-size: ' + fontPx + 'px !important; } }';
         }
@@ -763,6 +846,7 @@ CSS;
         if (autoBarActive || (btn && btn.closest('.tprint-auto-bar'))) {
             prepareAutoPrint();
         }
+        ensurePrintFooter();
         document.body.classList.add('tprint-printing');
         window.print();
         return false;
@@ -790,6 +874,7 @@ CSS;
             var sel = visBar ? visBar.querySelector('.tprint-orient-select') : null;
             applyPageStyle((sel && sel.value === 'landscape') ? 'landscape' : 'portrait', 0, getPaper(visBar), getTheme(visBar));
             prepareAutoPrint();
+            ensurePrintFooter();
             document.body.classList.add('tprint-printing');
         }
     });
@@ -850,6 +935,7 @@ CSS;
             firstCard.parentNode.insertBefore(bar, firstCard);
         }
         autoBarActive = true;
+        ensurePrintFooter();
     }
 
     function attachTabClickWatcher() {
@@ -863,10 +949,12 @@ CSS;
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', function () {
             initAutoToolbar();
+            ensurePrintFooter();
             attachTabClickWatcher();
         });
     } else {
         initAutoToolbar();
+        ensurePrintFooter();
         attachTabClickWatcher();
     }
 

@@ -27,7 +27,7 @@ $mt_remark = $mt_grand_fail
 ?>
 <style>
     .mt-sheet {
-        width: 280mm; max-width: 100%; min-height: 192mm; margin: 0 auto 20px; background: #fff;
+        width: 280mm; max-width: 100%; min-height: 191mm; margin: 0 auto 20px; background: #fff;
         position: relative; padding: 8mm 9mm; box-sizing: border-box;
         font-family: 'Segoe UI', 'Noto Sans Bengali', Arial, sans-serif; color: #0f172a;
         border: 2px solid #1e3a8a; outline: 1px solid #94a3b8; outline-offset: -5px;
@@ -70,14 +70,18 @@ $mt_remark = $mt_grand_fail
     .mt-cmp-tbl tr.mt-cmp-grand td { background: #dcfce7; font-weight: 800; color: #14532d; border-top: 1.5px solid #15803d; }
     .mt-side-box { border: 1px solid #cbd5e1; border-radius: 4px; padding: 6px 9px; background: #f8fafc; font-size: 10px; }
     .mt-side-box h6 { margin: 0 0 4px; font-size: 10.5px; font-weight: 800; color: #1e3a8a; border-bottom: 1px solid #e2e8f0; padding-bottom: 2px; }
-    .mt-sigs { margin-top: auto; padding-top: 20px; display: flex; justify-content: space-between; gap: 22px; font-size: 10.5px; }
+    .mt-bottom-dock { margin-top: auto; padding-top: 6px; break-inside: avoid; page-break-inside: avoid; }
+    .mt-sigs { margin-top: 0; display: flex; justify-content: space-between; gap: 22px; font-size: 10.5px; }
     .mt-sig { flex: 1; text-align: center; }
-    .mt-sig-line { border-top: 1px solid #334155; padding-top: 3px; font-weight: 700; color: #1e293b; }
-    .mt-foot { margin-top: 4px; display: flex; justify-content: space-between; font-size: 8.5px; color: #64748b; }
+    .mt-sig-line { margin-top: 44px; border-top: 1px solid #334155; padding-top: 3px; font-weight: 700; color: #1e293b; }
+    .mt-foot { margin-top: 6px; padding-top: 4px; border-top: 1px dashed #cbd5e1; display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; font-size: 8.5px; color: #64748b; }
     @media print {
         @page { size: A4 landscape; margin: 6mm; }
-        .mt-sheet { width: 100% !important; box-shadow: none !important; margin: 0 auto !important; page-break-inside: avoid; break-inside: avoid; }
+        .mt-sheet { width: 100% !important; max-width: none !important; min-height: 191mm !important; box-shadow: none !important; margin: 0 auto !important; display: flex !important; flex-direction: column !important; page-break-inside: avoid; break-inside: avoid; }
+        .mt-sig-line { margin-top: 44px !important; }
     }
+    body.rc-printing .mt-sheet { width: 100% !important; min-height: 191mm !important; display: flex !important; flex-direction: column !important; }
+    body.rc-printing .mt-sig-line { margin-top: 44px !important; }
 </style>
 
 <div class="mt-sheet"<?php echo ($mt_idx < $mt_total_sheets - 1) ? ' style="page-break-after: always;"' : ''; ?>>
@@ -230,17 +234,17 @@ $mt_remark = $mt_grand_fail
             </div>
         </div>
 
-        <div class="mt-sigs">
-            <div class="mt-sig"><div class="mt-sig-line">Guardian's Signature</div></div>
-            <div class="mt-sig"><div class="mt-sig-line"><?php echo $mt_e($rc_settings['left_signature'] ?? "Class Teacher's Signature"); ?></div></div>
-            <div class="mt-sig"><div class="mt-sig-line"><?php echo $mt_e($rc_settings['right_signature'] ?? "Principal's Signature"); ?></div></div>
-        </div>
+        <div class="mt-bottom-dock">
+            <div class="mt-sigs">
+                <div class="mt-sig"><div class="mt-sig-line">Guardian's Signature</div></div>
+                <div class="mt-sig"><div class="mt-sig-line"><?php echo $mt_e($rc_settings['left_signature'] ?? "Class Teacher's Signature"); ?></div></div>
+                <div class="mt-sig"><div class="mt-sig-line"><?php echo $mt_e($rc_settings['right_signature'] ?? "Principal's Signature"); ?></div></div>
+            </div>
 
-        <div class="mt-foot">
-            <span>Generated on <?php echo date('d M, Y'); ?></span>
-            <?php if (function_exists('erp_branding_resolve_show') && erp_branding_resolve_show('report_card', true)): ?>
-            <span>Powered by TechTeam</span>
-            <?php endif; ?>
+            <div class="mt-foot">
+                <span>Generated on <?php echo date('d M, Y'); ?></span>
+                <div style="flex:1;"><?php echo erp_render_powered_by_block(['surface' => 'report_card', 'school_pref' => $rc_show_powered ?? true, 'size' => 'full']); ?></div>
+            </div>
         </div>
     </div>
 </div>

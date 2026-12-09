@@ -5,6 +5,7 @@ if (!isset($pdo) || empty($_SESSION['admin_logged']) || !function_exists('perm_p
 }
 // admin/print_academic_calendar.php - Academic Calendar এর এন্টারপ্রাইজ প্রিন্ট/PDF ভিউ
 require_once __DIR__ . '/../config/document_templates.php';
+require_once __DIR__ . '/../config/branding_policy.php';
 function pcv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
 $inst = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
@@ -88,6 +89,7 @@ $inst_addr  = trim(implode(', ', array_filter([$pac_branch['address'] ?? '', $pa
         .card-custom { border: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; }
         body { background: #fff !important; margin: 0 !important; }
         <?php echo $pac_page_css; ?>
+        @page { margin: 8mm 8mm 14mm 8mm; }
         .pac-month-card { break-inside: avoid; page-break-inside: avoid; }
         .pac-wrap.layout-wall_poster_landscape { zoom: 0.94; }
         * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -245,4 +247,5 @@ $inst_addr  = trim(implode(', ', array_filter([$pac_branch['address'] ?? '', $pa
     <?php endif; ?>
 
     <?php echo dt_render_signature_bar(['Academic Coordinator', 'Principal / Head of Institute'], '#1e3a8a'); ?>
+    <?php echo erp_render_powered_by_block(['surface' => 'table_print', 'size' => 'full', 'fixed_print' => true, 'print_only' => true]); ?>
 </div>

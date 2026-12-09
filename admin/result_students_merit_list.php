@@ -285,7 +285,10 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
 ?>
 <?php require_once __DIR__ . '/employee_attendance_common.php'; ea_print_css('landscape'); ?>
     <style>
-    
+    @media print {
+        @page { size: A4 landscape; margin: 8mm 8mm 14mm 8mm !important; }
+        .card-custom { padding-bottom: 14mm !important; }
+    }
     .mrl-header { text-align: center; margin-bottom: 10px; }
     .mrl-header h4 { font-weight: bold; color: #1e3a8a; margin-bottom: 4px; }
     .mrl-header .addr { color: #444; font-size: 13px; margin-bottom: 2px; }
@@ -305,6 +308,8 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
     .mrl-mark-fail { color: #dc2626; font-weight: 600; }
     .mrl-gl-fail { color: #dc2626; font-weight: 700; }
     .mrl-gl-pass { color: #16a34a; font-weight: 700; }
+    .mrl-sign { display: flex; justify-content: space-around; margin-top: 12px; font-size: 13px; break-inside: avoid; page-break-inside: avoid; }
+    .mrl-sign div { margin-top: 56px; border-top: 1px solid #333; padding-top: 4px; min-width: 165px; text-align: center; }
 </style>
 
 <div class="card-custom no-print">
@@ -517,8 +522,43 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                         </tbody>
                     </table>
                 </div>
+
+                <div class="mrl-sign">
+                    <div>Class Teacher</div>
+                    <div>Exam Controller</div>
+                    <div>Head Master / Principal</div>
+                </div>
+                <?php
+                $ml_show_pow = true;
+                try {
+                    if ($pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch()) {
+                        rc_ensure_result_settings_schema($pdo);
+                        $v = $pdo->query("SELECT show_powered_by FROM exam_result_settings WHERE id = 1")->fetchColumn();
+                        if ($v !== false) { $ml_show_pow = ((int) $v === 1); }
+                    }
+                } catch (Throwable $e) {}
+                echo erp_render_powered_by_block([
+                    'surface'     => 'report_card',
+                    'school_pref' => $ml_show_pow,
+                    'size'        => 'full',
+                    'fixed_print' => true,
+                    'print_only'  => true,
+                ]);
+                ?>
             </div>
         </form>
+        <script>
+        if (typeof window.eaPrint === 'function') {
+            var _origEaPrintMrl = window.eaPrint;
+            window.eaPrint = function () {
+                var o = (document.getElementById('eaOrient') || {}).value || 'landscape';
+                var s = document.getElementById('eaPageStyle');
+                if (!s) { s = document.createElement('style'); s.id = 'eaPageStyle'; document.head.appendChild(s); }
+                s.textContent = '@page{size:A4 ' + o + ';margin:8mm 8mm 14mm 8mm;}';
+                window.print();
+            };
+        }
+        </script>
     <?php else: ?>
         <p class="text-muted text-center mt-3 no-print">নির্বাচিত ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি।</p>
     <?php endif; ?>

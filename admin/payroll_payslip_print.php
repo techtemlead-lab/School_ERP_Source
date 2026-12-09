@@ -133,20 +133,32 @@ if (!isset($psp_templates[$tpl])) { $tpl = 'classic'; }
         .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; width: 100% !important; min-height: 0 !important; }
         .content-body { padding: 0 !important; margin: 0 !important; }
         .card-custom { box-shadow: none !important; border: none !important; }
+        .card-custom.psp-classic-sheet { min-height: 274mm !important; padding: 0 !important; }
+        .psp-land-sheet { min-height: 188mm !important; }
+        .psp-exec-sheet { min-height: 274mm !important; }
+        .psp-conf-sheet { min-height: 274mm !important; }
+        .psp-conf-sheet .psp-exec-sheet { min-height: 0 !important; }
+        .psp-2up-slip { min-height: 136mm !important; }
+        .psp-2up-cut { margin: 8px 0 !important; }
         * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
     }
     .dt-grayscale { filter: grayscale(100%) contrast(108%); }
     .psp-box { border: 1px solid #dee2e6; border-radius: 6px; }
     .psp-box table td { padding: 6px 10px; }
+    .psp-bottom-dock { margin-top: auto; width: 100%; break-inside: avoid; page-break-inside: avoid; }
 
     /* International HR Landscape */
-    .psp-land-sheet { max-width: 280mm; margin: 0 auto; background: #fff; border: 2px solid #0f172a; border-radius: 8px; padding: 14px 20px; position: relative; overflow: hidden; }
+    .psp-land-sheet { max-width: 280mm; margin: 0 auto; background: #fff; border: 2px solid #0f172a; border-radius: 8px; padding: 14px 20px; position: relative; overflow: hidden; display: flex; flex-direction: column; min-height: 188mm; box-sizing: border-box; }
     .psp-land-band { background: #0f172a; color: #fff; padding: 10px 16px; border-bottom: 4px solid #b45309; border-radius: 5px 5px 0 0; display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
     .psp-conf-stub { background: #f8fafc; border: 1.5px dashed #334155; border-radius: 6px; padding: 10px 14px; }
 
-    /* Executive Crest */
-    .psp-exec-sheet { position: relative; max-width: 820px; margin: 0 auto; background: #fff; border: 2px solid #1e3a8a; border-radius: 8px; padding: 20px 24px; overflow: hidden; }
-    .psp-exec-inner { position: relative; z-index: 2; }
+    /* Executive Crest & Classic */
+    .psp-classic-sheet { display: flex; flex-direction: column; min-height: 274mm; box-sizing: border-box; }
+    .psp-exec-sheet { position: relative; max-width: 820px; margin: 0 auto; background: #fff; border: 2px solid #1e3a8a; border-radius: 8px; padding: 20px 24px; overflow: hidden; display: flex; flex-direction: column; min-height: 274mm; box-sizing: border-box; }
+    .psp-exec-inner { position: relative; z-index: 2; flex: 1 1 auto; display: flex; flex-direction: column; }
+    .psp-conf-sheet { display: flex; flex-direction: column; min-height: 274mm; box-sizing: border-box; }
+    .psp-conf-sheet .psp-exec-sheet { flex: 1 1 auto; min-height: 0; margin: 0; width: 100%; }
+    .psp-conf-sheet .dt-cut-line { margin: 10px 0 !important; }
     .psp-exec-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 2px solid #b45309; padding-bottom: 12px; margin-bottom: 14px; }
     .psp-exec-title-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
     .psp-exec-ledger { border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; height: 100%; }
@@ -155,7 +167,7 @@ if (!isset($psp_templates[$tpl])) { $tpl = 'classic'; }
 
     /* Compact 2-Up */
     .psp-2up-sheet { max-width: 820px; margin: 0 auto; background: #fff; }
-    .psp-2up-slip { border: 1.5px solid #334155; border-radius: 6px; padding: 12px 16px; background: #fff; page-break-inside: avoid; }
+    .psp-2up-slip { border: 1.5px solid #334155; border-radius: 6px; padding: 12px 16px; background: #fff; page-break-inside: avoid; break-inside: avoid; display: flex; flex-direction: column; min-height: 136mm; box-sizing: border-box; }
     .psp-2up-cut { border-top: 1.5px dashed #64748b; margin: 14px 0; text-align: center; position: relative; }
     .psp-2up-cut span { position: relative; top: -10px; background: #fff; padding: 0 10px; font-size: 10.5px; color: #64748b; letter-spacing: .5px; }
     .psp-2up-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
@@ -195,7 +207,7 @@ if (!isset($psp_templates[$tpl])) { $tpl = 'classic'; }
     <?php if ($tpl === 'international_hr_landscape'): ?>
         <div class="psp-land-sheet <?php echo $psp_gs_cls; ?>">
             <?php echo dt_watermark_html($logo_src ?: null, (string) ($inst['institute_name'] ?? 'School')); ?>
-            <div style="position:relative;z-index:2;">
+            <div style="position:relative;z-index:2;flex:1 1 auto;display:flex;flex-direction:column;">
                 <div class="psp-land-band">
                     <div class="d-flex align-items-center gap-3">
                         <?php if ($logo_src !== ''): ?><img src="<?php echo pspv($logo_src); ?>" style="height:46px;background:#fff;padding:3px;border-radius:5px;" alt=""><?php endif; ?>
@@ -260,14 +272,16 @@ if (!isset($psp_templates[$tpl])) { $tpl = 'classic'; }
                     </div>
                 </div>
 
-                <?php echo dt_render_signature_bar(['Employee Acknowledgement', 'HR / Accounts Officer', 'Principal / Director'], '#0f172a'); ?>
-                <?php if ($show_powered): ?><div class="text-end text-muted mt-2" style="font-size:9.5px;">Powered by TechTeam (techteamlead.com)</div><?php endif; ?>
+                <div class="psp-bottom-dock">
+                    <?php echo dt_render_signature_bar(['Employee Acknowledgement', 'HR / Accounts Officer', 'Principal / Director'], '#0f172a'); ?>
+                    <?php echo erp_render_powered_by_block(['surface' => 'money_receipt', 'school_pref' => $show_powered, 'size' => 'full', 'border_top' => true]); ?>
+                </div>
             </div>
         </div>
         <?php echo dt_qr_script(); ?>
 
     <?php elseif ($tpl === 'confidential_fold_slip'): ?>
-        <div class="psp-2up-sheet <?php echo $psp_gs_cls; ?>">
+        <div class="psp-2up-sheet psp-conf-sheet <?php echo $psp_gs_cls; ?>">
             <div class="psp-conf-stub">
                 <div class="d-flex justify-content-between align-items-center mb-1">
                     <strong class="small" style="color:#0f172a;">EMPLOYER ARCHIVE STUB (CONFIDENTIAL) — <?php echo pspv($inst['institute_name']); ?></strong>
@@ -275,7 +289,7 @@ if (!isset($psp_templates[$tpl])) { $tpl = 'classic'; }
                 </div>
                 <table class="psp-2up-table">
                     <tr><th>Emp ID &amp; Name</th><td><strong><?php echo pspv($slip['emp_code'] . ' — ' . $slip['emp_name']); ?></strong></td><th>Net Salary</th><td class="fw-bold">BDT <?php echo psp_money($slip['net_salary']); ?></td></tr>
-                    <tr><th>Method / Bank A/C</th><td><?php echo pspv(($slip['payment_method'] ?: 'Cash') . ($slip['bank_account_no'] ? ' (' . $slip['bank_account_no'] . ')' : '')); ?></td><th>Receiver Sign</th><td style="height:24px;"></td></tr>
+                    <tr><th>Method / Bank A/C</th><td><?php echo pspv(($slip['payment_method'] ?: 'Cash') . ($slip['bank_account_no'] ? ' (' . $slip['bank_account_no'] . ')' : '')); ?></td><th>Receiver Sign</th><td style="height:38px;"></td></tr>
                 </table>
             </div>
             <?php echo dt_counterfoil_cut_line_svg('FOLD OR DETACH ALONG DOTTED LINE — EMPLOYEE CONFIDENTIAL COPY BELOW'); ?>
@@ -308,7 +322,10 @@ if (!isset($psp_templates[$tpl])) { $tpl = 'classic'; }
                         <div><strong>Net Payable:</strong> <span class="small fst-italic"><?php echo pspv($net_words); ?></span></div>
                         <strong class="fs-5" style="color:#0f766e;">BDT <?php echo psp_money($slip['net_salary']); ?></strong>
                     </div>
-                    <?php echo dt_render_signature_bar(['Employee Signature', 'Accountant', 'Authorized Signature'], '#1e3a8a'); ?>
+                    <div class="psp-bottom-dock">
+                        <?php echo dt_render_signature_bar(['Employee Signature', 'Accountant', 'Authorized Signature'], '#1e3a8a'); ?>
+                        <?php echo erp_render_powered_by_block(['surface' => 'money_receipt', 'school_pref' => $show_powered, 'size' => 'full', 'border_top' => true]); ?>
+                    </div>
                 </div>
             </div>
         </div>
@@ -436,19 +453,15 @@ if (!isset($psp_templates[$tpl])) { $tpl = 'classic'; }
                     </div>
                 <?php endif; ?>
 
-                <div class="row mt-5 pt-3">
-                    <div class="col-4 text-center"><div class="border-top pt-2 small fw-semibold">Employee Signature</div></div>
-                    <div class="col-4 text-center"><div class="border-top pt-2 small fw-semibold">Accountant</div></div>
-                    <div class="col-4 text-center"><div class="border-top pt-2 small fw-semibold">Authorized Signature</div></div>
-                </div>
-
-                <?php if ($show_powered): ?>
-                    <div class="d-flex align-items-center justify-content-end gap-2 mt-3 pt-2 border-top small text-muted" style="font-size:10px;">
-                        <span>Powered by</span>
-                        <img src="../assets/techteam-logo.svg" alt="TechTeam" style="height:14px;">
-                        <span>techteamlead.com</span>
+                <div class="psp-bottom-dock">
+                    <div class="row" style="padding-top:40px;">
+                        <div class="col-4 text-center"><div class="border-top pt-2 small fw-semibold">Employee Signature</div></div>
+                        <div class="col-4 text-center"><div class="border-top pt-2 small fw-semibold">Accountant</div></div>
+                        <div class="col-4 text-center"><div class="border-top pt-2 small fw-semibold">Authorized Signature</div></div>
                     </div>
-                <?php endif; ?>
+
+                    <?php echo erp_render_powered_by_block(['surface' => 'money_receipt', 'school_pref' => $show_powered, 'size' => 'full', 'border_top' => true]); ?>
+                </div>
             </div>
         </div>
         <?php echo dt_qr_script(); ?>
@@ -518,20 +531,20 @@ if (!isset($psp_templates[$tpl])) { $tpl = 'classic'; }
                         <strong class="text-primary fs-6">BDT <?php echo psp_money($slip['net_salary']); ?></strong>
                     </div>
 
-                    <div class="row pt-3" style="font-size:10.5px;">
-                        <div class="col-4 text-center"><div class="border-top pt-1">Employee Signature</div></div>
-                        <div class="col-4 text-center"><div class="border-top pt-1">Accountant</div></div>
-                        <div class="col-4 text-center"><div class="border-top pt-1">Authorized Signature</div></div>
+                    <div class="psp-bottom-dock">
+                        <div class="row" style="font-size:10.5px;padding-top:40px;">
+                            <div class="col-4 text-center"><div class="border-top pt-1">Employee Signature</div></div>
+                            <div class="col-4 text-center"><div class="border-top pt-1">Accountant</div></div>
+                            <div class="col-4 text-center"><div class="border-top pt-1">Authorized Signature</div></div>
+                        </div>
+                        <?php echo erp_render_powered_by_block(['surface' => 'money_receipt', 'school_pref' => $show_powered, 'size' => 'half', 'border_top' => true]); ?>
                     </div>
-                    <?php if ($show_powered): ?>
-                        <div class="text-end text-muted mt-1" style="font-size:9px;">Powered by TechTeam (techteamlead.com)</div>
-                    <?php endif; ?>
                 </div>
             <?php endforeach; ?>
         </div>
 
     <?php else: ?>
-    <div class="card-custom <?php echo $psp_gs_cls; ?>" style="max-width:820px;margin:0 auto;">
+    <div class="card-custom psp-classic-sheet <?php echo $psp_gs_cls; ?>" style="max-width:820px;margin:0 auto;">
         <div class="d-flex justify-content-between align-items-start mb-3 flex-wrap gap-2">
             <div class="d-flex align-items-center gap-2">
                 <?php if (!empty($inst['logo_path'])): ?><img src="../<?php echo pspv($inst['logo_path']); ?>" style="max-width:45px;max-height:45px;"><?php endif; ?>
@@ -663,20 +676,20 @@ if (!isset($psp_templates[$tpl])) { $tpl = 'classic'; }
             </div>
         </div>
 
-        <div class="row mt-5 pt-4">
-            <div class="col-4 text-center">
-                <div class="border-top pt-2">Employee Signature</div>
+        <div class="psp-bottom-dock">
+            <div class="row" style="padding-top:40px;">
+                <div class="col-4 text-center">
+                    <div class="border-top pt-2">Employee Signature</div>
+                </div>
+                <div class="col-4 text-center">
+                    <div class="border-top pt-2">Accountant</div>
+                </div>
+                <div class="col-4 text-center">
+                    <div class="border-top pt-2">Authorized Signature</div>
+                </div>
             </div>
-            <div class="col-4 text-center">
-                <div class="border-top pt-2">Accountant</div>
-            </div>
-            <div class="col-4 text-center">
-                <div class="border-top pt-2">Authorized Signature</div>
-            </div>
+            <?php echo erp_render_powered_by_block(['surface' => 'money_receipt', 'school_pref' => $show_powered, 'size' => 'full', 'border_top' => true]); ?>
         </div>
-        <?php if ($show_powered): ?>
-            <div class="text-end text-muted mt-3 pt-2 border-top" style="font-size:10px;">Powered by TechTeam</div>
-        <?php endif; ?>
     </div>
     <?php endif; ?>
 

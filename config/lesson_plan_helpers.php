@@ -17,6 +17,7 @@
 if (!function_exists('lp_e')) {
     function lp_e($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 }
+require_once __DIR__ . '/branding_policy.php';
 
 /** টেবিল না থাকলে অটো তৈরি — admin/homework.php-র মতোই self-healing migration */
 function lp_ensure_tables(PDO $pdo): void
@@ -301,11 +302,12 @@ function lp_print_css(): string
         .lp-stamp b { font-size: 19px; letter-spacing: 1px; }
         .lp-stamp span { font-size: 9px; margin-top: 2px; }
 
-        .lp-sign-row { display: flex; justify-content: space-between; margin-top: auto; padding-top: 38px; }
+        .lp-sign-row { display: flex; justify-content: space-between; margin-top: auto; padding-top: 24px; page-break-inside: avoid; break-inside: avoid; }
         .lp-sign { text-align: center; font-size: 11px; font-weight: 700; min-width: 150px; }
+        .lp-sign-space { height: 50px; }
         .lp-sign .lp-sign-line { border-top: 1px solid #374151; margin-bottom: 3px; }
-        .lp-sign small { display: block; font-weight: 400; color: #4b5563; font-size: 10px; min-height: 12px; }
-        .lp-foot { text-align: center; font-size: 9px; color: #9ca3af; margin-top: 8px; }
+        .lp-sign small { display: block; font-weight: 400; color: #4b5563; font-size: 10px; min-height: 12px; margin-top: 2px; }
+        .lp-foot { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; font-size: 9px; color: #9ca3af; margin-top: 8px; }
 
         @media (max-width: 800px) { body { padding: 8px; overflow-x: auto; } }
         @media print {
@@ -313,7 +315,7 @@ function lp_print_css(): string
             .lp-bar { display: none; }
             .lp-sheet { box-shadow: none; margin: 0; width: auto; padding: 0; min-height: 0 !important; height: auto !important; overflow: visible; }
         }
-        @page { size: A4 portrait; margin: 8mm; }
+        @page { size: A4 portrait; margin: 8mm 8mm 14mm 8mm; }
 CSS;
 }
 
@@ -424,15 +426,22 @@ function lp_render_sheet(array $plan, array $inst, string $copy, string $addr_li
 
             <div class="lp-sign-row">
                 <div class="lp-sign">
+                    <div class="lp-sign-space"></div>
+                    <div class="lp-sign-line"></div>
+                    <div>Prepared By (Teacher)</div>
                     <small><?php echo lp_e($plan['teacher_name'] ?? ''); ?></small>
-                    <div class="lp-sign-line"></div>Prepared By (Teacher)
                 </div>
                 <div class="lp-sign">
+                    <div class="lp-sign-space"></div>
+                    <div class="lp-sign-line"></div>
+                    <div>Approved By (Head / Principal)</div>
                     <small><?php echo $plan['status'] === 'Approved' ? lp_e($plan['reviewed_by'] ?? '') : ''; ?></small>
-                    <div class="lp-sign-line"></div>Approved By (Head / Principal)
                 </div>
             </div>
-            <div class="lp-foot">Printed on <?php echo lp_e(date('d M Y, h:i A')); ?></div>
+            <div class="lp-foot">
+                <span>Printed on <?php echo lp_e(date('d M Y, h:i A')); ?></span>
+                <div style="flex:0 0 auto;"><?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'size' => 'full', 'fixed_print' => true, 'logo_prefix' => $logo_prefix]); ?></div>
+            </div>
         </div>
     </div>
     <?php

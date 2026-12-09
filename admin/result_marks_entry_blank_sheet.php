@@ -24,6 +24,7 @@ if ($fr_bid2 !== null) {
 }
 
 $marks_templates = ebs_marks_templates();
+$mb_col_catalog  = ebs_marks_column_catalog($pdo, $current_session_id);
 $brand_pol       = erp_branding_surface_policy('marks_blank_sheet');
 $can_pow_tog     = ($brand_pol === 'allow');
 
@@ -93,6 +94,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
             return '';
         })(),
     ];
+    $post_col_catalog = ebs_marks_column_catalog($pdo, $f_session_id ?: $current_session_id);
+    $post_cols = ebs_normalize_marks_columns($_POST['mb_cols'] ?? ebs_default_marks_columns(), $post_col_catalog);
     $_SESSION['mb_opts'] = [
         'template'        => isset($marks_templates[$tpl_in]) ? $tpl_in : 'nctb_board',
         'paper'           => in_array($paper_in, ['A4', 'Legal', 'Letter'], true) ? $paper_in : 'A4',
@@ -100,6 +103,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
         'color_mode'      => $col_in,
         'date_format'     => isset($date_formats[$_POST['date_format'] ?? '']) ? (string) $_POST['date_format'] : 'd M Y',
         'show_powered_by' => 1,
+        'custom_columns'  => $post_cols,
     ];
     header('Location: index.php?page=result_marks_entry_blank_sheet&view=output');
     exit();
@@ -125,6 +129,14 @@ $opt_df = isset($_GET['date_format']) && isset($date_formats[$_GET['date_format'
 $opt_pow = $can_pow_tog
     ? (isset($_GET['show_powered_by']) ? (!empty($_GET['show_powered_by']) ? 1 : 0) : (!array_key_exists('show_powered_by', $mb_opts) || !empty($mb_opts['show_powered_by']) ? 1 : 0))
     : 1;
+$prev_sess_id = (int) (($_SESSION['mb_generate']['session_id'] ?? 0) ?: $current_session_id);
+$mb_out_catalog = ebs_marks_column_catalog($pdo, $prev_sess_id);
+$opt_cols = isset($_GET['mb_cols_present'])
+    ? ebs_normalize_marks_columns($_GET['mb_cols'] ?? [], $mb_out_catalog)
+    : ebs_normalize_marks_columns($mb_opts['custom_columns'] ?? ebs_default_marks_columns(), $mb_out_catalog);
+if (isset($_GET['mb_cols_present']) && !isset($_GET['template'])) {
+    $opt_tpl = 'custom_columns';
+}
 $_SESSION['mb_opts'] = [
     'template'        => $opt_tpl,
     'paper'           => $opt_paper,
@@ -132,6 +144,7 @@ $_SESSION['mb_opts'] = [
     'color_mode'      => $opt_col,
     'date_format'     => $opt_df,
     'show_powered_by' => $opt_pow,
+    'custom_columns'  => $opt_cols,
 ];
 
 $mb_routine_rows = [];
@@ -168,6 +181,20 @@ $parts    = $pdo->query("SELECT id, part_name, session_id FROM exam_parts WHERE 
 $view = $_GET['view'] ?? 'config';
 $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] : [];
 ?>
+<script>
+function mbApplyColPreset(containerId, keys, autoSubmit) {
+    var root = document.getElementById(containerId);
+    if (!root) { return; }
+    var set = {};
+    keys.forEach(function (k) { set[k] = true; });
+    root.querySelectorAll('.mb-col-chk').forEach(function (chk) {
+        chk.checked = !!set[chk.value];
+    });
+    if (autoSubmit && root.tagName === 'FORM') {
+        root.submit();
+    }
+}
+</script>
 
 <?php if ($view === 'output'): ?>
     <?php
@@ -382,9 +409,42 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
             <?php elseif ($brand_pol === 'force_on'): ?>
                 <span class="badge bg-light text-secondary border"><i class="fa-solid fa-lock me-1"></i>Powered by: Locked ON</span>
             <?php endif; ?>
+            <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" onclick="var p=document.getElementById('mbOutColsPanel'); if(p){p.style.display=p.style.display==='none'?'':'none';}">
+                <i class="fa-solid fa-table-columns me-1"></i> Select Columns
+            </button>
             <button type="button" class="btn btn-primary btn-sm fw-bold px-3" style="background:#1e3a8a;" onclick="window.print()">
                 <i class="fa-solid fa-print me-1"></i> Print / Save PDF
             </button>
+        </form>
+    </div>
+    <div id="mbOutColsPanel" class="no-print card-custom py-2 px-3 mb-3 bg-light" style="<?php echo $opt_tpl === 'custom_columns' ? '' : 'display:none;'; ?>">
+        <form method="GET" action="index.php" id="mbOutColsForm">
+            <input type="hidden" name="page" value="result_marks_entry_blank_sheet">
+            <input type="hidden" name="view" value="output">
+            <input type="hidden" name="template" value="custom_columns">
+            <input type="hidden" name="mb_cols_present" value="1">
+            <input type="hidden" name="subject_id" value="<?php echo (int) $active_subject_id; ?>">
+            <input type="hidden" name="exam_date" value="<?php echo mbv($active_exam_date); ?>">
+            <input type="hidden" name="paper_size" value="<?php echo mbv($opt_paper); ?>">
+            <input type="hidden" name="date_format" value="<?php echo mbv($opt_df); ?>">
+            <input type="hidden" name="ori" value="<?php echo mbv($opt_ori); ?>">
+            <input type="hidden" name="color_mode" value="<?php echo mbv($opt_col); ?>">
+            <?php if ($can_pow_tog): ?><input type="hidden" name="show_powered_by" value="<?php echo (int) $opt_pow; ?>"><?php endif; ?>
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                <span class="fw-bold small text-primary"><i class="fa-solid fa-table-columns me-1"></i> Custom Blank Sheet Columns (কলাম নির্বাচন)</span>
+                <div class="d-flex gap-2 align-items-center flex-wrap">
+                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size:11px;" onclick="mbApplyColPreset('mbOutColsForm',['formative','written','oral','monthly','total'],true)">Client Preset (Formative, Written, Oral, Monthly, Total)</button>
+                    <button type="submit" class="btn btn-primary btn-sm py-0 px-3 fw-bold" style="background:#1e3a8a;">Apply Columns</button>
+                </div>
+            </div>
+            <div class="d-flex flex-wrap gap-3">
+                <?php foreach ($mb_out_catalog as $ck => $cmeta): ?>
+                    <div class="form-check form-check-inline m-0">
+                        <input class="form-check-input mb-col-chk" type="checkbox" name="mb_cols[]" id="mb_ocol_<?php echo mbv($ck); ?>" value="<?php echo mbv($ck); ?>" <?php echo in_array($ck, $opt_cols, true) ? 'checked' : ''; ?>>
+                        <label class="form-check-label small" for="mb_ocol_<?php echo mbv($ck); ?>"><?php echo mbv($cmeta['label']); ?></label>
+                    </div>
+                <?php endforeach; ?>
+            </div>
         </form>
     </div>
 
@@ -408,6 +468,8 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
         'date_format'     => $opt_df,
         'color_mode'      => $opt_col,
         'show_powered_by' => ($opt_pow === 1),
+        'custom_columns'  => $opt_cols,
+        'custom_catalog'  => $mb_out_catalog,
     ]); ?>
 
 <?php else: ?>
@@ -528,11 +590,29 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Choose Template</label>
-                    <select name="template" data-ss="off" class="form-select form-select-sm">
+                    <select name="template" id="mbbTplSelect" data-ss="off" class="form-select form-select-sm" onchange="document.getElementById('mbbCustomColsBox').style.display=this.value==='custom_columns'?'':'none'">
                         <?php foreach ($marks_templates as $tk => $tmeta): ?>
                             <option value="<?php echo mbv($tk); ?>"<?php echo $cfg_tpl === $tk ? ' selected' : ''; ?>><?php echo mbv($tmeta['name'] . ' — ' . $tmeta['badge']); ?></option>
                         <?php endforeach; ?>
                     </select>
+                </div>
+            </div>
+
+            <div id="mbbCustomColsBox" class="border rounded p-3 mb-3 bg-light" style="<?php echo $cfg_tpl === 'custom_columns' ? '' : 'display:none;'; ?>">
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                    <span class="fw-bold small text-primary"><i class="fa-solid fa-table-columns me-1"></i> Custom Blank Sheet Columns (কলাম নির্বাচন)</span>
+                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size:11px;" onclick="mbApplyColPreset('mbbCustomColsBox',['formative','written','oral','monthly','total'],false)">
+                        Client Preset (Formative, Written, Oral, Monthly, Total)
+                    </button>
+                </div>
+                <div class="d-flex flex-wrap gap-3">
+                    <?php $cfg_cols = ebs_normalize_marks_columns($mb_opts['custom_columns'] ?? ebs_default_marks_columns(), $mb_col_catalog);
+                    foreach ($mb_col_catalog as $ck => $cmeta): ?>
+                        <div class="form-check form-check-inline m-0">
+                            <input class="form-check-input mb-col-chk" type="checkbox" name="mb_cols[]" id="mb_ccol_<?php echo mbv($ck); ?>" value="<?php echo mbv($ck); ?>" <?php echo in_array($ck, $cfg_cols, true) ? 'checked' : ''; ?>>
+                            <label class="form-check-label small" for="mb_ccol_<?php echo mbv($ck); ?>"><?php echo mbv($cmeta['label']); ?></label>
+                        </div>
+                    <?php endforeach; ?>
                 </div>
             </div>
 

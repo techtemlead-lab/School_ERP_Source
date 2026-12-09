@@ -33,6 +33,7 @@ function far_num($n): string { $n = (float) $n; return floor($n) == $n ? number_
 
 rc_ensure_result_settings_schema($pdo);
 $rc_settings = $pdo->query("SELECT * FROM exam_result_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC) ?: [];
+$rc_show_powered = erp_branding_resolve_show('report_card', !isset($rc_settings['show_powered_by']) || (int) $rc_settings['show_powered_by'] === 1);
 $aggregate_type = $rc_settings['aggregate_result_type'] ?? 'Terms Wise Percentage';
 // শতকরা ওয়েট মডেল (মডেল ১-৪) সিলেক্ট থাকলে Term-গুলো মডেলের কনফিগ থেকে আসে, চেকবক্স থেকে নয়
 $is_pct = rc_pct_is_model($aggregate_type);
@@ -192,11 +193,11 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
 ?>
 <style>
     @media print {
-        @page { size: A4 landscape; margin: 8mm; }
+        @page { size: A4 landscape; margin: 8mm 8mm 14mm 8mm; }
         .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, .alert, footer { display: none !important; }
         .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; width: 100% !important; }
         .content-body { padding: 0 !important; margin: 0 !important; }
-        .card-custom { box-shadow: none !important; border: none !important; }
+        .card-custom { box-shadow: none !important; border: none !important; padding-bottom: 14mm !important; }
     }
     .far-header { text-align: center; margin-bottom: 10px; }
     .far-header h4 { font-weight: bold; color: #1e3a8a; margin-bottom: 4px; }
@@ -205,6 +206,8 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
     .far-table td.far-left, .far-table th.far-left { text-align: left; }
     .far-res-pass { color: #16a34a; font-weight: 700; }
     .far-res-fail { color: #dc2626; font-weight: 700; }
+    .far-sign { display: flex; justify-content: space-around; margin-top: 12px; font-size: 13px; break-inside: avoid; page-break-inside: avoid; }
+    .far-sign div { margin-top: 56px; border-top: 1px solid #333; padding-top: 4px; min-width: 165px; text-align: center; }
 </style>
 
 <div class="card-custom no-print">
@@ -474,6 +477,12 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
                     </tbody>
                 </table>
             </div>
+            <div class="far-sign">
+                <div>Class Teacher</div>
+                <div>Exam Controller</div>
+                <div>Head Master / Principal</div>
+            </div>
+            <?php echo erp_render_powered_by_block(['surface' => 'report_card', 'school_pref' => $rc_show_powered, 'size' => 'full', 'fixed_print' => true, 'print_only' => true]); ?>
         </div>
         <?php endif; ?>
     <?php else: ?>

@@ -99,7 +99,55 @@ $f_section_id = (int) ($_GET['section_id'] ?? 0);
 $f_term_id    = (int) ($_GET['term_id'] ?? 0);
 $f_part_id    = (int) ($_GET['part_id'] ?? 0);
 $show_merit   = $searched ? isset($_GET['show_merit']) : true;
-$f_layout     = (($_GET['layout'] ?? 'detailed') === 'compact_rotated') ? 'compact_rotated' : 'detailed';
+$f_layout     = in_array($_GET['layout'] ?? 'detailed', ['detailed', 'compact_rotated', 'custom_columns'], true) ? (string) $_GET['layout'] : 'detailed';
+
+// Custom Selectable Columns catalog for Tabulation Sheet
+$ts_rc_avail = rc_available_result_columns($pdo, $f_session_id ?: $current_session_id, $f_class_id, $f_term_id);
+$ts_avail_cols = [];
+foreach ($ts_rc_avail as $tk => $tmeta) {
+    if ($tmeta['group'] === 'component') {
+        $ts_avail_cols[$tk] = $tmeta['label'];
+    }
+}
+$ts_avail_cols['subj_total']     = 'Subject Total';
+$ts_avail_cols['subj_gp']        = 'Subject GP';
+$ts_avail_cols['subj_grade']     = 'Subject Grade';
+$ts_avail_cols['overall_total']  = 'Total';
+$ts_avail_cols['overall_pct']    = '%';
+$ts_avail_cols['overall_gpa']    = 'GPA';
+$ts_avail_cols['overall_grade']  = 'Grade';
+$ts_avail_cols['overall_result'] = 'Result';
+$ts_avail_cols['overall_merit']  = 'Merit';
+
+$ts_default_cols = ['formative', 'written', 'oral', 'monthly', 'subj_total', 'subj_gp', 'subj_grade', 'overall_total', 'overall_pct', 'overall_gpa', 'overall_grade', 'overall_result', 'overall_merit'];
+$ts_selected_cols = $ts_default_cols;
+if (isset($_GET['ts_cols_present']) || (isset($_GET['ts_cols']) && is_array($_GET['ts_cols']))) {
+    $picked = [];
+    foreach ((array) ($_GET['ts_cols'] ?? []) as $tck) {
+        $tck = trim((string) $tck);
+        if ($tck !== '' && isset($ts_avail_cols[$tck]) && !in_array($tck, $picked, true)) {
+            $picked[] = $tck;
+        }
+    }
+    $ts_selected_cols = $picked ?: ['subj_total', 'overall_total', 'overall_gpa', 'overall_grade', 'overall_result'];
+}
+$ts_comp_keys = [];
+$ts_subj_cols = [];
+$ts_overall_cols = [];
+$ts_overall_key_set = ['overall_total', 'overall_pct', 'overall_gpa', 'overall_grade', 'overall_result', 'overall_merit'];
+foreach ($ts_selected_cols as $tck) {
+    if (in_array($tck, $ts_overall_key_set, true)) {
+        $ts_overall_cols[] = $tck;
+    } else {
+        $ts_subj_cols[] = $tck;
+        if (!in_array($tck, ['subj_total', 'subj_gp', 'subj_grade'], true)) {
+            $ts_comp_keys[] = $tck;
+        }
+    }
+}
+if (!$ts_subj_cols) {
+    $ts_subj_cols = ['subj_total'];
+}
 if ($f_session_id > 0 && $f_session_id !== $current_session_id) {
     $terms = array_values(array_filter($all_terms, fn($t) => (int) $t['session_id'] === $f_session_id));
     $parts = array_values(array_filter($all_parts, fn($p) => (int) $p['session_id'] === $f_session_id));
@@ -176,6 +224,19 @@ if ($searched && $f_class_id && $f_term_id) {
 
             foreach ($subject_ids as $sid) { $subj_stats[$sid] = ['highest' => null, 'pass' => 0, 'fail' => 0]; }
 
+            $defs_orig  = $defs;
+            $marks_orig = $marks_all;
+            $att_orig   = $att_all;
+            $rc_comp = ($f_layout === 'custom_columns' && $f_part_id === 0) ? rc_term_composition($pdo, (int) $f_term_id, (int) $f_class_id) : null;
+            $comp_marks_all = [];
+            if ($rc_comp) {
+                [, $comp_marks_all,] = rc_compose_term($pdo, $rc_comp, (int) $f_class_id, $defs_orig, $marks_orig, $att_orig, array_map('intval', $stu_ids));
+            }
+            $subterm_monthly_all = ($f_layout === 'custom_columns' && $f_part_id === 0)
+                ? rc_load_subterm_monthly_marks($pdo, (int) $f_term_id, (int) $f_class_id, array_map('intval', $stu_ids))
+                : [];
+            $ts_col_full = [];
+
             foreach ($students as $stu) {
                 $sid_stu = (int) $stu['id'];
                 $res = rc_student_result($defs, $marks_all[$sid_stu] ?? [], $att_all[$sid_stu] ?? [], $grade_bands, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, $sid_stu));
@@ -204,6 +265,27 @@ if ($searched && $f_class_id && $f_term_id) {
 
                 if ($res['overall_fail']) { $total_fail++; } else { $total_pass++; }
 
+                $comp_cells = [];
+                if ($f_layout === 'custom_columns' && $ts_comp_keys) {
+                    $resolved = rc_resolve_subject_component_cells(
+                        $pdo,
+                        $f_session_id,
+                        $f_class_id,
+                        $f_term_id,
+                        $defs_orig,
+                        $marks_orig[$sid_stu] ?? [],
+                        $att_orig[$sid_stu] ?? [],
+                        $rc_comp,
+                        $comp_marks_all[$sid_stu] ?? [],
+                        $subterm_monthly_all[$sid_stu] ?? [],
+                        $ts_comp_keys
+                    );
+                    $comp_cells = $resolved['cells'];
+                    if (!$ts_col_full) {
+                        $ts_col_full = $resolved['col_full'];
+                    }
+                }
+
                 $rows[] = [
                     'id' => $sid_stu, 'roll_no' => $stu['roll_no'], 'name' => $stu['name_en'], 'student_code' => $stu['student_id'],
                     'subjects' => $by_subj, 'total' => $res['obtained_total'], 'full_total' => $res['full_total'],
@@ -215,6 +297,7 @@ if ($searched && $f_class_id && $f_term_id) {
                         fn($by_part) => array_map(fn($st) => $st === 'Absent', $by_part),
                         $att_all[$sid_stu] ?? []
                     ),
+                    'comp_cells' => $comp_cells,
                 ];
             }
 
@@ -243,12 +326,12 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
 ?>
 <style>
     @media print {
-        @page { size: A4 landscape; margin: 8mm; }
+        @page { size: A4 landscape; margin: 8mm 8mm 14mm 8mm; }
         html, body { background: #fff !important; }
         .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, .alert, footer { display: none !important; }
         .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; width: 100% !important; min-height: 0 !important; }
         .content-body { padding: 0 !important; margin: 0 !important; }
-        .card-custom { box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 !important; }
+        .card-custom { box-shadow: none !important; border: none !important; padding: 0 0 14mm 0 !important; margin: 0 !important; }
         .table-responsive { overflow: visible !important; }
         .ts-table { width: 100% !important; font-size: 9px !important; }
         .ts-table th, .ts-table td { padding: 2px 3px !important; }
@@ -273,8 +356,8 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
     .ts-mark-fail { color: #dc2626; font-weight: 700; }
     .ts-res-pass { color: #16a34a; font-weight: 700; }
     .ts-res-fail { color: #dc2626; font-weight: 700; }
-    .ts-sign { display: flex; justify-content: space-around; margin-top: 60px; font-size: 13px; }
-    .ts-sign div { border-top: 1px solid #333; padding-top: 4px; min-width: 150px; text-align: center; }
+    .ts-sign { display: flex; justify-content: space-around; margin-top: 14px; font-size: 13px; break-inside: avoid; page-break-inside: avoid; }
+    .ts-sign div { margin-top: 56px; border-top: 1px solid #333; padding-top: 4px; min-width: 150px; text-align: center; }
 
     /* Compact Rotated (Class Wise Result) */
     .ts-compact-top { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 6px; text-align: center; }
@@ -363,15 +446,30 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
             </div>
             <div class="col-md-3">
                 <label class="form-label fw-bold">Layout</label>
-                <select name="layout" class="form-select">
+                <select name="layout" id="tsLayoutSel" class="form-select" onchange="document.getElementById('tsFilterColsBox').style.display=this.value==='custom_columns'?'':'none'">
                     <option value="detailed" <?php echo $f_layout === 'detailed' ? 'selected' : ''; ?>>Detailed Sheet</option>
                     <option value="compact_rotated" <?php echo $f_layout === 'compact_rotated' ? 'selected' : ''; ?>>Class Wise Result (Compact Rotated)</option>
+                    <option value="custom_columns" <?php echo $f_layout === 'custom_columns' ? 'selected' : ''; ?>>Custom Selectable Columns</option>
                 </select>
             </div>
             <div class="col-md-3 d-flex align-items-end">
                 <div class="form-check pb-2">
                     <input type="checkbox" class="form-check-input" id="tsShowMerit" name="show_merit" value="1" <?php echo $show_merit ? 'checked' : ''; ?>>
                     <label class="form-check-label fw-bold" for="tsShowMerit">Show Merit</label>
+                </div>
+            </div>
+            <div class="col-12" id="tsFilterColsBox" style="<?php echo $f_layout === 'custom_columns' ? '' : 'display:none;'; ?>">
+                <input type="hidden" name="ts_cols_present" value="1">
+                <div class="border rounded p-2 px-3 bg-light">
+                    <div class="small fw-bold text-primary mb-2"><i class="fa-solid fa-table-columns me-1"></i> Select Tabulation Columns (কলাম নির্বাচন)</div>
+                    <div class="d-flex flex-wrap gap-3">
+                        <?php foreach ($ts_avail_cols as $tck => $tclbl): ?>
+                            <div class="form-check form-check-inline m-0">
+                                <input class="form-check-input" type="checkbox" name="ts_cols[]" id="ts_fcol_<?php echo tsv($tck); ?>" value="<?php echo tsv($tck); ?>" <?php echo in_array($tck, $ts_selected_cols, true) ? 'checked' : ''; ?>>
+                                <label class="form-check-label small" for="ts_fcol_<?php echo tsv($tck); ?>"><?php echo tsv($tclbl); ?></label>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
                 </div>
             </div>
         </div>
@@ -417,9 +515,35 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
                     <a href="<?php echo tsv($ts_base_qs . '&layout=compact_rotated'); ?>" class="btn <?php echo $f_layout === 'compact_rotated' ? 'btn-primary fw-bold' : 'btn-outline-primary'; ?>">
                         <i class="fa-solid fa-table-columns me-1"></i>Class Wise Result (Compact Rotated)
                     </a>
+                    <a href="<?php echo tsv($ts_base_qs . '&layout=custom_columns'); ?>" class="btn <?php echo $f_layout === 'custom_columns' ? 'btn-primary fw-bold' : 'btn-outline-primary'; ?>">
+                        <i class="fa-solid fa-sliders me-1"></i>Custom Selectable Columns
+                    </a>
                 </div>
                 <button type="button" class="btn btn-primary fw-bold" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
             </div>
+            <?php if ($f_layout === 'custom_columns'): ?>
+            <div class="no-print border rounded p-2 px-3 mb-3 bg-light">
+                <form method="GET" action="index.php">
+                    <?php foreach ($_GET as $gk => $gv): if ($gk === 'ts_cols' || $gk === 'ts_cols_present' || is_array($gv)) continue; ?>
+                        <input type="hidden" name="<?php echo tsv($gk); ?>" value="<?php echo tsv($gv); ?>">
+                    <?php endforeach; ?>
+                    <input type="hidden" name="layout" value="custom_columns">
+                    <input type="hidden" name="ts_cols_present" value="1">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <span class="small fw-bold text-primary"><i class="fa-solid fa-table-columns me-1"></i> Custom Tabulation Columns</span>
+                        <button type="submit" class="btn btn-primary btn-sm py-0 px-3 fw-bold" style="background:#1e3a8a;">Apply</button>
+                    </div>
+                    <div class="d-flex flex-wrap gap-3">
+                        <?php foreach ($ts_avail_cols as $tck => $tclbl): ?>
+                            <div class="form-check form-check-inline m-0">
+                                <input class="form-check-input" type="checkbox" name="ts_cols[]" id="ts_ocol_<?php echo tsv($tck); ?>" value="<?php echo tsv($tck); ?>" <?php echo in_array($tck, $ts_selected_cols, true) ? 'checked' : ''; ?>>
+                                <label class="form-check-label small" for="ts_ocol_<?php echo tsv($tck); ?>"><?php echo tsv($tclbl); ?></label>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                </form>
+            </div>
+            <?php endif; ?>
 
             <?php if ($f_layout === 'compact_rotated'): ?>
             <div class="ts-header">
@@ -521,6 +645,139 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
                                 </td>
                             <?php endforeach; ?>
                             <td colspan="<?php echo $show_merit ? 5 : 4; ?>"></td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+
+            <div class="ts-sign">
+                <div>Class Teacher</div>
+                <div>Exam Controller</div>
+                <div>Head Master / Principal</div>
+            </div>
+            <?php elseif ($f_layout === 'custom_columns'): ?>
+            <div class="ts-header">
+                <h4><?php echo tsv($inst_display_name); ?></h4>
+                <?php if ($addr_line !== ''): ?><p class="addr">(<?php echo tsv($addr_line); ?>)</p><?php endif; ?>
+                <?php if ($inst_phone !== ''): ?><p class="phone">Phone: <?php echo tsv($inst_phone); ?></p><?php endif; ?>
+                <p class="meta1"><?php echo $group_name !== '' ? tsv($group_name) : 'Combined'; ?> (<?php echo tsv($class_name); ?>)</p>
+                <p class="meta2">(Shift : <?php echo $shift_name !== '' ? tsv($shift_name) : 'All'; ?>, Section : <?php echo $section_name !== '' ? tsv($section_name) : 'All'; ?>)</p>
+                <p class="stats">
+                    Total Student : <?php echo (int) $total_students; ?>,
+                    <span class="pass">Total Pass : <?php echo (int) $total_pass; ?> (<?php echo $pass_pct; ?>%)</span>,
+                    <span class="fail">Total Fail : <?php echo (int) $total_fail; ?> (<?php echo $fail_pct; ?>%)</span>
+                </p>
+                <div class="ts-badge">
+                    Tabulation Sheet (Custom Columns) : <?php echo tsv($term_name); ?><?php echo $part_name !== '' ? ' (' . tsv($part_name) . ')' : ''; ?> <?php echo tsv($sheet_session_name); ?>
+                </div>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-bordered align-middle m-0 ts-table">
+                    <thead class="table-light">
+                        <tr>
+                            <th rowspan="2" style="width:40px;">Sl.</th>
+                            <th rowspan="2" style="width:55px;">Roll</th>
+                            <th rowspan="2" class="ts-left">Name</th>
+                            <?php foreach ($defs as $subj_id => $def): ?>
+                                <th class="ts-sub-th" colspan="<?php echo count($ts_subj_cols); ?>"><?php echo tsv($def['name']); ?></th>
+                            <?php endforeach; ?>
+                            <?php foreach ($ts_overall_cols as $ock): ?>
+                                <?php if ($ock === 'overall_merit' && !$show_merit) continue; ?>
+                                <?php if ($ock === 'overall_total'): ?>
+                                    <th rowspan="2">Total<span class="ts-mini">(<?php echo ts_num($rows[0]['full_total']); ?>)</span></th>
+                                <?php else: ?>
+                                    <th rowspan="2"><?php echo tsv($ts_avail_cols[$ock]); ?></th>
+                                <?php endif; ?>
+                            <?php endforeach; ?>
+                        </tr>
+                        <tr>
+                            <?php foreach ($defs as $subj_id => $def): ?>
+                                <?php foreach ($ts_subj_cols as $sck):
+                                    $short_lbl = $sck === 'subj_total' ? 'Total' : ($sck === 'subj_gp' ? 'GP' : ($sck === 'subj_grade' ? 'Grade' : ($ts_avail_cols[$sck] ?? $sck)));
+                                    $hint = (!in_array($sck, ['subj_total', 'subj_gp', 'subj_grade'], true) && isset($ts_col_full[$sck]) && $ts_col_full[$sck] !== null)
+                                        ? '(' . ts_num($ts_col_full[$sck]) . ')'
+                                        : '';
+                                ?>
+                                    <th class="text-muted" style="font-weight:400;font-size:10px;">
+                                        <?php echo tsv($short_lbl); ?>
+                                        <?php if ($hint !== ''): ?><span class="ts-mini"><?php echo tsv($hint); ?></span><?php endif; ?>
+                                    </th>
+                                <?php endforeach; ?>
+                            <?php endforeach; ?>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php $srl = 1; foreach ($rows as $r): ?>
+                            <tr>
+                                <td><?php echo $srl++; ?></td>
+                                <td><?php echo tsv($r['roll_no']); ?></td>
+                                <td class="ts-left"><?php echo tsv($r['name']); ?></td>
+                                <?php foreach ($defs as $subj_id => $def):
+                                    $sm = $r['subjects'][$subj_id];
+                                    $nt = !empty($sm['not_taken']);
+                                ?>
+                                    <?php foreach ($ts_subj_cols as $sck): ?>
+                                        <?php if ($sck === 'subj_total'): ?>
+                                            <td class="fw-bold <?php echo $sm['fail'] ? 'ts-mark-fail' : 'ts-mark-pass'; ?>"><?php echo $nt ? '—' : ($sm['absent'] ? 'Ab' : ts_num($sm['obtained'])); ?></td>
+                                        <?php elseif ($sck === 'subj_gp'): ?>
+                                            <td class="<?php echo $sm['fail'] ? 'ts-mark-fail' : 'ts-mark-pass'; ?>"><?php echo $nt ? '—' : ($sm['fail'] ? '-' : number_format($sm['gp'], 2)); ?></td>
+                                        <?php elseif ($sck === 'subj_grade'): ?>
+                                            <td class="<?php echo $sm['fail'] ? 'ts-mark-fail' : 'ts-mark-pass'; ?>"><?php echo $nt ? '—' : ($sm['fail'] ? 'F' : tsv($sm['gl'])); ?></td>
+                                        <?php else: ?>
+                                            <?php $cc = $r['comp_cells'][$subj_id][$sck] ?? ['value' => null, 'absent' => false, 'applicable' => false, 'full' => 0.0]; ?>
+                                            <?php if ($nt || empty($cc['applicable']) || (float) ($cc['full'] ?? 0) <= 0): ?>
+                                                <td class="text-muted">—</td>
+                                            <?php elseif (!empty($cc['absent'])): ?>
+                                                <td class="ts-mark-fail">Ab</td>
+                                            <?php elseif ($cc['value'] === null): ?>
+                                                <td>-</td>
+                                            <?php else: ?>
+                                                <td class="ts-mark-pass"><?php echo ts_num($cc['value']); ?></td>
+                                            <?php endif; ?>
+                                        <?php endif; ?>
+                                    <?php endforeach; ?>
+                                <?php endforeach; ?>
+                                <?php foreach ($ts_overall_cols as $ock): ?>
+                                    <?php if ($ock === 'overall_merit' && !$show_merit) continue; ?>
+                                    <?php if ($ock === 'overall_total'): ?>
+                                        <td class="fw-bold"><?php echo ts_num($r['total']); ?></td>
+                                    <?php elseif ($ock === 'overall_pct'): ?>
+                                        <td><?php echo number_format($r['pct'], 2); ?></td>
+                                    <?php elseif ($ock === 'overall_gpa'): ?>
+                                        <td><?php echo number_format($r['gpa'], 2); ?></td>
+                                    <?php elseif ($ock === 'overall_grade'): ?>
+                                        <td class="<?php echo $r['fail'] ? 'ts-res-fail' : 'ts-res-pass'; ?>"><?php echo $r['fail'] ? 'F' : tsv($r['gl']); ?></td>
+                                    <?php elseif ($ock === 'overall_result'): ?>
+                                        <td class="<?php echo $r['fail'] ? 'ts-res-fail' : 'ts-res-pass'; ?>"><?php echo $r['fail'] ? 'Fail' . ($r['fail_count'] > 0 ? ' (' . (int) $r['fail_count'] . ')' : '') : 'Pass'; ?></td>
+                                    <?php elseif ($ock === 'overall_merit'): ?>
+                                        <td class="fw-bold"><?php echo tsv($r['merit']); ?></td>
+                                    <?php endif; ?>
+                                <?php endforeach; ?>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                    <tfoot class="table-light">
+                        <?php
+                        $ts_ov_cnt = 0;
+                        foreach ($ts_overall_cols as $ock) {
+                            if ($ock === 'overall_merit' && !$show_merit) continue;
+                            $ts_ov_cnt++;
+                        }
+                        ?>
+                        <tr class="fw-bold">
+                            <td colspan="3" class="text-end">Highest</td>
+                            <?php foreach ($defs as $subj_id => $def): ?>
+                                <td colspan="<?php echo count($ts_subj_cols); ?>"><?php echo $subj_stats[$subj_id]['highest'] !== null ? ts_num($subj_stats[$subj_id]['highest']) : '-'; ?></td>
+                            <?php endforeach; ?>
+                            <?php if ($ts_ov_cnt > 0): ?><td colspan="<?php echo $ts_ov_cnt; ?>"></td><?php endif; ?>
+                        </tr>
+                        <tr>
+                            <td colspan="3" class="text-end fw-bold">Pass / Fail</td>
+                            <?php foreach ($defs as $subj_id => $def): ?>
+                                <td colspan="<?php echo count($ts_subj_cols); ?>" style="font-size:10px;"><span class="ts-res-pass"><?php echo (int) $subj_stats[$subj_id]['pass']; ?></span>/<span class="ts-res-fail"><?php echo (int) $subj_stats[$subj_id]['fail']; ?></span></td>
+                            <?php endforeach; ?>
+                            <?php if ($ts_ov_cnt > 0): ?><td colspan="<?php echo $ts_ov_cnt; ?>"></td><?php endif; ?>
                         </tr>
                     </tfoot>
                 </table>
@@ -653,6 +910,23 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
                 <div>Head Master / Principal</div>
             </div>
             <?php endif; ?>
+            <?php
+            $ts_show_pow = true;
+            try {
+                if ($pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch()) {
+                    rc_ensure_result_settings_schema($pdo);
+                    $v = $pdo->query("SELECT show_powered_by FROM exam_result_settings WHERE id = 1")->fetchColumn();
+                    if ($v !== false) { $ts_show_pow = ((int) $v === 1); }
+                }
+            } catch (Throwable $e) {}
+            echo erp_render_powered_by_block([
+                'surface'     => 'report_card',
+                'school_pref' => $ts_show_pow,
+                'size'        => 'full',
+                'fixed_print' => true,
+                'print_only'  => true,
+            ]);
+            ?>
         </div>
     <?php else: ?>
         <div class="card-custom mt-3">

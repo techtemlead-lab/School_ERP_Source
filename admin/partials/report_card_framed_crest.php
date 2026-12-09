@@ -36,7 +36,7 @@ $fc_pub_date = trim((string) ($published_date ?? date('d M, Y')));
 ?>
 <style>
     .fc-sheet {
-        width: 194mm; max-width: 100%; min-height: 274mm; margin: 0 auto 20px; background: #fffef9;
+        width: 194mm; max-width: 100%; min-height: 278mm; margin: 0 auto 20px; background: #fffef9;
         position: relative; padding: 9mm 10mm 8mm; box-sizing: border-box;
         font-family: 'Segoe UI', 'Noto Sans Bengali', Arial, sans-serif; color: #1e293b;
         border: 3px solid #4d5d2b; outline: 1.5px solid #a16207; outline-offset: -7px;
@@ -101,21 +101,25 @@ $fc_pub_date = trim((string) ($published_date ?? date('d M, Y')));
     .fc-stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
     .fc-stat-grid div span { color: #64748b; font-size: 10px; display: block; }
     .fc-stat-grid div b { color: #0f172a; font-size: 11.5px; }
+    .fc-bottom-dock { margin-top: auto; padding-top: 8px; break-inside: avoid; page-break-inside: avoid; }
     .fc-sigs {
-        margin-top: auto; padding-top: 26px; display: flex; justify-content: space-between; align-items: flex-end; gap: 18px;
+        margin-top: 0; display: flex; justify-content: space-between; align-items: flex-end; gap: 18px;
     }
     .fc-sig { flex: 1; text-align: center; font-size: 11px; }
-    .fc-sig-line { border-top: 1.2px solid #334155; padding-top: 3px; font-weight: 700; color: #1e293b; }
+    .fc-sig-line { margin-top: 52px; border-top: 1.2px solid #334155; padding-top: 4px; font-weight: 700; color: #1e293b; }
     .fc-foot-meta {
         margin-top: 8px; padding-top: 5px; border-top: 1px dashed #cbd5e1;
-        display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #64748b;
+        display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; font-size: 10px; color: #64748b;
     }
     @media print {
-        .fc-sheet { box-shadow: none !important; margin: 0 auto !important; page-break-inside: avoid; break-inside: avoid; }
+        .fc-sheet { width: 100% !important; max-width: none !important; min-height: 278mm !important; box-shadow: none !important; margin: 0 auto !important; display: flex !important; flex-direction: column !important; page-break-inside: avoid; break-inside: avoid; }
+        .fc-sig-line { margin-top: 52px !important; }
     }
+    body.rc-printing .fc-sheet { width: 100% !important; min-height: 278mm !important; display: flex !important; flex-direction: column !important; }
+    body.rc-printing .fc-sig-line { margin-top: 52px !important; }
 </style>
 
-<div class="fc-sheet" style="font-size:<?php echo $fc_body_fs; ?>px;"<?php echo ($rc_idx < count($reports) - 1) ? ' style="font-size:' . $fc_body_fs . 'px;page-break-after: always;"' : ''; ?>>
+<div class="fc-sheet" style="font-size:<?php echo $fc_body_fs; ?>px;<?php echo ($rc_idx < count($reports) - 1) ? 'page-break-after: always;' : ''; ?>">
     <div class="fc-inner-frame"></div>
     <div class="fc-corner tl"></div><div class="fc-corner tr"></div><div class="fc-corner bl"></div><div class="fc-corner br"></div>
     <?php if (!empty($RC_WATERMARK)): ?>
@@ -296,17 +300,17 @@ $fc_pub_date = trim((string) ($published_date ?? date('d M, Y')));
             </div>
         </div>
 
-        <div class="fc-sigs">
-            <div class="fc-sig"><div class="fc-sig-line">Guardian's Signature</div></div>
-            <div class="fc-sig"><div class="fc-sig-line"><?php echo rcv($rc_settings['left_signature'] ?? "Class Teacher's Signature"); ?></div></div>
-            <div class="fc-sig"><div class="fc-sig-line"><?php echo rcv($rc_settings['right_signature'] ?? "Principal's Signature"); ?></div></div>
-        </div>
+        <div class="fc-bottom-dock">
+            <div class="fc-sigs">
+                <div class="fc-sig"><div class="fc-sig-line">Guardian's Signature</div></div>
+                <div class="fc-sig"><div class="fc-sig-line"><?php echo rcv($rc_settings['left_signature'] ?? "Class Teacher's Signature"); ?></div></div>
+                <div class="fc-sig"><div class="fc-sig-line"><?php echo rcv($rc_settings['right_signature'] ?? "Principal's Signature"); ?></div></div>
+            </div>
 
-        <div class="fc-foot-meta">
-            <span>Published Date: <strong><?php echo rcv($fc_pub_date); ?></strong></span>
-            <?php if (function_exists('erp_branding_resolve_show') && erp_branding_resolve_show('report_card', true)): ?>
-            <span>Powered by TechTeam</span>
-            <?php endif; ?>
+            <div class="fc-foot-meta">
+                <span>Published Date: <strong><?php echo rcv($fc_pub_date); ?></strong></span>
+                <div style="flex:1;"><?php echo erp_render_powered_by_block(['surface' => 'report_card', 'school_pref' => $rc_show_powered ?? true, 'size' => 'full']); ?></div>
+            </div>
         </div>
     </div>
 </div>

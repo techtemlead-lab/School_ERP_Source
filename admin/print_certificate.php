@@ -414,7 +414,7 @@ if ($view === 'output' && (!empty($_SESSION['gc_generate']) || $use_last_gen)):
                 box-shadow: none !important;
                 width: 100% !important;
                 max-width: none !important;
-                min-height: 0 !important;
+                min-height: <?php echo dt_print_content_min_height_mm($paper_sz, $eff_ori, $margin_mode); ?>mm !important;
                 page-break-inside: avoid;
                 break-inside: avoid;
                 page-break-after: always;
@@ -424,10 +424,12 @@ if ($view === 'output' && (!empty($_SESSION['gc_generate']) || $use_last_gen)):
         }
         .gc-sheet {
             width: <?php echo $paper_dims['w']; ?>mm;
-            min-height: <?php echo round($paper_dims['h'] - 16, 1); ?>mm;
+            min-height: <?php echo dt_print_content_min_height_mm($paper_sz, $eff_ori, $margin_mode); ?>mm;
             margin: 0 auto 24px;
             background: #fff;
             position: relative;
+            display: flex;
+            flex-direction: column;
             box-shadow: 0 4px 20px rgba(15, 23, 42, 0.14);
             box-sizing: border-box;
             overflow: hidden;
@@ -435,7 +437,7 @@ if ($view === 'output' && (!empty($_SESSION['gc_generate']) || $use_last_gen)):
             color: #1e293b;
         }
         .gc-sheet.dt-grayscale { filter: grayscale(100%) contrast(108%); }
-        .gc-inner { position: relative; z-index: 2; padding: <?php echo $is_landscape ? '13mm 18mm' : '15mm 16mm'; ?>; display: flex; flex-direction: column; min-height: inherit; box-sizing: border-box; }
+        .gc-inner { position: relative; z-index: 2; padding: <?php echo $is_landscape ? '13mm 18mm' : '15mm 16mm'; ?>; display: flex; flex-direction: column; flex: 1; box-sizing: border-box; }
         .gc-recipient { font-family: 'Great Vibes', 'Playfair Display', Georgia, serif; font-size: <?php echo $is_landscape ? '36px' : '30px'; ?>; color: #1e3a8a; text-align: center; margin: 4px 0 8px; line-height: 1.15; }
         .gc-body { font-size: <?php echo $is_landscape ? '14px' : '14.5px'; ?>; line-height: 1.9; text-align: justify; color: #1e293b; }
         .gc-photo-frame { width: 76px; height: 90px; border: 1.5px solid #94a3b8; border-radius: 5px; overflow: hidden; background: #f8fafc; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
@@ -450,9 +452,6 @@ if ($view === 'output' && (!empty($_SESSION['gc_generate']) || $use_last_gen)):
 
         /* Bonafide Grid */
         .gc-bonafide-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #0d9488; padding: 10px 14px; border-radius: 4px; margin: 12px 0; font-size: 12.5px; }
-
-        .gc-powered-footer { margin-top: 8px; text-align: right; font-size: 9.5px; color: #64748b; display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
-        .gc-powered-footer img { height: 12px; width: auto; }
     </style>
 
     <div class="no-print card-custom mb-3 py-2 px-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -538,7 +537,7 @@ if ($view === 'output' && (!empty($_SESSION['gc_generate']) || $use_last_gen)):
                             <div><?php echo dt_gold_seal_svg('MERIT HONOR', 76); ?></div>
                             <div class="flex-grow-1 ps-4"><?php echo dt_render_signature_bar($active_signs, '#1e3a8a', $sig_img_src); ?></div>
                         </div>
-                        <?php if ($show_powered): ?><div class="gc-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                        <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $school_pow, 'size' => 'full', 'class' => 'mt-2']); ?>
                     </div>
 
                 <?php elseif ($style === 'cert_landscape_achievement'): ?>
@@ -563,7 +562,7 @@ if ($view === 'output' && (!empty($_SESSION['gc_generate']) || $use_last_gen)):
                             </div>
                             <div class="flex-grow-1 ps-3"><?php echo dt_render_signature_bar($active_signs, '#1d4ed8', $sig_img_src); ?></div>
                         </div>
-                        <?php if ($show_powered): ?><div class="gc-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                        <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $school_pow, 'size' => 'full', 'class' => 'mt-2']); ?>
                     </div>
 
                 <?php elseif ($style === 'cert_portrait_bonafide'): ?>
@@ -595,7 +594,7 @@ if ($view === 'output' && (!empty($_SESSION['gc_generate']) || $use_last_gen)):
                         </div>
                         <div class="gc-body mt-2"><?php echo $body; ?></div>
                         <?php echo dt_render_signature_bar($active_signs, '#0f766e', $sig_img_src); ?>
-                        <?php if ($show_powered): ?><div class="gc-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                        <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $school_pow, 'size' => 'full', 'class' => 'mt-2']); ?>
                     </div>
 
                 <?php elseif ($style === 'cert_landscape_madrasah'): ?>
@@ -620,7 +619,7 @@ if ($view === 'output' && (!empty($_SESSION['gc_generate']) || $use_last_gen)):
                             <div><?php echo dt_gold_seal_svg('SANAD SEAL', 74); ?></div>
                             <div class="flex-grow-1 ps-3"><?php echo dt_render_signature_bar($active_signs, '#065f46', $sig_img_src); ?></div>
                         </div>
-                        <?php if ($show_powered): ?><div class="gc-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                        <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $school_pow, 'size' => 'full', 'class' => 'mt-2']); ?>
                     </div>
 
                 <?php elseif ($style === 'cert_portrait_conduct'): ?>
@@ -641,7 +640,7 @@ if ($view === 'output' && (!empty($_SESSION['gc_generate']) || $use_last_gen)):
                         </div>
                         <div class="gc-body"><?php echo $body; ?></div>
                         <?php echo dt_render_signature_bar($active_signs, '#1e3a8a', $sig_img_src); ?>
-                        <?php if ($show_powered): ?><div class="gc-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                        <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $school_pow, 'size' => 'full', 'class' => 'mt-2']); ?>
                     </div>
 
                 <?php elseif ($style === 'cert_appreciation_honors'): ?>
@@ -662,7 +661,7 @@ if ($view === 'output' && (!empty($_SESSION['gc_generate']) || $use_last_gen)):
                             <div><?php echo dt_gold_seal_svg('HONORS SEAL', 76); ?></div>
                             <div class="flex-grow-1 ps-4"><?php echo dt_render_signature_bar($active_signs, '#92400e', $sig_img_src); ?></div>
                         </div>
-                        <?php if ($show_powered): ?><div class="gc-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                        <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $school_pow, 'size' => 'full', 'class' => 'mt-2']); ?>
                     </div>
 
                 <?php else: /* custom pre-printed stationery */ ?>

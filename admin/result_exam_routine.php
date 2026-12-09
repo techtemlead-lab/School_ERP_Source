@@ -203,6 +203,7 @@ foreach ($sections as $sc) { if ((int) $sc['id'] === $sel_section) { $sel_sectio
 $sel_part_name = '';
 foreach ($parts as $pt) { if ((int) $pt['id'] === $sel_part) { $sel_part_name = $pt['part_name']; break; } }
 require_once __DIR__ . '/../config/document_templates.php';
+require_once __DIR__ . '/../config/branding_policy.php';
 ?>
 
 <style>
@@ -225,13 +226,13 @@ body.er-grayscale #err_result_wrap { filter: grayscale(100%) contrast(1.06); }
     .er-rules-box { display: block !important; border: 1px solid #cbd5e1; border-radius: 4px; padding: 6px 10px; margin-top: 10px; font-size: 11px; line-height: 1.4; background: #f8fafc; page-break-inside: avoid; }
     .er-rules-box strong { color: #1e3a8a; }
     .er-rules-box ul { margin: 3px 0 0 16px; padding: 0; }
-    .er-print-foot { display: flex !important; justify-content: space-between; gap: 30px; margin-top: 52px; page-break-inside: avoid; }
+    .er-print-foot { display: flex !important; justify-content: space-between; gap: 30px; margin-top: 22px; break-inside: avoid; page-break-inside: avoid; }
     .er-sign { flex: 1; text-align: center; }
-    .er-sign-img { display: block; height: 46px; }
-    .er-sign-img img { max-height: 46px; max-width: 100%; }
+    .er-sign-img { display: block; height: 42px; }
+    .er-sign-img img { max-height: 42px; max-width: 100%; }
     .er-sign-line { border-top: 1px solid #333; padding-top: 4px; font-size: 12.5px; font-weight: 600; }
     .er-title-row { display: none !important; }
-    @page { size: A4 portrait; margin: 10mm; }
+    @page { size: A4 portrait; margin: 8mm 8mm 14mm 8mm; }
     #routineTable { width: 100% !important; font-size: 13.5px; }
     #routineTable th, #routineTable td { padding: 6px 8px !important; }
     .er-tpl-wide_schedule_landscape #routineTable { font-size: 12.5px; }
@@ -425,6 +426,7 @@ body.er-grayscale #err_result_wrap { filter: grayscale(100%) contrast(1.06); }
             </div>
         <?php endif; ?>
     </div>
+    <?php echo erp_render_powered_by_block(['surface' => 'table_print', 'size' => 'full', 'fixed_print' => true, 'print_only' => true]); ?>
 </div>
 
 <?php
@@ -606,7 +608,7 @@ function removeRoutineRow(btn) {
         }
         var st = document.getElementById('erDynamicPageStyle');
         if (st) {
-            st.textContent = '@media print { @page { size: ' + paper + ' ' + orient + '; margin: 8mm; } }';
+            st.textContent = '@media print { @page { size: ' + paper + ' ' + orient + '; margin: 8mm 8mm 14mm 8mm; } }';
         }
     }
     window.erApplyPrintLayout = erApplyPrintLayout;

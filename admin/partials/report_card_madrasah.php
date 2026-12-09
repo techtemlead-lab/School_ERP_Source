@@ -36,7 +36,7 @@ $mc_pub_date = trim((string) ($published_date ?? date('d M, Y')));
 ?>
 <style>
     .mc-sheet {
-        width: 194mm; max-width: 100%; min-height: 274mm; margin: 0 auto 20px; background: #fbfefc;
+        width: 194mm; max-width: 100%; min-height: 278mm; margin: 0 auto 20px; background: #fbfefc;
         position: relative; padding: 10mm 11mm 9mm; box-sizing: border-box;
         font-family: 'Segoe UI', 'Noto Sans Bengali', Arial, sans-serif; color: #1e293b;
         display: flex; flex-direction: column; box-shadow: 0 4px 16px rgba(6, 95, 70, 0.1);
@@ -100,18 +100,22 @@ $mc_pub_date = trim((string) ($published_date ?? date('d M, Y')));
     .mc-stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
     .mc-stat-grid div span { color: #64748b; font-size: 10px; display: block; }
     .mc-stat-grid div b { color: #0f172a; font-size: 11.5px; }
+    .mc-bottom-dock { margin-top: auto; padding-top: 8px; break-inside: avoid; page-break-inside: avoid; }
     .mc-sigs {
-        margin-top: auto; padding-top: 24px; display: flex; justify-content: space-between; align-items: flex-end; gap: 18px;
+        margin-top: 0; display: flex; justify-content: space-between; align-items: flex-end; gap: 18px;
     }
     .mc-sig { flex: 1; text-align: center; font-size: 11px; }
-    .mc-sig-line { border-top: 1.2px solid #065f46; padding-top: 3px; font-weight: 700; color: #064e3b; }
+    .mc-sig-line { margin-top: 52px; border-top: 1.2px solid #065f46; padding-top: 4px; font-weight: 700; color: #064e3b; }
     .mc-foot-meta {
         margin-top: 8px; padding-top: 5px; border-top: 1px dashed #a7f3d0;
-        display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #64748b;
+        display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; font-size: 10px; color: #64748b;
     }
     @media print {
-        .mc-sheet { box-shadow: none !important; margin: 0 auto !important; page-break-inside: avoid; break-inside: avoid; }
+        .mc-sheet { width: 100% !important; max-width: none !important; min-height: 278mm !important; box-shadow: none !important; margin: 0 auto !important; display: flex !important; flex-direction: column !important; page-break-inside: avoid; break-inside: avoid; }
+        .mc-sig-line { margin-top: 52px !important; }
     }
+    body.rc-printing .mc-sheet { width: 100% !important; min-height: 278mm !important; display: flex !important; flex-direction: column !important; }
+    body.rc-printing .mc-sig-line { margin-top: 52px !important; }
 </style>
 
 <div class="mc-sheet" style="font-size:<?php echo $mc_body_fs; ?>px;<?php echo ($rc_idx < count($reports) - 1) ? 'page-break-after: always;' : ''; ?>">
@@ -300,17 +304,17 @@ $mc_pub_date = trim((string) ($published_date ?? date('d M, Y')));
             </div>
         </div>
 
-        <div class="mc-sigs">
-            <div class="mc-sig"><div class="mc-sig-line">Guardian's Signature</div></div>
-            <div class="mc-sig"><div class="mc-sig-line"><?php echo rcv($rc_settings['left_signature'] ?? "Class Teacher's Signature"); ?></div></div>
-            <div class="mc-sig"><div class="mc-sig-line"><?php echo rcv($rc_settings['right_signature'] ?? "Principal / Muhtamim"); ?></div></div>
-        </div>
+        <div class="mc-bottom-dock">
+            <div class="mc-sigs">
+                <div class="mc-sig"><div class="mc-sig-line">Guardian's Signature</div></div>
+                <div class="mc-sig"><div class="mc-sig-line"><?php echo rcv($rc_settings['left_signature'] ?? "Class Teacher's Signature"); ?></div></div>
+                <div class="mc-sig"><div class="mc-sig-line"><?php echo rcv($rc_settings['right_signature'] ?? "Principal / Muhtamim"); ?></div></div>
+            </div>
 
-        <div class="mc-foot-meta">
-            <span>Published Date: <strong><?php echo rcv($mc_pub_date); ?></strong></span>
-            <?php if (function_exists('erp_branding_resolve_show') && erp_branding_resolve_show('report_card', true)): ?>
-            <span>Powered by TechTeam</span>
-            <?php endif; ?>
+            <div class="mc-foot-meta">
+                <span>Published Date: <strong><?php echo rcv($mc_pub_date); ?></strong></span>
+                <div style="flex:1;"><?php echo erp_render_powered_by_block(['surface' => 'report_card', 'school_pref' => $rc_show_powered ?? true, 'size' => 'full']); ?></div>
+            </div>
         </div>
     </div>
 </div>

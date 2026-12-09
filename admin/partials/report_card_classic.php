@@ -7,8 +7,9 @@
 ?>
 <style>
     .sc-sheet {
-        width: 277mm; min-height: 190mm; margin: 0 auto 20px; background: #fbf8f1;
+        width: 277mm; min-height: 191mm; margin: 0 auto 20px; background: #fbf8f1;
         position: relative; padding: 10mm 12mm; font-family: 'Noto Sans Bengali', Arial, sans-serif; color: #231f1a;
+        box-sizing: border-box; display: flex; flex-direction: column;
     }
     .sc-frame { position: absolute; inset: 5mm; border: 2.5px solid #7a1420; pointer-events: none; }
     .sc-frame::after { content: ""; position: absolute; inset: 5px; border: 1px solid #a9822f; }
@@ -22,7 +23,7 @@
         font-size: 110px; font-weight: 700; color: rgba(122, 20, 32, .045);
         letter-spacing: 6px; white-space: nowrap; pointer-events: none; z-index: 0;
     }
-    .sc-content { position: relative; z-index: 1; }
+    .sc-content { position: relative; z-index: 1; display: flex; flex-direction: column; flex: 1 1 auto; }
     .sc-head { text-align: center; padding-bottom: 8px; border-bottom: 3px double #7a1420; margin-bottom: 14px; }
     .sc-head img.sc-logo { max-height: 54px; margin-bottom: 6px; }
     .sc-head h1 { margin: 0; font-size: 24px; letter-spacing: .5px; color: #7a1420; }
@@ -58,11 +59,17 @@
     .sc-summary .sc-grid div span { display: block; font-size: 9px; text-transform: uppercase; color: #a9822f; letter-spacing: 1px; }
     .sc-summary .sc-grid div b { font-size: 14.5px; }
     .sc-scale-mini { font-size: 10.5px; margin-top: 8px; color: #6b6154; }
-    .sc-sign-row { margin-top: 22px; display: flex; justify-content: space-between; gap: 20px; text-align: center; font-size: 11.5px; }
+    .sc-bottom-dock { margin-top: auto; padding-top: 10px; break-inside: avoid; page-break-inside: avoid; }
+    .sc-sign-row { margin-top: 0; display: flex; justify-content: space-between; gap: 20px; text-align: center; font-size: 11.5px; }
     .sc-sign-row div { flex: 1; }
-    .sc-sign-row .sc-line { border-top: 1px solid #231f1a; margin-top: 34px; padding-top: 5px; color: #6b6154; }
+    .sc-sign-row .sc-line { border-top: 1px solid #231f1a; margin-top: 50px; padding-top: 5px; color: #6b6154; }
     .sc-qr-eiin { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 10px; color: #6b6154; }
-    @media print { .sc-sheet { box-shadow: none; width: 100%; box-sizing: border-box; } }
+    @media print {
+        .sc-sheet { box-shadow: none; width: 100% !important; min-height: 191mm !important; box-sizing: border-box; display: flex !important; flex-direction: column !important; }
+        .sc-sign-row .sc-line { margin-top: 50px !important; }
+    }
+    body.rc-printing .sc-sheet { width: 100% !important; min-height: 191mm !important; display: flex !important; flex-direction: column !important; }
+    body.rc-printing .sc-sign-row .sc-line { margin-top: 50px !important; }
 </style>
 
 <div class="sc-sheet"<?php echo ($rc_idx < count($reports) - 1) ? ' style="page-break-after: always;"' : ''; ?>>
@@ -197,13 +204,15 @@
             </div>
         </div>
 
-        <div class="sc-sign-row">
-            <div><div class="sc-line"><?php echo rcv($rc_settings['left_signature'] ?? 'Signature of Teacher'); ?></div></div>
-            <div><div class="sc-line"><?php echo rcv($rc_settings['middle_signature'] ?? 'Signature of Coordinator'); ?></div></div>
-            <div><div class="sc-line"><?php echo rcv($rc_settings['right_signature'] ?? 'Signature of Headmaster'); ?></div></div>
+        <div class="sc-bottom-dock">
+            <div class="sc-sign-row">
+                <div><div class="sc-line"><?php echo rcv($rc_settings['left_signature'] ?? 'Signature of Teacher'); ?></div></div>
+                <div><div class="sc-line"><?php echo rcv($rc_settings['middle_signature'] ?? 'Signature of Coordinator'); ?></div></div>
+                <div><div class="sc-line"><?php echo rcv($rc_settings['right_signature'] ?? 'Signature of Headmaster'); ?></div></div>
+            </div>
+            <div style="margin-top:6px;">
+                <?php echo erp_render_powered_by_block(['surface' => 'report_card', 'school_pref' => $rc_show_powered ?? true, 'size' => 'full']); ?>
+            </div>
         </div>
-        <?php if (function_exists('erp_branding_resolve_show') && erp_branding_resolve_show('report_card', true)): ?>
-        <div style="text-align:right;font-size:8.5px;color:#7a6f61;margin-top:6px;">Powered by TechTeam</div>
-        <?php endif; ?>
     </div>
 </div>

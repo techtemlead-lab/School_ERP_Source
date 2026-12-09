@@ -404,28 +404,32 @@ if ($view === 'output' && (!empty($_SESSION['tst_generate']) || $direct_get_out)
                 box-shadow: none !important;
                 width: 100% !important;
                 max-width: none !important;
-                min-height: 0 !important;
+                min-height: <?php echo dt_print_content_min_height_mm($paper_sz, $eff_ori, $margin_mode); ?>mm !important;
                 page-break-inside: avoid;
                 break-inside: avoid;
                 page-break-after: always;
                 break-after: page;
             }
+            .tst-sheet.tst-2up-sheet { min-height: 0 !important; }
             .tst-sheet:last-child { page-break-after: auto !important; break-after: auto !important; }
         }
         .tst-sheet {
             width: <?php echo $paper_dims['w']; ?>mm;
-            min-height: <?php echo round($paper_dims['h'] - 16, 1); ?>mm;
+            min-height: <?php echo dt_print_content_min_height_mm($paper_sz, $eff_ori, $margin_mode); ?>mm;
             margin: 0 auto 24px;
             background: #fff;
             position: relative;
+            display: flex;
+            flex-direction: column;
             box-shadow: 0 4px 20px rgba(15, 23, 42, 0.14);
             box-sizing: border-box;
             overflow: hidden;
             font-family: <?php echo $g_lang === 'bn' ? "'Noto Sans Bengali', Georgia, serif" : "Georgia, 'Noto Sans Bengali', serif"; ?>;
             color: #1e293b;
         }
+        .tst-sheet.tst-2up-sheet { min-height: 0; }
         .tst-sheet.dt-grayscale { filter: grayscale(100%) contrast(108%); }
-        .tst-inner { position: relative; z-index: 2; padding: <?php echo $is_landscape ? '12mm 16mm' : '15mm 16mm'; ?>; display: flex; flex-direction: column; min-height: inherit; box-sizing: border-box; }
+        .tst-inner { position: relative; z-index: 2; padding: <?php echo $is_landscape ? '12mm 16mm' : '15mm 16mm'; ?>; display: flex; flex-direction: column; flex: 1; box-sizing: border-box; }
         .tst-mohakali-box { border: 3px solid #a16207; box-shadow: inset 0 0 0 5px #fff, inset 0 0 0 7px #cbd5e1, inset 0 0 0 10px #eab308; }
         .tst-photo-frame { width: 78px; height: 92px; border: 1.5px solid #94a3b8; border-radius: 5px; overflow: hidden; background: #f8fafc; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
         .tst-photo-frame img { width: 100%; height: 100%; object-fit: cover; }
@@ -434,12 +438,11 @@ if ($view === 'output' && (!empty($_SESSION['tst_generate']) || $direct_get_out)
         .tst-cadet-table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 12.5px; }
         .tst-cadet-table th, .tst-cadet-table td { border: 1px solid #cbd5e1; padding: 6px 10px; text-align: left; }
         .tst-cadet-table th { background: #f1f5f9; color: #0f172a; font-weight: 700; width: 22%; }
-        .tst-corp-wrap { display: grid; grid-template-columns: 205px 1fr; min-height: inherit; }
+        .tst-corp-wrap { display: grid; grid-template-columns: 205px 1fr; flex: 1; }
         .tst-corp-side { background: #0f172a; color: #f8fafc; padding: 14mm 12px; display: flex; flex-direction: column; align-items: center; text-align: center; border-right: 4px solid #b45309; }
         .tst-corp-main { padding: 14mm 16mm; display: flex; flex-direction: column; position: relative; }
-        .tst-2up-card { border: 2px solid #0d9488; border-radius: 6px; padding: 9mm 12mm; position: relative; overflow: hidden; }
-        .tst-powered-footer { margin-top: 10px; text-align: right; font-size: 9.5px; color: #64748b; display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
-        .tst-powered-footer img { height: 12px; width: auto; }
+        .tst-2up-card { border: 2px solid #0d9488; border-radius: 6px; padding: 7mm 10mm; position: relative; overflow: hidden; min-height: 134mm; display: flex; flex-direction: column; box-sizing: border-box; }
+        .tst-2up-sheet .dt-cut-line { margin: 4px 0 !important; }
     </style>
 
     <div class="no-print card-custom mb-3 py-2 px-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -522,15 +525,15 @@ if ($view === 'output' && (!empty($_SESSION['tst_generate']) || $direct_get_out)
 
         if ($tpl_style === 'tst_duo_half_page'):
             foreach (array_chunk($students, 2) as $pair): ?>
-                <div class="tst-sheet <?php echo $gs_cls; ?>">
-                    <div class="tst-inner" style="padding:10mm 13mm;justify-content:space-between;gap:8px;">
+                <div class="tst-sheet tst-2up-sheet <?php echo $gs_cls; ?>">
+                    <div class="tst-inner" style="padding:0 4mm;justify-content:space-between;gap:2px;">
                         <?php foreach ($pair as $pi => $st):
                             $ctx = $build_ctx($st);
                             if ($pi === 1) { echo dt_counterfoil_cut_line_svg(); }
                             ?>
                             <div class="tst-2up-card">
                                 <?php if ($show_wm) { echo dt_watermark_html($logo_src ?: null, $inst_name, 0.05); } ?>
-                                <div style="position:relative;z-index:2;">
+                                <div style="position:relative;z-index:2;display:flex;flex-direction:column;flex:1;">
                                     <div class="d-flex justify-content-between align-items-center gap-2 border-bottom pb-2 mb-2">
                                         <div class="d-flex align-items-center gap-2">
                                             <?php if ($show_hdr && $logo_src !== ''): ?><img src="<?php echo tsv($logo_src); ?>" style="height:40px;object-fit:contain;"><?php endif; ?>
@@ -550,16 +553,18 @@ if ($view === 'output' && (!empty($_SESSION['tst_generate']) || $direct_get_out)
                                             <div class="tst-photo-frame" style="width:62px;height:74px;"><img src="<?php echo tsv($ctx['stu_photo']); ?>" alt=""></div>
                                         <?php endif; ?>
                                     </div>
-                                    <?php if ($show_ftr): ?>
-                                        <div class="d-flex justify-content-between align-items-end mt-2">
-                                            <?php if ($show_qr): ?><div><?php echo dt_qr_img($ctx['qr_payload'], 48); ?></div><?php endif; ?>
-                                            <div class="flex-grow-1"><?php echo dt_render_signature_bar($active_signs, '#0f766e', $sig_img_src); ?></div>
-                                        </div>
-                                    <?php endif; ?>
+                                    <div class="mt-auto pt-2">
+                                        <?php if ($show_ftr): ?>
+                                            <div class="d-flex justify-content-between align-items-end">
+                                                <?php if ($show_qr): ?><div><?php echo dt_qr_img($ctx['qr_payload'], 48); ?></div><?php endif; ?>
+                                                <div class="flex-grow-1"><?php echo dt_render_signature_bar($active_signs, '#0f766e', $sig_img_src, true); ?></div>
+                                            </div>
+                                        <?php endif; ?>
+                                        <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $school_pow, 'size' => 'half', 'class' => 'mt-1']); ?>
+                                    </div>
                                 </div>
                             </div>
                         <?php endforeach; ?>
-                        <?php if ($show_powered): ?><div class="tst-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
                     </div>
                 </div>
             <?php endforeach;
@@ -587,7 +592,7 @@ if ($view === 'output' && (!empty($_SESSION['tst_generate']) || $direct_get_out)
                             </div>
                             <div class="tst-body my-2"><?php echo $ctx['body']; ?></div>
                             <?php if ($show_ftr) { echo dt_render_signature_bar($active_signs, '#334155', $sig_img_src); } ?>
-                            <?php if ($show_powered): ?><div class="tst-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                            <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $school_pow, 'size' => 'full', 'class' => ($show_ftr ? 'mt-2' : 'mt-auto pt-2')]); ?>
                         </div>
 
                     <?php elseif ($tpl_style === 'tst_cadet_academic'): ?>
@@ -614,7 +619,7 @@ if ($view === 'output' && (!empty($_SESSION['tst_generate']) || $direct_get_out)
                                     <div class="flex-grow-1 ps-3"><?php echo dt_render_signature_bar($active_signs, '#1e3a8a', $sig_img_src); ?></div>
                                 </div>
                             <?php endif; ?>
-                            <?php if ($show_powered): ?><div class="tst-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                            <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $school_pow, 'size' => 'full', 'class' => ($show_ftr ? 'mt-2' : 'mt-auto pt-2')]); ?>
                         </div>
 
                     <?php elseif ($tpl_style === 'tst_landscape_cambridge'): ?>
@@ -654,7 +659,7 @@ if ($view === 'output' && (!empty($_SESSION['tst_generate']) || $direct_get_out)
                                     <div class="flex-grow-1 ps-4"><?php echo dt_render_signature_bar($active_signs, '#1e3a8a', $sig_img_src); ?></div>
                                 </div>
                             <?php endif; ?>
-                            <?php if ($show_powered): ?><div class="tst-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                            <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $school_pow, 'size' => 'full', 'class' => ($show_ftr ? 'mt-2' : 'mt-auto pt-2')]); ?>
                         </div>
 
                     <?php elseif ($tpl_style === 'tst_madrasah_emerald'): ?>
@@ -681,7 +686,7 @@ if ($view === 'output' && (!empty($_SESSION['tst_generate']) || $direct_get_out)
                                     <div class="flex-grow-1 ps-3"><?php echo dt_render_signature_bar($active_signs, '#065f46', $sig_img_src); ?></div>
                                 </div>
                             <?php endif; ?>
-                            <?php if ($show_powered): ?><div class="tst-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                            <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $school_pow, 'size' => 'full', 'class' => ($show_ftr ? 'mt-2' : 'mt-auto pt-2')]); ?>
                         </div>
 
                     <?php elseif ($tpl_style === 'tst_modern_corporate'): ?>
@@ -721,7 +726,7 @@ if ($view === 'output' && (!empty($_SESSION['tst_generate']) || $direct_get_out)
                                     </div>
                                     <div class="tst-body"><?php echo $ctx['body']; ?></div>
                                     <?php if ($show_ftr) { echo dt_render_signature_bar($active_signs, '#0d9488', $sig_img_src); } ?>
-                                    <?php if ($show_powered): ?><div class="tst-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
+                                    <?php echo erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $school_pow, 'size' => 'full', 'class' => ($show_ftr ? 'mt-2' : 'mt-auto pt-2')]); ?>
                                 </div>
                             </div>
                         </div>
@@ -736,7 +741,6 @@ if ($view === 'output' && (!empty($_SESSION['tst_generate']) || $direct_get_out)
                             <div class="tst-meta-strip"><span><?php echo tsv($ctx['serial_no']); ?></span><span>Date: <?php echo date('d F, Y'); ?></span></div>
                             <div class="tst-body"><?php echo $ctx['body']; ?></div>
                             <?php if ($show_ftr) { echo dt_render_signature_bar($active_signs, '#334155', $sig_img_src); } ?>
-                            <?php if ($show_powered): ?><div class="tst-powered-footer"><span>Powered by</span><img src="../assets/techteam-logo.svg" alt="TechTeam"><span>TechTeam</span></div><?php endif; ?>
                         </div>
                     <?php endif; ?>
                 </div>
