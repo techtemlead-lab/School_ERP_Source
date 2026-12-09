@@ -80,6 +80,9 @@ if (!$stu_opt_col) {
     $pdo->exec("ALTER TABLE students ADD COLUMN optional_subject_id INT NULL AFTER group_id");
 }
 
+require_once __DIR__ . '/../config/report_card_helpers.php';
+rc_ensure_arabic_student_columns($pdo);
+
 // Status "Transfer" সিলেক্ট হলে স্টুডেন্টকে Archive Student List-এ পাঠানোর জন্য
 // students.is_current কলাম দরকার (student_list.php-তেও একই migration আছে —
 // কেউ প্রথমেই এই Admission ফর্মে এলে যাতে কলাম না থাকার এরর না দেয়)
@@ -196,6 +199,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
     $section_id          = $i('section_id');
     $group_id            = $i('group_id');
     $optional_subject_id = $i('optional_subject_id');
+    $arabic_department   = $f('arabic_department');
+    $arabic_class        = $f('arabic_class');
     $device_serial  = $f('device_serial', '1');
     $student_id     = $f('student_id');
     $tracking_id    = $f('tracking_id');
@@ -440,7 +445,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
 
     $columns = [
         'session_id' => $session_id, 'shift_id' => $shift_id, 'class_id' => $class_id, 'section_id' => $section_id,
-        'group_id' => $group_id, 'optional_subject_id' => $optional_subject_id, 'device_serial' => $device_serial ?: null, 'student_id' => $student_id, 'tracking_id' => $tracking_id ?: null,
+        'group_id' => $group_id, 'optional_subject_id' => $optional_subject_id,
+        'arabic_department' => $arabic_department !== '' ? mb_substr($arabic_department, 0, 50) : null,
+        'arabic_class' => $arabic_class !== '' ? mb_substr($arabic_class, 0, 60) : null,
+        'device_serial' => $device_serial ?: null, 'student_id' => $student_id, 'tracking_id' => $tracking_id ?: null,
         'rfid_card_no' => $rfid_card_no ?: null, 'roll_no' => $roll_no, 'attendance_sms' => $attendance_sms,
         'name_en' => $name_en, 'name_bn' => $name_bn ?: null, 'dob' => $dob, 'birth_reg_no' => $birth_reg_no ?: null,
         'gender' => $gender, 'orphan' => $orphan ?: null, 'disability_status' => $disability_status ?: null,
@@ -550,6 +558,13 @@ $sections = $sa_secst->fetchAll();
 
 $groups   = $pdo->query("SELECT id, group_name, class_id FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
 $optional_subjects = $pdo->query("SELECT id, class_id, group_id, subject_name, subject_code FROM academic_subjects WHERE status = 'Active' AND subject_type = 'Optional' ORDER BY subject_name ASC")->fetchAll();
+$arabic_dept_options = rc_arabic_department_options();
+$arabic_class_suggestions = ['নুরানি ১ম', 'নুরানি ২য়', 'নাজেরা ১ম', 'নাজেরা ২য়', 'হিফজ'];
+try {
+    foreach ($pdo->query("SELECT DISTINCT TRIM(arabic_class) FROM students WHERE arabic_class IS NOT NULL AND TRIM(arabic_class) != '' ORDER BY arabic_class ASC")->fetchAll(PDO::FETCH_COLUMN) as $ac_item) {
+        if (!in_array($ac_item, $arabic_class_suggestions, true)) { $arabic_class_suggestions[] = $ac_item; }
+    }
+} catch (Throwable $e) {}
 
 $current_session = $pdo->query("SELECT session_name FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
 
@@ -565,7 +580,7 @@ if ($view === 'edit' || $view === 'view') {
 $is_view_only = ($view === 'view');
 
 $blank = [
-    'id' => 0, 'session_id' => '', 'shift_id' => '', 'class_id' => '', 'section_id' => '', 'group_id' => '', 'optional_subject_id' => '', 'device_serial' => '1',
+    'id' => 0, 'session_id' => '', 'shift_id' => '', 'class_id' => '', 'section_id' => '', 'group_id' => '', 'optional_subject_id' => '', 'arabic_department' => '', 'arabic_class' => '', 'device_serial' => '1',
     'student_id' => '', 'tracking_id' => '', 'rfid_card_no' => '', 'roll_no' => '', 'attendance_sms' => 1,
     'name_en' => '', 'name_bn' => '', 'dob' => '', 'birth_reg_no' => '', 'gender' => '', 'orphan' => '',
     'disability_status' => '', 'blood_group' => '', 'religion' => '', 'nationality' => 'Bangladeshi', 'working_student' => '',
@@ -769,6 +784,7 @@ function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' :
             <tr><td class="vp-label">Medium</td><td class="vp-value"><?php echo vv_or($vw['medium_name']); ?></td><td class="vp-label">Shift</td><td class="vp-value"><?php echo vv_or($vw['shift_name']); ?></td></tr>
             <tr><td class="vp-label">Class</td><td class="vp-value"><?php echo vv_or($vw['class_name']); ?></td><td class="vp-label">Section</td><td class="vp-value"><?php echo vv_or($vw['section_name']); ?></td></tr>
             <tr><td class="vp-label">Group</td><td class="vp-value"><?php echo vv_or($vw['group_name']); ?></td><td class="vp-label">Optional (4th) Subject</td><td class="vp-value"><?php echo vv_or($vw['optional_subject_name']); ?></td></tr>
+            <tr><td class="vp-label">Arabic Department</td><td class="vp-value"><?php echo vv_or($vw['arabic_department'] ?? ''); ?></td><td class="vp-label">Arabic Class</td><td class="vp-value"><?php echo vv_or($vw['arabic_class'] ?? ''); ?></td></tr>
             <tr><td class="vp-label">Roll</td><td class="vp-value"><?php echo vv_or($vw['roll_no']); ?></td><td class="vp-label">Device ID</td><td class="vp-value"><?php echo vv_or($vw['device_serial']); ?></td></tr>
             <tr><td class="vp-label">Finger ID</td><td class="vp-value"><?php echo vv_or($vw['tracking_id']); ?></td><td class="vp-label">Card No</td><td class="vp-value"><?php echo vv_or($vw['rfid_card_no']); ?></td></tr>
         </table>
@@ -970,6 +986,34 @@ function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' :
                             <?php endforeach; ?>
                         </select>
                         <small class="text-muted">নির্বাচিত Class ও Group অনুযায়ী ৪র্থ বিষয়।</small>
+                    </div>
+                </div>
+                <div class="row mb-3 align-items-center">
+                    <label class="col-sm-4 col-form-label fw-bold text-end">Arabic Department</label>
+                    <div class="col-sm-8">
+                        <?php $cur_ar_dept = trim((string) ($d['arabic_department'] ?? '')); ?>
+                        <select name="arabic_department" id="arabicDeptSelect" class="form-select">
+                            <option value="">-- নেই / প্রযোজ্য নয় --</option>
+                            <?php foreach ($arabic_dept_options as $ad_opt): ?>
+                                <option value="<?php echo stv($ad_opt); ?>" <?php echo sel($cur_ar_dept, $ad_opt); ?>><?php echo stv($ad_opt); ?></option>
+                            <?php endforeach; ?>
+                            <?php if ($cur_ar_dept !== '' && !in_array($cur_ar_dept, $arabic_dept_options, true)): ?>
+                                <option value="<?php echo stv($cur_ar_dept); ?>" selected><?php echo stv($cur_ar_dept); ?></option>
+                            <?php endif; ?>
+                        </select>
+                        <small class="text-muted">আলাদা আরবি রেজাল্টের বিভাগ (নুরানি / নাজেরা / হিফজ) — মূল ক্লাসের Group থেকে আলাদা।</small>
+                    </div>
+                </div>
+                <div class="row mb-3 align-items-center">
+                    <label class="col-sm-4 col-form-label fw-bold text-end">Arabic Class</label>
+                    <div class="col-sm-8">
+                        <input type="text" name="arabic_class" list="arabicClassSuggestions" maxlength="60" class="form-control" value="<?php echo stv($d['arabic_class'] ?? ''); ?>" placeholder="যেমন: নুরানি ১ম, নাজেরা ২য়, হিফজ">
+                        <datalist id="arabicClassSuggestions">
+                            <?php foreach ($arabic_class_suggestions as $acs): ?>
+                                <option value="<?php echo stv($acs); ?>">
+                            <?php endforeach; ?>
+                        </datalist>
+                        <small class="text-muted">ঐ শিক্ষার্থীর আরবি ক্লাস — আলাদা আরবি মেধা তালিকা ও রিপোর্ট কার্ডের র‍্যাংকিংয়ে ব্যবহার হয়।</small>
                     </div>
                 </div>
                 <div class="row mb-3 align-items-center">

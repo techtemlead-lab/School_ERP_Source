@@ -412,7 +412,31 @@ if (!function_exists('af_post_to_finance')) {
     function af_post_to_finance(PDO $pdo, array $claim, string $payment_method): int
     {
         require_once __DIR__ . '/branch_scope.php';
+        require_once __DIR__ . '/fee_collection_sms.php';
+
+        if (!$pdo->query("SHOW TABLES LIKE 'finance_fee_collections'")->fetchColumn() && !$pdo->inTransaction()) {
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS finance_fee_collections (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    student_id INT NOT NULL,
+                    session_id INT NOT NULL,
+                    period_type ENUM('Admission','Monthly') NOT NULL,
+                    month TINYINT NOT NULL DEFAULT 0,
+                    ac_head_id INT NULL,
+                    amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                    payment_method VARCHAR(30) NOT NULL DEFAULT 'Cash',
+                    trx_id VARCHAR(100) NULL,
+                    folio_no VARCHAR(50) NULL,
+                    receipt_no VARCHAR(50) NULL,
+                    collected_by VARCHAR(100) NULL,
+                    collected_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    status VARCHAR(20) NOT NULL DEFAULT 'Paid',
+                    KEY idx_lookup (student_id, session_id, period_type, month)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+        }
         branch_ensure_column($pdo, 'finance_fee_collections');
+        fc_ensure_receipt_token_column($pdo);
 
         $gw = af_gateway_settings($pdo);
         $ac_head_id = (int) ($gw['ac_head_id'] ?? 0);
@@ -424,25 +448,13 @@ if (!function_exists('af_post_to_finance')) {
             error_log('af_post_to_finance: no Admission Account Head configured; posting finance_fee_collections with NULL ac_head_id');
         }
 
-        $pdo->exec(
-            "CREATE TABLE IF NOT EXISTS finance_fee_collections (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                student_id INT NOT NULL,
-                session_id INT NOT NULL,
-                period_type ENUM('Admission','Monthly') NOT NULL,
-                month TINYINT NOT NULL DEFAULT 0,
-                ac_head_id INT NULL,
-                amount DECIMAL(10,2) NOT NULL DEFAULT 0,
-                payment_method VARCHAR(30) NOT NULL DEFAULT 'Cash',
-                trx_id VARCHAR(100) NULL,
-                folio_no VARCHAR(50) NULL,
-                receipt_no VARCHAR(50) NULL,
-                collected_by VARCHAR(100) NULL,
-                collected_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                status VARCHAR(20) NOT NULL DEFAULT 'Paid',
-                KEY idx_lookup (student_id, session_id, period_type, month)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
+        $head_name = '';
+        if ($ac_head_id > 0) {
+            $hs = $pdo->prepare("SELECT ac_head FROM finance_account_heads WHERE id = ? LIMIT 1");
+            $hs->execute([$ac_head_id]);
+            $head_name = trim((string) ($hs->fetchColumn() ?: ''));
+        }
+        if ($head_name === '') { $head_name = 'Admission Fee'; }
 
         $trx_id = trim((string) ($claim['trx_id'] ?? ''));
         if ($trx_id !== '' && !empty($claim['student_pk'])) {
@@ -458,9 +470,10 @@ if (!function_exists('af_post_to_finance')) {
         }
 
         $branch_id = null;
-        if (!empty($claim['student_pk'])) {
+        $student_pk = !empty($claim['student_pk']) ? (int) $claim['student_pk'] : 0;
+        if ($student_pk > 0) {
             $bst = $pdo->prepare("SELECT branch_id FROM students WHERE id = ? LIMIT 1");
-            $bst->execute([$claim['student_pk']]);
+            $bst->execute([$student_pk]);
             $bid = $bst->fetchColumn();
             if ($bid !== false && $bid !== null) {
                 $branch_id = (int) $bid;
@@ -468,18 +481,19 @@ if (!function_exists('af_post_to_finance')) {
         }
 
         $folio_no = 'ADM' . date('ymd') . strtoupper(bin2hex(random_bytes(3)));
+        $receipt_token = fc_new_receipt_token();
         $ownTx = !$pdo->inTransaction();
         if ($ownTx) {
             $pdo->beginTransaction();
         }
         try {
             $ins = $pdo->prepare(
-                "INSERT INTO finance_fee_collections (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, collected_by, status)
-                 VALUES (?, ?, ?, 'Admission', 0, ?, ?, ?, ?, ?, 'Online Admission', 'Paid')"
+                "INSERT INTO finance_fee_collections (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, receipt_token, collected_by, status)
+                 VALUES (?, ?, ?, 'Admission', 0, ?, ?, ?, ?, ?, ?, 'Online Admission', 'Paid')"
             );
             $ins->execute([
                 $claim['student_pk'], $claim['session_id'], $branch_id, ($ac_head_id > 0 ? $ac_head_id : null),
-                $claim['amount'], $payment_method, $claim['trx_id'], $folio_no,
+                $claim['amount'], $payment_method, $claim['trx_id'], $folio_no, $receipt_token,
             ]);
             $new_id = (int) $pdo->lastInsertId();
             $pdo->prepare("UPDATE finance_fee_collections SET receipt_no = ? WHERE id = ?")
@@ -487,6 +501,18 @@ if (!function_exists('af_post_to_finance')) {
             if ($ownTx) {
                 $pdo->commit();
             }
+
+            if ($student_pk > 0) {
+                fc_send_receipt_sms($pdo, $student_pk, $folio_no, $receipt_token, (float) $claim['amount'], [$head_name], [
+                    'PURPOSE'        => $head_name . ' (Admission)',
+                    'MONTHS'         => 'Admission',
+                    'PERIOD'         => 'Admission',
+                    'DUE_AMOUNT'     => 0.0,
+                    'PAYMENT_METHOD' => $payment_method,
+                    'DATE'           => date('d/m/Y'),
+                ]);
+            }
+
             return $new_id;
         } catch (Throwable $e) {
             if ($ownTx && $pdo->inTransaction()) {

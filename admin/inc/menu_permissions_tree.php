@@ -208,6 +208,7 @@ return [
             ['type'=>'group','key'=>'financeReportsSubmenu','label'=>'Finance Reports','children'=>[
                 ['key'=>'finance_daily_collection','label'=>'Daily Collection'],
                 ['key'=>'finance_report_fees_collection','label'=>'Fees Collection'],
+                ['key'=>'finance_income_expense_report','label'=>'Income & Expense (Annual)'],
                 ['key'=>'finance_students_dues','label'=>'Students Dues'],
                 ['key'=>'finance_students_ledger','label'=>'Students Ledger'],
                 ['key'=>'finance_report_students_waiver','label'=>'Students Waiver'],
@@ -365,6 +366,16 @@ return [
             ['type'=>'leaf','key'=>'canteen_stock_adjustment','label'=>'Stock Adjustment'],
             ['type'=>'leaf','key'=>'canteen_reports','label'=>'Reports'],
             ['type'=>'leaf','key'=>'canteen_settings','label'=>'Settings'],
+        ],
+    ],
+    'assets' => [
+        'id' => 'assetManagementSubmenu',
+        'label' => 'Asset Management',
+        'children' => [
+            ['type'=>'leaf','key'=>'asset_dashboard','label'=>'Asset Overview'],
+            ['type'=>'leaf','key'=>'asset_items','label'=>'Asset Register'],
+            ['type'=>'leaf','key'=>'asset_categories','label'=>'Asset Categories'],
+            ['type'=>'leaf','key'=>'asset_maintenance','label'=>'Maintenance & Disposal'],
         ],
     ],
     'user_management' => [

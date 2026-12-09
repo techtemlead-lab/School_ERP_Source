@@ -422,7 +422,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                     </ul>
                 </li>
                 <?php endif; ?>
-                <?php if (sb_any_ok($pdo, ['finance_daily_collection', 'finance_report_fees_collection', 'finance_students_dues', 'finance_students_ledger', 'finance_report_students_waiver', 'finance_accounts_ledger', 'finance_trial_balance', 'finance_cash_book', 'finance_bank_book', 'finance_balance_sheet', 'finance_payable_receivable'])): ?>
+                <?php if (sb_any_ok($pdo, ['finance_daily_collection', 'finance_report_fees_collection', 'finance_income_expense_report', 'finance_students_dues', 'finance_students_ledger', 'finance_report_students_waiver', 'finance_accounts_ledger', 'finance_trial_balance', 'finance_cash_book', 'finance_bank_book', 'finance_balance_sheet', 'finance_payable_receivable'])): ?>
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#financeReportsSubmenu" aria-expanded="false" title="Finance Reports">
                         <span>Finance Reports</span>
@@ -431,6 +431,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                     <ul class="collapse submenu submenu-nested" id="financeReportsSubmenu">
                         <?php if (sb_page_ok($pdo, 'finance_daily_collection')): ?><li><a href="index.php?page=finance_daily_collection">Daily Collection</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'finance_report_fees_collection')): ?><li><a href="index.php?page=finance_report_fees_collection">Fees Collection</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'finance_income_expense_report')): ?><li><a href="index.php?page=finance_income_expense_report">Income &amp; Expense (Annual)</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'finance_students_dues')): ?><li><a href="index.php?page=finance_students_dues">Students Dues</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'finance_students_ledger')): ?><li><a href="index.php?page=finance_students_ledger">Students Ledger</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'finance_report_students_waiver')): ?><li><a href="index.php?page=finance_report_students_waiver">Students Waiver</a></li><?php endif; ?>
@@ -729,11 +730,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
         </li>
         <?php endif; // perm: inventory ?>
 
-        <?php
-            $sb_canteen_sell = !empty($_SESSION['is_super_admin']) || in_array($_SESSION['user_role'] ?? '', ['Admin', 'Canteen Staff'], true);
-            $sb_canteen_mgr  = !empty($_SESSION['is_super_admin']) || ($_SESSION['user_role'] ?? '') === 'Admin';
-        ?>
-        <?php if ($sb_canteen_sell && sb_mod_ok($pdo, $__perm_tree, 'canteen')): ?>
+        <?php if (sb_mod_ok($pdo, $__perm_tree, 'canteen')): ?>
         <!-- Canteen Module -->
         <li class="has-submenu">
             <a href="#" data-bs-toggle="collapse" data-bs-target="#canteenModuleSubmenu" aria-expanded="false" title="Canteen Module">
@@ -746,18 +743,35 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
             <ul class="collapse submenu" id="canteenModuleSubmenu">
                 <?php if (sb_page_ok($pdo, 'canteen_pos')): ?><li><a href="index.php?page=canteen_pos">Sales (POS)</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'canteen_due')): ?><li><a href="index.php?page=canteen_due">Due Collection</a></li><?php endif; ?>
-                <?php if ($sb_canteen_mgr): ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_menu')): ?><li><a href="index.php?page=canteen_menu">Items</a></li><?php endif; ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_raw_materials')): ?><li><a href="index.php?page=canteen_raw_materials">Raw Materials</a></li><?php endif; ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_purchase')): ?><li><a href="index.php?page=canteen_purchase">Purchase</a></li><?php endif; ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_supplier')): ?><li><a href="index.php?page=canteen_supplier">Supplier Payment</a></li><?php endif; ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_stock_adjustment')): ?><li><a href="index.php?page=canteen_stock_adjustment">Stock Adjustment</a></li><?php endif; ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_reports')): ?><li><a href="index.php?page=canteen_reports">Reports</a></li><?php endif; ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_settings')): ?><li><a href="index.php?page=canteen_settings">Settings</a></li><?php endif; ?>
-                <?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_menu')): ?><li><a href="index.php?page=canteen_menu">Items</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_raw_materials')): ?><li><a href="index.php?page=canteen_raw_materials">Raw Materials</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_purchase')): ?><li><a href="index.php?page=canteen_purchase">Purchase</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_supplier')): ?><li><a href="index.php?page=canteen_supplier">Supplier Payment</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_stock_adjustment')): ?><li><a href="index.php?page=canteen_stock_adjustment">Stock Adjustment</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_reports')): ?><li><a href="index.php?page=canteen_reports">Reports</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_settings')): ?><li><a href="index.php?page=canteen_settings">Settings</a></li><?php endif; ?>
             </ul>
         </li>
         <?php endif; // perm: canteen ?>
+
+        <?php if (sb_mod_ok($pdo, $__perm_tree, 'assets')): ?>
+        <!-- Asset Management -->
+        <li class="has-submenu">
+            <a href="#" data-bs-toggle="collapse" data-bs-target="#assetManagementSubmenu" aria-expanded="false" title="Asset Management">
+                <span class="d-flex align-items-center gap-2">
+                    <i class="fa-solid fa-boxes-stacked menu-icon"></i>
+                    <span class="menu-text">Asset Management</span>
+                </span>
+                <i class="fa-solid fa-chevron-down small menu-text"></i>
+            </a>
+            <ul class="collapse submenu" id="assetManagementSubmenu">
+                <?php if (sb_page_ok($pdo, 'asset_dashboard')): ?><li><a href="index.php?page=asset_dashboard">Asset Overview</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_items')): ?><li><a href="index.php?page=asset_items">Asset Register</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_categories')): ?><li><a href="index.php?page=asset_categories">Asset Categories</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_maintenance')): ?><li><a href="index.php?page=asset_maintenance">Maintenance &amp; Disposal</a></li><?php endif; ?>
+            </ul>
+        </li>
+        <?php endif; // perm: assets ?>
 
         <!-- User Management -->
         <?php

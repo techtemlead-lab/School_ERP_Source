@@ -63,7 +63,9 @@ if (!function_exists('dr_months')) {
 if (!function_exists('dr_resolve_period')) {
     function dr_resolve_period(PDO $pdo, int $student_id, int $session_id, int $class_id, int $period, array $fee_heads): array
     {
+        fc_ensure_late_fee_schema($pdo);
         $base_map = [];
+        $csid = 0;
         if ($period === 0) {
             $a = $pdo->prepare("SELECT ac_head_id, amount FROM finance_student_admission_fees WHERE student_id = ? AND session_id = ?");
             $a->execute([$student_id, $session_id]);
@@ -113,6 +115,7 @@ if (!function_exists('dr_resolve_period')) {
             $paid_map[(int) $r['ac_head_id']] = (float) $r['paid_amt'];
         }
 
+        $db_late_ids = fc_late_fee_head_ids($pdo);
         $items = [];
         foreach ($fee_heads as $fh) {
             $hid = (int) $fh['id'];
@@ -130,20 +133,25 @@ if (!function_exists('dr_resolve_period')) {
             $payable = round($base - $waived, 2);
             $paid = $paid_map[$hid] ?? 0.0;
             $dues = max(0, round($payable - $paid, 2));
-            $items[] = ['ac_head_id' => $hid, 'name' => trim($fh['ac_code'] . ' ' . $fh['ac_head']), 'base' => $base, 'waived' => $waived, 'paid' => $paid, 'payable' => $payable, 'dues' => $dues];
+            $is_late = (fc_is_late_fee_head($fh) || isset($db_late_ids[$hid])) ? 1 : 0;
+            $items[] = [
+                'ac_head_id'  => $hid,
+                'name'        => trim($fh['ac_code'] . ' ' . $fh['ac_head']),
+                'base'        => $base,
+                'waived'      => $waived,
+                'paid'        => $paid,
+                'payable'     => $payable,
+                'dues'        => $dues,
+                'is_late_fee' => $is_late,
+            ];
         }
 
         if ($lump_paid > 0) {
-            $rem = round($lump_paid, 2);
-            foreach ($items as &$it) {
-                if ($rem <= 0) { break; }
-                if ($it['dues'] <= 0) { continue; }
-                $apply = min($it['dues'], $rem);
-                $it['paid'] = round($it['paid'] + $apply, 2);
-                $it['dues'] = max(0, round($it['dues'] - $apply, 2));
-                $rem = round($rem - $apply, 2);
-            }
-            unset($it);
+            fc_distribute_lump_paid($items, $lump_paid);
+        }
+
+        if ($period >= 1 && $period <= 12) {
+            $items = fc_apply_late_fee_policy($pdo, $session_id, $class_id, $period, $items, null, $csid ?: null);
         }
 
         return $items;

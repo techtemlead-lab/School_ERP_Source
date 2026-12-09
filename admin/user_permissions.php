@@ -61,45 +61,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_permissions'])) 
             $restricted = 1;
         }
     }
-    $keys = $_POST['perm_keys'] ?? [];
-    if (!is_array($keys)) $keys = [];
-
-    // whitelist — শুধু menu_permissions_tree.php-তে যা আছে তাই সেভ হবে, POST থেকে
-    // মনগড়া key ঢুকিয়ে দেওয়ার সুযোগ নেই
-    $valid_keys = [];
-    foreach ($menu_tree as $module) {
-        foreach ($module['children'] as $child) {
-            if ($child['type'] === 'leaf') {
-                $valid_keys[$child['key']] = true;
-            } else {
-                foreach ($child['children'] as $leaf) {
-                    $valid_keys[$leaf['key']] = true;
-                }
-            }
-        }
-    }
-    $keys = array_values(array_intersect($keys, array_keys($valid_keys)));
+    $keys   = is_array($_POST['perm_keys'] ?? null) ? $_POST['perm_keys'] : [];
     $p_add  = array_map('strval', (array) ($_POST['perm_add'] ?? []));
     $p_edit = array_map('strval', (array) ($_POST['perm_edit'] ?? []));
     $p_del  = array_map('strval', (array) ($_POST['perm_del'] ?? []));
 
     try {
-        $pdo->beginTransaction();
-        $pdo->prepare("UPDATE system_users SET permissions_restricted = ? WHERE id = ?")->execute([$restricted, $uid]);
-        $pdo->prepare("DELETE FROM user_menu_permissions WHERE system_user_id = ?")->execute([$uid]);
-        if ($restricted && $keys) {
-            $ins = $pdo->prepare("INSERT INTO user_menu_permissions (system_user_id, page_key, can_add, can_edit, can_delete) VALUES (?, ?, ?, ?, ?)");
-            foreach ($keys as $k) {
-                $ins->execute([$uid, $k, in_array($k, $p_add, true) ? 1 : 0, in_array($k, $p_edit, true) ? 1 : 0, in_array($k, $p_del, true) ? 1 : 0]);
-            }
-        }
-        $pdo->commit();
+        perm_save_user_permissions($pdo, $uid, $restricted, $keys, $p_add, $p_edit, $p_del);
         if (function_exists('sec_log_activity')) {
             sec_log_activity($pdo, 'User Management', 'Update', "ইউজার পারমিশন আপডেট: " . ($chk_row['username'] ?? "#$uid"));
         }
         $_SESSION['up_msg'] = 'পারমিশন সেভ হয়েছে।';
     } catch (Throwable $e) {
-        if ($pdo->inTransaction()) { $pdo->rollBack(); }
         $_SESSION['up_err'] = 'পারমিশন সেভ করতে সমস্যা হয়েছে।';
     }
     header('Location: index.php?page=user_permissions&uid=' . $uid);
@@ -107,11 +80,113 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_permissions'])) 
 }
 
 // -----------------------------------------------------------
-// Role অনুযায়ী সেভ (POST) — শুধুমাত্র Super Admin (সব ব্রাঞ্চে প্রযোজ্য হয় বলে)
+// Role অনুযায়ী সেভ / Custom Role তৈরি ও ডিলিট (POST) — শুধুমাত্র Super Admin
 // -----------------------------------------------------------
-$perm_roles = $is_super_admin
-    ? ['Accountant', 'Admin', 'Canteen Staff', 'Data Entry Operator', 'Demo', 'Human Resource', 'Student', 'Teacher']
-    : [];
+$perm_roles = $is_super_admin ? perm_all_roles($pdo) : [];
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_role'])) {
+    if (!$is_super_admin) {
+        $_SESSION['up_err'] = 'Custom Role তৈরি করার অনুমতি শুধুমাত্র Super Admin-এর।';
+        header('Location: index.php?page=user_permissions');
+        exit();
+    }
+    if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+        $_SESSION['up_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+        header('Location: index.php?page=user_permissions&mode=role');
+        exit();
+    }
+    $new_role = trim((string) ($_POST['new_role_name'] ?? ''));
+    $new_desc = trim((string) ($_POST['new_role_desc'] ?? ''));
+    $new_desc = function_exists('mb_substr') ? mb_substr($new_desc, 0, 150, 'UTF-8') : substr($new_desc, 0, 150);
+
+    $dup = false;
+    foreach ($perm_roles as $er) {
+        if (strcasecmp($er, $new_role) === 0) {
+            $dup = true;
+            break;
+        }
+    }
+
+    if (!preg_match('/^[A-Za-z0-9 _-]{2,30}$/', $new_role)) {
+        $_SESSION['up_err'] = 'Role-এর নাম ২ থেকে ৩০ অক্ষরের ইংরেজি বর্ণ, সংখ্যা, স্পেস, হাইফেন বা আন্ডারস্কোর হতে হবে।';
+        header('Location: index.php?page=user_permissions&mode=role');
+        exit();
+    }
+    if ($dup) {
+        $_SESSION['up_err'] = 'এই নামে একটি Role ইতিমধ্যেই আছে।';
+        header('Location: index.php?page=user_permissions&mode=role');
+        exit();
+    }
+
+    try {
+        $pdo->prepare("INSERT INTO system_roles (role_name, description, is_system) VALUES (?, ?, 0)")
+            ->execute([$new_role, $new_desc !== '' ? $new_desc : null]);
+        if (function_exists('sec_log_activity')) {
+            sec_log_activity($pdo, 'User Management', 'Create', "নতুন Custom Role তৈরি: {$new_role}");
+        }
+        $_SESSION['up_msg'] = "নতুন Custom Role '{$new_role}' তৈরি হয়েছে। এখন নিচে থেকে এর পারমিশন নির্ধারণ করুন।";
+        header('Location: index.php?page=user_permissions&mode=role&role=' . urlencode($new_role));
+    } catch (Throwable $e) {
+        $_SESSION['up_err'] = 'Custom Role তৈরি করতে সমস্যা হয়েছে।';
+        header('Location: index.php?page=user_permissions&mode=role');
+    }
+    exit();
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_role'])) {
+    if (!$is_super_admin) {
+        $_SESSION['up_err'] = 'Custom Role ডিলিট করার অনুমতি শুধুমাত্র Super Admin-এর।';
+        header('Location: index.php?page=user_permissions');
+        exit();
+    }
+    if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+        $_SESSION['up_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+        header('Location: index.php?page=user_permissions&mode=role');
+        exit();
+    }
+    $del_role = trim((string) ($_POST['delete_role_name'] ?? ''));
+    $sr_st = $pdo->prepare("SELECT role_name, is_system FROM system_roles WHERE role_name = ? LIMIT 1");
+    $sr_st->execute([$del_role]);
+    $sr_row = $sr_st->fetch(PDO::FETCH_ASSOC);
+
+    if (!$sr_row) {
+        $_SESSION['up_err'] = 'Role খুঁজে পাওয়া যায়নি।';
+        header('Location: index.php?page=user_permissions&mode=role');
+        exit();
+    }
+    if (!empty($sr_row['is_system']) || perm_is_privileged_role($del_role)) {
+        $_SESSION['up_err'] = 'সিস্টেমের মূল Role ডিলিট করা যাবে না।';
+        header('Location: index.php?page=user_permissions&mode=role&role=' . urlencode($del_role));
+        exit();
+    }
+
+    $uc_st = $pdo->prepare("SELECT COUNT(*) FROM system_users WHERE user_type = ?");
+    $uc_st->execute([$del_role]);
+    $assigned_cnt = (int) $uc_st->fetchColumn();
+    if ($assigned_cnt > 0) {
+        $_SESSION['up_err'] = "'{$del_role}' Role-এ এখনো {$assigned_cnt} জন ইউজার যুক্ত আছে। আগে ইউজারদের Role পরিবর্তন বা ডিলিট করুন।";
+        header('Location: index.php?page=user_permissions&mode=role&role=' . urlencode($del_role));
+        exit();
+    }
+
+    try {
+        $pdo->beginTransaction();
+        $pdo->prepare("DELETE FROM role_menu_permissions WHERE user_type = ?")->execute([$del_role]);
+        $pdo->prepare("DELETE FROM role_permission_settings WHERE user_type = ?")->execute([$del_role]);
+        $pdo->prepare("DELETE FROM system_roles WHERE role_name = ? AND is_system = 0")->execute([$del_role]);
+        $pdo->commit();
+        if (function_exists('sec_log_activity')) {
+            sec_log_activity($pdo, 'User Management', 'Delete', "Custom Role ডিলিট: {$del_role}");
+        }
+        $_SESSION['up_msg'] = "Custom Role '{$del_role}' ডিলিট করা হয়েছে।";
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) { $pdo->rollBack(); }
+        $_SESSION['up_err'] = 'Custom Role ডিলিট করতে সমস্যা হয়েছে।';
+    }
+    header('Location: index.php?page=user_permissions&mode=role');
+    exit();
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_role_permissions'])) {
     if (!$is_super_admin) {
         $_SESSION['up_err'] = 'Role ভিত্তিক গ্লোবাল পারমিশন শুধুমাত্র Super Admin পরিবর্তন করতে পারবেন।';
@@ -130,37 +205,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_role_permissions
         exit();
     }
     $restricted = isset($_POST['restricted']) ? 1 : 0;
-    if (!perm_is_privileged_role((string) ($chk_row['user_type'] ?? ''))) {
-        $role_rows_chk = perm_role_allowed_rows($pdo, (string) $chk_row['user_type']);
+    if (!perm_is_privileged_role($role)) {
+        $role_rows_chk = perm_role_allowed_rows($pdo, $role);
         if ($role_rows_chk === null) {
             $restricted = 1;
         }
     }
     $keys = $_POST['perm_keys'] ?? [];
     if (!is_array($keys)) $keys = [];
-    $valid_keys = [];
-    foreach ($menu_tree as $module) {
-        foreach ($module['children'] as $child) {
-            if ($child['type'] === 'leaf') { $valid_keys[$child['key']] = true; }
-            else { foreach ($child['children'] as $leaf) { $valid_keys[$leaf['key']] = true; } }
+    $valid_keys = perm_valid_page_keys($menu_tree);
+    $keys = array_values(array_unique(array_intersect(array_map('strval', $keys), $valid_keys)));
+    $p_add  = array_flip(array_map('strval', (array) ($_POST['perm_add'] ?? [])));
+    $p_edit = array_flip(array_map('strval', (array) ($_POST['perm_edit'] ?? [])));
+    $p_del  = array_flip(array_map('strval', (array) ($_POST['perm_del'] ?? [])));
+
+    try {
+        $pdo->beginTransaction();
+        $pdo->prepare("INSERT INTO role_permission_settings (user_type, restricted) VALUES (?, ?) ON DUPLICATE KEY UPDATE restricted = VALUES(restricted)")->execute([$role, $restricted]);
+        $pdo->prepare("DELETE FROM role_menu_permissions WHERE user_type = ?")->execute([$role]);
+        if ($restricted && $keys) {
+            $ins = $pdo->prepare("INSERT INTO role_menu_permissions (user_type, page_key, can_add, can_edit, can_delete) VALUES (?, ?, ?, ?, ?)");
+            foreach ($keys as $k) {
+                $ins->execute([$role, $k, isset($p_add[$k]) ? 1 : 0, isset($p_edit[$k]) ? 1 : 0, isset($p_del[$k]) ? 1 : 0]);
+            }
         }
+        $pdo->commit();
+        if (function_exists('sec_log_activity')) { sec_log_activity($pdo, 'User Management', 'Update', "Role পারমিশন আপডেট: {$role}"); }
+        $_SESSION['up_msg'] = $role . ' Role-এর পারমিশন সেভ হয়েছে।';
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) { $pdo->rollBack(); }
+        $_SESSION['up_err'] = 'Role পারমিশন সেভ করতে সমস্যা হয়েছে।';
     }
-    $keys = array_values(array_intersect($keys, array_keys($valid_keys)));
-    $p_add  = array_map('strval', (array) ($_POST['perm_add'] ?? []));
-    $p_edit = array_map('strval', (array) ($_POST['perm_edit'] ?? []));
-    $p_del  = array_map('strval', (array) ($_POST['perm_del'] ?? []));
-
-    $pdo->beginTransaction();
-    $pdo->prepare("INSERT INTO role_permission_settings (user_type, restricted) VALUES (?, ?) ON DUPLICATE KEY UPDATE restricted = VALUES(restricted)")->execute([$role, $restricted]);
-    $pdo->prepare("DELETE FROM role_menu_permissions WHERE user_type = ?")->execute([$role]);
-    if ($restricted && $keys) {
-        $ins = $pdo->prepare("INSERT INTO role_menu_permissions (user_type, page_key, can_add, can_edit, can_delete) VALUES (?, ?, ?, ?, ?)");
-        foreach ($keys as $k) { $ins->execute([$role, $k, in_array($k, $p_add, true) ? 1 : 0, in_array($k, $p_edit, true) ? 1 : 0, in_array($k, $p_del, true) ? 1 : 0]); }
-    }
-    $pdo->commit();
-    if (function_exists('sec_log_activity')) { sec_log_activity($pdo, 'User Management', 'Update', "Role পারমিশন আপডেট: {$role}"); }
-
-    $_SESSION['up_msg'] = $role . ' Role-এর পারমিশন সেভ হয়েছে।';
     header('Location: index.php?page=user_permissions&mode=role&role=' . urlencode($role));
     exit();
 }
@@ -227,6 +302,14 @@ if ($mode === 'role' && $selected_role !== '') {
     $al->execute([$selected_uid]);
     foreach ($al->fetchAll() as $r) { $action_lookup[$r['page_key']] = ['add' => (bool) $r['can_add'], 'edit' => (bool) $r['can_edit'], 'delete' => (bool) $r['can_delete']]; }
 }
+$role_meta = [];
+if ($is_super_admin) {
+    foreach ($pdo->query("SELECT role_name, description, is_system FROM system_roles")->fetchAll(PDO::FETCH_ASSOC) as $rm) {
+        $role_meta[$rm['role_name']] = $rm;
+    }
+}
+$selected_role_meta = ($selected_role !== '' && isset($role_meta[$selected_role])) ? $role_meta[$selected_role] : null;
+$selected_role_is_system = $selected_role_meta ? !empty($selected_role_meta['is_system']) : in_array($selected_role, ['Accountant', 'Admin', 'Canteen Staff', 'Data Entry Operator', 'Demo', 'Human Resource', 'Student', 'Teacher'], true);
 $show_form = ($mode === 'role') ? ($selected_role !== '') : (bool) $selected_user;
 ?>
 <div class="card-custom">
@@ -241,7 +324,7 @@ $show_form = ($mode === 'role') ? ($selected_role !== '') : (bool) $selected_use
     </ul>
 
     <?php if ($mode === 'role'): ?>
-    <div class="row g-3 mb-3">
+    <div class="row g-3 mb-3 align-items-start">
         <div class="col-md-5 col-lg-4">
             <label class="form-label fw-bold" style="font-size:13px;">Role সিলেক্ট করুন</label>
             <form method="GET" action="index.php">
@@ -250,11 +333,58 @@ $show_form = ($mode === 'role') ? ($selected_role !== '') : (bool) $selected_use
                 <select name="role" class="form-select form-select-sm" onchange="this.form.submit()">
                     <option value="">-- Role সিলেক্ট করুন --</option>
                     <?php foreach ($perm_roles as $pr): ?>
-                        <option value="<?php echo upv($pr); ?>" <?php echo $selected_role === $pr ? 'selected' : ''; ?>><?php echo upv($pr); ?> (<?php echo (int) ($role_users_count[$pr] ?? 0); ?> জন ইউজার)</option>
+                        <?php $is_sys_tag = (!isset($role_meta[$pr]) || !empty($role_meta[$pr]['is_system'])) ? '' : ' [Custom]'; ?>
+                        <option value="<?php echo upv($pr); ?>" <?php echo $selected_role === $pr ? 'selected' : ''; ?>><?php echo upv($pr . $is_sys_tag); ?> (<?php echo (int) ($role_users_count[$pr] ?? 0); ?> জন ইউজার)</option>
                     <?php endforeach; ?>
                 </select>
             </form>
+            <?php if ($selected_role !== ''): ?>
+                <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+                    <?php if ($selected_role_is_system): ?>
+                        <span class="badge bg-secondary">System Role</span>
+                    <?php else: ?>
+                        <span class="badge bg-primary">Custom Role</span>
+                        <?php $sel_role_cnt = (int) ($role_users_count[$selected_role] ?? 0); ?>
+                        <?php if ($sel_role_cnt > 0): ?>
+                            <span class="badge bg-warning text-dark" title="আগে ইউজারদের Role পরিবর্তন করুন"><i class="fa-solid fa-triangle-exclamation me-1"></i><?php echo $sel_role_cnt; ?> জন ইউজার যুক্ত থাকায় ডিলিট করা যাবে না</span>
+                        <?php else: ?>
+                            <form method="POST" action="index.php?page=user_permissions&mode=role" class="d-inline" onsubmit="return confirm('Custom Role \'<?php echo upv($selected_role); ?>\' ডিলিট করবেন?');">
+                                <?php echo csrf_field(); ?>
+                                <input type="hidden" name="delete_role_name" value="<?php echo upv($selected_role); ?>">
+                                <button type="submit" name="delete_role" value="1" class="btn btn-xs btn-sm btn-outline-danger py-0 px-2"><i class="fa-solid fa-trash me-1"></i>Role ডিলিট</button>
+                            </form>
+                        <?php endif; ?>
+                    <?php endif; ?>
+                    <?php if (!empty($selected_role_meta['description'])): ?>
+                        <span class="small text-muted"><?php echo upv($selected_role_meta['description']); ?></span>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
             <div class="text-muted small mt-2">Role-এর পারমিশন ঐ Role-এর সব ইউজারে প্রযোজ্য হবে। কোনো ইউজারের নিজস্ব Restrict (ইউজার অনুযায়ী ট্যাব) চালু থাকলে সেটাই আগে ধরা হবে।</div>
+        </div>
+        <div class="col-md-7 col-lg-8">
+            <div class="border rounded p-2 bg-light">
+                <div class="d-flex justify-content-between align-items-center">
+                    <span class="fw-bold small"><i class="fa-solid fa-plus-circle text-success me-1"></i>নতুন Custom Role তৈরি করুন</span>
+                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" data-bs-toggle="collapse" data-bs-target="#upCreateRoleBox">ফর্ম দেখুন / লুকান</button>
+                </div>
+                <div id="upCreateRoleBox" class="collapse mt-2">
+                    <form method="POST" action="index.php?page=user_permissions&mode=role" class="row g-2 align-items-end">
+                        <?php echo csrf_field(); ?>
+                        <div class="col-sm-4">
+                            <label class="form-label small mb-1 fw-semibold">Role Name <span class="text-danger">*</span></label>
+                            <input type="text" name="new_role_name" class="form-control form-control-sm" maxlength="30" placeholder="যেমন: Librarian, Proctor" pattern="[A-Za-z0-9 _-]{2,30}" required>
+                        </div>
+                        <div class="col-sm-5">
+                            <label class="form-label small mb-1 fw-semibold">Description (ঐচ্ছিক)</label>
+                            <input type="text" name="new_role_desc" class="form-control form-control-sm" maxlength="150" placeholder="Role-এর সংক্ষিপ্ত বিবরণ">
+                        </div>
+                        <div class="col-sm-3">
+                            <button type="submit" name="create_role" value="1" class="btn btn-sm btn-success w-100"><i class="fa-solid fa-plus me-1"></i>Create Role</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
         </div>
     </div>
     <?php endif; ?>
@@ -297,9 +427,7 @@ $show_form = ($mode === 'role') ? ($selected_role !== '') : (bool) $selected_use
                     </div>
                     <script>var UP_ROLE_ROWS = <?php echo json_encode($user_role_default ? $user_role_default : new stdClass(), JSON_HEX_TAG | JSON_HEX_AMP); ?>;
                     function upCopyRole(){ document.getElementById('upRestrictedToggle').checked = true; document.getElementById('upTreeWrap').classList.remove('opacity-50');
-                        document.querySelectorAll('.up-leaf').forEach(function(cb){ var r = UP_ROLE_ROWS[cb.value]; cb.checked = !!r;
-                            document.querySelectorAll('input.up-act[value="' + cb.value + '"]').forEach(function(a){ var n = a.name; a.checked = r ? (n === 'perm_add[]' ? r.add : n === 'perm_edit[]' ? r.edit : r['delete']) : true; }); });
-                        upUpdateCounts(); }</script>
+                        if (window.permTreeApplyRows) { window.permTreeApplyRows('up', UP_ROLE_ROWS); } }</script>
                 <?php endif; ?>
             <?php endif; ?>
 
@@ -329,121 +457,13 @@ $show_form = ($mode === 'role') ? ($selected_role !== '') : (bool) $selected_use
             </div>
 
             <div id="upTreeWrap" class="<?php echo $is_restricted ? '' : 'opacity-50'; ?>">
-                <div class="mb-2">
-                    <button type="button" class="btn btn-sm btn-outline-secondary" onclick="upToggleAll(true)">সব সিলেক্ট</button>
-                    <button type="button" class="btn btn-sm btn-outline-secondary" onclick="upToggleAll(false)">সব আনসিলেক্ট</button>
-                    <span class="ms-3 small text-muted">বাঁদিকের টিক = পেজ দেখা (View)। পাশের <b>A</b> = নতুন যোগ (Add), <b>E</b> = এডিট (Edit), <b>D</b> = ডিলিট (Delete)।</span>
-                </div>
-
-                <?php
-                    // মডিউল রেন্ডার করার ফাংশন — এখন প্রতিটা কলাম আলাদা ভাবে রেন্ডার হবে,
-                    // যাতে একটার height অন্যটাকে প্রভাবিত না করে (আগের row/col-md-6 পদ্ধতিতে
-                    // দুইটা বক্স একই flex-line-এ থাকায় লম্বাটার সাথে সাথে ছোটটার পাশেও ফাঁকা জায়গা তৈরি হতো)
-                    // প্রতিটি পেজের পাশে Add/Edit/Delete টিকবক্স (View = বাঁদিকের মূল টিক)
-                    function up_act_boxes($key) {
-                        global $action_lookup;
-                        $act = $action_lookup[$key] ?? ['add' => true, 'edit' => true, 'delete' => true];
-                        $out = '<span class="up-acts ms-2 small" data-key="' . upv($key) . '">';
-                        foreach (['add' => ['perm_add[]', 'A', 'Add'], 'edit' => ['perm_edit[]', 'E', 'Edit'], 'delete' => ['perm_del[]', 'D', 'Delete']] as $k => $d) {
-                            $out .= '<label class="me-1 text-nowrap" title="' . $d[2] . '"><input type="checkbox" class="up-act" name="' . $d[0] . '" value="' . upv($key) . '"' . (!empty($act[$k]) ? ' checked' : '') . '> ' . $d[1] . '</label>';
-                        }
-                        return $out . '</span>';
-                    }
-                    function up_render_module($mi, $module) {
-                        ?>
-                        <div class="accordion-item mb-2">
-                            <h2 class="accordion-header">
-                                <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#upMod<?php echo $mi; ?>">
-                                    <span class="fw-bold"><?php echo upv($module['label']); ?></span>
-                                    <span class="badge bg-light text-dark ms-2 up-mod-count" data-mod="<?php echo $mi; ?>"></span>
-                                </button>
-                            </h2>
-                            <div id="upMod<?php echo $mi; ?>" class="accordion-collapse collapse" data-bs-parent="#upAccordion">
-                                <div class="accordion-body">
-                                    <div class="form-check mb-2">
-                                        <input class="form-check-input up-mod-toggle" type="checkbox" id="upModAll<?php echo $mi; ?>" data-mod="<?php echo $mi; ?>" onclick="upToggleModule(<?php echo $mi; ?>, this.checked)">
-                                        <label class="form-check-label fw-semibold" for="upModAll<?php echo $mi; ?>">সম্পূর্ণ মডিউল (<?php echo upv($module['label']); ?>)</label>
-                                    </div>
-                                    <div class="row">
-                                        <?php foreach ($module['children'] as $child): ?>
-                                            <?php if ($child['type'] === 'leaf'): ?>
-                                                <div class="col-6 mb-1">
-                                                    <div class="form-check">
-                                                        <input class="form-check-input up-leaf up-mod-<?php echo $mi; ?>" type="checkbox" name="perm_keys[]" value="<?php echo upv($child['key']); ?>" id="upk_<?php echo upv($child['key']); ?>" <?php echo isset($allowed_lookup[$child['key']]) ? 'checked' : ''; ?>>
-                                                        <label class="form-check-label" for="upk_<?php echo upv($child['key']); ?>"><?php echo upv($child['label']); ?></label><?php echo up_act_boxes($child['key']); ?>
-                                                    </div>
-                                                </div>
-                                            <?php else: ?>
-                                                <div class="col-12">
-                                                    <div class="small text-muted fw-semibold mt-2 mb-1"><?php echo upv($child['label']); ?></div>
-                                                </div>
-                                                <?php foreach ($child['children'] as $leaf): ?>
-                                                    <div class="col-6 mb-1">
-                                                        <div class="form-check">
-                                                            <input class="form-check-input up-leaf up-mod-<?php echo $mi; ?>" type="checkbox" name="perm_keys[]" value="<?php echo upv($leaf['key']); ?>" id="upk_<?php echo upv($leaf['key']); ?>" <?php echo isset($allowed_lookup[$leaf['key']]) ? 'checked' : ''; ?>>
-                                                            <label class="form-check-label" for="upk_<?php echo upv($leaf['key']); ?>"><?php echo upv($leaf['label']); ?></label><?php echo up_act_boxes($leaf['key']); ?>
-                                                        </div>
-                                                    </div>
-                                                <?php endforeach; ?>
-                                            <?php endif; ?>
-                                        <?php endforeach; ?>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                        <?php
-                    }
-
-                    $modules_indexed = [];
-                    $mi = 0;
-                    foreach ($menu_tree as $modkey => $module) { $mi++; $modules_indexed[] = [$mi, $module]; }
-                ?>
-                <div class="accordion" id="upAccordion">
-                    <div class="row g-2">
-                        <div class="col-md-6">
-                            <?php foreach ($modules_indexed as $idx => $pair): if ($idx % 2 === 0) up_render_module($pair[0], $pair[1]); endforeach; ?>
-                        </div>
-                        <div class="col-md-6">
-                            <?php foreach ($modules_indexed as $idx => $pair): if ($idx % 2 === 1) up_render_module($pair[0], $pair[1]); endforeach; ?>
-                        </div>
-                    </div>
-                </div>
+                <?php perm_render_tree_matrix($menu_tree, $allowed_lookup, $action_lookup, 'up'); ?>
             </div>
 
             <div class="mt-3">
                 <button type="submit" class="btn btn-success"><i class="fa-solid fa-floppy-disk me-1"></i> পারমিশন সেভ করুন</button>
             </div>
         </form>
-
-        <script>
-            function upToggleAll(state) {
-                document.querySelectorAll('.up-leaf').forEach(cb => cb.checked = state);
-                document.querySelectorAll('.up-mod-toggle').forEach(cb => cb.checked = state);
-                upUpdateCounts();
-            }
-            function upToggleModule(mi, state) {
-                document.querySelectorAll('.up-mod-' + mi).forEach(cb => cb.checked = state);
-                upUpdateCounts();
-            }
-            function upUpdateCounts() {
-                document.querySelectorAll('.up-mod-count').forEach(badge => {
-                    const mi = badge.getAttribute('data-mod');
-                    const boxes = document.querySelectorAll('.up-mod-' + mi);
-                    const checked = document.querySelectorAll('.up-mod-' + mi + ':checked').length;
-                    badge.textContent = checked + '/' + boxes.length;
-                    const allToggle = document.getElementById('upModAll' + mi);
-                    if (allToggle) allToggle.checked = (checked === boxes.length && boxes.length > 0);
-                });
-            }
-            function upSyncActs() {
-                document.querySelectorAll('.up-leaf').forEach(function (cb) {
-                    document.querySelectorAll('input.up-act[value="' + cb.value + '"]').forEach(function (a) { a.disabled = !cb.checked; a.parentElement.style.opacity = cb.checked ? '1' : '.35'; });
-                });
-            }
-            document.querySelectorAll('.up-leaf').forEach(cb => cb.addEventListener('change', function () { upUpdateCounts(); upSyncActs(); }));
-            document.querySelectorAll('.up-mod-toggle, .btn-outline-secondary').forEach(el => el.addEventListener('click', function () { setTimeout(upSyncActs, 0); }));
-            upUpdateCounts(); upSyncActs();
-        </script>
     <?php elseif ($mode === 'role'): ?>
         <div class="text-muted">উপরে থেকে একটা Role সিলেক্ট করুন।</div>
     <?php elseif ($users): ?>

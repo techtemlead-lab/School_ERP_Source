@@ -9,6 +9,7 @@ require_once __DIR__ . '/../config/sms.php';
 require_once __DIR__ . '/../config/report_card_helpers.php';
 require_once __DIR__ . '/../config/class_scope_filter.php';
 sms_ensure_schema($pdo);
+rc_ensure_arabic_student_columns($pdo);
 
 // SMS পাঠানোর লগ রাখার টেবিল (অন্য পেজে আগে ভিজিট না করা থাকলেও যেন এখানে কাজ করে)
 $pdo->exec(
@@ -146,6 +147,20 @@ if ($f_session_id > 0 && $f_session_id !== $current_session_id) {
     $terms = array_values(array_filter($all_terms, fn($t) => (int) $t['session_id'] === $f_session_id));
     $parts = array_values(array_filter($all_parts, fn($p) => (int) $p['session_id'] === $f_session_id));
 }
+$f_student_id = 0;
+$ml_arabic_modes = [
+    'separate'    => 'মূল রেজাল্ট (আরবি আলাদা)',
+    'merged'      => 'আরবি সহ (একসাথে)',
+    'arabic_only' => 'শুধু আরবি রেজাল্ট (Arabic Result)',
+];
+$arabic_mode    = array_key_exists($_GET['arabic_mode'] ?? '', $ml_arabic_modes) ? (string) $_GET['arabic_mode'] : 'separate';
+$f_arabic_dept  = trim((string) ($_GET['arabic_department'] ?? ''));
+$f_arabic_class = trim((string) ($_GET['arabic_class'] ?? ''));
+$arabic_dept_options = rc_arabic_department_options();
+$arabic_class_options = [];
+try {
+    $arabic_class_options = $pdo->query("SELECT DISTINCT TRIM(arabic_class) FROM students WHERE arabic_class IS NOT NULL AND TRIM(arabic_class) != '' ORDER BY arabic_class ASC")->fetchAll(PDO::FETCH_COLUMN);
+} catch (Throwable $e) {}
 $show_merit   = isset($_GET['search_result']) ? isset($_GET['show_merit']) : true;
 $searched     = isset($_GET['search_result']);
 
@@ -170,7 +185,9 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
     // rc_get_subject_defs() ফাংশন দিয়ে (part_id=0 হলে Combined mode: Term-এর সব Part একসাথে যোগ হয়)।
     // আগে এখানে সরাসরি eas.part_id = ? দিয়ে কুয়েরি হতো, যেটা Part সিলেক্ট না করলে (part_id=0) কোনো
     // রো-ই ম্যাচ করত না এবং "কোনো Subject Assign করা নেই" ভুল এরর দেখাত — এই ফিক্সে সেটা ঠিক হলো।
-    $defs = rc_get_subject_defs($pdo, $f_class_id, $f_term_id, $f_part_id, $f_group_id);
+    $defs_all = rc_get_subject_defs($pdo, $f_class_id, $f_term_id, $f_part_id, $f_group_id);
+    [$main_defs, $ar_defs] = rc_split_defs($defs_all);
+    $defs = ($arabic_mode === 'arabic_only') ? $ar_defs : (($arabic_mode === 'merged') ? $defs_all : $main_defs);
     $subject_cols = [];
     foreach ($defs as $subj_id => $def) {
         $sfull = 0.0;
@@ -187,9 +204,15 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
         $where = ["students.status = 'Active'", 'students.session_id = ?', 'students.class_id = ?', 'students.shift_id = ?', 'students.section_id = ?'];
         $params = [$f_session_id, $f_class_id, $f_shift_id, $f_section_id];
         if ($f_group_id) { $where[] = 'students.group_id = ?'; $params[] = $f_group_id; }
+        if ($arabic_mode === 'arabic_only') {
+            if ($f_arabic_dept !== '')  { $where[] = 'students.arabic_department = ?'; $params[] = $f_arabic_dept; }
+            if ($f_arabic_class !== '') { $where[] = 'students.arabic_class = ?';      $params[] = $f_arabic_class; }
+        }
         branch_apply_filter($where, $params, 'students.branch_id');
 
-        $stu_sql = "SELECT students.id, students.student_id, students.roll_no, students.name_en, students.guardian_phone
+        $stu_sql = "SELECT students.id, students.student_id, students.roll_no, students.name_en, students.guardian_phone,
+                           COALESCE(NULLIF(TRIM(students.arabic_department), ''), '') AS arabic_department,
+                           COALESCE(NULLIF(TRIM(students.arabic_class), ''), '') AS arabic_class
                      FROM students
                      WHERE " . implode(' AND ', $where) . "
                      ORDER BY (students.roll_no + 0) ASC, students.roll_no ASC";
@@ -197,24 +220,24 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
         $stu_stmt->execute($params);
         $raw_students = $stu_stmt->fetchAll();
 
-        $subject_ids = array_column($subject_cols, 'subject_id');
+        $all_subject_ids = array_keys($defs_all);
         $marks_all = [];
         $att_all = [];
-        if ($subject_ids && $raw_students) {
+        if ($all_subject_ids && $raw_students) {
             $stu_ids = array_column($raw_students, 'id');
-            $in_subj = implode(',', array_fill(0, count($subject_ids), '?'));
+            $in_subj = implode(',', array_fill(0, count($all_subject_ids), '?'));
             $in_stu  = implode(',', array_fill(0, count($stu_ids), '?'));
 
             // Combined mode-এ (part_id ফিল্টার না থাকলে) Term-এর সব Part-এর মার্ক আনা হচ্ছে,
-            // rc_student_result() নিজেই সব Part যোগ করে সাবজেক্টের Total বের করবে
+            // rc_student_result_mode() নিজেই সব Part যোগ করে সাবজেক্টের Total বের করবে
             $mk_sql = "SELECT student_id, subject_id, part_id, marks_obtained FROM exam_marks WHERE term_id = ? AND subject_id IN ($in_subj) AND student_id IN ($in_stu)";
-            $mk_params = array_merge([$f_term_id], $subject_ids, $stu_ids);
+            $mk_params = array_merge([$f_term_id], $all_subject_ids, $stu_ids);
             if ($f_part_id) { $mk_sql .= " AND part_id = ?"; $mk_params[] = $f_part_id; }
             $mk = $pdo->prepare($mk_sql); $mk->execute($mk_params);
             foreach ($mk->fetchAll() as $row) { $marks_all[$row['student_id']][$row['subject_id']][$row['part_id']] = $row['marks_obtained']; }
 
             $at_sql = "SELECT student_id, subject_id, part_id, status FROM exam_attendance_subject WHERE term_id = ? AND subject_id IN ($in_subj) AND student_id IN ($in_stu)";
-            $at_params = array_merge([$f_term_id], $subject_ids, $stu_ids);
+            $at_params = array_merge([$f_term_id], $all_subject_ids, $stu_ids);
             if ($f_part_id) { $at_sql .= " AND part_id = ?"; $at_params[] = $f_part_id; }
             $at = $pdo->prepare($at_sql); $at->execute($at_params);
             foreach ($at->fetchAll() as $row) { $att_all[$row['student_id']][$row['subject_id']][$row['part_id']] = $row['status']; }
@@ -222,7 +245,9 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
             // Monthly + Term + Formative ভাগ (Exam Terms-এ ওয়েট দেওয়া থাকলে) — Report Card-এর সাথে একই হিসাব
             $rc_comp = ($f_part_id === 0) ? rc_term_composition($pdo, (int) $f_term_id, (int) $f_class_id) : null;
             if ($rc_comp) {
-                [$defs, $marks_all, $att_all] = rc_compose_term($pdo, $rc_comp, (int) $f_class_id, $defs, $marks_all, $att_all, array_map('intval', $stu_ids));
+                [$defs_all, $marks_all, $att_all] = rc_compose_term($pdo, $rc_comp, (int) $f_class_id, $defs_all, $marks_all, $att_all, array_map('intval', $stu_ids));
+                [$main_defs, $ar_defs] = rc_split_defs($defs_all);
+                $defs = ($arabic_mode === 'arabic_only') ? $ar_defs : (($arabic_mode === 'merged') ? $defs_all : $main_defs);
                 foreach ($subject_cols as $sc_k => $sc_c) {
                     $sc_f = 0.0;
                     foreach (($defs[$sc_c['subject_id']]['parts'] ?? []) as $sc_p) { $sc_f += (float) $sc_p['full_mark_exam']; }
@@ -233,10 +258,15 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
 
         foreach ($raw_students as $stu) {
             $sid = $stu['id'];
-            // rc_student_result() — Report Card/Tabulation Sheet-এর সাথে হুবহু একই শেয়ার্ড হিসাব
-            $res = rc_student_result($defs, $marks_all[$sid] ?? [], $att_all[$sid] ?? [], $grade_bands, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, (int) $sid));
+            // rc_student_result / rc_student_result_mode — Report Card/Tabulation Sheet-এর সাথে হুবহু একই শেয়ার্ড হিসাব
+            if ($arabic_mode === 'arabic_only') {
+                $res = rc_student_result($defs, $marks_all[$sid] ?? [], $att_all[$sid] ?? [], $grade_bands, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, (int) $sid));
+            } else {
+                $res = rc_student_result_mode($defs_all, $marks_all[$sid] ?? [], $att_all[$sid] ?? [], $grade_bands, $arabic_mode, rc_excluded_subjects($pdo, $defs_all, (int) $f_term_id, (int) $sid));
+            }
 
             $subject_marks = [];
+            $tie_subject_marks = [];
             $sr_map = array_column($res['subject_rows'], null, 'subject_id');
             foreach ($defs as $subj_id => $def) {
                 $sr = $sr_map[$subj_id] ?? null;
@@ -244,6 +274,14 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
                 $absent = false;
                 foreach ((array) ($att_all[$sid][$subj_id] ?? []) as $ast) { if ($ast === 'Absent') { $absent = true; } }
                 $subject_marks[$subj_id] = ['mark' => $absent ? null : $sr['obtained'], 'absent' => $absent, 'fail' => $sr['fail']];
+                $tie_subject_marks[$subj_id] = (float) ($sr['obtained'] ?? 0);
+            }
+            if (!empty($res['arabic']['rows'])) {
+                foreach ($res['arabic']['rows'] as $ar_sr) {
+                    if (empty($ar_sr['not_taken'])) {
+                        $tie_subject_marks[(int) $ar_sr['subject_id']] = (float) ($ar_sr['obtained'] ?? 0);
+                    }
+                }
             }
 
             $is_fail = $res['overall_fail'];
@@ -252,23 +290,33 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
             $students_report[] = [
                 'id' => $sid, 'student_id' => $stu['student_id'], 'roll_no' => $stu['roll_no'],
                 'name_en' => $stu['name_en'], 'guardian_phone' => $stu['guardian_phone'],
-                'subject_marks' => $subject_marks, 'total' => $res['obtained_total'], 'gp' => $res['overall_gpa'], 'gl' => $res['overall_gl'],
+                'arabic_department' => $stu['arabic_department'] ?? '', 'arabic_class' => $stu['arabic_class'] ?? '',
+                'subject_marks' => $subject_marks, 'tie_subject_marks' => $tie_subject_marks,
+                'total' => $res['obtained_total'], 'gp' => $res['overall_gpa'], 'gl' => $res['overall_gl'],
                 'is_fail' => $is_fail, 'merit' => '-',
             ];
         }
 
-        // Merit position: শুধু Pass করা স্টুডেন্টদের মধ্যে Total মার্ক অনুযায়ী — সমান Total হলে
-        // Admin-এর সাজানো Tie-Breaker ক্রাইটেরিয়া (Result Module > Exam Settings > Merit
-        // Tie-Breaker) দিয়ে কাটাকাটি হয়, Tabulation Sheet-এর সাথে হুবহু একই শেয়ার্ড লজিক।
+        // Merit position: GPA -> Total -> Class-Specific Tie-Breakers (Report Card ও Tabulation Sheet-এর সাথে হুবহু এক)
         if ($show_merit) {
             $passed = array_filter($students_report, fn($r) => !$r['is_fail']);
-            $students_for_merit = [];
-            foreach ($passed as $p) {
-                $subj_marks = [];
-                foreach ($p['subject_marks'] as $sid => $sm) { $subj_marks[$sid] = $sm['mark'] ?? 0; }
-                $students_for_merit[] = ['id' => $p['id'], 'total' => $p['total'], 'subject_marks' => $subj_marks];
+            if ($arabic_mode === 'arabic_only') {
+                $ar_buckets = [];
+                foreach ($passed as $p) {
+                    $bkey = (($p['arabic_class'] ?? '') !== '' ? $p['arabic_class'] : 'ALL') . '|' . (($p['arabic_department'] ?? '') !== '' ? $p['arabic_department'] : 'ALL');
+                    $ar_buckets[$bkey][] = ['id' => $p['id'], 'gpa' => (float) $p['gp'], 'total' => (float) $p['total'], 'subject_marks' => $p['tie_subject_marks']];
+                }
+                $merit_map = [];
+                foreach ($ar_buckets as $bucket_students) {
+                    $merit_map += rc_build_merit_map($pdo, $bucket_students, $f_session_id, $f_class_id);
+                }
+            } else {
+                $students_for_merit = [];
+                foreach ($passed as $p) {
+                    $students_for_merit[] = ['id' => $p['id'], 'gpa' => (float) $p['gp'], 'total' => (float) $p['total'], 'subject_marks' => $p['tie_subject_marks']];
+                }
+                $merit_map = rc_build_merit_map($pdo, $students_for_merit, $f_session_id, $f_class_id);
             }
-            $merit_map = rc_build_merit_map($pdo, $students_for_merit, $f_session_id, $f_class_id);
             foreach ($students_report as &$r) { if (isset($merit_map[$r['id']])) { $r['merit'] = $merit_map[$r['id']]; } }
             unset($r);
         }
@@ -407,6 +455,49 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                     </div>
                 </div>
             </div>
+
+            <div class="col-md-4">
+                <div class="row mb-2 align-items-center">
+                    <label class="col-sm-4 col-form-label fw-bold text-end">Arabic Mode</label>
+                    <div class="col-sm-8">
+                        <select name="arabic_mode" id="mrlArabicMode" class="form-select" onchange="toggleMrlArabicFilters()">
+                            <?php foreach ($ml_arabic_modes as $am_k => $am_l): ?>
+                                <option value="<?php echo mlv($am_k); ?>" <?php echo $arabic_mode === $am_k ? 'selected' : ''; ?>><?php echo mlv($am_l); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-8" id="mrlArabicSubFilters" style="<?php echo $arabic_mode === 'arabic_only' ? '' : 'display:none;'; ?>">
+                <div class="row">
+                    <div class="col-md-6">
+                        <div class="row mb-2 align-items-center">
+                            <label class="col-sm-5 col-form-label fw-bold text-end">Arabic Dept</label>
+                            <div class="col-sm-7">
+                                <select name="arabic_department" class="form-select">
+                                    <option value="">All Departments</option>
+                                    <?php foreach ($arabic_dept_options as $ad): ?>
+                                        <option value="<?php echo mlv($ad); ?>" <?php echo $f_arabic_dept === $ad ? 'selected' : ''; ?>><?php echo mlv($ad); ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="row mb-2 align-items-center">
+                            <label class="col-sm-5 col-form-label fw-bold text-end">Arabic Class</label>
+                            <div class="col-sm-7">
+                                <input type="text" name="arabic_class" list="mrlArabicClassList" class="form-control" value="<?php echo mlv($f_arabic_class); ?>" placeholder="All Arabic Classes">
+                                <datalist id="mrlArabicClassList">
+                                    <?php foreach ($arabic_class_options as $ac): ?>
+                                        <option value="<?php echo mlv($ac); ?>">
+                                    <?php endforeach; ?>
+                                </datalist>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <hr>
@@ -462,14 +553,14 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                     <?php if ($inst_phone !== ''): ?><p class="phone">Phone: <?php echo mlv($inst_phone); ?></p><?php endif; ?>
                     <?php if (!empty($institute['website'])): ?><p class="web"><?php echo htmlspecialchars((string) $institute['website']); ?></p><?php endif; ?>
                     <p class="meta1"><?php echo $group_name !== '' ? mlv($group_name) : 'Combined'; ?> (<?php echo mlv($class_name); ?>)</p>
-                    <p class="meta2">(Shift : <?php echo mlv($shift_name); ?>, Section : <?php echo mlv($section_name); ?>)</p>
+                    <p class="meta2">(Shift : <?php echo mlv($shift_name); ?>, Section : <?php echo mlv($section_name); ?><?php echo $arabic_mode === 'arabic_only' && $f_arabic_dept !== '' ? ', Arabic Dept : ' . mlv($f_arabic_dept) : ''; ?><?php echo $arabic_mode === 'arabic_only' && $f_arabic_class !== '' ? ', Arabic Class : ' . mlv($f_arabic_class) : ''; ?>)</p>
                     <p class="stats">
                         Total Student : <?php echo (int) $total_students; ?>,
                         <span class="pass">Total Pass : <?php echo (int) $total_pass; ?> (<?php echo $total_pass_pct; ?>%)</span>,
                         <span class="fail">Total Fail : <?php echo (int) $total_fail; ?> (<?php echo $total_fail_pct; ?>%)</span>
                     </p>
                     <div class="mrl-badge">
-                        Merit List : <?php echo mlv($term_name); ?><?php echo $part_name !== '' ? ' (' . mlv($part_name) . ')' : ''; ?> <?php echo mlv($sheet_session_name); ?>
+                        <?php echo $arabic_mode === 'arabic_only' ? 'Arabic Merit List' : 'Merit List'; ?> : <?php echo mlv($term_name); ?><?php echo $part_name !== '' ? ' (' . mlv($part_name) . ')' : ''; ?> <?php echo mlv($sheet_session_name); ?>
                     </div>
                 </div>
 
@@ -480,6 +571,10 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                                 <th class="no-print" style="width:36px;"><input type="checkbox" onclick="document.querySelectorAll('.mrl-stu-chk').forEach(c=>c.checked=this.checked)"></th>
                                 <th style="text-align:left;">Name</th>
                                 <th style="width:70px;">Roll</th>
+                                <?php if ($arabic_mode === 'arabic_only'): ?>
+                                    <th>Arabic Dept</th>
+                                    <th>Arabic Class</th>
+                                <?php endif; ?>
                                 <?php if ($subject_cols): ?>
                                     <th colspan="<?php echo count($subject_cols); ?>">Subjects</th>
                                 <?php endif; ?>
@@ -492,6 +587,7 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                                 <th class="no-print"></th>
                                 <th></th>
                                 <th></th>
+                                <?php if ($arabic_mode === 'arabic_only'): ?><th></th><th></th><?php endif; ?>
                                 <?php foreach ($subject_cols as $sc): ?>
                                     <th class="mrl-vert-th"><?php echo mlv($sc['subject_name']); ?></th>
                                 <?php endforeach; ?>
@@ -505,6 +601,10 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                                     <td class="no-print"><input type="checkbox" class="mrl-stu-chk" name="student_ids[]" value="<?php echo (int) $r['id']; ?>"></td>
                                     <td style="text-align:left;"><?php echo mlv($r['name_en']); ?></td>
                                     <td><?php echo mlv($r['roll_no']); ?></td>
+                                    <?php if ($arabic_mode === 'arabic_only'): ?>
+                                        <td><?php echo mlv($r['arabic_department'] !== '' ? $r['arabic_department'] : '-'); ?></td>
+                                        <td><?php echo mlv($r['arabic_class'] !== '' ? $r['arabic_class'] : '-'); ?></td>
+                                    <?php endif; ?>
                                     <?php foreach ($subject_cols as $sc): ?>
                                         <?php $sm = $r['subject_marks'][$sc['subject_id']] ?? ['mark' => null, 'absent' => false, 'fail' => true]; ?>
                                         <td class="<?php echo $sm['fail'] ? 'mrl-mark-fail' : 'mrl-mark-pass'; ?>">
@@ -600,5 +700,11 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
             subSelect.value = '';
         }
     }
+    function toggleMrlArabicFilters() {
+        const mode = document.getElementById('mrlArabicMode')?.value || 'separate';
+        const box = document.getElementById('mrlArabicSubFilters');
+        if (box) { box.style.display = mode === 'arabic_only' ? '' : 'none'; }
+    }
+    toggleMrlArabicFilters();
     filterMrlDependents();
 </script>

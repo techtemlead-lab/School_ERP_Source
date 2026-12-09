@@ -15,45 +15,90 @@ if ($page === 'website_events') $active_tab = 'events';
 $view = $_GET['view'] ?? 'list';
 
 // -----------------------------------------------------------
-// টেবিল না থাকলে অটো তৈরি
+// টেবিল না থাকলে অটো তৈরি ও পুরনো স্কিমা self-heal
 // -----------------------------------------------------------
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS website_albums (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        title VARCHAR(255) NOT NULL,
-        cover_image VARCHAR(255) NOT NULL,
-        description VARCHAR(500) NULL,
-        sort_order INT NOT NULL DEFAULT 0,
-        is_active TINYINT(1) NOT NULL DEFAULT 1,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
-);
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS website_news (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        title VARCHAR(255) NOT NULL,
-        image_path VARCHAR(255) NULL,
-        short_desc VARCHAR(500) NULL,
-        full_desc TEXT NULL,
-        news_date DATE NOT NULL,
-        sort_order INT NOT NULL DEFAULT 0,
-        is_active TINYINT(1) NOT NULL DEFAULT 1,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
-);
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS website_events (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        title VARCHAR(255) NOT NULL,
-        image_path VARCHAR(255) NULL,
-        event_date DATE NOT NULL,
-        location VARCHAR(255) NULL,
-        description TEXT NULL,
-        sort_order INT NOT NULL DEFAULT 0,
-        is_active TINYINT(1) NOT NULL DEFAULT 1,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
-);
+try {
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS website_albums (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            cover_image VARCHAR(255) NOT NULL,
+            description VARCHAR(500) NULL,
+            sort_order INT NOT NULL DEFAULT 0,
+            is_active TINYINT(1) NOT NULL DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+    );
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS website_news (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            image_path VARCHAR(255) NULL,
+            short_desc VARCHAR(500) NULL,
+            full_desc TEXT NULL,
+            news_date DATE NOT NULL,
+            sort_order INT NOT NULL DEFAULT 0,
+            is_active TINYINT(1) NOT NULL DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+    );
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS website_events (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            image_path VARCHAR(255) NULL,
+            event_date DATE NOT NULL,
+            location VARCHAR(255) NULL,
+            description TEXT NULL,
+            sort_order INT NOT NULL DEFAULT 0,
+            is_active TINYINT(1) NOT NULL DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+    );
+} catch (Throwable $e) {}
+
+function wm_ensure_columns(PDO $pdo, string $table, array $columns): void
+{
+    try {
+        $existing = [];
+        $stmt = $pdo->query("SHOW COLUMNS FROM `{$table}`");
+        if ($stmt) {
+            foreach ($stmt->fetchAll() as $row) {
+                if (!empty($row['Field'])) {
+                    $existing[strtolower((string) $row['Field'])] = true;
+                }
+            }
+        }
+        foreach ($columns as $col => $def) {
+            if (!isset($existing[strtolower($col)])) {
+                $pdo->exec("ALTER TABLE `{$table}` ADD COLUMN `{$col}` {$def}");
+            }
+        }
+    } catch (Throwable $e) {}
+}
+
+wm_ensure_columns($pdo, 'website_albums', [
+    'cover_image' => "VARCHAR(255) NOT NULL DEFAULT ''",
+    'description' => 'VARCHAR(500) NULL',
+    'sort_order'  => 'INT NOT NULL DEFAULT 0',
+    'is_active'   => 'TINYINT(1) NOT NULL DEFAULT 1',
+]);
+wm_ensure_columns($pdo, 'website_news', [
+    'image_path' => 'VARCHAR(255) NULL',
+    'short_desc' => 'VARCHAR(500) NULL',
+    'full_desc'  => 'TEXT NULL',
+    'news_date'  => 'DATE NULL',
+    'sort_order' => 'INT NOT NULL DEFAULT 0',
+    'is_active'  => 'TINYINT(1) NOT NULL DEFAULT 1',
+]);
+wm_ensure_columns($pdo, 'website_events', [
+    'image_path'  => 'VARCHAR(255) NULL',
+    'event_date'  => 'DATE NULL',
+    'location'    => 'VARCHAR(255) NULL',
+    'description' => 'TEXT NULL',
+    'sort_order'  => 'INT NOT NULL DEFAULT 0',
+    'is_active'   => 'TINYINT(1) NOT NULL DEFAULT 1',
+]);
 
 // -----------------------------------------------------------
 // ছবি আপলোড হেল্পার — extension + real MIME টাইপ যাচাই
@@ -77,6 +122,12 @@ function wm_delete_file(?string $relPath): void
 // POST Handlers
 // -----------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($_POST) && empty($_FILES) && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+        $maxPost = ini_get('post_max_size') ?: 'সার্ভারের সীমা';
+        $_SESSION['wm_err'] = 'আপলোড করা ফাইলের সাইজ সার্ভারের অনুমোদিত সীমার (' . $maxPost . ') বেশি হয়েছে। অনুগ্রহ করে ছোট ফাইল দিন।';
+        header('Location: index.php?page=' . $page);
+        exit();
+    }
 
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['wm_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';

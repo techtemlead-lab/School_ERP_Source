@@ -33,8 +33,8 @@ function pc_normalize_mobile(string $num): ?string
     $num = preg_replace('/[^0-9]/', '', $num);
     if ($num === '') return null;
     if (strlen($num) === 11 && str_starts_with($num, '01')) { return $num; }
+    if (strlen($num) === 10 && str_starts_with($num, '1')) { return '0' . $num; }
     if (strlen($num) === 13 && str_starts_with($num, '880')) { return substr($num, 2); }
-    if (strlen($num) === 14 && str_starts_with($num, '+880')) { return substr($num, 3); }
     return $num; // অজানা ফরম্যাট হলেও যা আছে তাই রাখা হচ্ছে, ইউজার চাইলে পরে এডিট করবে
 }
 
@@ -74,6 +74,54 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 sec_log_activity($pdo, 'Promotional', 'Create', "{$added} টি Contact যোগ করা হয়েছে (Group ID: {$group_id})");
             }
         }
+    } elseif (isset($_POST['update_contact'])) {
+        if (!perm_can_edit($pdo, 'promo_contacts')) {
+            $_SESSION['pc_err'] = 'আপনার Contact এডিট করার অনুমতি নেই।';
+            header('Location: index.php?page=promo_contacts');
+            exit();
+        }
+        $id         = (int) ($_POST['id'] ?? 0);
+        $group_id   = (int) ($_POST['group_id'] ?? 0);
+        $mobile_raw = trim($_POST['mobile'] ?? '');
+        $status     = ($_POST['status'] ?? 'Active') === 'Inactive' ? 'Inactive' : 'Active';
+
+        $cur_stmt = $pdo->prepare("SELECT id, group_id, mobile FROM promo_contacts WHERE id = ?");
+        $cur_stmt->execute([$id]);
+        $cur_contact = $cur_stmt->fetch();
+
+        if (!$cur_contact) {
+            $_SESSION['pc_err'] = 'Contact পাওয়া যায়নি।';
+            header('Location: index.php?page=promo_contacts');
+            exit();
+        }
+
+        $mobile = pc_normalize_mobile($mobile_raw);
+        $grp_chk = $pdo->prepare("SELECT id FROM promo_groups WHERE id = ? LIMIT 1");
+        $grp_chk->execute([$group_id]);
+
+        if ($group_id <= 0 || !$grp_chk->fetch()) {
+            $_SESSION['pc_err'] = 'সঠিক Group সিলেক্ট করা আবশ্যক।';
+            header('Location: index.php?page=promo_contacts&view=edit&id=' . $id);
+            exit();
+        }
+        if ($mobile === null || strlen($mobile) !== 11 || !str_starts_with($mobile, '01')) {
+            $_SESSION['pc_err'] = 'সঠিক ১১ ডিজিটের মোবাইল নাম্বার (01 দিয়ে শুরু) দিন।';
+            header('Location: index.php?page=promo_contacts&view=edit&id=' . $id);
+            exit();
+        }
+
+        $dup_chk = $pdo->prepare("SELECT id FROM promo_contacts WHERE group_id = ? AND mobile = ? AND id != ? LIMIT 1");
+        $dup_chk->execute([$group_id, $mobile, $id]);
+        if ($dup_chk->fetch()) {
+            $_SESSION['pc_err'] = 'এই Group-এ এই মোবাইল নাম্বারটি ইতিমধ্যে রয়েছে।';
+            header('Location: index.php?page=promo_contacts&view=edit&id=' . $id);
+            exit();
+        }
+
+        $pdo->prepare("UPDATE promo_contacts SET group_id = ?, mobile = ?, status = ? WHERE id = ?")
+            ->execute([$group_id, $mobile, $status, $id]);
+        $_SESSION['pc_msg'] = 'Contact আপডেট করা হয়েছে।';
+        sec_log_activity($pdo, 'Promotional', 'Update', "Contact আপডেট করা হয়েছে (#$id): {$cur_contact['mobile']} -> {$mobile}");
     } elseif (isset($_POST['toggle_status'])) {
         $id = (int) ($_POST['id'] ?? 0);
         $cur_stmt = $pdo->prepare("SELECT mobile, status FROM promo_contacts WHERE id = ?");
@@ -164,6 +212,80 @@ $view = $_GET['view'] ?? 'list';
                 </div>
             </div>
         </form>
+        <?php endif; ?>
+    </div>
+
+<?php elseif ($view === 'edit'): ?>
+    <?php
+    $edit_id = (int) ($_GET['id'] ?? 0);
+    $edit_stmt = $pdo->prepare("SELECT * FROM promo_contacts WHERE id = ?");
+    $edit_stmt->execute([$edit_id]);
+    $edit_row = $edit_stmt->fetch();
+    ?>
+    <div class="card-custom">
+        <?php if ($pc_err): ?><div class="alert alert-danger py-2"><?php echo pc_esc($pc_err); ?></div><?php endif; ?>
+
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <a href="index.php?page=promo_contacts" class="d-inline-block bg-warning bg-opacity-75 p-2 text-decoration-none" style="width:40px;border-radius:4px;" title="তালিকায় ফিরে যান">
+                <i class="fa-solid fa-gift text-white"></i>
+            </a>
+            <a href="index.php?page=promo_contacts" class="btn btn-sm btn-outline-danger"><i class="fa-solid fa-xmark"></i></a>
+        </div>
+
+        <?php if (!$edit_row): ?>
+            <div class="alert alert-danger">Contact পাওয়া যায়নি।</div>
+            <a href="index.php?page=promo_contacts" class="btn btn-secondary btn-sm">তালিকায় ফিরে যান</a>
+        <?php else: ?>
+            <?php
+            $edit_grp_stmt = $pdo->prepare("SELECT id, group_name, status FROM promo_groups WHERE status = 'Active' OR id = ? ORDER BY group_name ASC");
+            $edit_grp_stmt->execute([(int) $edit_row['group_id']]);
+            $edit_groups = $edit_grp_stmt->fetchAll();
+            ?>
+            <form method="POST" action="index.php?page=promo_contacts">
+                <?php echo csrf_field(); ?>
+                <input type="hidden" name="id" value="<?php echo (int) $edit_row['id']; ?>">
+
+                <div class="row mb-3 align-items-center">
+                    <label class="col-sm-3 col-form-label fw-bold text-end">Group Name <span class="text-danger">*</span></label>
+                    <div class="col-sm-6">
+                        <select name="group_id" class="form-select" required>
+                            <option value="">Select Group</option>
+                            <?php foreach ($edit_groups as $g): ?>
+                                <option value="<?php echo (int) $g['id']; ?>" <?php echo (int) $edit_row['group_id'] === (int) $g['id'] ? 'selected' : ''; ?>>
+                                    <?php echo pc_esc($g['group_name']); ?><?php echo ($g['status'] ?? 'Active') !== 'Active' ? ' (Inactive)' : ''; ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="row mb-3 align-items-center">
+                    <label class="col-sm-3 col-form-label fw-bold text-end">Mobile <span class="text-danger">*</span></label>
+                    <div class="col-sm-6">
+                        <input type="tel" name="mobile" class="form-control phone-11" inputmode="numeric" maxlength="11" required value="<?php echo pc_esc($edit_row['mobile']); ?>" placeholder="01717xxxxxx">
+                    </div>
+                </div>
+
+                <div class="row mb-4 align-items-center">
+                    <label class="col-sm-3 col-form-label fw-bold text-end">Status <span class="text-danger">*</span></label>
+                    <div class="col-sm-6">
+                        <select name="status" class="form-select">
+                            <option value="Active" <?php echo ($edit_row['status'] ?? 'Active') === 'Active' ? 'selected' : ''; ?>>Active</option>
+                            <option value="Inactive" <?php echo ($edit_row['status'] ?? '') === 'Inactive' ? 'selected' : ''; ?>>Inactive</option>
+                        </select>
+                    </div>
+                </div>
+
+                <hr>
+                <div class="row">
+                    <div class="col-sm-6 offset-sm-3">
+                        <?php if (perm_can_edit($pdo, 'promo_contacts')): ?>
+                        <button type="submit" name="update_contact" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;">Update</button>
+                        <?php endif; ?>
+                        <a href="index.php?page=promo_contacts" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
+                    </div>
+                </div>
+            </form>
         <?php endif; ?>
     </div>
 
@@ -272,6 +394,9 @@ $view = $_GET['view'] ?? 'list';
                                     <?php endif; ?>
                                 </td>
                                 <td class="text-nowrap">
+                                    <?php if (perm_can_edit($pdo, 'promo_contacts')): ?>
+                                    <a href="index.php?page=promo_contacts&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary me-1" title="Edit"><i class="fa-solid fa-pen-to-square"></i></a>
+                                    <?php endif; ?>
                                     <?php if (perm_can_delete($pdo, 'promo_contacts')): ?>
                                     <button type="button" class="btn btn-sm btn-outline-danger" title="Delete" onclick="return wcRowAction('index.php?page=promo_contacts', 'delete_contact', <?php echo (int) $row['id']; ?>, 'মুছে ফেলবেন?');"><i class="fa-solid fa-trash"></i></button>
                                     <?php endif; ?>

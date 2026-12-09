@@ -146,8 +146,10 @@ $current_session_id = $current_session ? (int) $current_session['id'] : 0;
 // -----------------------------------------------------------
 function qc_resolve_payables(PDO $pdo, int $student_id, int $session_id, int $class_id, array $fee_heads, array $MONTHS): array
 {
+    fc_ensure_late_fee_schema($pdo);
     $admission_saved = [];
     $monthly_saved   = [];
+    $monthly_setting_id = 0;
 
     $a = $pdo->prepare("SELECT ac_head_id, amount FROM finance_student_admission_fees WHERE student_id = ? AND session_id = ?");
     $a->execute([$student_id, $session_id]);
@@ -169,10 +171,10 @@ function qc_resolve_payables(PDO $pdo, int $student_id, int $session_id, int $cl
     if ($mrows) {
         foreach ($mrows as $r) { $monthly_saved[(int) $r['month']][(int) $r['ac_head_id']] = (float) $r['amount']; }
     } else {
-        $csid = sfc_pick_fee_setting($pdo, 'finance_monthly_fee_settings', $student_id, $session_id, $class_id);
-        if ($csid) {
+        $monthly_setting_id = sfc_pick_fee_setting($pdo, 'finance_monthly_fee_settings', $student_id, $session_id, $class_id);
+        if ($monthly_setting_id) {
             $ci = $pdo->prepare("SELECT month, ac_head_id, amount FROM finance_monthly_fee_items WHERE setting_id = ?");
-            $ci->execute([$csid]);
+            $ci->execute([$monthly_setting_id]);
             foreach ($ci->fetchAll() as $r) { $monthly_saved[(int) $r['month']][(int) $r['ac_head_id']] = (float) $r['amount']; }
         }
     }
@@ -185,19 +187,32 @@ function qc_resolve_payables(PDO $pdo, int $student_id, int $session_id, int $cl
         $waiver_map[(int) $r['month']][(int) $r['ac_head_id']] = ['type' => $r['waiver_type'], 'value' => (float) $r['waiver_value']];
     }
 
+    // ইতিমধ্যে পরিশোধিত টাকা (Late Fee নীতিতে core_dues এবং ঐতিহাসিক রসিদ যাচাইয়ের জন্য দরকার)
+    $paid_map = [];
+    $lump_map = [];
+    $pc = $pdo->prepare("SELECT period_type, month, ac_head_id, COALESCE(SUM(amount),0) AS paid_amt FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND status = 'Paid' GROUP BY period_type, month, ac_head_id");
+    $pc->execute([$student_id, $session_id]);
+    foreach ($pc->fetchAll() as $r) {
+        $pm = (int) $r['month'];
+        if ($r['ac_head_id'] === null) {
+            $lump_map[$pm] = ($lump_map[$pm] ?? 0.0) + (float) $r['paid_amt'];
+            continue;
+        }
+        $paid_map[$pm][(int) $r['ac_head_id']] = ($paid_map[$pm][(int) $r['ac_head_id']] ?? 0.0) + (float) $r['paid_amt'];
+    }
+
+    $db_late_ids = fc_late_fee_head_ids($pdo);
     $periods = [0 => 'Admission'] + $MONTHS;
-    $breakdown = []; // [period] => [ [head_name, base_amt, waiver_amt, net_amt], ... ]
+    $breakdown = []; // [period] => [ [ac_head_id, name, base, waiver, net, is_late_fee], ... ]
     $payable   = [];  // [period] => net total
 
     foreach ($periods as $p => $label) {
         $heads_amt = $p === 0 ? $admission_saved : ($monthly_saved[$p] ?? []);
-        $total = 0.0;
-        $rows = [];
+        $items = [];
         foreach ($fee_heads as $fh) {
             $hid = (int) $fh['id'];
             if (!isset($heads_amt[$hid]) || $heads_amt[$hid] <= 0) { continue; }
             $base = $heads_amt[$hid];
-            $net = $base;
             $wv = 0.0;
             // p=0 (Admission)-কে বাদ দেওয়া হতো আগে — ফলে Admission Fee-এর উপর waiver
             // দেওয়া থাকলেও Quick Collection-এ সেটা কখনো এপ্লাই হতো না
@@ -205,13 +220,48 @@ function qc_resolve_payables(PDO $pdo, int $student_id, int $session_id, int $cl
                 $wv = $waiver_map[$p][$hid]['type'] === 'Percentage'
                     ? round($base * $waiver_map[$p][$hid]['value'] / 100, 2)
                     : $waiver_map[$p][$hid]['value'];
-                $net = max(0, $base - $wv);
+                $wv = min(round($wv, 2), $base);
             }
-            $rows[] = ['ac_head_id' => $hid, 'name' => trim($fh['ac_code'] . ' ' . $fh['ac_head']), 'base' => $base, 'waiver' => $wv, 'net' => $net];
-            $total += $net;
+            $net = round($base - $wv, 2);
+            $hd_paid = $paid_map[$p][$hid] ?? 0.0;
+            $hd_dues = max(0, round($net - $hd_paid, 2));
+            $is_late = (fc_is_late_fee_head($fh) || isset($db_late_ids[$hid])) ? 1 : 0;
+            $items[] = [
+                'ac_head_id'  => $hid,
+                'name'        => trim($fh['ac_code'] . ' ' . $fh['ac_head']),
+                'base'        => $base,
+                'waived'      => $wv,
+                'paid'        => $hd_paid,
+                'payable'     => $net,
+                'dues'        => $hd_dues,
+                'is_late_fee' => $is_late,
+            ];
+        }
+
+        if (!empty($lump_map[$p])) {
+            fc_distribute_lump_paid($items, (float) $lump_map[$p]);
+        }
+
+        if ($p >= 1 && $p <= 12) {
+            $items = fc_apply_late_fee_policy($pdo, $session_id, $class_id, (int) $p, $items, null, $monthly_setting_id ?: null);
+        }
+
+        $total = 0.0;
+        $rows = [];
+        foreach ($items as $it) {
+            $net_amt = round((float) $it['payable'], 2);
+            $rows[] = [
+                'ac_head_id'  => (int) $it['ac_head_id'],
+                'name'        => $it['name'],
+                'base'        => (float) $it['base'],
+                'waiver'      => (float) $it['waived'],
+                'net'         => $net_amt,
+                'is_late_fee' => !empty($it['is_late_fee']) ? 1 : 0,
+            ];
+            $total += $net_amt;
         }
         $breakdown[$p] = $rows;
-        $payable[$p] = $total;
+        $payable[$p] = round($total, 2);
     }
 
     return [$payable, $breakdown];
@@ -236,7 +286,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['collect_payment'])) {
     // waive_amount শুধু টগল চালু থাকলেই প্রসেস হবে (ফর্ম ম্যানুপুলেট করে পাঠালেও নিরাপদ)
     $waive_amount = $qc_allow_instant_waiver ? (float) ($_POST['waive_amount'] ?? 0) : 0.0;
 
-    $fee_heads = $pdo->query("SELECT id, ac_code, ac_head FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll();
+    fc_ensure_late_fee_schema($pdo);
+    $fee_heads = $pdo->query("SELECT id, ac_code, ac_head, is_late_fee FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll();
 
     if (!$student_id || !$session_id || $period < 0 || $period > 12 || !branch_student_ok($pdo, $student_id)) {
         $_SESSION['qc_err'] = 'সঠিক Student/Period পাওয়া যায়নি অথবা আপনার ব্রাঞ্চের আওতাধীন নয়।';
@@ -281,18 +332,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['collect_payment'])) {
             $hid = (int) $row['ac_head_id'];
             $head_due = round($row['net'] - ($already_paid_map[$hid] ?? 0), 2);
             if ($head_due > 0) {
-                $to_collect[] = ['ac_head_id' => $hid, 'amount' => $head_due, 'name' => $qc_head_name_map[$hid] ?? $row['name']];
+                $to_collect[] = [
+                    'ac_head_id'  => $hid,
+                    'amount'      => $head_due,
+                    'name'        => $qc_head_name_map[$hid] ?? $row['name'],
+                    'is_late_fee' => !empty($row['is_late_fee']) ? 1 : 0,
+                ];
             }
         }
         if ($lump_paid > 0) {
             $rem = round($lump_paid, 2);
-            foreach ($to_collect as &$tc) {
-                if ($rem <= 0) { break; }
-                $apply = min($tc['amount'], $rem);
-                $tc['amount'] = round($tc['amount'] - $apply, 2);
-                $rem = round($rem - $apply, 2);
+            foreach ([false, true] as $apply_late) {
+                foreach ($to_collect as &$tc) {
+                    if ($rem <= 0) { break 2; }
+                    if ((!empty($tc['is_late_fee'])) !== $apply_late || $tc['amount'] <= 0) { continue; }
+                    $apply = min($tc['amount'], $rem);
+                    $tc['amount'] = round($tc['amount'] - $apply, 2);
+                    $rem = round($rem - $apply, 2);
+                }
+                unset($tc);
             }
-            unset($tc);
             $to_collect = array_values(array_filter($to_collect, fn($tc) => $tc['amount'] > 0));
         }
         $due = round(array_sum(array_column($to_collect, 'amount')), 2);
@@ -358,7 +417,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['collect_payment'])) {
     if ($due > 0) { $qc_log_parts[] = 'কালেক্ট ৳' . qc_money($due); }
     if ($waive_amount > 0) { $qc_log_parts[] = 'Waiver ৳' . qc_money($waive_amount); }
     sec_log_activity($pdo, 'Finance', 'Create', "Quick Fee Collection: {$qc_stu_lbl}, Period: {$qc_period_lbl}, " . implode(', ', $qc_log_parts) . " (Folio: {$qc_folio_no})");
-    if ($due > 0) { fc_send_receipt_sms($pdo, $student_id, $qc_folio_no, $qc_receipt_token, $due, $qc_collected_head_names); }
+    if ($due > 0) {
+        fc_send_receipt_sms($pdo, $student_id, $qc_folio_no, $qc_receipt_token, $due, $qc_collected_head_names, [
+            'MONTHS'         => (string) $qc_period_lbl,
+            'PERIOD'         => (string) $qc_period_lbl,
+            'DUE_AMOUNT'     => 0.0,
+            'PAYMENT_METHOD' => $method,
+            'DATE'           => date('d/m/Y'),
+        ]);
+    }
 
     $qc_msg_parts = [];
     if ($due > 0) { $qc_msg_parts[] = qc_money($due) . ' টাকা কালেক্ট করা হয়েছে'; }
@@ -372,9 +439,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['collect_payment'])) {
 // -----------------------------------------------------------
 // Search Filters (GET)
 // -----------------------------------------------------------
+fc_ensure_late_fee_schema($pdo);
 $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
 $classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
-$fee_heads = $pdo->query("SELECT id, ac_code, ac_head FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll();
+$fee_heads = $pdo->query("SELECT id, ac_code, ac_head, is_late_fee FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll();
 
 $session_id = (int) ($_GET['session_id'] ?? $current_session_id);
 $class_id   = (int) ($_GET['class_id'] ?? 0);
@@ -643,7 +711,10 @@ if ($student) {
                             <tbody>
                                 <?php if ($breakdown[$p]): foreach ($breakdown[$p] as $row): ?>
                                     <tr>
-                                        <td><?php echo qcv($row['name']); ?></td>
+                                        <td>
+                                            <?php echo qcv($row['name']); ?>
+                                            <?php if (!empty($row['is_late_fee'])): ?><span class="badge bg-warning text-dark ms-1">Late Fee</span><?php endif; ?>
+                                        </td>
                                         <td><?php echo qc_money($row['base']); ?></td>
                                         <td><?php echo $row['waiver'] > 0 ? '-' . qc_money($row['waiver']) : '—'; ?></td>
                                         <td class="fw-bold"><?php echo qc_money($row['net']); ?></td>

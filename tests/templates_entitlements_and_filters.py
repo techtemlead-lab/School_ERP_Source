@@ -143,7 +143,7 @@ try:
     tenant_id = int(tenant['id'])
 
     _, cl_raw, _ = owner.get('/master/client_list.php')
-    check(b'16/19' in cl_raw, 'master client_list displays 16/19 Modules badge')
+    check(b'16/20' in cl_raw, 'master client_list displays 16/20 Modules badge')
 
     school = Browser(8087, f'{code}.schoolmng.localhost')
     s, raw, _ = school.get('/admin/')

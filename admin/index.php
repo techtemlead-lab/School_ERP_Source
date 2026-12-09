@@ -834,6 +834,12 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                             'inventory_reports' => 'Reports', 'inventory_settings' => 'Settings',
                         ];
                         echo 'Inventory & Sales > ' . ($inv_labels[$page] ?? 'Management');
+                    } elseif (in_array($page, ['asset_dashboard', 'asset_items', 'asset_categories', 'asset_maintenance'], true)) {
+                        $asset_labels = [
+                            'asset_dashboard' => 'Asset Overview', 'asset_items' => 'Asset Register',
+                            'asset_categories' => 'Asset Categories', 'asset_maintenance' => 'Maintenance & Disposal',
+                        ];
+                        echo 'Asset Management > ' . ($asset_labels[$page] ?? 'Management');
                     } elseif (in_array($page, ['canteen_raw_materials', 'canteen_purchase', 'canteen_supplier', 'canteen_menu', 'canteen_pos', 'canteen_due', 'canteen_stock_adjustment', 'canteen_reports', 'canteen_settings'], true)) {
                         $canteen_labels = [
                             'canteen_raw_materials' => 'Raw Materials', 'canteen_purchase' => 'Purchase', 'canteen_supplier' => 'Supplier Payment', 'canteen_menu' => 'Items',
@@ -1047,9 +1053,10 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Finance Module > Accounts Voucher > ' . $finance_voucher_labels[$page];
                     } elseif ($page == 'finance_voucher_print') {
                         echo 'Finance Module > Accounts Voucher > Print Voucher';
-                    } elseif (in_array($page, ['finance_daily_collection', 'finance_report_fees_collection', 'finance_students_dues', 'finance_students_ledger', 'finance_report_students_waiver', 'finance_accounts_ledger', 'finance_trial_balance', 'finance_cash_book', 'finance_bank_book', 'finance_balance_sheet', 'finance_payable_receivable'], true)) {
+                    } elseif (in_array($page, ['finance_daily_collection', 'finance_report_fees_collection', 'finance_income_expense_report', 'finance_students_dues', 'finance_students_ledger', 'finance_report_students_waiver', 'finance_accounts_ledger', 'finance_trial_balance', 'finance_cash_book', 'finance_bank_book', 'finance_balance_sheet', 'finance_payable_receivable'], true)) {
                         $finance_report_labels = [
                             'finance_daily_collection' => 'Daily Collection', 'finance_report_fees_collection' => 'Fees Collection',
+                            'finance_income_expense_report' => 'Annual / Period Income & Expense',
                             'finance_students_dues' => 'Students Dues', 'finance_students_ledger' => 'Students Ledger',
                             'finance_report_students_waiver' => 'Students Waiver', 'finance_accounts_ledger' => 'Accounts Ledger',
                             'finance_trial_balance' => 'Trial Balance', 'finance_cash_book' => 'Cash Book',
@@ -1422,6 +1429,11 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'finance_voucher_print'        => 'finance_voucher_print.php',
                 'finance_daily_collection'     => 'finance_daily_collection.php',
                 'finance_report_fees_collection' => 'finance_report_fees_collection.php',
+                'finance_income_expense_report'  => 'finance_income_expense_report.php',
+                'asset_dashboard'              => 'asset_dashboard.php',
+                'asset_items'                  => 'asset_items.php',
+                'asset_categories'             => 'asset_categories.php',
+                'asset_maintenance'            => 'asset_maintenance.php',
                 'finance_students_dues'        => 'finance_students_dues.php',
                 'finance_students_due_details' => 'finance_students_due_details.php',
                 'finance_student_due_month_details' => 'finance_student_due_month_details.php',

@@ -6,13 +6,22 @@ unset($_SESSION['ta_err'], $_SESSION['ta_msg']);
 
 require_once __DIR__ . '/transport_common.php';
 
+$q         = trim((string) ($_GET['q'] ?? $_POST['q'] ?? ''));
+$f_class   = (string) ($_GET['f_class'] ?? $_POST['f_class'] ?? '');
+$f_section = (string) ($_GET['f_section'] ?? $_POST['f_section'] ?? '');
+$filter_params = [];
+if ($q !== '')         $filter_params['q'] = $q;
+if ($f_class !== '')   $filter_params['f_class'] = $f_class;
+if ($f_section !== '') $filter_params['f_section'] = $f_section;
+$filter_qs = $filter_params ? '&' . http_build_query($filter_params) : '';
+
 // -----------------------------------------------------------
 // POST: Assign / Unassign
 // -----------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['ta_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
-        header('Location: index.php?page=transport_assign_student');
+        header('Location: index.php?page=transport_assign_student' . $filter_qs);
         exit();
     }
 
@@ -47,12 +56,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->commit();
             $_SESSION['ta_msg'] = 'শিক্ষার্থীকে ট্রান্সপোর্ট রুটে যুক্ত করা হয়েছে। নিচে "Parent Tracking Link" থেকে লিংকটি অভিভাবককে শেয়ার করতে পারেন।';
             sec_log_activity($pdo, 'Transport', 'Create', "শিক্ষার্থীকে ট্রান্সপোর্ট রুটে যুক্ত করা হয়েছে: " . ($stu['name_en'] ?: "#$student_pk"));
-        } catch (RuntimeException $e) {
+        } catch (Throwable $e) {
             if ($pdo->inTransaction()) { $pdo->rollBack(); }
-            $_SESSION['ta_err'] = $e->getMessage();
+            $_SESSION['ta_err'] = $e instanceof RuntimeException ? $e->getMessage() : 'অ্যাসাইন করতে সমস্যা হয়েছে: ' . $e->getMessage();
         }
 
-        header('Location: index.php?page=transport_assign_student&student_pk=' . $student_pk);
+        header('Location: index.php?page=transport_assign_student&student_pk=' . $student_pk . $filter_qs);
         exit();
     } elseif (isset($_POST['unassign_student'])) {
         $id = (int) ($_POST['id'] ?? 0);
@@ -70,7 +79,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['ta_msg'] = 'শিক্ষার্থীকে রুট থেকে সরিয়ে নেওয়া হয়েছে।';
             sec_log_activity($pdo, 'Transport', 'Update', "শিক্ষার্থীকে ট্রান্সপোর্ট রুট থেকে সরিয়ে নেওয়া হয়েছে (Assign #{$id})।");
         }
-        header('Location: index.php?page=transport_assign_student&student_pk=' . $student_pk);
+        header('Location: index.php?page=transport_assign_student&student_pk=' . $student_pk . $filter_qs);
         exit();
     }
 }
@@ -78,11 +87,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 // -----------------------------------------------------------
 // Student Search
 // -----------------------------------------------------------
-$q         = trim($_GET['q'] ?? '');
-$f_class   = $_GET['f_class'] ?? '';
-$f_section = $_GET['f_section'] ?? '';
 $classes   = $pdo->query("SELECT id, class_name FROM academic_classes ORDER BY rank ASC, class_name ASC")->fetchAll();
-$sections  = $pdo->query("SELECT s.id, s.section_name, s.class_id, c.class_name FROM academic_sections s LEFT JOIN academic_classes c ON c.id = s.class_id ORDER BY s.section_name ASC")->fetchAll();
+$sec_w = [];
+$sec_p = [];
+branch_apply_filter($sec_w, $sec_p, 's.branch_id');
+$sec_sql = "SELECT s.id, s.section_name, s.class_id, c.class_name FROM academic_sections s LEFT JOIN academic_classes c ON c.id = s.class_id"
+         . ($sec_w ? " WHERE " . implode(' AND ', $sec_w) : "")
+         . " ORDER BY s.section_name ASC";
+$sec_st = $pdo->prepare($sec_sql);
+$sec_st->execute($sec_p);
+$sections  = $sec_st->fetchAll();
 
 $search_rows = [];
 if ($q !== '' || $f_class !== '' || $f_section !== '') {
@@ -126,8 +140,8 @@ if ($student_pk > 0) {
 
     $astmt = $pdo->prepare("SELECT tsa.*, tr.route_no, tr.route_name, tr.monthly_fee, ts.stop_name
                              FROM transport_student_assign tsa
-                             JOIN transport_routes tr ON tr.id = tsa.route_id
-                             JOIN transport_stops ts ON ts.id = tsa.stop_id
+                             LEFT JOIN transport_routes tr ON tr.id = tsa.route_id
+                             LEFT JOIN transport_stops ts ON ts.id = tsa.stop_id
                              WHERE tsa.student_id = ? AND tsa.status = 'Active'");
     $astmt->execute([$student_pk]);
     $active_assign = $astmt->fetch();
@@ -185,7 +199,7 @@ $track_base_url = $scheme . '://' . $host . $base_path . '/track.php?token=';
                             <td><?php echo lv($s['name_en']); ?></td>
                             <td><?php echo lv($s['class_name']); ?> <?php echo $s['section_name'] ? '/ ' . lv($s['section_name']) : ''; ?></td>
                             <td><?php echo $s['has_transport'] ? '<span class="badge bg-success">Assigned</span>' : '<span class="badge bg-secondary">Not Assigned</span>'; ?></td>
-                            <td><a href="index.php?page=transport_assign_student&student_pk=<?php echo (int) $s['id']; ?>" class="btn btn-sm btn-success">Select <i class="fa-solid fa-arrow-right"></i></a></td>
+                            <td><a href="index.php?page=transport_assign_student&amp;student_pk=<?php echo (int) $s['id'] . lv($filter_qs); ?>" class="btn btn-sm btn-success">Select <i class="fa-solid fa-arrow-right"></i></a></td>
                         </tr>
                     <?php endforeach; ?>
                 </tbody>
@@ -211,9 +225,9 @@ $track_base_url = $scheme . '://' . $host . $base_path . '/track.php?token=';
             <?php if ($active_assign): ?>
                 <hr>
                 <div class="alert alert-info py-2 mb-2">
-                    <strong>বর্তমান রুট:</strong> <?php echo $active_assign['route_no'] ? lv($active_assign['route_no']) . ' - ' : ''; ?><?php echo lv($active_assign['route_name']); ?><br>
-                    <strong>স্টপেজ:</strong> <?php echo lv($active_assign['stop_name']); ?><br>
-                    <strong>মাসিক ফি:</strong> ৳<?php echo number_format((float) ($active_assign['fee_override'] ?? $active_assign['monthly_fee']), 2); ?>
+                    <strong>বর্তমান রুট:</strong> <?php echo !empty($active_assign['route_name']) ? (($active_assign['route_no'] ? lv($active_assign['route_no']) . ' - ' : '') . lv($active_assign['route_name'])) : '<span class="text-danger">মুছে ফেলা রুট (#' . (int) $active_assign['route_id'] . ')</span>'; ?><br>
+                    <strong>স্টপেজ:</strong> <?php echo !empty($active_assign['stop_name']) ? lv($active_assign['stop_name']) : '<span class="text-danger">মুছে ফেলা স্টপেজ (#' . (int) $active_assign['stop_id'] . ')</span>'; ?><br>
+                    <strong>মাসিক ফি:</strong> ৳<?php echo number_format((float) ($active_assign['fee_override'] ?? $active_assign['monthly_fee'] ?? 0), 2); ?>
                 </div>
 
                 <?php if (!empty($active_assign['tracking_token'])): $track_url = $track_base_url . $active_assign['tracking_token']; ?>
@@ -232,6 +246,9 @@ $track_base_url = $scheme . '://' . $host . $base_path . '/track.php?token=';
                     <?php echo csrf_field(); ?>
                     <input type="hidden" name="id" value="<?php echo (int) $active_assign['id']; ?>">
                     <input type="hidden" name="student_pk" value="<?php echo (int) $selected_student['id']; ?>">
+                    <input type="hidden" name="q" value="<?php echo lv($q); ?>">
+                    <input type="hidden" name="f_class" value="<?php echo lv($f_class); ?>">
+                    <input type="hidden" name="f_section" value="<?php echo lv($f_section); ?>">
                     <button type="submit" name="unassign_student" class="btn btn-outline-danger w-100"><i class="fa-solid fa-xmark"></i> Unassign from Route</button>
                 </form>
                 <?php endif; ?>
@@ -251,6 +268,9 @@ $track_base_url = $scheme . '://' . $host . $base_path . '/track.php?token=';
                 <form method="POST" action="index.php?page=transport_assign_student">
                     <?php echo csrf_field(); ?>
                     <input type="hidden" name="student_pk" value="<?php echo (int) $selected_student['id']; ?>">
+                    <input type="hidden" name="q" value="<?php echo lv($q); ?>">
+                    <input type="hidden" name="f_class" value="<?php echo lv($f_class); ?>">
+                    <input type="hidden" name="f_section" value="<?php echo lv($f_section); ?>">
 
                     <div class="mb-3">
                         <label class="form-label fw-bold">Select Route <span class="text-danger">*</span></label>
@@ -269,6 +289,7 @@ $track_base_url = $scheme . '://' . $host . $base_path . '/track.php?token=';
                         <select name="stop_id" id="assignStopSelect" class="form-select" required>
                             <option value="">-- আগে Route নির্বাচন করুন --</option>
                         </select>
+                        <div id="assignNoStopsHint" class="form-text text-danger d-none mt-1"></div>
                     </div>
 
                     <div class="mb-3">
@@ -304,7 +325,9 @@ const routeStopsData = <?php
 
 document.getElementById('assignRouteSelect')?.addEventListener('change', function () {
     const stopSelect = document.getElementById('assignStopSelect');
-    const stops = routeStopsData[this.value] || [];
+    const noStopsHint = document.getElementById('assignNoStopsHint');
+    const routeId = this.value;
+    const stops = routeStopsData[routeId] || [];
     stopSelect.innerHTML = '<option value="">-- Stop নির্বাচন করুন --</option>';
     stops.forEach(s => {
         const opt = document.createElement('option');
@@ -312,19 +335,61 @@ document.getElementById('assignRouteSelect')?.addEventListener('change', functio
         opt.textContent = s.name;
         stopSelect.appendChild(opt);
     });
-    if (stops.length === 0) stopSelect.innerHTML = '<option value="">এই রুটে কোনো স্টপেজ যোগ করা নেই</option>';
+    if (routeId && stops.length === 0) {
+        stopSelect.innerHTML = '<option value="">এই রুটে কোনো স্টপেজ যোগ করা নেই</option>';
+        if (noStopsHint) {
+            noStopsHint.replaceChildren();
+            noStopsHint.appendChild(document.createTextNode('এই রুটে কোনো স্টপেজ যোগ করা নেই। '));
+            const addLink = document.createElement('a');
+            addLink.href = 'index.php?page=transport_stops&route_id=' + encodeURIComponent(routeId);
+            addLink.className = 'fw-bold text-decoration-underline';
+            addLink.textContent = 'স্টপেজ যোগ করুন';
+            noStopsHint.appendChild(addLink);
+            noStopsHint.appendChild(document.createTextNode(' অথবা '));
+            const routeLink = document.createElement('a');
+            routeLink.href = 'index.php?page=transport_routes';
+            routeLink.className = 'text-decoration-underline';
+            routeLink.textContent = 'Routes দেখুন';
+            noStopsHint.appendChild(routeLink);
+            noStopsHint.appendChild(document.createTextNode('।'));
+            noStopsHint.classList.remove('d-none');
+        }
+    } else if (noStopsHint) {
+        noStopsHint.classList.add('d-none');
+        noStopsHint.replaceChildren();
+    }
 });
 </script>
 <?php endif; ?>
 
 <script>
-document.getElementById('transClassSelect')?.addEventListener('change', function () {
-    const classId = this.value;
+(function () {
+    const classSelect = document.getElementById('transClassSelect');
     const sectionSelect = document.getElementById('transSectionSelect');
-    Array.from(sectionSelect.options).forEach(opt => {
-        if (!opt.value) { opt.hidden = false; return; }
-        opt.hidden = classId && opt.getAttribute('data-class') !== classId;
+    if (!classSelect || !sectionSelect) return;
+
+    function filterSections(resetInvalid) {
+        const classId = classSelect.value;
+        let selectedValid = !sectionSelect.value;
+        Array.from(sectionSelect.options).forEach(opt => {
+            if (!opt.value) { opt.hidden = false; return; }
+            const show = !classId || opt.getAttribute('data-class') === classId;
+            opt.hidden = !show;
+            if (opt.selected && show) selectedValid = true;
+        });
+        if (resetInvalid || !selectedValid) {
+            sectionSelect.value = '';
+        }
+    }
+
+    classSelect.addEventListener('change', function () {
+        filterSections(true);
     });
-    sectionSelect.value = '';
-});
+    document.addEventListener('DOMContentLoaded', function () {
+        filterSections(false);
+    });
+    if (document.readyState !== 'loading') {
+        filterSections(false);
+    }
+})();
 </script>

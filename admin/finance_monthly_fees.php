@@ -10,6 +10,8 @@ $fm_err = $_SESSION['fm_err'] ?? '';
 $fm_msg = $_SESSION['fm_msg'] ?? '';
 unset($_SESSION['fm_err'], $_SESSION['fm_msg']);
 
+require_once __DIR__ . '/../config/fees_period_resolver.php';
+
 // ---------------------------------------------------------------
 // টেবিল না থাকলে অটো তৈরি
 // ---------------------------------------------------------------
@@ -22,12 +24,14 @@ $pdo->exec(
         section_id INT NOT NULL DEFAULT 0,
         gender VARCHAR(10) NOT NULL DEFAULT '',
         applicability VARCHAR(30) NOT NULL DEFAULT 'New',
+        late_fee_due_day TINYINT NOT NULL DEFAULT 10,
         status VARCHAR(20) NOT NULL DEFAULT 'Active',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         KEY idx_lookup (session_id, class_id, shift_id, section_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
+fc_ensure_late_fee_schema($pdo);
 $pdo->exec(
     "CREATE TABLE IF NOT EXISTS finance_monthly_fee_items (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -69,8 +73,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $class_id      = (int) ($_POST['class_id'] ?? 0);
         $shift_id      = (int) ($_POST['shift_id'] ?? 0);
         $section_id    = (int) ($_POST['section_id'] ?? 0);
-        $gender        = trim($_POST['gender'] ?? '');
-        $applicability = trim($_POST['applicability'] ?? 'New');
+        $gender            = trim($_POST['gender'] ?? '');
+        $applicability     = trim($_POST['applicability'] ?? 'New');
+        $late_fee_due_day  = max(1, min(28, (int) ($_POST['late_fee_due_day'] ?? 10)));
 
         if (!$session_id || !$class_id) {
             $_SESSION['fm_err'] = 'Session এবং Class আবশ্যক।';
@@ -99,16 +104,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($id > 0) {
             $stmt = $pdo->prepare(
                 "UPDATE finance_monthly_fee_settings
-                 SET session_id=?, class_id=?, shift_id=?, section_id=?, gender=?, applicability=?
+                 SET session_id=?, class_id=?, shift_id=?, section_id=?, gender=?, applicability=?, late_fee_due_day=?
                  WHERE id=?"
             );
-            $stmt->execute([$session_id, $class_id, $shift_id, $section_id, $gender, $applicability, $id]);
+            $stmt->execute([$session_id, $class_id, $shift_id, $section_id, $gender, $applicability, $late_fee_due_day, $id]);
         } else {
             $stmt = $pdo->prepare(
-                "INSERT INTO finance_monthly_fee_settings (session_id, class_id, shift_id, section_id, gender, applicability)
-                 VALUES (?, ?, ?, ?, ?, ?)"
+                "INSERT INTO finance_monthly_fee_settings (session_id, class_id, shift_id, section_id, gender, applicability, late_fee_due_day)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)"
             );
-            $stmt->execute([$session_id, $class_id, $shift_id, $section_id, $gender, $applicability]);
+            $stmt->execute([$session_id, $class_id, $shift_id, $section_id, $gender, $applicability, $late_fee_due_day]);
             $id = (int) $pdo->lastInsertId();
         }
         $mf_cls_stmt = $pdo->prepare("SELECT class_name FROM academic_classes WHERE id = ?");
@@ -125,6 +130,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['fm_err'] = 'সঠিক Fee Setting পাওয়া যায়নি।';
             header('Location: index.php?page=finance_monthly_fees');
             exit();
+        }
+
+        if (isset($_POST['late_fee_due_day'])) {
+            $due_day_upd = max(1, min(28, (int) $_POST['late_fee_due_day']));
+            $pdo->prepare("UPDATE finance_monthly_fee_settings SET late_fee_due_day = ? WHERE id = ?")->execute([$due_day_upd, $setting_id]);
         }
 
         $pdo->prepare("DELETE FROM finance_monthly_fee_items WHERE setting_id = ?")->execute([$setting_id]);
@@ -167,7 +177,7 @@ $sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY
 $classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
 $sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
-$fee_heads = $pdo->query("SELECT id, ac_code, ac_head FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' AND period_type = 'Monthly' ORDER BY ac_head ASC")->fetchAll();
+$fee_heads = $pdo->query("SELECT id, ac_code, ac_head, is_late_fee FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' AND period_type = 'Monthly' ORDER BY ac_head ASC")->fetchAll();
 
 $view = $_GET['view'] ?? 'list';
 ?>
@@ -183,7 +193,7 @@ $view = $_GET['view'] ?? 'list';
     }
     $c = $edit_row ?: [
         'id' => 0, 'session_id' => $current_session_id, 'class_id' => 0, 'shift_id' => 0,
-        'section_id' => 0, 'gender' => '', 'applicability' => 'New',
+        'section_id' => 0, 'gender' => '', 'applicability' => 'New', 'late_fee_due_day' => 10,
     ];
     ?>
     <div class="card-custom">
@@ -264,6 +274,14 @@ $view = $_GET['view'] ?? 'list';
                 </div>
             </div>
 
+            <div class="row mb-3 align-items-center">
+                <label class="col-sm-3 col-form-label fw-bold text-end">Late Fee Due Day (মাসের যে তারিখের পর Late Fee প্রযোজ্য হবে)</label>
+                <div class="col-sm-6">
+                    <input type="number" name="late_fee_due_day" class="form-control" min="1" max="28" value="<?php echo max(1, min(28, (int) ($c['late_fee_due_day'] ?? 10))); ?>" required>
+                    <div class="form-text">এই তারিখের আগে বা সময়মতো মূল ফি পরিশোধ করলে কোনো Late Fee যোগ হবে না বা বকেয়া থাকবে না। (১–২৮ তারিখ, ডিফল্ট ১০)</div>
+                </div>
+            </div>
+
             <div class="alert alert-warning">
                 <strong>Warning!</strong> Fees Setting (Monthly) will be applicable for only new/existing students. [ Gender is not mandatory ], Only select Gender when Boy's &amp; Girl's Monthly fees are different.
             </div>
@@ -334,6 +352,7 @@ $view = $_GET['view'] ?? 'list';
             <?php if ($setting['section_name']): ?><span class="badge bg-secondary"><?php echo fmv($setting['section_name']); ?></span><?php endif; ?>
             <?php if ($setting['gender']): ?><span class="badge bg-secondary"><?php echo fmv($setting['gender']); ?></span><?php endif; ?>
             <span class="badge bg-info text-dark"><?php echo fmv($APPLICABILITY[$setting['applicability']] ?? $setting['applicability']); ?></span>
+            <span class="badge bg-warning text-dark">Late Fee Due Day: <?php echo max(1, min(28, (int) ($setting['late_fee_due_day'] ?? 10))); ?></span>
             <a href="index.php?page=finance_monthly_fees&view=edit&id=<?php echo (int) $setting['id']; ?>" class="btn btn-sm btn-outline-primary ms-2"><i class="fa-solid fa-pen"></i> Edit Filters</a>
         </div>
 
@@ -350,6 +369,16 @@ $view = $_GET['view'] ?? 'list';
         <form method="POST" action="index.php?page=finance_monthly_fees" id="fmItemsForm">
             <?php echo csrf_field(); ?>
             <input type="hidden" name="setting_id" value="<?php echo (int) $setting['id']; ?>">
+
+            <div class="row mb-3 align-items-center bg-light p-2 rounded border mx-0">
+                <label class="col-sm-5 col-form-label fw-bold">Late Fee Due Day (মাসের যে তারিখের পর Late Fee প্রযোজ্য হবে)</label>
+                <div class="col-sm-3">
+                    <input type="number" name="late_fee_due_day" class="form-control form-control-sm" min="1" max="28" value="<?php echo max(1, min(28, (int) ($setting['late_fee_due_day'] ?? 10))); ?>" required>
+                </div>
+                <div class="col-sm-4 small text-muted">
+                    এই তারিখের আগে বা সময়মতো মূল ফি পরিশোধ করলে কোনো Late Fee যোগ হবে না বা বকেয়া থাকবে না।
+                </div>
+            </div>
 
             <div class="row g-3" id="fmMonthGrid">
                 <?php foreach ($MONTHS as $m_num => $m_name): ?>
@@ -375,7 +404,10 @@ $view = $_GET['view'] ?? 'list';
                                     <tbody>
                                         <?php if ($fee_heads): foreach ($fee_heads as $fh): ?>
                                             <tr>
-                                                <td class="ps-3 align-middle"><?php echo fmv($fh['ac_code'] . ' ' . $fh['ac_head']); ?></td>
+                                                <td class="ps-3 align-middle">
+                                                    <?php echo fmv($fh['ac_code'] . ' ' . $fh['ac_head']); ?>
+                                                    <?php if (fc_is_late_fee_head($fh)): ?><span class="badge bg-warning text-dark ms-1">Late Fee</span><?php endif; ?>
+                                                </td>
                                                 <td>
                                                     <input type="number" step="0.01" min="0"
                                                         name="amount[<?php echo $m_num; ?>][<?php echo (int) $fh['id']; ?>]"
@@ -450,6 +482,7 @@ $view = $_GET['view'] ?? 'list';
                         <th>Section</th>
                         <th>Gender</th>
                         <th>Applicability</th>
+                        <th>Due Day</th>
                         <th>Total Amount (12 Months)</th>
                         <th>Actions</th>
                     </tr>
@@ -464,6 +497,7 @@ $view = $_GET['view'] ?? 'list';
                             <td><?php echo fmv($row['section_name'] ?: '—'); ?></td>
                             <td><?php echo fmv($row['gender'] ?: '—'); ?></td>
                             <td><small><?php echo fmv($APPLICABILITY[$row['applicability']] ?? $row['applicability']); ?></small></td>
+                            <td><span class="badge bg-warning text-dark"><?php echo max(1, min(28, (int) ($row['late_fee_due_day'] ?? 10))); ?> তারিখ</span></td>
                             <td class="fw-bold"><?php echo number_format((float) $row['total_amount'], 2); ?> (<?php echo (int) $row['item_count']; ?> entries)</td>
                             <td class="text-nowrap">
                                 <a href="index.php?page=finance_monthly_fees&view=items&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="Fee Particulars"><i class="fa-solid fa-list"></i></a>
@@ -476,7 +510,7 @@ $view = $_GET['view'] ?? 'list';
                             </td>
                         </tr>
                     <?php endforeach; else: ?>
-                        <tr><td colspan="9" class="text-center text-muted py-3">No data found</td></tr>
+                        <tr><td colspan="10" class="text-center text-muted py-3">No data found</td></tr>
                     <?php endif; ?>
                 </tbody>
             </table>

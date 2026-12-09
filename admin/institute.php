@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../config/website_settings.php';
 require_once __DIR__ . '/../config/website_templates.php';
+require_once __DIR__ . '/../config/html_security.php';
 ws_ensure_schema($pdo);
 $wt_state = wt_resolve_state($pdo);
 $inst_can_edit = function_exists('perm_action_allowed') ? perm_action_allowed($pdo, 'institute', 'edit') : true;
@@ -79,33 +80,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['update_institute']) 
                 : 'Website template & color theme সফলভাবে সেভ হয়েছে!';
         }
     } elseif (isset($_POST['update_institute'])) {
-        $facebook_page = erp_safe_url(trim($_POST['facebook_page'] ?? ''), false);
-        $youtube_video = erp_safe_url(trim($_POST['youtube_video'] ?? ''), false);
-        $admin_theme   = trim($_POST['admin_theme'] ?? 'Deep Green');
+        $raw_fb = trim((string) ($_POST['facebook_page'] ?? ''));
+        $fb_norm = $raw_fb;
+        if ($fb_norm !== '') {
+            if (preg_match('#^(?:www\.|m\.)?(?:facebook\.com|fb\.com)/#i', $fb_norm)) {
+                $fb_norm = 'https://' . $fb_norm;
+            } elseif (preg_match('/^@?[A-Za-z0-9._-]+$/', $fb_norm)) {
+                $fb_norm = 'https://www.facebook.com/' . ltrim($fb_norm, '@');
+            }
+        }
+        $facebook_page = erp_safe_url($fb_norm, false);
 
-        if (!in_array($admin_theme, ['Deep Green', 'Dark'], true)) $admin_theme = 'Deep Green';
+        $raw_yt = trim((string) ($_POST['youtube_video'] ?? ''));
+        $yt_norm = $raw_yt;
+        if ($yt_norm !== '' && preg_match('#^(?:www\.|m\.)?(?:youtube\.com|youtu\.be)/#i', $yt_norm)) {
+            $yt_norm = 'https://' . $yt_norm;
+        }
+        $youtube_video = erp_safe_url($yt_norm, false);
 
-        $stmt = $pdo->prepare(
-            "UPDATE institute_settings SET facebook_page = ?, youtube_video = ?, admin_theme = ? WHERE id = 1"
-        );
-        $stmt->execute([$facebook_page ?: null, $youtube_video ?: null, $admin_theme]);
-        sec_log_activity($pdo, 'Institute Settings', 'Update', "Institute Settings আপডেট করা হয়েছে (Admin Theme: {$admin_theme})");
-        $_SESSION['institute_msg'] = 'Institute Settings সফলভাবে সেভ হয়েছে!';
+        $fb_invalid = ($raw_fb !== '' && $facebook_page === '');
+        $yt_invalid = ($raw_yt !== '' && $youtube_video === '');
 
-        if (isset($_POST['website_theme']) || isset($_POST['website_palette']) || isset($_POST['website_primary_color']) || isset($_POST['website_accent_color'])) {
-            if (!empty($wt_state['is_locked'])) {
-                $attemptedChange = (isset($_POST['website_theme']) && wt_normalize_theme($_POST['website_theme']) !== $wt_state['active_theme'])
-                    || (isset($_POST['website_palette']) && trim((string) $_POST['website_palette']) !== $wt_state['active_palette']);
-                if ($attemptedChange) {
-                    $_SESSION['institute_err'] = $wt_state['lock_reason'] === 'master_locked'
-                        ? 'Website template & color theme locked by Super Admin. Contact platform support to re-enable. Other settings were saved.'
-                        : 'Website template & color theme locked after selection. Contact platform support to re-enable. Other settings were saved.';
-                }
-            } else {
-                $actor = (string) ($_SESSION['admin_user'] ?? ($_SESSION['username'] ?? 'admin'));
-                $res = wt_apply_school_choice($pdo, $_POST, null, $actor);
-                if (!empty($res['locked_after'])) {
-                    $_SESSION['institute_msg'] = 'Institute Settings & Website Template saved and template locked!';
+        if ($fb_invalid || $yt_invalid) {
+            $bad_fields = [];
+            if ($fb_invalid) { $bad_fields[] = 'Facebook Page'; }
+            if ($yt_invalid) { $bad_fields[] = 'Youtube Video'; }
+            $_SESSION['institute_err'] = implode(' ও ', $bad_fields) . ' এর লিংক সঠিক নয় (সঠিক https://... লিংক দিন)।';
+        } else {
+            $admin_theme   = trim($_POST['admin_theme'] ?? 'Deep Green');
+
+            if (!in_array($admin_theme, ['Deep Green', 'Dark'], true)) $admin_theme = 'Deep Green';
+
+            $stmt = $pdo->prepare(
+                "UPDATE institute_settings SET facebook_page = ?, youtube_video = ?, admin_theme = ? WHERE id = 1"
+            );
+            $stmt->execute([$facebook_page ?: null, $youtube_video ?: null, $admin_theme]);
+            sec_log_activity($pdo, 'Institute Settings', 'Update', "Institute Settings আপডেট করা হয়েছে (Admin Theme: {$admin_theme})");
+            $_SESSION['institute_msg'] = 'Institute Settings সফলভাবে সেভ হয়েছে!';
+
+            if (isset($_POST['website_theme']) || isset($_POST['website_palette']) || isset($_POST['website_primary_color']) || isset($_POST['website_accent_color'])) {
+                if (!empty($wt_state['is_locked'])) {
+                    $attemptedChange = (isset($_POST['website_theme']) && wt_normalize_theme($_POST['website_theme']) !== $wt_state['active_theme'])
+                        || (isset($_POST['website_palette']) && trim((string) $_POST['website_palette']) !== $wt_state['active_palette']);
+                    if ($attemptedChange) {
+                        $_SESSION['institute_err'] = $wt_state['lock_reason'] === 'master_locked'
+                            ? 'Website template & color theme locked by Super Admin. Contact platform support to re-enable. Other settings were saved.'
+                            : 'Website template & color theme locked after selection. Contact platform support to re-enable. Other settings were saved.';
+                    }
+                } else {
+                    $actor = (string) ($_SESSION['admin_user'] ?? ($_SESSION['username'] ?? 'admin'));
+                    $res = wt_apply_school_choice($pdo, $_POST, null, $actor);
+                    if (!empty($res['locked_after'])) {
+                        $_SESSION['institute_msg'] = 'Institute Settings & Website Template saved and template locked!';
+                    }
                 }
             }
         }
@@ -187,12 +214,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['update_institute']) 
         $admission_type = trim($_POST['admission_type'] ?? 'General');
         if (!in_array($admission_type, ['General', 'Admission Test', 'Lottery'], true)) { $admission_type = 'General'; }
 
-        $col_chk = $pdo->query(
-            "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'institute_settings' AND COLUMN_NAME = 'admission_type'"
-        )->fetchColumn();
-        if (!$col_chk) {
-            $pdo->exec("ALTER TABLE institute_settings ADD COLUMN admission_type VARCHAR(20) NOT NULL DEFAULT 'General'");
-        }
+        try {
+            $col_chk = $pdo->query(
+                "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'institute_settings' AND COLUMN_NAME = 'admission_type'"
+            )->fetchColumn();
+            if (!$col_chk) {
+                $pdo->exec("ALTER TABLE institute_settings ADD COLUMN admission_type VARCHAR(20) NOT NULL DEFAULT 'General'");
+            }
+        } catch (Throwable $e) {}
 
         $pdo->prepare("UPDATE institute_settings SET admission_type = ? WHERE id = 1")->execute([$admission_type]);
         sec_log_activity($pdo, 'Institute Settings', 'Update', "Admission Settings আপডেট করা হয়েছে: {$admission_type}");
@@ -206,12 +235,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['update_institute']) 
 // -----------------------------------------------------------
 // বর্তমান ভ্যালু লোড করা (ফর্ম prefill করার জন্য)
 // -----------------------------------------------------------
-$col_chk = $pdo->query(
-    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'institute_settings' AND COLUMN_NAME = 'admission_type'"
-)->fetchColumn();
-if (!$col_chk) {
-    $pdo->exec("ALTER TABLE institute_settings ADD COLUMN admission_type VARCHAR(20) NOT NULL DEFAULT 'General'");
-}
+try {
+    $col_chk = $pdo->query(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'institute_settings' AND COLUMN_NAME = 'admission_type'"
+    )->fetchColumn();
+    if (!$col_chk) {
+        $pdo->exec("ALTER TABLE institute_settings ADD COLUMN admission_type VARCHAR(20) NOT NULL DEFAULT 'General'");
+    }
+} catch (Throwable $e) {}
 
 $settings = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
 if (!$settings) {
@@ -269,7 +300,7 @@ function institute_sanitize_richtext(string $html): string
             <?php echo csrf_field(); ?>
             <div class="row mb-3 align-items-center">
                 <label class="col-sm-3 col-form-label fw-bold text-end" style="font-size: 13.5px;">Facebook Page</label>
-                <div class="col-sm-6"><input type="text" name="facebook_page" class="form-control" value="<?php echo iv($settings['facebook_page']); ?>"></div>
+                <div class="col-sm-6"><input type="text" name="facebook_page" class="form-control" value="<?php echo iv($settings['facebook_page']); ?>" placeholder="facebook.com/yourpage অথবা শুধু পেজের নাম যেমন: sharminschool"></div>
             </div>
             <div class="row mb-3 align-items-center">
                 <label class="col-sm-3 col-form-label fw-bold text-end" style="font-size: 13.5px;">Youtube Video</label>

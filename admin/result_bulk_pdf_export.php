@@ -166,15 +166,21 @@ function bpe_build_html(array $student, array $result, string $inst_name, string
         }
     }
 
-    // শাখা-ভিত্তিক আলাদা "Arabic Result" ব্লক (থাকলে)
+    // শাখা/আরবি বিভাগ অনুযায়ী আলাদা "Arabic Result" ব্লক (থাকলে)
     $arabic_html = '';
     if (!empty($result['arabic'])) {
         $ab = $result['arabic'];
         $fmt = function ($n) { return rtrim(rtrim(number_format((float) $n, 2), '0'), '.'); };
         $names = implode(', ', array_map(function ($r) { return $r['name']; }, $ab['rows']));
-        $arabic_html = '<table class="marks"><tr><th>Arabic Result</th><th>Department</th><th>Total</th><th>Grade</th><th>GP</th></tr>'
+        $ab_dept = trim((string) ($student['arabic_department'] ?? ''));
+        if ($ab_dept === '') { $ab_dept = trim((string) ($student['group_name'] ?? '')); }
+        $ab_ar_cls = trim((string) ($student['arabic_class'] ?? ''));
+        $arabic_html = '<table class="marks"><tr><th>Arabic Result</th><th>Department</th>'
+            . ($ab_ar_cls !== '' ? '<th>Arabic Class</th>' : '')
+            . '<th>Total</th><th>Grade</th><th>GP</th></tr>'
             . '<tr><td style="text-align:left;">' . bpev($names) . '</td>'
-            . '<td>' . bpev($student['group_name'] ?? '-') . '</td>'
+            . '<td>' . bpev($ab_dept !== '' ? $ab_dept : '-') . '</td>'
+            . ($ab_ar_cls !== '' ? '<td>' . bpev($ab_ar_cls) . '</td>' : '')
             . '<td>' . bpev($fmt($ab['obtained_total'])) . ' / ' . bpev($fmt($ab['full_total'])) . '</td>'
             . '<td>' . ($ab['fail'] ? '<span style="color:#c0392b;font-weight:bold;">F</span>' : bpev($ab['gl'])) . '</td>'
             . '<td>' . bpev(number_format($ab['fail'] ? 0 : $ab['gp'], 2)) . '</td></tr></table>';
@@ -262,10 +268,11 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
     $sess_row->execute([$f_session_id]);
     $session_name = $sess_row->fetchColumn() ?: ($current_session['session_name'] ?? '');
 
+    rc_ensure_arabic_student_columns($pdo);
     $stu_where = ["status = 'Active'", "session_id = ?", "class_id = ?"];
     $stu_params = [$f_session_id, $f_class_id];
     if (function_exists('branch_apply_filter')) { branch_apply_filter($stu_where, $stu_params); }
-    $stu_stmt = $pdo->prepare("SELECT id, student_id, name_en, roll_no, group_id, (SELECT group_name FROM academic_groups WHERE academic_groups.id = students.group_id) AS group_name FROM students WHERE " . implode(' AND ', $stu_where) . " ORDER BY CAST(roll_no AS UNSIGNED) ASC, name_en ASC");
+    $stu_stmt = $pdo->prepare("SELECT id, student_id, name_en, roll_no, group_id, arabic_department, arabic_class, (SELECT group_name FROM academic_groups WHERE academic_groups.id = students.group_id) AS group_name FROM students WHERE " . implode(' AND ', $stu_where) . " ORDER BY CAST(roll_no AS UNSIGNED) ASC, name_en ASC");
     $stu_stmt->execute($stu_params);
     $students = $stu_stmt->fetchAll();
 

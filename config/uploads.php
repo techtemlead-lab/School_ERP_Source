@@ -65,16 +65,14 @@ function erp_image_upload(string $field, bool $required, string $sub = 'website'
         $limLabel = $max_bytes >= 1048576 ? round($max_bytes / 1048576, 1) . 'MB' : (int) round($max_bytes / 1024) . 'KB';
         return ['ok' => false, 'path' => null, 'error' => 'ছবির সাইজ ' . $limLabel . ' এর বেশি হওয়া যাবে না।'];
     }
-    $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-    $allowed = ['jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png', 'webp' => 'image/webp'];
-    if (!isset($allowed[$ext])) {
-        return ['ok' => false, 'path' => null, 'error' => 'শুধু jpg/png/webp ছবি আপলোড করা যাবে।'];
-    }
+    $mimeToExt = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
     $fi = finfo_open(FILEINFO_MIME_TYPE);
-    $mime = finfo_file($fi, $file['tmp_name']);
-    finfo_close($fi);
-    if ($mime !== $allowed[$ext]) {
-        return ['ok' => false, 'path' => null, 'error' => 'ফাইলের প্রকৃত কনটেন্ট এক্সটেনশনের সাথে মিলছে না।'];
+    $mime = $fi ? finfo_file($fi, $file['tmp_name']) : '';
+    if ($fi) {
+        finfo_close($fi);
+    }
+    if (!isset($mimeToExt[$mime])) {
+        return ['ok' => false, 'path' => null, 'error' => 'শুধু jpg/png/webp ছবি আপলোড করা যাবে।'];
     }
 
     $dir = tenant_upload_abs(__DIR__ . '/..', $sub);
@@ -85,7 +83,7 @@ function erp_image_upload(string $field, bool $required, string $sub = 'website'
         return ['ok' => false, 'path' => null, 'error' => 'আপলোড ফোল্ডারে লেখার অনুমতি নেই (' . tenant_upload_rel($sub) . ') — Administrator-কে জানান।'];
     }
 
-    $name = bin2hex(random_bytes(16)) . '.' . ($ext === 'jpeg' ? 'jpg' : $ext);
+    $name = bin2hex(random_bytes(16)) . '.' . $mimeToExt[$mime];
     $dest = $dir . $name;
     $saved = false;
 
@@ -97,27 +95,52 @@ function erp_image_upload(string $field, bool $required, string $sub = 'website'
     if (((float) $info[0] * (float) $info[1]) > 25000000.0) {
         return ['ok' => false, 'path' => null, 'error' => 'ছবির রেজোলিউশন অত্যন্ত বড় (সর্বোচ্চ ২৫ মেগাপিক্সেল)।'];
     }
-    if (function_exists('imagecreatetruecolor')) {
-        if ($info) {
-            $src = $mime === 'image/jpeg' ? @imagecreatefromjpeg($file['tmp_name']) : ($mime === 'image/png' ? @imagecreatefrompng($file['tmp_name']) : @imagecreatefromwebp($file['tmp_name']));
-            if ($src) {
-                if ($mime === 'image/jpeg' && function_exists('exif_read_data')) {
-                    $ex = @exif_read_data($file['tmp_name']);
-                    $o = (int) ($ex['Orientation'] ?? 1);
-                    $rot = [3 => 180, 6 => -90, 8 => 90][$o] ?? 0;
-                    if ($rot) { $r = imagerotate($src, $rot, 0); if ($r) { imagedestroy($src); $src = $r; } }
-                }
-                $w = imagesx($src); $h = imagesy($src);
-                $scale = ($w > $max_dim || $h > $max_dim) ? min(1, $max_dim / max($w, $h)) : 1;
-                $nw = max(1, (int) round($w * $scale)); $nh = max(1, (int) round($h * $scale));
-                $dst = imagecreatetruecolor($nw, $nh);
+
+    $gdLoaders = [
+        'image/jpeg' => 'imagecreatefromjpeg',
+        'image/png'  => 'imagecreatefrompng',
+        'image/webp' => 'imagecreatefromwebp',
+    ];
+    $gdWriters = [
+        'image/jpeg' => 'imagejpeg',
+        'image/png'  => 'imagepng',
+        'image/webp' => 'imagewebp',
+    ];
+    $loader = $gdLoaders[$mime];
+    $writer = $gdWriters[$mime];
+
+    if (
+        function_exists('imagecreatetruecolor')
+        && function_exists('imagecopyresampled')
+        && function_exists($loader)
+        && function_exists($writer)
+    ) {
+        $src = @$loader($file['tmp_name']);
+        if ($src) {
+            if ($mime === 'image/jpeg' && function_exists('exif_read_data')) {
+                $ex = @exif_read_data($file['tmp_name']);
+                $o = (int) ($ex['Orientation'] ?? 1);
+                $rot = [3 => 180, 6 => -90, 8 => 90][$o] ?? 0;
+                if ($rot) { $r = imagerotate($src, $rot, 0); if ($r) { imagedestroy($src); $src = $r; } }
+            }
+            $w = imagesx($src); $h = imagesy($src);
+            $scale = ($w > $max_dim || $h > $max_dim) ? min(1, $max_dim / max($w, $h)) : 1;
+            $nw = max(1, (int) round($w * $scale)); $nh = max(1, (int) round($h * $scale));
+            $dst = @imagecreatetruecolor($nw, $nh);
+            if ($dst) {
                 if ($mime !== 'image/jpeg') { imagealphablending($dst, false); imagesavealpha($dst, true); }
                 imagecopyresampled($dst, $src, 0, 0, 0, 0, $nw, $nh, $w, $h);
-                $saved = $mime === 'image/jpeg' ? @imagejpeg($dst, $dest, 85) : ($mime === 'image/png' ? @imagepng($dst, $dest, 6) : @imagewebp($dst, $dest, 85));
-                imagedestroy($src); imagedestroy($dst);
+                $saved = $mime === 'image/jpeg'
+                    ? @imagejpeg($dst, $dest, 85)
+                    : ($mime === 'image/png' ? @imagepng($dst, $dest, 6) : @imagewebp($dst, $dest, 85));
+                imagedestroy($dst);
                 if (!$saved && is_file($dest)) { @unlink($dest); }
             }
+            imagedestroy($src);
         }
+    }
+    if (!$saved) {
+        $saved = @move_uploaded_file($file['tmp_name'], $dest);
     }
     if (!$saved) {
         return ['ok' => false, 'path' => null, 'error' => 'ছবিটি যাচাই/রি-এনকোড করা যায়নি — বৈধ JPG/PNG/WebP ছবি দিন।'];
