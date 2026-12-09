@@ -15,9 +15,9 @@ if (!$is_super_admin && !$is_admin_type) {
 }
 $my_branch_id = branch_current_id();
 $my_system_uid = (int) ($_SESSION['system_user_id'] ?? 0);
-$ul_can_add    = function_exists('perm_action_allowed') ? perm_action_allowed($pdo, 'users_list', 'add') : true;
-$ul_can_edit   = function_exists('perm_action_allowed') ? perm_action_allowed($pdo, 'users_list', 'edit') : true;
-$ul_can_delete = function_exists('perm_action_allowed') ? perm_action_allowed($pdo, 'users_list', 'delete') : true;
+$ul_can_add    = function_exists('perm_can_add') ? perm_can_add($pdo, 'users_list') : (function_exists('perm_action_allowed') ? perm_action_allowed($pdo, 'users_list', 'add') : true);
+$ul_can_edit   = function_exists('perm_can_edit') ? perm_can_edit($pdo, 'users_list') : (function_exists('perm_action_allowed') ? perm_action_allowed($pdo, 'users_list', 'edit') : true);
+$ul_can_delete = function_exists('perm_can_delete') ? perm_can_delete($pdo, 'users_list') : (function_exists('perm_action_allowed') ? perm_action_allowed($pdo, 'users_list', 'delete') : true);
 
 $ul_err = $_SESSION['ul_err'] ?? '';
 $ul_msg = $_SESSION['ul_msg'] ?? '';
@@ -55,10 +55,11 @@ function ul_ensure_column(PDO $pdo, string $table, string $column, string $defin
     }
 }
 ul_ensure_column($pdo, 'system_users', 'expires_at', 'DATETIME NULL AFTER status');
+perm_ensure_tables($pdo);
 
 function ulv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
-$user_types = ['Accountant', 'Admin', 'Canteen Staff', 'Data Entry Operator', 'Demo', 'Human Resource', 'Student', 'Teacher'];
+$user_types = perm_all_roles($pdo);
 
 // ডিফল্ট Branch — School-এ একাধিক Branch থাকলেও নতুন User তৈরির সময় প্রথম Active
 // Branch-টা অটো এসাইন হবে (স্ক্রিনশটে আলাদা Branch ফিল্ড নেই)
@@ -77,12 +78,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isset($_POST['save_user'])) {
         $id        = (int) ($_POST['id'] ?? 0);
+        if ($id <= 0 && !$ul_can_add) {
+            $_SESSION['ul_err'] = 'নতুন User তৈরি করার অনুমতি আপনার নেই।';
+            header('Location: index.php?page=users_list');
+            exit();
+        }
+        if ($id > 0 && !$ul_can_edit) {
+            $_SESSION['ul_err'] = 'User আপডেট করার অনুমতি আপনার নেই।';
+            header('Location: index.php?page=users_list');
+            exit();
+        }
         $user_type = trim($_POST['user_type'] ?? '');
         $username  = trim($_POST['username'] ?? '');
         $email     = trim($_POST['email'] ?? '');
         $password  = (string) ($_POST['password'] ?? '');
         $retype    = (string) ($_POST['retype_password'] ?? '');
         $status    = ($_POST['status'] ?? 'Active') === 'Inactive' ? 'Inactive' : 'Active';
+        $perm_mode = ($_POST['perm_mode'] ?? 'role') === 'custom' ? 'custom' : 'role';
         $expires_at_raw = trim($_POST['expires_at'] ?? ''); // datetime-local ইনপুট থেকে, e.g. 2026-09-01T18:00
         $expires_ts = $expires_at_raw !== '' ? strtotime($expires_at_raw) : false;
         $expires_at = ($expires_at_raw !== '' && $expires_ts !== false) ? date('Y-m-d H:i:s', $expires_ts) : null;
@@ -99,6 +111,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$is_super_admin) {
             $selected_branch_id = $my_branch_id;
         }
+        $can_manage_user_perms = $is_super_admin || (
+            $is_admin_type
+            && perm_page_allowed($pdo, 'user_permissions')
+            && $user_type !== 'Admin'
+            && $user_type !== 'Demo'
+            && ($existing_row === null || ($existing_row['user_type'] !== 'Admin' && $existing_row['user_type'] !== 'Demo' && (int) $existing_row['id'] !== $my_system_uid))
+        );
 
         if ($id > 0 && !$existing_row) {
             $_SESSION['ul_err'] = 'ইউজার খুঁজে পাওয়া যায়নি।';
@@ -135,34 +154,72 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($chk->fetch()) {
                 $_SESSION['ul_err'] = 'এই Username ইতিমধ্যে ব্যবহৃত হয়েছে। অন্য একটি Username দিন।';
             } else {
+                $p_keys = is_array($_POST['perm_keys'] ?? null) ? $_POST['perm_keys'] : [];
+                $p_add  = array_map('strval', (array) ($_POST['perm_add'] ?? []));
+                $p_edit = array_map('strval', (array) ($_POST['perm_edit'] ?? []));
+                $p_del  = array_map('strval', (array) ($_POST['perm_del'] ?? []));
+
                 if ($id > 0) {
-                    if ($password !== '') {
-                        $hash = password_hash($password, PASSWORD_DEFAULT);
-                        $stmt = $pdo->prepare(
-                            "UPDATE system_users SET branch_id=?, user_type=?, username=?, email=?, password=?, status=?, expires_at=? WHERE id=?"
-                        );
-                        $stmt->execute([$selected_branch_id, $user_type, $username, $email ?: null, $hash, $status, $expires_at, $id]);
-                    } else {
-                        $stmt = $pdo->prepare(
-                            "UPDATE system_users SET branch_id=?, user_type=?, username=?, email=?, status=?, expires_at=? WHERE id=?"
-                        );
-                        $stmt->execute([$selected_branch_id, $user_type, $username, $email ?: null, $status, $expires_at, $id]);
+                    $pdo->beginTransaction();
+                    try {
+                        if ($password !== '') {
+                            $hash = password_hash($password, PASSWORD_DEFAULT);
+                            $stmt = $pdo->prepare(
+                                "UPDATE system_users SET branch_id=?, user_type=?, username=?, email=?, password=?, status=?, expires_at=? WHERE id=?"
+                            );
+                            $stmt->execute([$selected_branch_id, $user_type, $username, $email ?: null, $hash, $status, $expires_at, $id]);
+                        } else {
+                            $stmt = $pdo->prepare(
+                                "UPDATE system_users SET branch_id=?, user_type=?, username=?, email=?, status=?, expires_at=? WHERE id=?"
+                            );
+                            $stmt->execute([$selected_branch_id, $user_type, $username, $email ?: null, $status, $expires_at, $id]);
+                        }
+                        if ($can_manage_user_perms) {
+                            if ($perm_mode === 'custom') {
+                                perm_save_user_permissions($pdo, $id, 1, $p_keys, $p_add, $p_edit, $p_del);
+                            } else {
+                                perm_save_user_permissions($pdo, $id, 0, [], [], [], []);
+                            }
+                        }
+                        if ($status !== 'Active') {
+                            $pdo->prepare("UPDATE active_sessions SET status = 'ForceLogout' WHERE username = ? AND user_type = ? AND status = 'Active'")->execute([$username, $user_type]);
+                        }
+                        $pdo->commit();
+                    } catch (Throwable $e) {
+                        if ($pdo->inTransaction()) { $pdo->rollBack(); }
+                        throw $e;
                     }
-                    if ($status !== 'Active') {
-                        $pdo->prepare("UPDATE active_sessions SET status = 'ForceLogout' WHERE username = ? AND user_type = ? AND status = 'Active'")->execute([$username, $user_type]);
-                    }
-                    $_SESSION['ul_msg'] = 'User আপডেট করা হয়েছে।';
+                    $_SESSION['ul_msg'] = ($can_manage_user_perms && $perm_mode === 'custom')
+                        ? 'User ও কাস্টম পারমিশন আপডেট করা হয়েছে।'
+                        : 'User আপডেট করা হয়েছে।';
                     sec_log_activity($pdo, 'User Management', 'Update', "User আপডেট করা হয়েছে: {$username} ({$user_type})");
                 } else {
                     $hash = password_hash($password, PASSWORD_DEFAULT);
-                    $default_restricted = perm_is_privileged_role($user_type) ? 0 : 1;
-                    $stmt = $pdo->prepare(
-                        "INSERT INTO system_users (branch_id, user_type, username, email, password, status, permissions_restricted, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-                    );
-                    $stmt->execute([$selected_branch_id, $user_type, $username, $email ?: null, $hash, $status, $default_restricted, $expires_at]);
-                    $_SESSION['ul_msg'] = $default_restricted
-                        ? 'নতুন User তৈরি করা হয়েছে। নিরাপত্তার স্বার্থে নন-অ্যাডমিন ইউজারের পারমিশন ডিফল্টভাবে লক রাখা হয়েছে — User Permission থেকে প্রয়োজনীয় মডিউলগুলো অনুমতি দিন।'
-                        : 'নতুন User তৈরি করা হয়েছে।';
+                    $use_custom_perms = $can_manage_user_perms && $perm_mode === 'custom';
+                    $initial_restricted = $use_custom_perms ? 1 : 0;
+                    $pdo->beginTransaction();
+                    try {
+                        $stmt = $pdo->prepare(
+                            "INSERT INTO system_users (branch_id, user_type, username, email, password, status, permissions_restricted, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                        );
+                        $stmt->execute([$selected_branch_id, $user_type, $username, $email ?: null, $hash, $status, $initial_restricted, $expires_at]);
+                        $new_uid = (int) $pdo->lastInsertId();
+                        if ($use_custom_perms) {
+                            perm_save_user_permissions($pdo, $new_uid, 1, $p_keys, $p_add, $p_edit, $p_del);
+                        }
+                        $pdo->commit();
+                    } catch (Throwable $e) {
+                        if ($pdo->inTransaction()) { $pdo->rollBack(); }
+                        throw $e;
+                    }
+                    $role_has_tpl = perm_is_privileged_role($user_type) || perm_role_allowed_rows($pdo, $user_type) !== null;
+                    if ($use_custom_perms) {
+                        $_SESSION['ul_msg'] = 'নতুন User ও কাস্টম পারমিশন তৈরি করা হয়েছে।';
+                    } elseif ($role_has_tpl) {
+                        $_SESSION['ul_msg'] = 'নতুন User তৈরি করা হয়েছে (Role অনুযায়ী পারমিশন প্রযোজ্য হবে)।';
+                    } else {
+                        $_SESSION['ul_msg'] = 'নতুন User তৈরি করা হয়েছে। এই Role-এ এখনো কোনো পারমিশন সেট করা নেই — নিরাপত্তার স্বার্থে সব মডিউল লক থাকবে যতক্ষণ না Role Permission বা কাস্টম পারমিশন সেট করা হয়।';
+                    }
                     sec_log_activity($pdo, 'User Management', 'Create', "নতুন User তৈরি করা হয়েছে: {$username} ({$user_type})");
                 }
                 header('Location: index.php?page=users_list');
@@ -177,6 +234,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: {$redirect}");
         exit();
     } elseif (isset($_POST['toggle_status'])) {
+        if (!$ul_can_edit) {
+            $_SESSION['ul_err'] = 'User স্ট্যাটাস পরিবর্তন করার অনুমতি আপনার নেই।';
+            header('Location: index.php?page=users_list');
+            exit();
+        }
         $id = (int) ($_POST['id'] ?? 0);
         $target = $pdo->prepare("SELECT id, branch_id, username, user_type, status FROM system_users WHERE id = ?");
         $target->execute([$id]);
@@ -203,6 +265,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             sec_log_activity($pdo, 'User Management', 'Status Change', "User স্ট্যাটাস পরিবর্তন: {$target_row['username']} ({$target_row['user_type']}) -> {$new_status}");
         }
     } elseif (isset($_POST['delete_user'])) {
+        if (!$ul_can_delete) {
+            $_SESSION['ul_err'] = 'User ডিলিট করার অনুমতি আপনার নেই।';
+            header('Location: index.php?page=users_list');
+            exit();
+        }
         $id = (int) ($_POST['id'] ?? 0);
         $target = $pdo->prepare("SELECT id, branch_id, username, user_type FROM system_users WHERE id = ?");
         $target->execute([$id]);
@@ -257,6 +324,59 @@ unset($_SESSION['ul_old']);
     $d['id'] = $edit_row['id'] ?? ($old['id'] ?? 0);
     if (!$is_super_admin && $my_branch_id !== null) {
         $d['branch_id'] = $my_branch_id;
+    }
+
+    $show_perm_section = $is_super_admin || (
+        $is_admin_type
+        && perm_page_allowed($pdo, 'user_permissions')
+        && !($view === 'edit' && $edit_row && ($edit_row['user_type'] === 'Admin' || $edit_row['user_type'] === 'Demo' || (int) $edit_row['id'] === $my_system_uid))
+    );
+    $ul_menu_tree = $show_perm_section ? (require __DIR__ . '/inc/menu_permissions_tree.php') : [];
+    $ul_role_templates = [];
+    if ($show_perm_section) {
+        foreach ($user_types as $ut_name) {
+            if ($ut_name === 'Demo' && !$is_super_admin) continue;
+            $rt = perm_role_allowed_rows($pdo, $ut_name);
+            $ul_role_templates[$ut_name] = [
+                'privileged' => perm_is_privileged_role($ut_name),
+                'configured' => $rt !== null,
+                'count'      => $rt !== null ? count($rt) : 0,
+                'rows'       => $rt ?? [],
+            ];
+        }
+    }
+
+    $form_perm_mode = 'role';
+    $form_allowed_lookup = [];
+    $form_action_lookup  = [];
+    if ($show_perm_section) {
+        if ($old) {
+            $form_perm_mode = ($old['perm_mode'] ?? 'role') === 'custom' ? 'custom' : 'role';
+            $old_keys = is_array($old['perm_keys'] ?? null) ? array_map('strval', $old['perm_keys']) : [];
+            $form_allowed_lookup = array_flip($old_keys);
+            $oa = array_flip(array_map('strval', (array) ($old['perm_add'] ?? [])));
+            $oe = array_flip(array_map('strval', (array) ($old['perm_edit'] ?? [])));
+            $od = array_flip(array_map('strval', (array) ($old['perm_del'] ?? [])));
+            foreach ($old_keys as $ok) {
+                $form_action_lookup[$ok] = ['add' => isset($oa[$ok]), 'edit' => isset($oe[$ok]), 'delete' => isset($od[$ok])];
+            }
+        } elseif ($view === 'edit' && $edit_row) {
+            $form_perm_mode = !empty($edit_row['permissions_restricted']) ? 'custom' : 'role';
+            $ump = $pdo->prepare("SELECT page_key, can_add, can_edit, can_delete FROM user_menu_permissions WHERE system_user_id = ?");
+            $ump->execute([(int) $edit_row['id']]);
+            $u_rows = $ump->fetchAll(PDO::FETCH_ASSOC);
+            if ($form_perm_mode === 'custom' || !empty($u_rows)) {
+                foreach ($u_rows as $ur) {
+                    $form_allowed_lookup[$ur['page_key']] = true;
+                    $form_action_lookup[$ur['page_key']] = ['add' => (bool) $ur['can_add'], 'edit' => (bool) $ur['can_edit'], 'delete' => (bool) $ur['can_delete']];
+                }
+            } elseif (!empty($ul_role_templates[$edit_row['user_type']]['rows'])) {
+                foreach ($ul_role_templates[$edit_row['user_type']]['rows'] as $rk => $ra) {
+                    $form_allowed_lookup[$rk] = true;
+                    $form_action_lookup[$rk]  = $ra;
+                }
+            }
+        }
     }
     ?>
     <div class="card-custom">
@@ -366,6 +486,116 @@ unset($_SESSION['ul_old']);
                     </div>
                 </div>
 
+                <?php if ($show_perm_section): ?>
+                <div class="row mb-3" id="ulPermSection">
+                    <label class="col-sm-3 col-form-label fw-bold text-end">Permissions</label>
+                    <div class="col-sm-9">
+                        <div class="d-flex flex-wrap gap-3 mb-2">
+                            <label class="border rounded px-3 py-2 bg-light d-flex align-items-center gap-2" style="cursor:pointer;">
+                                <input type="radio" class="form-check-input mt-0" name="perm_mode" value="role" id="ulPermModeRole" <?php echo $form_perm_mode === 'role' ? 'checked' : ''; ?> onchange="ulSyncPermMode()">
+                                <span>
+                                    <strong class="d-block small">Use Role Permissions (Role অনুযায়ী)</strong>
+                                    <span class="text-muted" style="font-size:11px;">নির্বাচিত Role-এর কনফিগার করা পারমিশন স্বয়ংক্রিয়ভাবে প্রযোজ্য হবে</span>
+                                </span>
+                            </label>
+                            <label class="border rounded px-3 py-2 bg-light d-flex align-items-center gap-2" style="cursor:pointer;">
+                                <input type="radio" class="form-check-input mt-0" name="perm_mode" value="custom" id="ulPermModeCustom" <?php echo $form_perm_mode === 'custom' ? 'checked' : ''; ?> onchange="ulSyncPermMode()">
+                                <span>
+                                    <strong class="d-block small">Custom User Permissions (নিজস্ব কাস্টম পারমিশন)</strong>
+                                    <span class="text-muted" style="font-size:11px;">শুধুমাত্র এই ইউজারের জন্য আলাদা মডিউল ও Add/Edit/Delete নির্ধারণ করুন</span>
+                                </span>
+                            </label>
+                        </div>
+
+                        <div id="ulRolePermBanner" class="alert alert-info py-2 px-3 small mb-2"></div>
+
+                        <div id="ulCustomPermBox" class="border rounded p-3 bg-white <?php echo $form_perm_mode === 'custom' ? '' : 'd-none'; ?>">
+                            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2 pb-2 border-bottom">
+                                <span class="fw-bold small text-primary"><i class="fa-solid fa-user-shield me-1"></i>Module → Sub-module → View / Add / Edit / Delete</span>
+                                <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="ulLoadRoleTplBtn" onclick="ulLoadRoleTemplate(true)">
+                                    <i class="fa-solid fa-copy me-1"></i>Role-এর পারমিশন লোড করুন
+                                </button>
+                            </div>
+                            <?php perm_render_tree_matrix($ul_menu_tree, $form_allowed_lookup, $form_action_lookup, 'ul'); ?>
+                        </div>
+                    </div>
+                </div>
+                <script>
+                    (function () {
+                        var UL_ROLE_TEMPLATES = <?php echo json_encode($ul_role_templates, JSON_HEX_TAG | JSON_HEX_AMP); ?>;
+                        var UL_IS_SUPER = <?php echo $is_super_admin ? 'true' : 'false'; ?>;
+                        var utSelect = document.querySelector('select[name="user_type"]');
+                        function escHtml(s) {
+                            var d = document.createElement('div');
+                            d.textContent = String(s || '');
+                            return d.innerHTML;
+                        }
+
+                        window.ulLoadRoleTemplate = function (force) {
+                            var ut = utSelect ? utSelect.value : '';
+                            var tpl = UL_ROLE_TEMPLATES[ut];
+                            if (!tpl || !tpl.configured) {
+                                if (force) { alert('নির্বাচিত Role-এর জন্য এখনো কোনো Role Template কনফিগার করা নেই।'); }
+                                return;
+                            }
+                            if (window.permTreeApplyRows) {
+                                window.permTreeApplyRows('ul', tpl.rows || {});
+                            }
+                        };
+
+                        window.ulSyncPermMode = function () {
+                            var ut = utSelect ? utSelect.value : '';
+                            var tpl = UL_ROLE_TEMPLATES[ut] || null;
+                            var roleRadio = document.getElementById('ulPermModeRole');
+                            var customRadio = document.getElementById('ulPermModeCustom');
+                            var customBox = document.getElementById('ulCustomPermBox');
+                            var banner = document.getElementById('ulRolePermBanner');
+                            var loadBtn = document.getElementById('ulLoadRoleTplBtn');
+                            if (!roleRadio || !customRadio || !customBox || !banner) return;
+
+                            var blockedForAdmin = (!UL_IS_SUPER && (ut === 'Admin' || ut === 'Demo'));
+                            customRadio.disabled = blockedForAdmin;
+                            if (blockedForAdmin && customRadio.checked) {
+                                roleRadio.checked = true;
+                            }
+
+                            var isCustom = customRadio.checked && !blockedForAdmin;
+                            customBox.classList.toggle('d-none', !isCustom);
+                            if (loadBtn) loadBtn.classList.toggle('d-none', !(tpl && tpl.configured));
+
+                            if (isCustom) {
+                                var anyChecked = customBox.querySelectorAll('.perm-leaf:checked').length > 0;
+                                if (!anyChecked && tpl && tpl.configured) {
+                                    window.ulLoadRoleTemplate(false);
+                                }
+                                banner.className = 'alert alert-secondary py-2 px-3 small mb-2';
+                                banner.innerHTML = '<i class="fa-solid fa-sliders me-1"></i> এই ইউজারের জন্য নিচের <b>Custom User Permissions</b> ম্যাট্রিক্স প্রযোজ্য হবে।';
+                            } else if (!ut) {
+                                banner.className = 'alert alert-light border py-2 px-3 small mb-2';
+                                banner.textContent = 'প্রথমে একটি User Type সিলেক্ট করুন।';
+                            } else if (blockedForAdmin) {
+                                banner.className = 'alert alert-warning py-2 px-3 small mb-2';
+                                banner.textContent = 'Admin/Demo রোলের কাস্টম পারমিশন শুধুমাত্র Super Admin নির্ধারণ করতে পারবেন।';
+                            } else if (tpl && tpl.configured) {
+                                banner.className = 'alert alert-info py-2 px-3 small mb-2';
+                                banner.innerHTML = '<i class="fa-solid fa-shield-halved me-1"></i> <b>' + escHtml(ut) + '</b> Role-এ বর্তমানে <b>' + parseInt(tpl.count, 10) + 'টি</b> অনুমোদিত পেজ রয়েছে — সেভ করলে ইউজার সেগুলোই পাবে।';
+                            } else if (tpl && tpl.privileged) {
+                                banner.className = 'alert alert-success py-2 px-3 small mb-2';
+                                banner.innerHTML = '<i class="fa-solid fa-circle-check me-1"></i> <b>' + escHtml(ut) + '</b> রোল ডিফল্টভাবে আনরেস্ট্রিক্টেড।';
+                            } else {
+                                banner.className = 'alert alert-warning py-2 px-3 small mb-2';
+                                banner.innerHTML = '<i class="fa-solid fa-lock me-1"></i> <b>' + escHtml(ut) + '</b> Role-এ এখনো কোনো পারমিশন সেট করা নেই — ডিফল্টভাবে সব মডিউল <b>Fail-Closed (লক)</b> থাকবে। প্রয়োজনে উপরে "Custom User Permissions" সিলেক্ট করুন অথবা User Permission → Role অনুযায়ী ট্যাব থেকে সেট করুন।';
+                            }
+                        };
+
+                        if (utSelect) {
+                            utSelect.addEventListener('change', window.ulSyncPermMode);
+                        }
+                        window.ulSyncPermMode();
+                    })();
+                </script>
+                <?php endif; ?>
+
                 <hr>
                 <div class="row">
                     <div class="col-sm-6 offset-sm-3">
@@ -410,6 +640,14 @@ unset($_SESSION['ul_old']);
     $rows = $stmt->fetchAll();
 
     $branches = $pdo->query("SELECT id, branch_name FROM branches WHERE status = 'Active' ORDER BY branch_name ASC")->fetchAll();
+    $role_configured = [];
+    foreach ($user_types as $ut_name) {
+        $role_configured[$ut_name] = perm_role_allowed_rows($pdo, $ut_name) !== null;
+    }
+    $user_custom_counts = [];
+    foreach ($pdo->query("SELECT system_user_id, COUNT(*) c FROM user_menu_permissions GROUP BY system_user_id")->fetchAll() as $uc) {
+        $user_custom_counts[(int) $uc['system_user_id']] = (int) $uc['c'];
+    }
     $csrf = htmlspecialchars(csrf_token());
     ?>
     <style>
@@ -491,7 +729,16 @@ unset($_SESSION['ul_old']);
                             <tr>
                                 <td><?php echo $srl++; ?></td>
                                 <td><?php echo ulv($row['branch_name'] ?? '-'); ?></td>
-                                <td><?php echo ulv($row['user_type']); ?></td>
+                                <td>
+                                    <div><?php echo ulv($row['user_type']); ?></div>
+                                    <?php if (!empty($row['permissions_restricted'])): ?>
+                                        <span class="badge bg-info text-dark" style="font-size:10px;" title="User-specific custom permissions">Custom Permissions (<?php echo (int) ($user_custom_counts[(int) $row['id']] ?? 0); ?>)</span>
+                                    <?php elseif (!empty($role_configured[$row['user_type']]) || perm_is_privileged_role($row['user_type'])): ?>
+                                        <span class="badge bg-light text-primary border border-primary-subtle" style="font-size:10px;" title="Inherits Role permissions">Role Template</span>
+                                    <?php else: ?>
+                                        <span class="badge bg-warning text-dark" style="font-size:10px;" title="Role has no template configured — Fail-Closed">Role Template (Locked)</span>
+                                    <?php endif; ?>
+                                </td>
                                 <td><?php echo ulv($row['username']); ?></td>
                                 <td><?php echo $row['email'] ? '<a href="mailto:' . ulv($row['email']) . '">' . ulv($row['email']) . '</a>' : '-'; ?></td>
                                 <td><?php echo $row['last_login'] ? ulv(date('Y-m-d H:i:s', strtotime($row['last_login']))) : '<span class="fst-italic text-muted">(not set)</span>'; ?></td>
@@ -507,6 +754,9 @@ unset($_SESSION['ul_old']);
                                 <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                                 <td class="text-nowrap">
                                     <a href="index.php?page=users_list&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="View"><i class="fa-solid fa-eye"></i></a>
+                                    <?php if ($is_super_admin): ?>
+                                    <a href="index.php?page=user_permissions&mode=user&uid=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-info" title="Permissions"><i class="fa-solid fa-user-shield"></i></a>
+                                    <?php endif; ?>
                                     <?php if ($ul_can_edit): ?>
                                     <a href="index.php?page=users_list&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
                                     <?php if ($row['status'] === 'Active'): ?>
