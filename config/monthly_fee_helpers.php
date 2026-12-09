@@ -69,11 +69,13 @@ if (!function_exists('mf_month_due')) {
     {
         require_once __DIR__ . '/../admin/finance_due_report_common.php';
         require_once __DIR__ . '/admission_fee_helpers.php';
+        require_once __DIR__ . '/fees_period_resolver.php';
         dr_ensure_tables($pdo);
         af_ensure_tables($pdo);
+        fc_ensure_late_fee_schema($pdo);
 
         $fee_heads = $pdo->query(
-            "SELECT id, ac_code, ac_head FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC"
+            "SELECT id, ac_code, ac_head, is_late_fee FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC"
         )->fetchAll();
 
         // Global Settings > Payment Gateway Settings এ Admin যে হেডগুলো "অনলাইনে নেওয়া হবে"
@@ -85,6 +87,7 @@ if (!function_exists('mf_month_due')) {
         if (!$fee_heads) { return ['due' => 0.0, 'items' => []]; }
 
         $items = dr_resolve_period($pdo, (int) $student['id'], $session_id, (int) $student['class_id'], $month, $fee_heads);
+        $items = fc_apply_late_fee_policy($pdo, $session_id, (int) $student['class_id'], $month, $items);
         $due = array_sum(array_column($items, 'dues'));
 
         return ['due' => round($due, 2), 'items' => $items];
@@ -142,19 +145,23 @@ if (!function_exists('mf_post_to_finance')) {
 
             $remaining = round((float) $claim['amount'], 2);
             $count = 0;
-            foreach ($info['items'] as $it) {
-                if ($remaining <= 0) { break; }
-                if ($it['ac_head_id'] <= 0 || $it['dues'] <= 0) { continue; }
-                $pay = min(round((float) $it['dues'], 2), $remaining);
-                if ($pay <= 0) { continue; }
-                $ins->execute([
-                    $claim['student_id'], $claim['session_id'], $branch_id, $claim['month'], $it['ac_head_id'],
-                    $pay, $payment_method, $claim['trx_id'], $folio_no, $payment_method,
-                ]);
-                $new_id = (int) $pdo->lastInsertId();
-                $rc_upd->execute(['RC' . date('ym') . '-' . str_pad((string) $new_id, 5, '0', STR_PAD_LEFT), $new_id]);
-                $remaining = round($remaining - $pay, 2);
-                $count++;
+            // বর্ণানুক্রমে Late Fee আগে থাকলে প্রথমে মূল ফিগুলোতে টাকা বসানো হয়, তারপর Late Fee-তে
+            foreach ([false, true] as $apply_late) {
+                foreach ($info['items'] as $it) {
+                    if ($remaining <= 0) { break 2; }
+                    if ($it['ac_head_id'] <= 0 || $it['dues'] <= 0) { continue; }
+                    if ((!empty($it['is_late_fee'])) !== $apply_late) { continue; }
+                    $pay = min(round((float) $it['dues'], 2), $remaining);
+                    if ($pay <= 0) { continue; }
+                    $ins->execute([
+                        $claim['student_id'], $claim['session_id'], $branch_id, $claim['month'], $it['ac_head_id'],
+                        $pay, $payment_method, $claim['trx_id'], $folio_no, $payment_method,
+                    ]);
+                    $new_id = (int) $pdo->lastInsertId();
+                    $rc_upd->execute(['RC' . date('ym') . '-' . str_pad((string) $new_id, 5, '0', STR_PAD_LEFT), $new_id]);
+                    $remaining = round($remaining - $pay, 2);
+                    $count++;
+                }
             }
 
             if ($ownTx) {
