@@ -102,6 +102,12 @@ if (!function_exists('sp_modules_catalog')) {
                 'icon'    => 'fa-boxes-stacked',
                 'default' => true,
             ],
+            'assets' => [
+                'label'   => 'Asset Management',
+                'desc'    => 'Land, Buildings, Classrooms, Furniture, IT Assets & Maintenance Logs',
+                'icon'    => 'fa-boxes-stacked',
+                'default' => true,
+            ],
             'canteen' => [
                 'label'   => 'Canteen & POS',
                 'desc'    => 'Canteen POS, Menu, Raw Materials, Purchase, Suppliers & Due Tracking',
@@ -347,6 +353,7 @@ if (!function_exists('sp_page_module')) {
             'library_'             => 'library',
             'transport_'           => 'transport',
             'inventory'            => 'inventory',
+            'asset_'               => 'assets',
             'canteen_'             => 'canteen',
             'website_'             => 'website',
             'promo_'               => 'promotional',

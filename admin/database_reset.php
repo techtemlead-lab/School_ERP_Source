@@ -34,6 +34,7 @@ function dr_categorize(array $tables): array
         ['label' => 'রুটিন ও শিক্ষক এসাইনমেন্ট', 'sub' => 'Class Routine, Subject Assignment', 'icon' => 'fa-calendar-days', 'match' => fn($t) => in_array($t, ['routines', 'teacher_subject_assignments'], true)],
         ['label' => 'আইডি কার্ড ও সার্টিফিকেট', 'sub' => 'ID Card Template/Settings, Transfer Certificate', 'icon' => 'fa-id-card', 'match' => fn($t) => str_starts_with($t, 'id_card_') || str_starts_with($t, 'transfer_certificate')],
         ['label' => 'ইনভেন্টরি ও বিক্রয় (POS)', 'sub' => 'Stock Items, Supplier Ledger, Sales Invoice', 'icon' => 'fa-shop', 'match' => fn($t) => in_array($t, ['inventory_items', 'supplier_ledger', 'sales_invoices'], true)],
+        ['label' => 'সম্পদ ব্যবস্থাপনা (Asset Management)', 'sub' => 'Asset Categories, Asset Items, Maintenance Logs', 'icon' => 'fa-boxes-stacked', 'match' => fn($t) => str_starts_with($t, 'asset_')],
         ['label' => 'হিসাব ও ভাউচার (Accounts)', 'sub' => 'Chart of Accounts, Journals, Vendors', 'icon' => 'fa-book-open', 'match' => fn($t) => str_starts_with($t, 'accounts_')],
         ['label' => 'ক্যান্টিন (Canteen)', 'sub' => 'Canteen Menu, POS Sales, Purchases', 'icon' => 'fa-utensils', 'match' => fn($t) => str_starts_with($t, 'canteen_')],
         ['label' => 'স্কলারশিপ ও ফান্ড', 'sub' => 'Scholarships, Poor Fund Aid', 'icon' => 'fa-award', 'match' => fn($t) => str_starts_with($t, 'scholarship_') || str_starts_with($t, 'poor_fund_')],
