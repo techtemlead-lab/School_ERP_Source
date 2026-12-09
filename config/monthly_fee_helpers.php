@@ -106,8 +106,10 @@ if (!function_exists('mf_post_to_finance')) {
     {
         require_once __DIR__ . '/../admin/finance_due_report_common.php';
         require_once __DIR__ . '/branch_scope.php';
+        require_once __DIR__ . '/fee_collection_sms.php';
         dr_ensure_tables($pdo);
         branch_ensure_column($pdo, 'finance_fee_collections');
+        fc_ensure_receipt_token_column($pdo);
 
         $trx_id = trim((string) ($claim['trx_id'] ?? ''));
         if ($trx_id !== '') {
@@ -130,7 +132,15 @@ if (!function_exists('mf_post_to_finance')) {
 
         $info = mf_month_due($pdo, $student, (int) $claim['session_id'], (int) $claim['month']);
         $folio_no = $claim['folio_no'] ?: ('FEE' . date('ymd') . strtoupper(bin2hex(random_bytes(3))));
+        $receipt_token = fc_new_receipt_token();
         $branch_id = isset($student['branch_id']) && $student['branch_id'] !== null ? (int) $student['branch_id'] : null;
+
+        $head_name_map = [];
+        try {
+            foreach ($pdo->query("SELECT id, ac_head FROM finance_account_heads")->fetchAll() as $hr) {
+                $head_name_map[(int) $hr['id']] = (string) $hr['ac_head'];
+            }
+        } catch (Throwable $e) {}
 
         $ownTx = !$pdo->inTransaction();
         if ($ownTx) {
@@ -138,13 +148,15 @@ if (!function_exists('mf_post_to_finance')) {
         }
         try {
             $ins = $pdo->prepare(
-                "INSERT INTO finance_fee_collections (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, collected_by, status)
-                 VALUES (?, ?, ?, 'Monthly', ?, ?, ?, ?, ?, ?, ?, 'Paid')"
+                "INSERT INTO finance_fee_collections (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, receipt_token, collected_by, status)
+                 VALUES (?, ?, ?, 'Monthly', ?, ?, ?, ?, ?, ?, ?, ?, 'Paid')"
             );
             $rc_upd = $pdo->prepare("UPDATE finance_fee_collections SET receipt_no = ? WHERE id = ?");
 
             $remaining = round((float) $claim['amount'], 2);
             $count = 0;
+            $collected_total = 0.0;
+            $collected_head_names = [];
             // বর্ণানুক্রমে Late Fee আগে থাকলে প্রথমে মূল ফিগুলোতে টাকা বসানো হয়, তারপর Late Fee-তে
             foreach ([false, true] as $apply_late) {
                 foreach ($info['items'] as $it) {
@@ -155,18 +167,43 @@ if (!function_exists('mf_post_to_finance')) {
                     if ($pay <= 0) { continue; }
                     $ins->execute([
                         $claim['student_id'], $claim['session_id'], $branch_id, $claim['month'], $it['ac_head_id'],
-                        $pay, $payment_method, $claim['trx_id'], $folio_no, $payment_method,
+                        $pay, $payment_method, $claim['trx_id'], $folio_no, $receipt_token, $payment_method,
                     ]);
                     $new_id = (int) $pdo->lastInsertId();
                     $rc_upd->execute(['RC' . date('ym') . '-' . str_pad((string) $new_id, 5, '0', STR_PAD_LEFT), $new_id]);
                     $remaining = round($remaining - $pay, 2);
+                    $collected_total += $pay;
+                    $collected_head_names[] = $head_name_map[(int) $it['ac_head_id']] ?? (string) ($it['name'] ?? 'Fees');
                     $count++;
                 }
+            }
+
+            $due_after = 0.0;
+            if ($count > 0) {
+                $after_info = mf_month_due($pdo, $student, (int) $claim['session_id'], (int) $claim['month']);
+                $due_after = max(0.0, round((float) ($after_info['due'] ?? 0), 2));
             }
 
             if ($ownTx) {
                 $pdo->commit();
             }
+
+            if ($count > 0) {
+                $months_map = [
+                    1 => 'January', 2 => 'February', 3 => 'March', 4 => 'April', 5 => 'May', 6 => 'June',
+                    7 => 'July', 8 => 'August', 9 => 'September', 10 => 'October', 11 => 'November', 12 => 'December',
+                ];
+                $m_num = (int) $claim['month'];
+                $m_name = $months_map[$m_num] ?? (string) $m_num;
+                fc_send_receipt_sms($pdo, (int) $claim['student_id'], $folio_no, $receipt_token, $collected_total, $collected_head_names, [
+                    'MONTHS'         => $m_name,
+                    'PERIOD'         => $m_name,
+                    'DUE_AMOUNT'     => $due_after,
+                    'PAYMENT_METHOD' => $payment_method,
+                    'DATE'           => date('d/m/Y'),
+                ]);
+            }
+
             return ['count' => $count, 'folio_no' => $folio_no];
         } catch (Throwable $e) {
             if ($ownTx && $pdo->inTransaction()) {

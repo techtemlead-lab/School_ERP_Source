@@ -64,7 +64,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // ইনভয়েস row লক (branch scope সহ) — একসাথে দুজন collect করলে টাকা হারাবে না
             $cw = ['tfi.id = ?']; $cp = [$invoice_id];
             branch_apply_filter($cw, $cp, 's.branch_id');
-            $inv_stmt = $pdo->prepare("SELECT tfi.*, s.name_en, s.guardian_phone FROM transport_fee_invoices tfi JOIN students s ON s.id = tfi.student_id WHERE " . implode(' AND ', $cw) . " FOR UPDATE");
+            $inv_stmt = $pdo->prepare("SELECT tfi.*, s.name_en, s.guardian_phone, tr.route_name FROM transport_fee_invoices tfi JOIN students s ON s.id = tfi.student_id LEFT JOIN transport_routes tr ON tr.id = tfi.route_id WHERE " . implode(' AND ', $cw) . " FOR UPDATE");
             $inv_stmt->execute($cp);
             $inv = $inv_stmt->fetch();
 
@@ -86,7 +86,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             sec_log_activity($pdo, 'Transport', 'Update', "ট্রান্সপোর্ট ফি পেমেন্ট রেকর্ড করা হয়েছে: {$inv['name_en']} - ৳" . number_format($pay_amount, 2) . " ({$payment_method})");
             if (!empty($inv['guardian_phone'])) {
                 $sms_to = $inv['guardian_phone'];
-                $sms_msg = sms_template_render($pdo, 'transport_fee', ['NAME' => $inv['name_en'], 'AMOUNT' => number_format($pay_amount, 2), 'SCHOOL_NAME' => $school_name]);
+                $tf_fmt = static function (float $val): string {
+                    $val = max(0.0, round($val, 2));
+                    return (abs($val - round($val)) < 0.005) ? number_format($val, 0) : number_format($val, 2);
+                };
+                $month_label = (!empty($inv['month_year']) && preg_match('/^\d{4}-\d{2}$/', (string) $inv['month_year']))
+                    ? date('M Y', strtotime($inv['month_year'] . '-01'))
+                    : (string) ($inv['month_year'] ?? '');
+                $due_after = max(0.0, round((float) $inv['amount'] - $new_paid, 2));
+                $invoice_no = 'TF-' . str_pad((string) $invoice_id, 5, '0', STR_PAD_LEFT);
+                $sms_msg = sms_template_render($pdo, 'transport_fee', [
+                    'NAME'           => $inv['name_en'],
+                    'AMOUNT'         => $tf_fmt($pay_amount),
+                    'MONTHS'         => $month_label,
+                    'DUE_AMOUNT'     => $tf_fmt($due_after),
+                    'PAYMENT_METHOD' => $payment_method,
+                    'ROUTE'          => (string) ($inv['route_name'] ?? ''),
+                    'INVOICE_NO'     => $invoice_no,
+                    'SCHOOL_NAME'    => $school_name,
+                ]);
                 if (!sms_template_enabled($pdo, 'transport_fee')) { $sms_to = null; }
             }
         } catch (RuntimeException $e) {

@@ -417,7 +417,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['collect_payment'])) {
     if ($due > 0) { $qc_log_parts[] = 'কালেক্ট ৳' . qc_money($due); }
     if ($waive_amount > 0) { $qc_log_parts[] = 'Waiver ৳' . qc_money($waive_amount); }
     sec_log_activity($pdo, 'Finance', 'Create', "Quick Fee Collection: {$qc_stu_lbl}, Period: {$qc_period_lbl}, " . implode(', ', $qc_log_parts) . " (Folio: {$qc_folio_no})");
-    if ($due > 0) { fc_send_receipt_sms($pdo, $student_id, $qc_folio_no, $qc_receipt_token, $due, $qc_collected_head_names); }
+    if ($due > 0) {
+        fc_send_receipt_sms($pdo, $student_id, $qc_folio_no, $qc_receipt_token, $due, $qc_collected_head_names, [
+            'MONTHS'         => (string) $qc_period_lbl,
+            'PERIOD'         => (string) $qc_period_lbl,
+            'DUE_AMOUNT'     => 0.0,
+            'PAYMENT_METHOD' => $method,
+            'DATE'           => date('d/m/Y'),
+        ]);
+    }
 
     $qc_msg_parts = [];
     if ($due > 0) { $qc_msg_parts[] = qc_money($due) . ' টাকা কালেক্ট করা হয়েছে'; }

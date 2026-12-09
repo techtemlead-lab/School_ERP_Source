@@ -163,6 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_collection'])) {
     $waived_total = 0.0;
     $collected_head_names = [];
     $collected_period_names = [];
+    $collected_periods = [];
     $sfc_stu = null;
 
     $pdo->beginTransaction();
@@ -225,7 +226,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_collection'])) {
                 $collected_head_names[] = $sfc_head_name_map[$it['ac_head_id']] ?? $it['name'];
                 $period_had_collection = true;
             }
-            if ($period_had_collection) { $collected_period_names[] = $PERIODS[$period]; }
+            if ($period_had_collection) {
+                $collected_period_names[] = $PERIODS[$period];
+                $collected_periods[] = $period;
+            }
         }
         $pdo->commit();
     } catch (Throwable $e) {
@@ -241,8 +245,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_collection'])) {
 
     if ($count > 0) {
         $sfc_stu_lbl = $sfc_stu['student_id'] . ' - ' . $sfc_stu['name_en'];
-        sec_log_activity($pdo, 'Finance', 'Create', "Student Fees Collection: {$sfc_stu_lbl}, Period: " . implode(', ', $collected_period_names) . ", পরিমাণ ৳" . sfc_money($collected_total) . " (Folio: {$folio_no})");
-        fc_send_receipt_sms($pdo, $student_id, $folio_no, $receipt_token, $collected_total, $collected_head_names);
+        $sfc_period_lbl = implode(', ', $collected_period_names);
+        sec_log_activity($pdo, 'Finance', 'Create', "Student Fees Collection: {$sfc_stu_lbl}, Period: {$sfc_period_lbl}, পরিমাণ ৳" . sfc_money($collected_total) . " (Folio: {$folio_no})");
+        $sfc_remaining_due = 0.0;
+        foreach (($collected_periods ?: $periods) as $dp) {
+            foreach (sfc_resolve_period($pdo, $student_id, $session_id, $class_id, $dp, $fee_heads) as $dit) {
+                $sfc_remaining_due += (float) ($dit['dues'] ?? 0);
+            }
+        }
+        $sfc_remaining_due = round($sfc_remaining_due, 2);
+        fc_send_receipt_sms($pdo, $student_id, $folio_no, $receipt_token, $collected_total, $collected_head_names, [
+            'MONTHS'         => $sfc_period_lbl,
+            'PERIOD'         => $sfc_period_lbl,
+            'DUE_AMOUNT'     => $sfc_remaining_due,
+            'PAYMENT_METHOD' => $method,
+            'DATE'           => date('d/m/Y'),
+        ]);
     }
 
     $sfc_waiver_note = $waived_total > 0 ? ' এবং ৳' . sfc_money($waived_total) . ' Waiver দেওয়া হয়েছে।' : '';
