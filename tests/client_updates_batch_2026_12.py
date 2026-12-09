@@ -181,6 +181,27 @@ if s_imp in (302, 303):
 cnt_contacts = int(php(db_head + "echo (int)$pdo->query(\"SELECT COUNT(*) FROM promo_contacts WHERE mobile IN ('01717123456','01818123456')\")->fetchColumn();", service='worker').decode().strip())
 check(cnt_contacts == 2, f'Import Contacts accepts BOM + Name,Mobile + 10-digit BD numbers (imported={cnt_contacts})')
 
+# C2) My Contacts: Edit button, prefilled edit form & update_contact updates existing row cleanly
+contact_id = int(php(db_head + "echo (int)$pdo->query(\"SELECT id FROM promo_contacts WHERE mobile = '01717123456' ORDER BY id ASC LIMIT 1\")->fetchColumn();", service='worker').decode().strip())
+_, pc_list_raw, _ = demo.get('/admin/index.php?page=promo_contacts')
+check(f'view=edit&id={contact_id}'.encode() in pc_list_raw, 'promo_contacts list renders Edit button link for contact')
+_, pc_edit_raw, _ = demo.get(f'/admin/index.php?page=promo_contacts&view=edit&id={contact_id}')
+check(b'01717123456' in pc_edit_raw and b'update_contact' in pc_edit_raw, 'promo_contacts edit view loads pre-filled mobile and update_contact button')
+s_pc_upd, _upd_raw, _ = demo.get('/admin/index.php?page=promo_contacts', {
+    'csrf_token': csrf(pc_edit_raw),
+    'update_contact': '1',
+    'id': str(contact_id),
+    'group_id': str(gid),
+    'mobile': '01717999999',
+    'status': 'Active',
+})
+check(s_pc_upd in (200, 302, 303), 'promo_contacts update_contact POST succeeds')
+upd_check = php(
+    db_head + f"echo $pdo->query('SELECT mobile FROM promo_contacts WHERE id={contact_id}')->fetchColumn() . '|' . (int)$pdo->query('SELECT COUNT(*) FROM promo_contacts')->fetchColumn();",
+    service='worker',
+).decode().strip()
+check(upd_check.startswith('01717999999|') and int(upd_check.split('|')[1]) >= 2, f'promo_contacts edit updated existing row cleanly ({upd_check})')
+
 # D) Finance Heads + Monthly Late Fee UI & Annual Income/Expense Report
 _, fh_raw, _ = demo.get('/admin/index.php?page=finance_head&view=add')
 check(b'is_late_fee' in fh_raw, 'finance_head renders Late Fee Head toggle')
