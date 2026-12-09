@@ -104,11 +104,32 @@ $csrf = htmlspecialchars(csrf_token());
 
 <div class="card-custom">
     <h4 class="fw-bold mb-2 text-dark"><i class="fa-solid fa-file-invoice"></i> <?php echo jv($title_map[$journal_type]); ?></h4>
-    <p class="text-muted small mb-4">
+    <p class="text-muted small mb-3">
         <i class="fa-solid fa-circle-info me-1"></i>
         প্রতিটা ভাউচার একটা <strong>Journal Entry</strong> হিসেবে পোস্ট হয় — মোট Debit ও মোট Credit
         সমান না হলে সিস্টেম পোস্ট করতে দেবে না।
     </p>
+
+    <div class="card border-info mb-3">
+        <div class="card-header bg-info bg-opacity-10 py-2 d-flex justify-content-between align-items-center" style="cursor:pointer;" data-bs-toggle="collapse" data-bs-target="#jvDoubleEntryGuide" aria-expanded="false" aria-controls="jvDoubleEntryGuide">
+            <span class="fw-bold text-primary small"><i class="fa-solid fa-book-open me-1"></i> Accounts Module ব্যবহার নির্দেশিকা (Double-Entry)</span>
+            <span class="badge bg-primary">বিস্তারিত দেখুন / লুকান</span>
+        </div>
+        <div id="jvDoubleEntryGuide" class="collapse">
+            <div class="card-body small text-dark">
+                <ul class="mb-2 ps-3">
+                    <li><strong>Double-Entry নিয়ম:</strong> প্রতিটি ভাউচারে কমপক্ষে ২টি লাইন থাকতে হবে এবং <strong>মোট Debit = মোট Credit</strong> হতে হবে। একই লাইনে Debit ও Credit একসাথে দেওয়া যাবে না।</li>
+                    <li><strong>Finance Module বনাম Accounts Module:</strong> শিক্ষার্থীর মাসিক/দৈনন্দিন ফি কালেকশন <strong>Finance Module</strong> দিয়ে হয়। প্রতিষ্ঠানের অফিস খরচ, ব্যাংক স্থানান্তর, অন্যান্য আয়-ব্যয় ও ভেন্ডর হিসাব <strong>Accounts Module</strong>-এ ভাউচারের মাধ্যমে পোস্ট করা হয়।</li>
+                    <li><strong>কোন ভাউচার কখন ব্যবহার করবেন?</strong>
+                        <strong>Receipt:</strong> টাকা পাওয়া গেলে (Dr Cash/Bank, Cr Income/Receivable) ·
+                        <strong>Payment:</strong> টাকা খরচ/পরিশোধ হলে (Dr Expense/Payable, Cr Cash/Bank) ·
+                        <strong>Contra:</strong> নগদ ও ব্যাংকের মধ্যে স্থানান্তর (যেমন ব্যাংক জমা/উত্তোলন) ·
+                        <strong>Journal:</strong> সমন্বয় বা নন-ক্যাশ লেনদেন।
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </div>
 
     <?php if ($jv_msg): ?><div class="alert alert-success py-2"><?php echo jv($jv_msg); ?></div><?php endif; ?>
     <?php if ($jv_err): ?><div class="alert alert-danger py-2"><?php echo jv($jv_err); ?></div><?php endif; ?>
@@ -209,23 +230,31 @@ document.addEventListener('DOMContentLoaded', function () {
     const crTotalEl = document.getElementById('jvCrTotal');
     const balMsgEl = document.getElementById('jvBalanceMsg');
     const submitBtn = document.getElementById('jvSubmitBtn');
+    const addRowBtn = document.getElementById('jvAddRow');
+    if (!body) return;
 
     function recalc() {
         let dr = 0, cr = 0;
         body.querySelectorAll('tr').forEach(function (row) {
-            dr += parseFloat(row.querySelector('.jv-dr').value || 0);
-            cr += parseFloat(row.querySelector('.jv-cr').value || 0);
+            const drInp = row.querySelector('.jv-dr');
+            const crInp = row.querySelector('.jv-cr');
+            dr += parseFloat((drInp && drInp.value) || 0);
+            cr += parseFloat((crInp && crInp.value) || 0);
         });
-        drTotalEl.textContent = dr.toFixed(2);
-        crTotalEl.textContent = cr.toFixed(2);
+        if (drTotalEl) drTotalEl.textContent = dr.toFixed(2);
+        if (crTotalEl) crTotalEl.textContent = cr.toFixed(2);
         if (Math.abs(dr - cr) < 0.01 && dr > 0) {
-            balMsgEl.textContent = 'ব্যালেন্সড ✓';
-            balMsgEl.className = 'fw-bold text-success';
-            submitBtn.disabled = false;
+            if (balMsgEl) {
+                balMsgEl.textContent = 'ব্যালেন্সড ✓';
+                balMsgEl.className = 'fw-bold text-success';
+            }
+            if (submitBtn) submitBtn.disabled = false;
         } else {
-            balMsgEl.textContent = 'Debit ও Credit সমান নয় — পার্থক্যঃ ' + Math.abs(dr - cr).toFixed(2);
-            balMsgEl.className = 'fw-bold text-danger';
-            submitBtn.disabled = true;
+            if (balMsgEl) {
+                balMsgEl.textContent = 'Debit ও Credit সমান নয় — পার্থক্যঃ ' + Math.abs(dr - cr).toFixed(2);
+                balMsgEl.className = 'fw-bold text-danger';
+            }
+            if (submitBtn) submitBtn.disabled = true;
         }
     }
 
@@ -245,15 +274,19 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     });
 
-    document.getElementById('jvAddRow').addEventListener('click', function () {
-        const first = body.querySelector('tr');
-        const clone = first.cloneNode(true);
-        clone.querySelectorAll('input').forEach(function (inp) {
-            if (inp.type === 'number') inp.value = 0; else inp.value = '';
+    if (addRowBtn) {
+        addRowBtn.addEventListener('click', function () {
+            const first = body.querySelector('tr');
+            if (!first) return;
+            const clone = first.cloneNode(true);
+            clone.querySelectorAll('input').forEach(function (inp) {
+                if (inp.type === 'number') inp.value = 0; else inp.value = '';
+            });
+            const sel = clone.querySelector('select');
+            if (sel) sel.value = '0';
+            body.appendChild(clone);
         });
-        clone.querySelector('select').value = '0';
-        body.appendChild(clone);
-    });
+    }
 
     recalc();
 });

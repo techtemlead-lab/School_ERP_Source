@@ -43,6 +43,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
 
+        $dup = $pdo->prepare("SELECT id FROM accounts_chart WHERE code = ? AND id <> ?");
+        $dup->execute([$code, $id]);
+        if ($dup->fetch()) {
+            $_SESSION['ac_err'] = "এই কোডটি ({$code}) ইতিমধ্যে ব্যবহৃত হয়েছে — অনুগ্রহ করে অন্য একটি কোড দিন।";
+            header('Location: index.php?page=accounts_chart&view=' . ($id ? "edit&id=$id" : 'add'));
+            exit();
+        }
+
         if ($id > 0) {
             $pdo->prepare(
                 "UPDATE accounts_chart SET code=?, name=?, account_type=?, parent_id=?, is_group=?, opening_balance=?, opening_balance_type=? WHERE id=?"
@@ -93,12 +101,29 @@ $type_order = ['Asset' => 'সম্পদ (Asset)', 'Liability' => 'দায�
 
 <div class="card-custom">
     <h4 class="fw-bold mb-2 text-dark"><i class="fa-solid fa-sitemap"></i> Accounts Module — Chart of Accounts</h4>
-    <p class="text-muted small mb-4">
+    <p class="text-muted small mb-3">
         <i class="fa-solid fa-circle-info me-1"></i>
         এটা প্রতিষ্ঠানের পূর্ণ Double-Entry অ্যাকাউন্টিং-এর ভিত্তি — Finance Module (Student Fee)-এর
         Account Head থেকে সম্পূর্ণ আলাদা। প্রতিটা Account একটা টাইপে থাকে যা দিয়ে Trial Balance,
         Balance Sheet ও Profit &amp; Loss স্বয়ংক্রিয়ভাবে সঠিক হিসাব হয়।
     </p>
+
+    <div class="card border-info mb-3">
+        <div class="card-header bg-info bg-opacity-10 py-2 d-flex justify-content-between align-items-center" style="cursor:pointer;" data-bs-toggle="collapse" data-bs-target="#acDoubleEntryGuide" aria-expanded="false" aria-controls="acDoubleEntryGuide">
+            <span class="fw-bold text-primary small"><i class="fa-solid fa-book-open me-1"></i> Accounts Module ব্যবহার নির্দেশিকা (Double-Entry)</span>
+            <span class="badge bg-primary">বিস্তারিত দেখুন / লুকান</span>
+        </div>
+        <div id="acDoubleEntryGuide" class="collapse">
+            <div class="card-body small text-dark">
+                <ul class="mb-2 ps-3">
+                    <li><strong>Double-Entry Accounting কী?</strong> প্রতিটি লেনদেনে সমপরিমাণ <strong>Debit (Dr)</strong> ও <strong>Credit (Cr)</strong> থাকে। মোট Debit ও মোট Credit সমান হওয়ায় Trial Balance, Balance Sheet (<em>Assets = Liabilities + Equity</em>) এবং Profit &amp; Loss স্বয়ংক্রিয়ভাবে নির্ভুল থাকে।</li>
+                    <li><strong>Finance Module বনাম Accounts Module:</strong> দৈনন্দিন শিক্ষার্থী ফি আদায় (Fee Collection), জরিমানা ও স্টুডেন্ট লেজার <strong>Finance Module</strong>-এ পরিচালিত হয়। অন্যদিকে <strong>Accounts Module</strong> হলো প্রতিষ্ঠানের পূর্ণাঙ্গ প্রাতিষ্ঠানিক হিসাবরক্ষণ (Chart of Accounts, ভাউচার, ভেন্ডর বিল/পেমেন্ট ও আর্থিক রিপোর্ট)।</li>
+                    <li><strong>৫টি Account Type:</strong> <strong>Asset</strong> (নগদ/ব্যাংক/সম্পদ — Dr বাড়লে বাড়ে), <strong>Liability</strong> (দায়/পাওনা — Cr বাড়লে বাড়ে), <strong>Equity</strong> (মূলধন — Cr বাড়লে বাড়ে), <strong>Income</strong> (আয় — Cr বাড়লে বাড়ে), <strong>Expense</strong> (খরচ — Dr বাড়লে বাড়ে)।</li>
+                    <li><strong>কোড ও ব্যবহার:</strong> প্রতিটি Account-এর কোড ইউনিক হতে হবে। <em>Group Account</em> শুধুমাত্র শ্রেণিবিন্যাসের জন্য — লেনদেন পোস্ট হয় সাধারণ (non-group) Account-এ।</li>
+                </ul>
+            </div>
+        </div>
+    </div>
 
     <?php if ($ac_msg): ?><div class="alert alert-success py-2"><?php echo acv($ac_msg); ?></div><?php endif; ?>
     <?php if ($ac_err): ?><div class="alert alert-danger py-2"><?php echo acv($ac_err); ?></div><?php endif; ?>
