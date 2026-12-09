@@ -11,6 +11,7 @@ function rcv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
 
 require_once __DIR__ . '/../config/report_card_helpers.php';
 require_once __DIR__ . '/../config/class_scope_filter.php';
+rc_ensure_arabic_student_columns($pdo);
 
 // exam_result_settings টেবিল এখনো তৈরি না হয়ে থাকতে পারে (Result Module > Exam Settings >
 // Master Setting পেজ কখনো ভিজিট না করা হলে) — অন্য কোনো Result পেজ থেকে সরাসরি এলেও যেন
@@ -109,7 +110,7 @@ $RC_DISCIPLINE    = rcs($rc_settings, 'show_discipline_cleanliness');
 $RC_INTERPRET     = rcs($rc_settings, 'show_interpretation');
 $RC_FAIL_COUNT    = rcs($rc_settings, 'show_total_subject_fail_count', 0);
 $RC_PART_PERCENT  = rcs($rc_settings, 'show_part_marks_calculation');
-$RC_RANK_BY_MARKS = rcs($rc_settings, 'calculate_merit_position_by_marks', 1);
+$RC_RANK_BY_MARKS = rcs($rc_settings, 'calculate_merit_position_by_marks', 0);
 $rc_show_powered  = erp_branding_resolve_show('report_card', rcs($rc_settings, 'show_powered_by', 1));
 
 // Master Setting > "Report Card Template" — টেমপ্লেট সাপোর্ট (প্রয়োজনে URL ?template= দিয়ে প্রিভিউ করা যায়)
@@ -318,7 +319,9 @@ if ($searched && $f_class_id && $f_term_id) {
                 if ($need_cohort) {
                     $stu_group_id = (int) ($stu_row['group_id'] ?? 0);
                     $cls_stu_stmt = $pdo->prepare(
-                        "SELECT id FROM students WHERE status='Active' AND session_id=? AND class_id=? AND shift_id=? AND section_id=?" .
+                        "SELECT id, COALESCE(NULLIF(TRIM(arabic_department), ''), '') AS arabic_department,
+                                COALESCE(NULLIF(TRIM(arabic_class), ''), '') AS arabic_class
+                         FROM students WHERE status='Active' AND session_id=? AND class_id=? AND shift_id=? AND section_id=?" .
                         ($stu_group_id ? " AND group_id=?" : '') .
                         (branch_current_id() !== null ? " AND (branch_id = ?)" : '')
                     );
@@ -326,7 +329,15 @@ if ($searched && $f_class_id && $f_term_id) {
                     if ($stu_group_id) { $cls_params[] = $stu_group_id; }
                     if (branch_current_id() !== null) { $cls_params[] = branch_current_id(); }
                     $cls_stu_stmt->execute($cls_params);
-                    $cls_stu_ids = array_column($cls_stu_stmt->fetchAll(), 'id');
+                    $cls_stu_rows = $cls_stu_stmt->fetchAll();
+                    $cls_stu_ids = array_column($cls_stu_rows, 'id');
+                    $cls_ar_meta = [];
+                    foreach ($cls_stu_rows as $csr_meta) {
+                        $cls_ar_meta[(int) $csr_meta['id']] = [
+                            'dept'  => (string) ($csr_meta['arabic_department'] ?? ''),
+                            'class' => (string) ($csr_meta['arabic_class'] ?? ''),
+                        ];
+                    }
 
                     if ($cls_stu_ids) {
                         $in_cls_stu = implode(',', array_fill(0, count($cls_stu_ids), '?'));
@@ -351,42 +362,80 @@ if ($searched && $f_class_id && $f_term_id) {
 
                         $totals = [];
                         foreach ($cls_stu_ids as $csid) {
-                            $cres = rc_student_result_mode($defs, $marks_cls[$csid] ?? [], $att_cls[$csid] ?? [], $grade_bands, $arabic_mode, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, (int) $csid));
+                            $csid_int = (int) $csid;
+                            $cres = rc_student_result_mode($defs, $marks_cls[$csid] ?? [], $att_cls[$csid] ?? [], $grade_bands, $arabic_mode, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, $csid_int));
+                            $c_subj_marks = [];
                             foreach ($cres['subject_rows'] as $csr) {
                                 if (!empty($csr['not_taken'])) { continue; }
                                 $cs_sid = (int) $csr['subject_id'];
                                 $cs_obt = (float) ($csr['obtained'] ?? 0);
+                                $c_subj_marks[$cs_sid] = $cs_obt;
                                 if (!isset($subject_highest_map[$cs_sid]) || $cs_obt > $subject_highest_map[$cs_sid]) {
                                     $subject_highest_map[$cs_sid] = $cs_obt;
                                 }
                             }
-                            $totals[$csid] = ['total' => $cres['obtained_total'], 'gpa' => $cres['overall_gpa'], 'fail' => $cres['overall_fail'],
-                                              'a_total' => $cres['arabic']['obtained_total'] ?? null, 'a_fail' => $cres['arabic']['fail'] ?? false];
+                            $a_subj_marks = [];
+                            if (!empty($cres['arabic']['rows'])) {
+                                foreach ($cres['arabic']['rows'] as $acr) {
+                                    if (!empty($acr['not_taken'])) { continue; }
+                                    $ac_sid = (int) $acr['subject_id'];
+                                    $ac_obt = (float) ($acr['obtained'] ?? 0);
+                                    $a_subj_marks[$ac_sid] = $ac_obt;
+                                    $c_subj_marks[$ac_sid] = $ac_obt;
+                                }
+                            }
+                            $totals[$csid_int] = [
+                                'total' => (float) $cres['obtained_total'],
+                                'gpa'   => (float) $cres['overall_gpa'],
+                                'fail'  => (bool) $cres['overall_fail'],
+                                'subject_marks' => $c_subj_marks,
+                                'a_total' => $cres['arabic']['obtained_total'] ?? null,
+                                'a_gpa'   => (float) ($cres['arabic']['gp'] ?? 0.0),
+                                'a_fail'  => (bool) ($cres['arabic']['fail'] ?? false),
+                                'a_subj_marks' => $a_subj_marks,
+                            ];
                         }
                         if ($show_merit) {
                             $class_total_count = count($totals);
                             $passed = array_filter($totals, fn($t) => !$t['fail']);
                             $class_pass_count = count($passed);
                             $class_fail_count = $class_total_count - $class_pass_count;
-                            $rank_key = $RC_RANK_BY_MARKS ? 'total' : 'gpa';
-                            uasort($passed, fn($a, $b) => $b[$rank_key] <=> $a[$rank_key]);
-                            $rank = 1; $prev_val = null; $prev_rank = 1;
-                            foreach ($passed as $csid => $t) {
-                                if ($prev_val !== null && $t[$rank_key] === $prev_val) { $assigned = $prev_rank; } else { $assigned = $rank; $prev_rank = $rank; }
-                                if ($csid === $sid_target) { $class_position = $assigned; }
-                                $prev_val = $t[$rank_key];
-                                $rank++;
+
+                            // Main Class Merit (NOT split by arabic_department / arabic_class) — shared GPA -> Total -> Tie-Breakers
+                            $students_for_merit = [];
+                            foreach ($passed as $csid_m => $t) {
+                                $students_for_merit[] = [
+                                    'id' => (int) $csid_m,
+                                    'gpa' => $t['gpa'],
+                                    'total' => $t['total'],
+                                    'subject_marks' => $t['subject_marks'],
+                                ];
                             }
+                            $merit_map = rc_build_merit_map($pdo, $students_for_merit, $f_session_id, (int) $stu_row['class_id']);
+                            if (isset($merit_map[(int) $sid_target])) {
+                                $class_position = (int) $merit_map[(int) $sid_target];
+                            }
+
                             if (!empty($result['arabic'])) {
-                                $ar_pass = array_filter($totals, fn($t) => $t['a_total'] !== null && !$t['a_fail']);
-                                uasort($ar_pass, fn($a, $b) => $b['a_total'] <=> $a['a_total']);
-                                $ar_rank = 1; $ar_prev = null; $ar_prev_rank = 1;
-                                foreach ($ar_pass as $csid => $t) {
-                                    $ar_assigned = ($ar_prev !== null && $t['a_total'] === $ar_prev) ? $ar_prev_rank : $ar_rank;
-                                    if ($ar_assigned === $ar_rank) { $ar_prev_rank = $ar_rank; }
-                                    if ($csid === $sid_target) { $arabic_position = $ar_assigned; }
-                                    $ar_prev = $t['a_total'];
-                                    $ar_rank++;
+                                $tgt_ar_cls  = trim((string) ($stu_row['arabic_class'] ?? '')) ?: 'ALL';
+                                $tgt_ar_dept = trim((string) ($stu_row['arabic_department'] ?? '')) ?: 'ALL';
+                                $tgt_ar_key  = $tgt_ar_cls . '|' . $tgt_ar_dept;
+                                $ar_for_merit = [];
+                                foreach ($totals as $csid_a => $t) {
+                                    if ($t['a_total'] === null || $t['a_fail']) { continue; }
+                                    $cm_a = $cls_ar_meta[(int) $csid_a] ?? ['dept' => '', 'class' => ''];
+                                    $c_ar_key = ($cm_a['class'] !== '' ? $cm_a['class'] : 'ALL') . '|' . ($cm_a['dept'] !== '' ? $cm_a['dept'] : 'ALL');
+                                    if ($c_ar_key !== $tgt_ar_key) { continue; }
+                                    $ar_for_merit[] = [
+                                        'id' => (int) $csid_a,
+                                        'gpa' => $t['a_gpa'],
+                                        'total' => (float) $t['a_total'],
+                                        'subject_marks' => $t['a_subj_marks'],
+                                    ];
+                                }
+                                $arabic_pos_map = rc_build_merit_map($pdo, $ar_for_merit, $f_session_id, (int) $stu_row['class_id']);
+                                if (isset($arabic_pos_map[(int) $sid_target])) {
+                                    $arabic_position = (int) $arabic_pos_map[(int) $sid_target];
                                 }
                             }
                         }
@@ -398,7 +447,7 @@ if ($searched && $f_class_id && $f_term_id) {
                     'subject_highest' => $subject_highest_map,
                     'present_days' => $present_days, 'absent_days' => $absent_days, 'working_days' => $working_days,
                     'arabic_position' => $arabic_position,
-                    'comp' => $rc_comp, 'comp_marks' => $marks_all[$sid_target] ?? [],
+                    'comp' => $rc_comp, 'comp_defs' => $defs, 'comp_marks' => $marks_all[$sid_target] ?? [],
                     'marks_orig' => $marks_orig[$sid_target] ?? [], 'att_orig' => $att_orig[$sid_target] ?? [],
                     'class_position' => $class_position, 'class_total_count' => $class_total_count,
                     'class_pass_count' => $class_pass_count, 'class_fail_count' => $class_fail_count,
@@ -812,8 +861,30 @@ if ($searched) {
             $student = $rep['student'];
             $subject_rows = $rep['subject_rows'];
             $rc_comp_r = $rep['comp'] ?? null; $rc_cm = $rep['comp_marks'] ?? [];
+            $rc_comp_defs = $rep['comp_defs'] ?? $defs ?? [];
             $rc_comp_w = [];
-            if ($rc_comp_r) { foreach ($rc_comp_r['subs'] as $rc_s) { $rc_comp_w[-(1000 + $rc_s['id'])] = $rc_s['weight']; } $rc_comp_w[-1] = $rc_comp_r['own_w']; $rc_comp_w[-2] = $rc_comp_r['formative_w']; }
+            $rc_comp_mixed = [];
+            if ($rc_comp_r) {
+                foreach ($rc_comp_r['subs'] as $rc_s) { $rc_comp_w[-(1000 + $rc_s['id'])] = $rc_s['weight']; }
+                $rc_comp_w[-1] = $rc_comp_r['own_w'];
+                $rc_comp_w[-2] = $rc_comp_r['formative_w'];
+                foreach ($rc_comp_r['order'] as $rc_k) {
+                    $seen_w = [];
+                    foreach ($subject_rows as $sr_chk) {
+                        $sid_chk = (int) $sr_chk['subject_id'];
+                        if (isset($rc_comp_defs[$sid_chk]['parts'][$rc_k])) {
+                            $w_chk = (float) $rc_comp_defs[$sid_chk]['parts'][$rc_k]['full_mark_exam'];
+                            if ($w_chk > 0) { $seen_w[(string) round($w_chk, 2)] = $w_chk; }
+                        }
+                    }
+                    if (count($seen_w) === 1) {
+                        $rc_comp_w[$rc_k] = (float) reset($seen_w);
+                        $rc_comp_mixed[$rc_k] = false;
+                    } else {
+                        $rc_comp_mixed[$rc_k] = count($seen_w) > 1;
+                    }
+                }
+            }
             $overall_gpa = $rep['overall_gpa'];
             $overall_gl = $rep['overall_gl'];
             $overall_fail = $rep['overall_fail'];
@@ -943,7 +1014,7 @@ if ($searched) {
                         <th style="width:50px;">Sl.</th>
                         <th>Name of Subjects</th>
                         <?php if ($rc_comp_r): foreach ($rc_comp_r['order'] as $rc_k): ?>
-                        <th style="width:90px;"><?php echo rcv($rc_comp_r['labels'][$rc_k]); ?><br><small>(<?php echo rcv(rtrim(rtrim(number_format((float) ($rc_comp_w[$rc_k] ?? 0), 2), '0'), '.')); ?>)</small></th>
+                        <th style="width:90px;"><?php echo rcv($rc_comp_r['labels'][$rc_k]); ?><br><small>(<?php echo rcv(rtrim(rtrim(number_format((float) ($rc_comp_w[$rc_k] ?? 0), 2), '0'), '.')); ?><?php echo !empty($rc_comp_mixed[$rc_k]) ? '%' : ''; ?>)</small></th>
                         <?php endforeach; endif; ?>
                         <th style="width:120px;">Marks Obtained</th>
                         <?php if ($RC_SUBJ_GL): ?><th style="width:110px;">Letter Grade</th><?php endif; ?>
@@ -959,8 +1030,20 @@ if ($searched) {
                         <tr>
                             <td><?php echo (int) $sr['sl']; ?></td>
                             <td><?php echo rcv($sr['name']); ?></td>
-                            <?php if ($rc_comp_r): foreach ($rc_comp_r['order'] as $rc_k): $rc_v = $rc_cm[$sr['subject_id']][$rc_k] ?? null; ?>
-                            <td><?php echo $rc_v === null ? '-' : rcv(rtrim(rtrim(number_format((float) $rc_v, 2), '0'), '.')); ?></td>
+                            <?php if ($rc_comp_r): foreach ($rc_comp_r['order'] as $rc_k):
+                                $rc_v = $rc_cm[$sr['subject_id']][$rc_k] ?? null;
+                                $rc_cell_full = $rc_comp_defs[$sr['subject_id']]['parts'][$rc_k]['full_mark_exam'] ?? null;
+                            ?>
+                            <td><?php
+                                if ($rc_v === null) {
+                                    echo '-';
+                                } else {
+                                    echo rcv(rtrim(rtrim(number_format((float) $rc_v, 2), '0'), '.'));
+                                    if (!empty($rc_comp_mixed[$rc_k]) && $rc_cell_full !== null && (float) $rc_cell_full > 0) {
+                                        echo ' <small class="text-muted">/ ' . rcv(rtrim(rtrim(number_format((float) $rc_cell_full, 2), '0'), '.')) . '</small>';
+                                    }
+                                }
+                            ?></td>
                             <?php endforeach; endif; ?>
                             <td><?php echo rcv(rtrim(rtrim(number_format($sr['obtained'], 2), '0'), '.')); ?> / <?php echo rcv(rtrim(rtrim(number_format($sr['full'], 2), '0'), '.')); ?></td>
                             <?php if ($RC_SUBJ_GL): ?>
