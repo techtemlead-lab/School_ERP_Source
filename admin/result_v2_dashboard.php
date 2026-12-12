@@ -1,6 +1,7 @@
 <?php
 // admin/result_v2_dashboard.php - Result Module > Result Studio (4-Step Guided Hub)
 require_once __DIR__ . '/../config/result_v2_engine.php';
+require_once __DIR__ . '/partials/result_v2_ui.php';
 
 rv2_ensure_schema($pdo);
 $current_session = $pdo->query("SELECT id, session_name FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
@@ -68,19 +69,54 @@ if ($sid > 0) {
     } catch (Throwable $e) {}
 }
 ?>
+<?php rv2_render_top_nav('result_v2_dashboard', $sname, ['strict_gate' => $strict_gate]); ?>
+
+<div class="row g-3 mb-4">
+    <div class="col-6 col-md-3">
+        <div class="rv2-kpi-card d-flex align-items-center gap-3">
+            <span class="rv2-kpi-icon" style="background:#dbeafe;color:#1d4ed8;"><i class="fa-solid fa-calendar-days"></i></span>
+            <div>
+                <div class="small text-muted">Active Terms</div>
+                <div class="fs-4 fw-bold text-dark"><?php echo $stats['terms']; ?></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="rv2-kpi-card d-flex align-items-center gap-3">
+            <span class="rv2-kpi-icon" style="background:#ccfbf1;color:#0f766e;"><i class="fa-solid fa-diagram-project"></i></span>
+            <div>
+                <div class="small text-muted">Exam Blueprints</div>
+                <div class="fs-4 fw-bold text-dark"><?php echo $stats['blueprints']; ?></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="rv2-kpi-card d-flex align-items-center gap-3">
+            <span class="rv2-kpi-icon" style="background:#dcfce7;color:#15803d;"><i class="fa-solid fa-check-to-slot"></i></span>
+            <div>
+                <div class="small text-muted">Marks Saved</div>
+                <div class="fs-4 fw-bold text-dark"><?php echo number_format($stats['marks_count']); ?></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="rv2-kpi-card d-flex align-items-center gap-3">
+            <span class="rv2-kpi-icon" style="background:#fef3c7;color:#b45309;"><i class="fa-solid fa-globe"></i></span>
+            <div>
+                <div class="small text-muted">Published Terms</div>
+                <div class="fs-4 fw-bold text-dark"><?php echo $stats['published']; ?></div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div class="card-custom mb-4">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
         <div>
-            <h4 class="fw-bold text-primary mb-1"><i class="fa-solid fa-award me-2"></i>Result Studio (Unified Engine)</h4>
+            <h5 class="fw-bold text-dark mb-1"><i class="fa-solid fa-route me-2 text-primary"></i>4-Step Guided Result Workflow</h5>
             <div class="text-muted small">
-                Active Session: <span class="badge bg-primary"><?php echo rv2d($sname); ?></span>
-                &nbsp;|&nbsp; Active Theme: <span class="badge bg-info text-dark"><?php echo rv2d($active_tpl); ?></span>
-                &nbsp;|&nbsp; Eligibility/Attendance Gate:
-                <?php if ($strict_gate): ?>
-                    <span class="badge bg-warning text-dark">Strict (Required)</span>
-                <?php else: ?>
-                    <span class="badge bg-success">Simplified (Direct Entry Allowed)</span>
-                <?php endif; ?>
+                Active Theme: <span class="badge bg-info text-dark"><?php echo rv2d($active_tpl); ?></span>
+                &nbsp;|&nbsp; Components: <span class="badge bg-secondary"><?php echo $stats['components']; ?></span>
             </div>
         </div>
         <div class="d-flex flex-wrap gap-2">
@@ -93,49 +129,63 @@ if ($sid > 0) {
     <!-- 4-Step Guided Workflow -->
     <div class="row g-3 mt-1">
         <div class="col-md-3">
-            <div class="border rounded-3 p-3 h-100 bg-light">
-                <div class="d-flex justify-content-between align-items-center mb-2">
-                    <span class="badge rounded-pill bg-primary">Step 1</span>
-                    <span class="small text-muted"><?php echo $stats['terms']; ?> Terms · <?php echo $stats['blueprints']; ?> Blueprints</span>
+            <div class="rv2-step-card">
+                <div>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="badge rounded-pill bg-primary">Step 1</span>
+                        <span class="badge <?php echo $stats['blueprints'] > 0 ? 'bg-success-subtle text-success' : 'bg-warning-subtle text-dark'; ?>">
+                            <?php echo $stats['blueprints'] > 0 ? 'Configured' : 'Pending'; ?>
+                        </span>
+                    </div>
+                    <h6 class="fw-bold mb-1">Exam &amp; Mark Setup</h6>
+                    <p class="small text-muted mb-3">টার্ম, কাস্টম কলাম (Written/Oral/Formative/Monthly Auto) এবং প্রিসেট বা কাস্টম মার্ক বণ্টন সেট করুন।</p>
                 </div>
-                <h6 class="fw-bold mb-1">Exam &amp; Mark Setup</h6>
-                <p class="small text-muted mb-3">টার্ম, কাস্টম কলাম (Written/Oral/Formative/Monthly Auto) এবং প্রিসেট বা কাস্টম মার্ক বণ্টন সেট করুন।</p>
-                <a href="index.php?page=result_v2_setup" class="btn btn-sm btn-outline-primary w-100">Open Setup Hub</a>
+                <a href="index.php?page=result_v2_setup" class="btn btn-sm btn-outline-primary w-100 fw-semibold">Open Setup Hub</a>
             </div>
         </div>
         <div class="col-md-3">
-            <div class="border rounded-3 p-3 h-100 bg-light">
-                <div class="d-flex justify-content-between align-items-center mb-2">
-                    <span class="badge rounded-pill bg-success">Step 2</span>
-                    <span class="small text-muted"><?php echo $stats['marks_count']; ?> Marks Saved</span>
+            <div class="rv2-step-card">
+                <div>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="badge rounded-pill bg-success">Step 2</span>
+                        <span class="badge <?php echo $stats['marks_count'] > 0 ? 'bg-success-subtle text-success' : 'bg-secondary-subtle text-dark'; ?>">
+                            <?php echo $stats['marks_count']; ?> Saved
+                        </span>
+                    </div>
+                    <h6 class="fw-bold mb-1">Unified Marks Entry</h6>
+                    <p class="small text-muted mb-3">একই গ্রিডে সব কম্পোনেন্টের মার্ক এন্ট্রি, অটো-মাসিক ৫০% সিঙ্ক ও সরাসরি Absent মার্কিং।</p>
                 </div>
-                <h6 class="fw-bold mb-1">Unified Marks Entry</h6>
-                <p class="small text-muted mb-3">একই গ্রিডে সব কম্পোনেন্টের মার্ক এন্ট্রি, অটো-মাসিক ৫০% সিঙ্ক ও সরাসরি Absent মার্কিং।</p>
-                <a href="index.php?page=result_v2_marks_entry" class="btn btn-sm btn-outline-success w-100">Open Marks Entry</a>
+                <a href="index.php?page=result_v2_marks_entry" class="btn btn-sm btn-outline-success w-100 fw-semibold">Open Marks Entry</a>
             </div>
         </div>
         <div class="col-md-3">
-            <div class="border rounded-3 p-3 h-100 bg-light">
-                <div class="d-flex justify-content-between align-items-center mb-2">
-                    <span class="badge rounded-pill bg-info text-dark">Step 3</span>
-                    <span class="small text-muted">Admit / Seat / Sheets</span>
+            <div class="rv2-step-card">
+                <div>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="badge rounded-pill bg-info text-dark">Step 3</span>
+                        <span class="badge bg-light text-dark border">Admit / Seat</span>
+                    </div>
+                    <h6 class="fw-bold mb-1">Exam Operations</h6>
+                    <p class="small text-muted mb-3">রুটিন, অ্যাডমিট কার্ড, সিট প্ল্যান, ব্ল্যাংক শিট এবং ঐচ্ছিক Eligibility/Attendance ও Exam Fee।</p>
                 </div>
-                <h6 class="fw-bold mb-1">Exam Operations</h6>
-                <p class="small text-muted mb-3">রুটিন, অ্যাডমিট কার্ড, সিট প্ল্যান, ব্ল্যাংক শিট এবং ঐচ্ছিক Eligibility/Attendance ও Exam Fee।</p>
-                <a href="index.php?page=result_v2_operations" class="btn btn-sm btn-outline-info text-dark w-100">Open Operations</a>
+                <a href="index.php?page=result_v2_operations" class="btn btn-sm btn-outline-info text-dark w-100 fw-semibold">Open Operations</a>
             </div>
         </div>
         <div class="col-md-3">
-            <div class="border rounded-3 p-3 h-100 bg-light">
-                <div class="d-flex justify-content-between align-items-center mb-2">
-                    <span class="badge rounded-pill bg-dark">Step 4</span>
-                    <span class="small text-muted"><?php echo $stats['published']; ?> Published</span>
+            <div class="rv2-step-card">
+                <div>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="badge rounded-pill bg-dark">Step 4</span>
+                        <span class="badge <?php echo $stats['published'] > 0 ? 'bg-success-subtle text-success' : 'bg-light text-dark border'; ?>">
+                            <?php echo $stats['published']; ?> Published
+                        </span>
+                    </div>
+                    <h6 class="fw-bold mb-1">Reports, Theme &amp; Publish</h6>
+                    <p class="small text-muted mb-3">কাস্টম রেজাল্ট থিম, রিপোর্ট কার্ড, ট্যাবুলেশন শিট, মেরিট লিস্ট (আরবি আলাদা সহ) ও Bulk PDF।</p>
                 </div>
-                <h6 class="fw-bold mb-1">Reports, Theme &amp; Publish</h6>
-                <p class="small text-muted mb-3">কাস্টম রেজাল্ট থিম, রিপোর্ট কার্ড, ট্যাবুলেশন শিট, মেরিট লিস্ট (আরবি আলাদা সহ) ও Bulk PDF।</p>
                 <div class="d-flex gap-2">
-                    <a href="index.php?page=result_v2_reports" class="btn btn-sm btn-outline-dark flex-fill">Reports</a>
-                    <a href="index.php?page=result_v2_theme" class="btn btn-sm btn-outline-secondary flex-fill">Theme</a>
+                    <a href="index.php?page=result_v2_reports" class="btn btn-sm btn-outline-dark flex-fill fw-semibold">Reports</a>
+                    <a href="index.php?page=result_v2_theme" class="btn btn-sm btn-outline-secondary flex-fill fw-semibold">Theme</a>
                 </div>
             </div>
         </div>
@@ -150,9 +200,12 @@ if ($sid > 0) {
 <?php endif; ?>
 
 <div class="card-custom">
-    <div class="d-flex justify-content-between align-items-center mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <h5 class="fw-bold mb-0"><i class="fa-solid fa-diagram-project me-2 text-primary"></i>Configured Exam Blueprints (<?php echo rv2d($sname); ?>)</h5>
-        <a href="index.php?page=result_v2_setup&tab=blueprint" class="btn btn-sm btn-primary">+ New / Edit Blueprint</a>
+        <div class="d-flex gap-2 align-items-center">
+            <input type="search" id="rv2BpSearch" class="form-control form-control-sm" style="width:200px;" placeholder="Term বা Class খুঁজুন...">
+            <a href="index.php?page=result_v2_setup&tab=blueprint" class="btn btn-sm btn-primary fw-bold">+ New / Edit Blueprint</a>
+        </div>
     </div>
     <?php if (!$blueprints): ?>
         <div class="text-center text-muted py-4">
@@ -160,7 +213,7 @@ if ($sid > 0) {
         </div>
     <?php else: ?>
         <div class="table-responsive">
-            <table class="table table-bordered table-hover align-middle mb-0">
+            <table class="table table-bordered table-hover align-middle mb-0" id="rv2BpTable">
                 <thead class="table-light">
                     <tr>
                         <th>Exam Term</th>
@@ -172,16 +225,19 @@ if ($sid > 0) {
                     </tr>
                 </thead>
                 <tbody>
-                    <?php foreach ($blueprints as $bp): ?>
-                        <tr>
+                    <?php foreach ($blueprints as $bp):
+                        $bpBlob = mb_strtolower($bp['term_name'] . ' ' . $bp['class_name'] . ' ' . $bp['exam_type_key'], 'UTF-8');
+                    ?>
+                        <tr data-search="<?php echo rv2d($bpBlob); ?>">
                             <td class="fw-bold"><?php echo rv2d($bp['term_name']); ?></td>
                             <td><?php echo rv2d($bp['class_name']); ?></td>
                             <td><span class="badge bg-secondary"><?php echo rv2d($bp['exam_type_key']); ?></span></td>
                             <td><?php echo (int) $bp['subj_cnt']; ?> Subjects</td>
                             <td><span class="badge bg-light text-dark border"><?php echo rv2d($bp['arabic_mode']); ?></span></td>
-                            <td class="text-end">
+                            <td class="text-end text-nowrap">
                                 <a href="index.php?page=result_v2_setup&tab=blueprint&term_id=<?php echo (int) $bp['term_id']; ?>&class_id=<?php echo (int) $bp['class_id']; ?>" class="btn btn-sm btn-outline-primary">Edit Marks</a>
                                 <a href="index.php?page=result_v2_marks_entry&term_id=<?php echo (int) $bp['term_id']; ?>&class_id=<?php echo (int) $bp['class_id']; ?>" class="btn btn-sm btn-outline-success">Enter Marks</a>
+                                <a href="index.php?page=result_tabulation_sheet&term_id=<?php echo (int) $bp['term_id']; ?>&class_id=<?php echo (int) $bp['class_id']; ?>" class="btn btn-sm btn-outline-info text-dark">Tabulation</a>
                                 <a href="index.php?page=result_students_report_card&term_id=<?php echo (int) $bp['term_id']; ?>&class_id=<?php echo (int) $bp['class_id']; ?>" class="btn btn-sm btn-outline-dark">Report Card</a>
                             </td>
                         </tr>
@@ -189,5 +245,17 @@ if ($sid > 0) {
                 </tbody>
             </table>
         </div>
+        <script>
+        (function(){
+            var s = document.getElementById('rv2BpSearch');
+            if (!s) return;
+            s.addEventListener('input', function(){
+                var q = s.value.toLowerCase().trim();
+                document.querySelectorAll('#rv2BpTable tbody tr').forEach(function(tr){
+                    tr.style.display = (!q || (tr.getAttribute('data-search') || '').indexOf(q) !== -1) ? '' : 'none';
+                });
+            });
+        })();
+        </script>
     <?php endif; ?>
 </div>
