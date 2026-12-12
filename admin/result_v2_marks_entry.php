@@ -7,6 +7,7 @@ erp_portal_require_role($pdo, $result_portal_role, 'result_marks_entry_subject')
 require_once __DIR__ . '/../config/result_v2_engine.php';
 require_once __DIR__ . '/../config/exam_att_grid.php';
 require_once __DIR__ . '/../config/subject_religion.php';
+require_once __DIR__ . '/partials/result_v2_ui.php';
 
 rv2_ensure_schema($pdo);
 $is_teacher_ctx = ($result_portal_role === 'teacher');
@@ -444,11 +445,12 @@ foreach ($grid_cols as $gc) {
     if ($gc['source_type'] !== 'manual') { $has_auto_col = true; }
 }
 ?>
+<?php rv2_render_top_nav('result_v2_marks_entry', $current_session['session_name'] ?? '', ['is_teacher' => $is_teacher_ctx]); ?>
 <div class="card-custom">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
-            <h4 class="fw-bold text-primary mb-0"><i class="fa-solid fa-pen-to-square me-2"></i>Unified Marks Entry</h4>
-            <div class="text-muted small">একই স্ক্রিনে সব কম্পোনেন্ট (Written/Oral/Formative/Monthly Auto) এন্ট্রি ও অনুপস্থিতি মার্কিং</div>
+            <h5 class="fw-bold text-dark mb-0"><i class="fa-solid fa-pen-to-square me-2 text-success"></i>Unified Marks Entry</h5>
+            <div class="text-muted small">একই স্ক্রিনে সব কম্পোনেন্ট (Written/Oral/Formative/Monthly Auto) এন্ট্রি · Enter বা ↑/↓ দিয়ে পরের শিক্ষার্থীতে যান</div>
         </div>
         <?php if (!$is_teacher_ctx): ?>
             <div class="d-flex flex-wrap gap-2">
@@ -569,15 +571,19 @@ foreach ($grid_cols as $gc) {
                 <div class="small text-muted">
                     Total Students: <strong><?php echo count($students); ?></strong>
                     &nbsp;|&nbsp; Subject Full Mark: <strong><?php echo rv2m_num($total_max); ?></strong>
+                    <span id="rv2DirtyBadge" class="badge bg-warning text-dark ms-2 d-none">Unsaved Changes</span>
                 </div>
-                <?php if ($has_auto_col): ?>
-                    <button type="submit" name="sync_auto_marks" class="btn btn-sm btn-outline-info text-dark fw-bold">
-                        <i class="fa-solid fa-rotate me-1"></i>Sync Auto-Pull Marks Now
-                    </button>
-                <?php endif; ?>
+                <div class="d-flex flex-wrap gap-2 align-items-center">
+                    <input type="search" id="rv2StuSearch" class="form-control form-control-sm" style="width:200px;" placeholder="Roll বা নাম খুঁজুন...">
+                    <?php if ($has_auto_col): ?>
+                        <button type="submit" name="sync_auto_marks" class="btn btn-sm btn-outline-info text-dark fw-bold">
+                            <i class="fa-solid fa-rotate me-1"></i>Sync Auto-Pull Marks Now
+                        </button>
+                    <?php endif; ?>
+                </div>
             </div>
 
-            <div class="table-responsive">
+            <div class="rv2-grid-wrap">
                 <table class="table table-bordered table-hover align-middle mb-0" id="rv2EntryTable">
                     <thead class="table-light">
                         <tr>
@@ -669,7 +675,10 @@ foreach ($grid_cols as $gc) {
                 </table>
             </div>
 
-            <div class="d-flex justify-content-center mt-4">
+            <div class="rv2-sticky-save d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
+                <div class="small text-muted">
+                    <i class="fa-regular fa-keyboard me-1"></i> টিপস: <strong>Enter</strong> বা <strong>↓ / ↑</strong> চেপে দ্রুত নিচের শিক্ষার্থীর ঘরে যান।
+                </div>
                 <button type="submit" name="save_unified_marks" class="btn btn-primary px-5 fw-bold">
                     <i class="fa-solid fa-floppy-disk me-1"></i>Save Unified Marks
                 </button>
@@ -680,6 +689,8 @@ foreach ($grid_cols as $gc) {
         (function() {
             var totalMax = <?php echo json_encode((float) $total_max); ?>;
             var bands = <?php echo json_encode(array_map(static fn($b) => ['gl' => $b['grade_letter'], 'from' => (float) $b['mark_from'], 'to' => (float) $b['mark_to']], $grade_bands)); ?>;
+            var dirtyBadge = document.getElementById('rv2DirtyBadge');
+            function markDirty() { if (dirtyBadge) dirtyBadge.classList.remove('d-none'); }
             function findGrade(pct) {
                 for (var i = 0; i < bands.length; i++) {
                     if (pct >= bands[i].from && pct <= bands[i].to) return bands[i].gl;
@@ -712,13 +723,37 @@ foreach ($grid_cols as $gc) {
                 totCell.textContent = any ? (Math.round(sum * 100) / 100) : '—';
                 grCell.textContent = (any && totalMax > 0 && bands.length) ? findGrade((sum / totalMax) * 100) : '—';
             }
-            document.querySelectorAll('#rv2EntryTable tbody tr').forEach(function(tr) {
+            var rows = Array.prototype.slice.call(document.querySelectorAll('#rv2EntryTable tbody tr'));
+            rows.forEach(function(tr, rIdx) {
                 var cb = tr.querySelector('.rv2-absent-cb');
-                if (cb) cb.addEventListener('change', function() { updateRow(tr); });
-                tr.querySelectorAll('.rv2-mark-inp').forEach(function(inp) {
-                    if (!inp.readOnly) inp.addEventListener('input', function() { updateRow(tr); });
+                if (cb) cb.addEventListener('change', function() { updateRow(tr); markDirty(); });
+                var colInps = Array.prototype.slice.call(tr.querySelectorAll('.rv2-mark-inp'));
+                colInps.forEach(function(inp, cIdx) {
+                    if (inp.readOnly) return;
+                    inp.addEventListener('input', function() { updateRow(tr); markDirty(); });
+                    inp.addEventListener('keydown', function(e) {
+                        if (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            var step = (e.key === 'ArrowUp') ? -1 : 1;
+                            for (var nr = rIdx + step; nr >= 0 && nr < rows.length; nr += step) {
+                                if (rows[nr].style.display === 'none') continue;
+                                var target = rows[nr].querySelectorAll('.rv2-mark-inp')[cIdx];
+                                if (target && !target.disabled && !target.readOnly) { target.focus(); target.select(); break; }
+                            }
+                        }
+                    });
                 });
             });
+            var searchInp = document.getElementById('rv2StuSearch');
+            if (searchInp) {
+                searchInp.addEventListener('input', function() {
+                    var q = searchInp.value.toLowerCase().trim();
+                    rows.forEach(function(tr) {
+                        var txt = (tr.textContent || '').toLowerCase();
+                        tr.style.display = (!q || txt.indexOf(q) !== -1) ? '' : 'none';
+                    });
+                });
+            }
         })();
         </script>
     <?php endif; ?>

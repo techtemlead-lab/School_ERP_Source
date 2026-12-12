@@ -1,6 +1,7 @@
 <?php
 // admin/result_v2_theme.php - Custom Result Theme & Settings Studio
 require_once __DIR__ . '/../config/result_v2_engine.php';
+require_once __DIR__ . '/partials/result_v2_ui.php';
 
 rv2_ensure_schema($pdo);
 $current_session = $pdo->query("SELECT id, session_name FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
@@ -116,15 +117,15 @@ foreach ($avail as $ck => $meta) {
 }
 $sel_set = array_flip($sel_cols);
 ?>
+<?php rv2_render_top_nav('result_v2_theme', $current_session['session_name'] ?? '', ['strict_gate' => !empty($s['strict_elig_att_gate'])]); ?>
 <div class="card-custom">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
-            <h4 class="fw-bold text-primary mb-0"><i class="fa-solid fa-palette me-2"></i>Custom Result Theme &amp; Settings Studio</h4>
+            <h5 class="fw-bold text-dark mb-0"><i class="fa-solid fa-palette me-2 text-primary"></i>Custom Result Theme &amp; Settings Studio</h5>
             <div class="text-muted small">প্রতিষ্ঠানের নিজস্ব চাহিদা অনুযায়ী কলাম, থিম, গ্রেডিং, আরবি ব্লক ও ফিচার On/Off কাস্টমাইজ করুন</div>
         </div>
         <div class="d-flex gap-2">
-            <a href="index.php?page=result_v2_dashboard" class="btn btn-sm btn-outline-secondary">Result Studio</a>
-            <a href="index.php?page=result_students_report_card" class="btn btn-sm btn-outline-dark">Preview Report Card</a>
+            <a href="index.php?page=result_students_report_card" class="btn btn-sm btn-outline-dark fw-bold"><i class="fa-solid fa-file-lines me-1"></i>Preview Report Card</a>
         </div>
     </div>
 
@@ -201,24 +202,33 @@ $sel_set = array_flip($sel_cols);
                         <?php endforeach; ?>
                     </div>
 
-                    <!-- Live Column Preview -->
-                    <div class="small fw-bold mb-1">Live Table Header Preview:</div>
-                    <div class="table-responsive">
-                        <table class="table table-sm table-bordered mb-0 text-center" id="rv2PreviewTbl">
-                            <thead style="background:<?php echo rv2t($s['table_header_color'] ?? '#1e3a8a'); ?>;color:#fff;">
-                                <tr id="rv2PreviewRow">
-                                    <th>Sl</th>
-                                    <th>Subject</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr>
-                                    <td>1</td>
-                                    <td class="text-start">Bangla</td>
-                                    <td colspan="12" class="text-muted small">Preview columns update live</td>
-                                </tr>
-                            </tbody>
-                        </table>
+                    <!-- Live Mini Report Card Preview -->
+                    <div class="small fw-bold mb-1">Live Mini Report Card Preview:</div>
+                    <div class="rv2-preview-sheet p-2">
+                        <div class="d-flex justify-content-between align-items-center pb-2 mb-2 border-bottom">
+                            <div>
+                                <div class="fw-bold" id="rv2PrevInst" style="font-size:13px;color:<?php echo rv2t($s['institute_name_color'] ?? '#1e3a8a'); ?>;">Your School Name</div>
+                                <div class="text-muted" id="rv2PrevTpl" style="font-size:11px;"><?php echo rv2t($s['report_card_template'] ?? 'Custom Column Breakdown'); ?></div>
+                            </div>
+                            <span class="badge bg-success-subtle text-success border border-success-subtle" id="rv2PrevGpa" style="color:<?php echo rv2t($s['gpa_color'] ?? '#0f766e'); ?> !important;">GPA: 5.00 (A+)</span>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-bordered mb-0 text-center" id="rv2PreviewTbl" style="font-size:12px;">
+                                <thead id="rv2PreviewHead" style="background:<?php echo rv2t($s['table_header_color'] ?? '#1e3a8a'); ?>;color:#fff;">
+                                    <tr id="rv2PreviewRow">
+                                        <th>Sl</th>
+                                        <th>Subject</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td>1</td>
+                                        <td class="text-start">Bangla</td>
+                                        <td colspan="12" class="text-muted small">Selected columns update live</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -355,6 +365,15 @@ $sel_set = array_flip($sel_cols);
         }
     });
     list.addEventListener('change', refreshPreview);
+    var tplSel = document.getElementById('rv2TplSelect');
+    var pTpl = document.getElementById('rv2PrevTpl');
+    var pHead = document.getElementById('rv2PreviewHead');
+    var pInst = document.getElementById('rv2PrevInst');
+    var hdrInp = document.querySelector('input[name="table_header_color"]');
+    var instInp = document.querySelector('input[name="institute_name_color"]');
+    if (tplSel && pTpl) tplSel.addEventListener('change', function() { pTpl.textContent = tplSel.value; });
+    if (hdrInp && pHead) hdrInp.addEventListener('input', function() { pHead.style.background = hdrInp.value; });
+    if (instInp && pInst) instInp.addEventListener('input', function() { pInst.style.color = instInp.value; });
     refreshPreview();
 })();
 </script>

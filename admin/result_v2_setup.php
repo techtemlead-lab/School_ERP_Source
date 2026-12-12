@@ -1,6 +1,7 @@
 <?php
 // admin/result_v2_setup.php - Result Module > Exam & Mark Setup Hub (5 Tabs)
 require_once __DIR__ . '/../config/result_v2_engine.php';
+require_once __DIR__ . '/partials/result_v2_ui.php';
 
 rv2_ensure_schema($pdo);
 $current_session = $pdo->query("SELECT id, session_name FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
@@ -430,15 +431,15 @@ if ($tab === 'blueprint' && $sid > 0 && $sel_term_id > 0 && $sel_class_id > 0) {
     }
 }
 ?>
+<?php rv2_render_top_nav('result_v2_setup', $sname); ?>
 <div class="card-custom mb-3">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
-            <h4 class="fw-bold text-primary mb-0"><i class="fa-solid fa-sliders me-2"></i>Exam &amp; Mark Setup Hub</h4>
-            <div class="text-muted small">Active Session: <strong><?php echo rv2s($sname); ?></strong></div>
+            <h5 class="fw-bold text-dark mb-0"><i class="fa-solid fa-sliders me-2 text-primary"></i>Exam &amp; Mark Setup Hub</h5>
+            <div class="text-muted small">Active Session: <strong><?php echo rv2s($sname); ?></strong> · প্রিসেট বা কাস্টম কলাম সেটআপ করুন</div>
         </div>
         <div class="d-flex gap-2">
-            <a href="index.php?page=result_v2_dashboard" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-arrow-left me-1"></i>Result Studio</a>
-            <a href="index.php?page=result_v2_marks_entry" class="btn btn-sm btn-success"><i class="fa-solid fa-pen-to-square me-1"></i>Marks Entry</a>
+            <a href="index.php?page=result_v2_marks_entry" class="btn btn-sm btn-success fw-bold"><i class="fa-solid fa-pen-to-square me-1"></i>Marks Entry</a>
         </div>
     </div>
 
