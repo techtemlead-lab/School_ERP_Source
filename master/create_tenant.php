@@ -5,7 +5,7 @@ require_once __DIR__.'/../config/provisioning.php';
 masterRequireAccess($pdo_master,'create_tenant','add');
 ensureTenantSchoolPolicyColumn($pdo_master);
 $errors=[];$success=false;$manual_sql=null;$queued=false;
-$school_name=$school_code=$super_admin_username='';
+$school_name=$school_code=$custom_domain=$super_admin_username='';
 $policy = ($_SERVER['REQUEST_METHOD']??'GET')==='POST' && !empty($_POST['policy_submitted'])
     ? master_policy_from_post($_POST)
     : sp_default_policy();
@@ -13,7 +13,7 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
  if(!csrf_verify($_POST['csrf_token']??null))$errors[]='Invalid security token. Reload the form.';
  else try {
   $data=erp_tenant_payload($_POST);
-  $school_name=$data['school_name'];$school_code=$data['school_code'];$subdomain=$school_code;$super_admin_username=$data['super_admin_username'];
+  $school_name=$data['school_name'];$school_code=$data['school_code'];$custom_domain=(string)($data['custom_domain']??'');$subdomain=$school_code;$super_admin_username=$data['super_admin_username'];
   if(($_POST['db_mode']??'auto')==='auto'){
    $jobId=erp_queue_tenant($pdo_master,$data);$queued=true;$success=true;
    logActivity($pdo_master,null,'tenant_queued',$school_code.' job '.$jobId);
@@ -40,7 +40,8 @@ require_once __DIR__ . '/_layout_top.php';
             <div class="alert alert-success">
                 <h5>School setup <?php echo $queued?'queued':'complete'; ?></h5>
                 <p><?php echo erp_e($school_name); ?></p>
-                <p>School address: <code><?php echo erp_e($school_code.'.'.erp_primary_host()); ?></code></p>
+                <?php $display_host = ($custom_domain !== '' ? $custom_domain : $school_code . '.' . erp_base_domain()); ?>
+                <p>School address: <code><?php echo erp_e($display_host); ?></code></p>
                 <?php if($queued): ?><a href="provisioning.php">View setup status</a><?php endif; ?>
                 <p>An operator must configure an isolated school runtime, DNS and TLS before public access. Database provisioning alone does not publish the school.</p>
             </div>

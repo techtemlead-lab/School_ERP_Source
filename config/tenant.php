@@ -39,7 +39,7 @@ function resolve_tenant(PDO $pdo_master): array
 
         // ২) না মিললে সাবডোমেইন দিয়ে মেলানো (প্রথম অংশটা; www প্রিফিক্স থাকলে বাদ)
         if (!$tenant) {
-            $suffix = '.' . erp_primary_host();
+            $suffix = '.' . erp_base_domain();
             $sub = str_ends_with($hostNoWww, $suffix) ? substr($hostNoWww, 0, -strlen($suffix)) : '';
             if (str_contains($sub, '.')) $sub = '';
             if ($sub && $sub !== 'www') {
