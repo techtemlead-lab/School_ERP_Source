@@ -307,6 +307,7 @@ function perm_child_page_map(): array
         'result_v2_operations'             => 'result_exam_routine',
         'result_v2_reports'                => 'result_students_report_card',
         'result_v2_theme'                  => 'result_settings',
+        'website_directory'                => 'website_settings',
     ];
     return $map;
 }
