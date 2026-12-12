@@ -107,7 +107,7 @@ try {
     if ($customDomain !== '') {
         $baseUrl = 'https://' . preg_replace('#^https?://#i', '', rtrim($customDomain, '/'));
     } elseif ($subdomain !== '') {
-        $primary = preg_replace('/^www\./i', '', erp_primary_host());
+        $primary = erp_base_domain();
         $baseUrl = 'https://' . $subdomain . '.' . $primary;
     } else {
         http_response_code(500);
