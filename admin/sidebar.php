@@ -514,6 +514,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                 <li class="px-3 py-1 text-white-50" style="font-size:10.5px;letter-spacing:.4px;">Template: <strong><?php echo htmlspecialchars($sb_active_theme, ENT_QUOTES, 'UTF-8'); ?></strong></li>
                 <?php if (sb_page_ok($pdo, 'website_settings')): ?>
                     <li><a href="index.php?page=website_settings">Template, Theme Baker &amp; Avatars</a></li>
+                    <li><a href="index.php?page=website_directory">Teachers &amp; Staff Categories</a></li>
                 <?php endif; ?>
                 <?php if ($sb_notice_hub): ?>
                     <li><a href="index.php?page=<?php echo $sb_notice_hub; ?>">Notices<?php echo wt_template_has($sb_active_theme, 'sliders') ? ', Sliders' : ''; ?><?php echo wt_template_has($sb_active_theme, 'gallery') ? ' &amp; Gallery' : ''; ?></a></li>

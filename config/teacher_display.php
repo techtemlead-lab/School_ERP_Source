@@ -198,6 +198,73 @@ function td_filters(array $o): string
     return '<div class="teacher-filter-btns">' . $btns . '</div>';
 }
 
+function td_render_categorized(array $list, array $o, bool $with_badge, string $id = ''): string
+{
+    $empty = '<div class="tl-empty" style="grid-column:1/-1;text-align:center;color:#94a3b8;">' . htmlspecialchars(t('no_teacher_staff')) . '</div>';
+    if (!$list) {
+        return '<div class="teachers-grid"' . ($id ? ' id="' . $id . '"' : '') . '>' . $empty . '</div>';
+    }
+    $hasCats = false;
+    foreach ($list as $t) {
+        if (!empty($t['website_category_id']) && trim((string) ($t['category_name'] ?? '')) !== '') {
+            $hasCats = true;
+            break;
+        }
+    }
+    if (!$hasCats) {
+        $html = '<div class="teachers-grid"' . ($id ? ' id="' . $id . '"' : '') . '>';
+        foreach ($list as $t) $html .= td_card($t, $o, $with_badge);
+        return $html . '</div>';
+    }
+
+    $groups = [];
+    foreach ($list as $idx => $t) {
+        $cid = (!empty($t['website_category_id']) && trim((string) ($t['category_name'] ?? '')) !== '')
+            ? (int) $t['website_category_id']
+            : 0;
+        if (!isset($groups[$cid])) {
+            $groups[$cid] = [
+                'id'         => $cid,
+                'sort_order' => $cid > 0 ? (int) ($t['category_sort_order'] ?? 9999) : 999999,
+                'name'       => (string) ($t['category_name'] ?? ''),
+                'name_bn'    => (string) ($t['category_name_bn'] ?? ''),
+                'layout'     => (string) ($t['category_layout'] ?? 'grid'),
+                'items'      => [],
+            ];
+        }
+        $t['_orig_idx'] = $idx;
+        $groups[$cid]['items'][] = $t;
+    }
+
+    uasort($groups, function (array $a, array $b): int {
+        return ($a['sort_order'] <=> $b['sort_order']) ?: ($a['id'] <=> $b['id']);
+    });
+
+    $isBn = function_exists('current_lang') && current_lang() === 'bn';
+    $out = '<div class="td-categorized-wrap"' . ($id ? ' id="' . $id . '"' : '') . '>';
+    foreach ($groups as $g) {
+        usort($g['items'], function (array $a, array $b): int {
+            $ao = (int) ($a['website_cat_order'] ?? 0);
+            $bo = (int) ($b['website_cat_order'] ?? 0);
+            $ac = $ao > 0 ? 0 : 1;
+            $bc = $bo > 0 ? 0 : 1;
+            return ($ac <=> $bc) ?: ($ao <=> $bo) ?: ($a['_orig_idx'] <=> $b['_orig_idx']);
+        });
+        $title = $g['id'] > 0
+            ? (($isBn && trim($g['name_bn']) !== '') ? $g['name_bn'] : $g['name'])
+            : ($isBn ? 'অন্যান্য সদস্যবৃন্দ' : 'Other Members');
+        $gridCls = 'teachers-grid' . ($g['layout'] === 'spotlight' ? ' td-spotlight-row' : '');
+        $out .= '<section class="td-cat-section" data-cat-id="' . (int) $g['id'] . '">';
+        $out .= '<h4 class="td-cat-title">' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</h4>';
+        $out .= '<div class="' . $gridCls . '">';
+        foreach ($g['items'] as $t) {
+            $out .= td_card($t, $o, $with_badge);
+        }
+        $out .= '</div></section>';
+    }
+    return $out . '</div>';
+}
+
 /** গ্রিড(গুলো) + JS */
 function td_grids(array $teachers, array $o): string
 {
@@ -205,8 +272,11 @@ function td_grids(array $teachers, array $o): string
     $limit = (int) ($o['limit'] ?? 0);
     $cut = fn(array $a) => $limit > 0 ? array_slice($a, 0, $limit) : $a;
     $empty = '<div class="tl-empty" style="grid-column:1/-1;text-align:center;color:#94a3b8;">' . htmlspecialchars(t('no_teacher_staff')) . '</div>';
-    $grid = function (array $list, string $id = '') use ($o, $cut, $empty) {
+    $grid = function (array $list, string $id = '') use ($o, $cut, $limit, $empty) {
         $list = $cut($list);
+        if ($limit === 0) {
+            return td_render_categorized($list, $o, !empty($o['section_mode']), $id);
+        }
         $html = '<div class="teachers-grid"' . ($id ? ' id="' . $id . '"' : '') . '>';
         foreach ($list as $t) $html .= td_card($t, $o, !empty($o['section_mode']));
         return $html . ($list ? '' : $empty) . '</div>';
@@ -253,6 +323,12 @@ function td_script(bool $section_mode, string $init): string
             var okQ = (!q || (c.getAttribute("data-search") || "").indexOf(q) !== -1);
             c.style.display = (okRole && okBranch && okDesig && okDept && okQ) ? "" : "none";
         });
+        document.querySelectorAll(".td-cat-section").forEach(function (sec) {
+            var cards = sec.querySelectorAll(".teacher-card");
+            var anyVis = false;
+            cards.forEach(function (c) { if (c.style.display !== "none") anyVis = true; });
+            sec.style.display = anyVis ? "" : "none";
+        });
     };
     window.__tdResetFilters = function () {
         ["tdSearchInput", "tdBranchSelect", "tdDesigSelect", "tdDeptSelect"].forEach(function (id) {
@@ -277,6 +353,11 @@ function td_script(bool $section_mode, string $init): string
     </script>
     <style>
     .td-group-title { margin: 18px 0 10px; font-size: 16px; font-weight: 700; color: #0f2942; border-left: 4px solid #0d9488; padding-left: 10px; }
+    .td-cat-section { margin: 22px 0 28px; }
+    .td-cat-title { margin: 0 0 14px; font-size: 17px; font-weight: 800; color: #0f2942; border-left: 4px solid #0d9488; padding: 2px 0 2px 12px; display: flex; align-items: center; gap: 8px; }
+    .teachers-grid.td-spotlight-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 22px; }
+    .teachers-grid.td-spotlight-row .teacher-card { flex: 0 1 285px; max-width: 300px; border-top: 3px solid #0d9488; box-shadow: 0 8px 24px rgba(15,41,66,0.08); }
+    @media (max-width: 640px) { .teachers-grid.td-spotlight-row .teacher-card { flex: 1 1 100%; max-width: 100%; } }
     .td-panel .teachers-grid { margin-bottom: 8px; }
     .td-avatar-wrap { width: 100%; height: 185px; border-radius: 10px; overflow: hidden; margin-bottom: 12px; background: #f1f5f9; display: flex; align-items: center; justify-content: center; }
     .td-avatar-wrap.td-avatar-compact { height: 128px; background: linear-gradient(135deg, #e0f2fe, #ecfdf5); }

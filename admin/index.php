@@ -1139,6 +1139,10 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Transport Module > GPS Settings';
                     } elseif ($page == 'transport_live_map') {
                         echo 'Transport Module > Live GPS Map';
+                    } elseif ($page == 'website_settings') {
+                        echo 'Website Module > Website Settings';
+                    } elseif ($page == 'website_directory') {
+                        echo 'Website Module > Teachers & Staff Categories';
                     } elseif ($page == 'website_notice') {
                         echo 'Website Module > Notice List';
                     } elseif ($page == 'website_slider') {
@@ -1321,8 +1325,9 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'transport_fees'            => 'transport_fees.php',
                 'transport_gps_settings'    => 'transport_gps_settings.php',
                 'transport_live_map'        => 'transport_live_map.php',
-                'website_settings' => 'website_settings.php',
-                'website_notice'  => 'website.php',
+                'website_settings'  => 'website_settings.php',
+                'website_directory' => 'website_directory.php',
+                'website_notice'    => 'website.php',
                 'website_slider'  => 'website.php',
                 'website_message' => 'website_message.php',
                 'website_gallery' => 'website.php',
