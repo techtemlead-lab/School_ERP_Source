@@ -17,6 +17,7 @@ function erp_ensure_tenant_school_policy_column(PDO $pdo): void {
 }
 function erp_provision_schema(PDO $pdo): void {
  $pdo->exec("CREATE TABLE IF NOT EXISTS provision_jobs(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,school_code VARCHAR(30) NOT NULL,payload LONGTEXT NOT NULL,status ENUM('queued','running','complete','failed') NOT NULL DEFAULT 'queued',created_db TINYINT NOT NULL DEFAULT 0,created_user TINYINT NOT NULL DEFAULT 0,error VARCHAR(255) NULL,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,INDEX(status,id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+ $pdo->exec("CREATE TABLE IF NOT EXISTS deprovision_jobs(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,school_code VARCHAR(30) NOT NULL,db_name VARCHAR(64) NOT NULL,db_user VARCHAR(64) NOT NULL,status ENUM('queued','running','complete','failed') NOT NULL DEFAULT 'queued',error VARCHAR(255) NULL,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,INDEX(status,id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
  $pdo->exec("CREATE TABLE IF NOT EXISTS provision_lock(id INT PRIMARY KEY) ENGINE=InnoDB");$pdo->exec('INSERT IGNORE INTO provision_lock(id) VALUES(1)');
  $pdo->exec("CREATE TABLE IF NOT EXISTS worker_health(worker VARCHAR(40) PRIMARY KEY,last_success TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
  erp_ensure_tenant_school_policy_column($pdo);
@@ -68,8 +69,8 @@ function erp_queue_tenant(PDO $master,array $data): int {
  $master->beginTransaction();
  try {
   $master->query('SELECT id FROM provision_lock WHERE id=1 FOR UPDATE')->fetch();
-  $q=$master->prepare("SELECT id FROM tenants WHERE school_code=? OR custom_domain=? UNION SELECT id FROM provision_jobs WHERE school_code=? AND status IN ('queued','running','complete')");
-  $q->execute([$data['school_code'],$data['custom_domain'],$data['school_code']]);
+  $q=$master->prepare("SELECT id FROM tenants WHERE school_code=? OR custom_domain=? UNION SELECT id FROM provision_jobs WHERE school_code=? AND status IN ('queued','running') UNION SELECT id FROM deprovision_jobs WHERE school_code=? AND status IN ('queued','running')");
+  $q->execute([$data['school_code'],$data['custom_domain'],$data['school_code'],$data['school_code']]);
   if($q->fetch())throw new RuntimeException('This school code or domain is already registered or being provisioned.');
   $master->prepare('INSERT INTO provision_jobs(school_code,payload) VALUES(?,?)')->execute([$data['school_code'],json_encode($data,JSON_THROW_ON_ERROR)]);
   $id=(int)$master->lastInsertId();$master->commit();return $id;
