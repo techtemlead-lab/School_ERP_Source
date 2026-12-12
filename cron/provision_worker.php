@@ -12,6 +12,24 @@ do {
   $master=erp_env('MASTER_DB_NAME','school_master_db');$root->exec('USE '.demo_ident($master));erp_provision_schema($root);
   if((int)$root->query("SELECT GET_LOCK('school_erp_provisioner',0)")->fetchColumn()!==1)throw new RuntimeException('Provisioner already running');
   try {
+   $dejob=$root->query("SELECT * FROM deprovision_jobs WHERE status='queued' ORDER BY id LIMIT 1")->fetch();
+   if($dejob){
+    $root->prepare("UPDATE deprovision_jobs SET status='running',error=NULL WHERE id=?")->execute([$dejob['id']]);
+    try{
+     $ddb=(string)($dejob['db_name']??'');$duser=(string)($dejob['db_user']??'');
+     if(!preg_match('/^sc_[a-z][a-z0-9_]{2,29}$/',$ddb)||!preg_match('/^su_[A-Za-z0-9_]{3,32}$/',$duser))throw new RuntimeException('Invalid deprovision target');
+     $root->exec('USE '.demo_ident($master));
+     $chk=$root->prepare('SELECT COUNT(*) FROM tenants WHERE db_name=?');$chk->execute([$ddb]);
+     if((int)$chk->fetchColumn()>0)throw new RuntimeException('Tenant still registered');
+     $schoolRoot->exec('DROP DATABASE IF EXISTS '.demo_ident($ddb));
+     $schoolRoot->exec('DROP USER IF EXISTS '.$schoolRoot->quote($duser)."@'%'");
+     $root->prepare("UPDATE deprovision_jobs SET status='complete' WHERE id=?")->execute([$dejob['id']]);
+     echo 'Deprovisioned job '.(int)$dejob['id'].PHP_EOL;
+    }catch(Throwable $e){
+     $root->prepare("UPDATE deprovision_jobs SET status='failed',error=? WHERE id=?")->execute(['School cleanup failed safely.',$dejob['id']]);
+     error_log('Deprovisioning job '.(int)$dejob['id'].' failed: '.get_class($e));
+    }
+   }
    $job=$root->query("SELECT * FROM provision_jobs WHERE status IN ('queued','running') ORDER BY id LIMIT 1")->fetch();
    if($job){
     try {
