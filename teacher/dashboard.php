@@ -103,23 +103,12 @@ $t = $stmt->fetch();
                 <?php endif; ?>
                 <?php if (sp_page_enabled('result_marks_entry_subject')): ?>
                 <div class="col-md-6">
-                    <a href="index.php?page=result_v2_marks_entry" class="text-decoration-none">
+                    <a href="index.php?page=result_marks_entry_subject" class="text-decoration-none">
                         <div class="d-flex align-items-center gap-3 p-3 border rounded-3" style="background:#f8fafc;">
                             <i class="fa-solid fa-pen-to-square fs-4 text-primary"></i>
                             <div>
-                                <div class="fw-bold text-dark" style="font-size:13.5px;">Unified Marks Entry</div>
-                                <div class="text-muted" style="font-size:12px;">সব কম্পোনেন্টের নম্বর একসাথে দিন</div>
-                            </div>
-                        </div>
-                    </a>
-                </div>
-                <div class="col-md-6">
-                    <a href="index.php?page=result_marks_entry_blank_sheet" class="text-decoration-none">
-                        <div class="d-flex align-items-center gap-3 p-3 border rounded-3" style="background:#f8fafc;">
-                            <i class="fa-solid fa-file-pen fs-4 text-success"></i>
-                            <div>
-                                <div class="fw-bold text-dark" style="font-size:13.5px;">Blank Marks Sheet (Print)</div>
-                                <div class="text-muted" style="font-size:12px;">পছন্দমতো কলামসহ ফাঁকা নম্বর শিট প্রিন্ট করুন</div>
+                                <div class="fw-bold text-dark" style="font-size:13.5px;">Marks Entry (Subject)</div>
+                                <div class="text-muted" style="font-size:12px;">সাবজেক্ট অনুযায়ী নম্বর দিন</div>
                             </div>
                         </div>
                     </a>

@@ -1691,27 +1691,8 @@ function rc_ensure_result_settings_schema(PDO $pdo): void
         if (!isset($by_name['show_powered_by'])) {
             $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN show_powered_by TINYINT(1) NOT NULL DEFAULT 1 AFTER fail_part_marks_color");
         }
-        if (!isset($by_name['strict_elig_att_gate'])) {
-            $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN strict_elig_att_gate TINYINT(1) NOT NULL DEFAULT 0 AFTER report_card_columns_json");
-        }
-        if (!isset($by_name['result_theme_json'])) {
-            $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN result_theme_json TEXT NULL AFTER strict_elig_att_gate");
-        }
     } catch (Throwable $e) {
         $done = false;
-    }
-}
-}
-
-if (!function_exists('rc_strict_elig_att_gate')) {
-function rc_strict_elig_att_gate(PDO $pdo): bool
-{
-    try {
-        rc_ensure_result_settings_schema($pdo);
-        $v = $pdo->query("SELECT strict_elig_att_gate FROM exam_result_settings WHERE id = 1")->fetchColumn();
-        return ((int) $v) === 1;
-    } catch (Throwable $e) {
-        return false;
     }
 }
 }
@@ -1796,24 +1777,6 @@ function rc_available_result_columns(PDO $pdo, int $session_id = 0, int $class_i
                     $cols['part_' . (int) $ep['id']] = ['label' => $pname, 'group' => 'component'];
                 }
             }
-            // Include active Result v2 components (e.g., Physical, Exam Mark, or custom school columns)
-            try {
-                $has_v2 = (bool) $pdo->query("SHOW TABLES LIKE 'result_v2_components'")->fetchColumn();
-                if ($has_v2) {
-                    $vc = $pdo->prepare("SELECT comp_key, label_en, linked_part_id FROM result_v2_components WHERE session_id = ? AND status = 'Active' ORDER BY sort_order ASC, id ASC");
-                    $vc->execute([$sid]);
-                    foreach ($vc->fetchAll(PDO::FETCH_ASSOC) as $c) {
-                        $ckey = trim((string) ($c['comp_key'] ?? ''));
-                        $clab = trim((string) ($c['label_en'] ?? ''));
-                        $lpid = (int) ($c['linked_part_id'] ?? 0);
-                        if ($ckey === '' || $clab === '') { continue; }
-                        $canon = rc_match_component_key($clab, $ckey);
-                        if ($canon !== null) { continue; }
-                        if ($lpid > 0 && isset($cols['part_' . $lpid])) { continue; }
-                        $cols['comp_' . $ckey] = ['label' => $clab, 'group' => 'component'];
-                    }
-                }
-            } catch (Throwable $ignore) {}
         }
     } catch (Throwable $e) {
         // Fallback silently to standard columns if exam_parts not ready
@@ -2092,7 +2055,7 @@ function rc_resolve_subject_component_cells(
             );
         }
 
-        // Pre-index original parts by canonical key and by part_<id> (+ comp_<key> via result_v2_components)
+        // Pre-index original parts by canonical key and by part_<id>
         $by_key_pids = [];
         foreach ($def_parts as $pid => $pinfo) {
             $pid = (int) $pid;
@@ -2105,19 +2068,6 @@ function rc_resolve_subject_component_cells(
             }
             $by_key_pids['part_' . $pid][] = $pid;
         }
-        try {
-            $has_v2c = (bool) $pdo->query("SHOW TABLES LIKE 'result_v2_components'")->fetchColumn();
-            if ($has_v2c && $session_id > 0) {
-                $v2s = $pdo->prepare("SELECT comp_key, linked_part_id FROM result_v2_components WHERE session_id = ? AND linked_part_id > 0");
-                $v2s->execute([$session_id]);
-                foreach ($v2s->fetchAll(PDO::FETCH_ASSOC) as $vr) {
-                    $lpid = (int) $vr['linked_part_id'];
-                    if (isset($def_parts[$lpid]) && (float) ($def_parts[$lpid]['full_mark_exam'] ?? 0) > 0) {
-                        $by_key_pids['comp_' . trim((string) $vr['comp_key'])][] = $lpid;
-                    }
-                }
-            }
-        } catch (Throwable $ignore) {}
 
         foreach ($comp_cols as $ck) {
             $cell = ['value' => null, 'absent' => false, 'applicable' => false, 'full' => 0.0];

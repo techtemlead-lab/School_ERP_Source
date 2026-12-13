@@ -3,13 +3,7 @@
 // ৪টি বাংলাদেশি সরকারি/প্রাইভেট স্ট্যান্ডার্ড টেম্পলেট (NCTB CQ/MCQ/Practical, Private CA/CT,
 // Figure & Words Mark Foil, Dual-Column High Capacity) ও লাইভ প্রিভিউ/প্রিন্ট কন্ট্রোলসহ নম্বর ফর্দ।
 
-require_once __DIR__ . '/../config/portal_access.php';
-$mb_portal_role = erp_portal_controller_role(['admin', 'teacher']);
-erp_portal_require_role($pdo, $mb_portal_role, $mb_portal_role === 'teacher' ? 'result_marks_entry_subject' : 'result_marks_entry_blank_sheet');
-$mb_is_teacher_ctx = ($mb_portal_role === 'teacher');
-
 require_once __DIR__ . '/../config/exam_blank_sheet_helper.php';
-require_once __DIR__ . '/partials/result_v2_ui.php';
 
 function mbv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -480,17 +474,13 @@ function mbApplyColPreset(containerId, keys, autoSubmit) {
 
 <?php else: ?>
     <!-- ================= CONFIG VIEW ================= -->
-    <?php rv2_render_top_nav('result_marks_entry_blank_sheet', $current_session['session_name'] ?? '', ['is_teacher' => $mb_is_teacher_ctx]); ?>
     <div class="card-custom">
         <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3 flex-wrap gap-2">
             <div>
                 <h6 class="fw-bold mb-0"><i class="fa-solid fa-file-pen text-primary me-2"></i>Marks Entry Blank Sheet</h6>
-                <small class="text-muted">ফিল্টার ও NCTB/প্রাইভেট বা Custom কলাম টেম্পলেট নির্বাচন করুন — প্রিভিউ পেজ থেকেও সব টেম্পলেট যাচাই করে প্রিন্ট দিতে পারবেন।</small>
+                <small class="text-muted">ফিল্টার ও NCTB/প্রাইভেট নম্বর ফর্দ টেম্পলেট নির্বাচন করুন — প্রিভিউ পেজ থেকেও সব টেম্পলেট যাচাই করে প্রিন্ট দিতে পারবেন।</small>
             </div>
             <div class="d-flex align-items-center gap-2">
-                <a href="index.php?page=result_v2_marks_entry" class="btn btn-outline-success btn-sm fw-semibold">
-                    <i class="fa-solid fa-pen-to-square me-1"></i> অনলাইন মার্কস এন্ট্রি
-                </a>
                 <?php if ($prev_g): ?>
                     <a href="index.php?page=result_marks_entry_blank_sheet&reset=1" class="btn btn-outline-secondary btn-sm fw-semibold" title="সব ফিল্টার ও ডিফল্ট মান রিসেট করুন">
                         <i class="fa-solid fa-rotate-left me-1"></i> রিসেট
@@ -500,11 +490,6 @@ function mbApplyColPreset(containerId, keys, autoSubmit) {
                     </a>
                 <?php endif; ?>
             </div>
-        </div>
-
-        <div class="alert alert-info py-2 small mb-3">
-            <i class="fa-solid fa-circle-info me-1"></i>
-            <strong>কলাম সিলেক্ট করবেন যেভাবে:</strong> নিচে <b>Choose Template</b> থেকে <b>Custom Selectable Columns</b> সিলেক্ট করে পছন্দের কলামগুলোতে (Formative, Written, Oral, Monthly, Total ইত্যাদি) টিক দিন, এরপর <b>Preview &amp; Generate</b> চাপুন।
         </div>
 
         <?php if ($mb_err): ?><div class="alert alert-danger py-2"><?php echo mbv($mb_err); ?></div><?php endif; ?>
@@ -579,7 +564,7 @@ function mbApplyColPreset(containerId, keys, autoSubmit) {
                         <button type="button" class="btn btn-outline-secondary" onclick="clearMbbDate()" title="তারিখ মুছুন"><i class="fa-solid fa-xmark"></i></button>
                     </div>
                 </div>
-                <?php $cfg_tpl = 'custom_columns'; $cfg_paper = 'A4'; $cfg_col = 'color'; $cfg_df = 'd M Y'; ?>
+                <?php $cfg_tpl = 'nctb_board'; $cfg_paper = 'A4'; $cfg_col = 'color'; $cfg_df = 'd M Y'; ?>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Paper Size</label>
                     <select name="paper_size" data-ss="off" class="form-select form-select-sm">

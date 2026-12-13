@@ -301,12 +301,6 @@ function perm_child_page_map(): array
         'student_promote'                  => 'student_migration',
         'transport_stops'                  => 'transport_routes',
         'result_merit_tiebreaker'          => 'result_settings',
-        'result_v2_dashboard'              => 'result_settings',
-        'result_v2_setup'                  => 'result_assign_exams',
-        'result_v2_marks_entry'            => 'result_marks_entry_subject',
-        'result_v2_operations'             => 'result_exam_routine',
-        'result_v2_reports'                => 'result_students_report_card',
-        'result_v2_theme'                  => 'result_settings',
         'website_directory'                => 'website_settings',
     ];
     return $map;

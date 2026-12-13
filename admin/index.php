@@ -930,18 +930,6 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                     } elseif ($page == 'payroll_salary_chart') {
                         $sv = $_GET['view'] ?? 'list';
                         echo 'Human Resource > Payroll Module > Employee Salary Chart' . ($sv === 'add' ? ' > Add Employee Salary Chart' : ($sv === 'edit' ? ' > Edit Employee Salary Chart' : ''));
-                    } elseif ($page == 'result_v2_dashboard') {
-                        echo 'Result Module > Result Studio';
-                    } elseif ($page == 'result_v2_setup') {
-                        echo 'Result Module > Exam & Mark Setup';
-                    } elseif ($page == 'result_v2_marks_entry') {
-                        echo 'Result Module > Unified Marks Entry';
-                    } elseif ($page == 'result_v2_operations') {
-                        echo 'Result Module > Exam Operations';
-                    } elseif ($page == 'result_v2_reports') {
-                        echo 'Result Module > Reports & Print';
-                    } elseif ($page == 'result_v2_theme') {
-                        echo 'Result Module > Custom Result Theme & Settings';
                     } elseif ($page == 'result_settings') {
                         echo 'Result Module > Exam Settings > Master Settings';
                     } elseif ($page == 'result_grade_points') {
@@ -1370,12 +1358,6 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'leave_entry'                 => 'leave_entry.php',
                 'leave_manage'                => 'leave_manage.php',
                 'payroll_head'                => 'payroll_head.php',
-                'result_v2_dashboard'         => 'result_v2_dashboard.php',
-                'result_v2_setup'             => 'result_v2_setup.php',
-                'result_v2_marks_entry'       => 'result_v2_marks_entry.php',
-                'result_v2_operations'        => 'result_v2_operations.php',
-                'result_v2_reports'           => 'result_v2_reports.php',
-                'result_v2_theme'             => 'result_v2_theme.php',
                 'result_settings'             => 'result_settings.php',
                 'result_grade_points'         => 'result_grade_points.php',
                 'result_exam_terms'           => 'result_exam_terms.php',
