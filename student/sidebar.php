@@ -28,7 +28,7 @@ $sp_nav = [
 <div class="sidebar" id="sidebar">
     <div class="sidebar-brand">
         <div class="d-flex align-items-center gap-2">
-            <i class="fa-solid fa-graduation-cap" style="color:#2dd4bf;font-size:20px;"></i>
+            <img src="../assets/erp-mark.svg" alt="School ERP" style="width:28px;height:28px;flex-shrink:0;">
             <span class="brand-text">Student Portal</span>
         </div>
     </div>
