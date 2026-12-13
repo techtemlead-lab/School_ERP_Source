@@ -1,0 +1,79 @@
+<?php
+declare(strict_types=1);
+
+class PublicController
+{
+    public static function schoolInfo(PDO $pdo): never
+    {
+        require_once __DIR__ . '/../../../config/website_templates.php';
+        $tenant = $GLOBALS['tenant'] ?? [];
+
+        $inst = [
+            'institute_name' => $tenant['school_name'] ?? 'School Management ERP',
+            'short_name' => '',
+            'address' => '',
+            'phone' => '',
+            'email' => '',
+            'logo_path' => '',
+        ];
+        try {
+            $row = $pdo->query("SELECT * FROM institute_settings WHERE id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+            if ($row) {
+                $inst = array_merge($inst, $row);
+            }
+        } catch (Throwable $e) {
+        }
+
+        $branches = [];
+        try {
+            $branches = $pdo->query("SELECT id, branch_name FROM branches WHERE status = 'Active' ORDER BY branch_name ASC")->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($branches as &$b) {
+                $b['id'] = (int) $b['id'];
+            }
+            unset($b);
+        } catch (Throwable $e) {
+        }
+
+        $wt = ['primary_color' => '#16285B', 'accent_color' => '#1DB5AC'];
+        try {
+            $resolvedWt = wt_resolve_state($pdo);
+            if (!empty($resolvedWt['primary_color'])) {
+                $wt['primary_color'] = (string) $resolvedWt['primary_color'];
+            }
+            if (!empty($resolvedWt['accent_color'])) {
+                $wt['accent_color'] = (string) $resolvedWt['accent_color'];
+            }
+        } catch (Throwable $e) {
+        }
+
+        $modules = [];
+        foreach (array_keys(sp_modules_catalog()) as $modKey) {
+            $modules[$modKey] = sp_module_enabled($modKey);
+        }
+
+        $logoPath = trim((string) ($inst['logo_path'] ?? ''));
+        $schoolLogoUrl = ($logoPath !== '' && is_file(__DIR__ . '/../../../' . ltrim($logoPath, '/')))
+            ? api_abs_url($logoPath)
+            : null;
+
+        api_ok([
+            'erp_verified' => true,
+            'api_version' => '1.0',
+            'school_code' => (string) ($tenant['school_code'] ?? ''),
+            'school_name' => (string) ($inst['institute_name'] ?: ($tenant['school_name'] ?? 'School ERP')),
+            'short_name' => (string) ($inst['short_name'] ?? ''),
+            'address' => (string) ($inst['address'] ?? ''),
+            'phone' => (string) ($inst['phone'] ?? ''),
+            'email' => (string) ($inst['email'] ?? ''),
+            'school_logo_url' => $schoolLogoUrl,
+            'erp_logo_url' => api_abs_url('assets/erp-mark.svg'),
+            'primary_color' => $wt['primary_color'],
+            'accent_color' => $wt['accent_color'],
+            'branches' => $branches,
+            'single_branch_id' => count($branches) === 1 ? (int) $branches[0]['id'] : 0,
+            'enabled_modules' => $modules,
+            'is_demo' => erp_is_demo(),
+            'min_app_version' => 1,
+        ]);
+    }
+}
