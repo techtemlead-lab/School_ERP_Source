@@ -527,9 +527,14 @@ class StudentController
             lp_ensure_tables($pdo);
 
             $plansBySub = [];
-            [$scopeSql, $scopeParams] = lp_plan_scope($pdo, 'student', 'p');
-            $pSt = $pdo->prepare("SELECT p.id, p.subject_id, p.title, p.lesson_date FROM elearning_lesson_plans p WHERE $scopeSql ORDER BY p.lesson_date ASC, p.id ASC");
-            $pSt->execute($scopeParams);
+            $lpW = ["p.status = 'Approved'", 'p.class_id = ?', '(p.section_id IS NULL OR p.section_id = ?)'];
+            $lpP = [(int) ($stu['class_id'] ?? 0), (int) ($stu['section_id'] ?? 0)];
+            if (!empty($stu['branch_id'])) {
+                $lpW[] = '(p.branch_id IS NULL OR p.branch_id = ?)';
+                $lpP[] = (int) $stu['branch_id'];
+            }
+            $pSt = $pdo->prepare('SELECT p.id, p.subject_id, p.title, p.lesson_date FROM elearning_lesson_plans p WHERE ' . implode(' AND ', $lpW) . ' ORDER BY p.lesson_date ASC, p.id ASC');
+            $pSt->execute($lpP);
             foreach ($pSt->fetchAll(PDO::FETCH_ASSOC) as $pl) {
                 $plansBySub[(int) $pl['subject_id']][] = [
                     'id' => (int) $pl['id'],
@@ -538,7 +543,7 @@ class StudentController
                 ];
             }
 
-            $sSt = $pdo->prepare("SELECT id, subject_name, subject_code, subject_type, full_marks, pass_marks, group_id, religion FROM academic_subjects WHERE class_id = ? AND status = 'Active' ORDER BY sort_order ASC, id ASC");
+            $sSt = $pdo->prepare("SELECT id, subject_name, subject_code, subject_type, full_marks, group_id, religion FROM academic_subjects WHERE class_id = ? AND status = 'Active' ORDER BY id ASC");
             $sSt->execute([(int) $stu['class_id']]);
             $gid = (int) ($stu['group_id'] ?? 0);
             foreach ($sSt->fetchAll(PDO::FETCH_ASSOC) as $sub) {
@@ -772,11 +777,18 @@ class StudentController
     {
         self::requireModule('elearning');
         $auth = api_require_auth($pdo, 'student');
+        $stu = $auth['student'];
         $items = [];
         try {
             require_once __DIR__ . '/../../../config/lesson_plan_helpers.php';
             lp_ensure_tables($pdo);
-            [$scope, $params] = lp_plan_scope($pdo, 'student', 'p');
+            $lpW = ["p.status = 'Approved'", 'p.class_id = ?', '(p.section_id IS NULL OR p.section_id = ?)'];
+            $params = [(int) ($stu['class_id'] ?? 0), (int) ($stu['section_id'] ?? 0)];
+            if (!empty($stu['branch_id'])) {
+                $lpW[] = '(p.branch_id IS NULL OR p.branch_id = ?)';
+                $params[] = (int) $stu['branch_id'];
+            }
+            $scope = implode(' AND ', $lpW);
             $st = $pdo->prepare(
                 "SELECT p.*, sub.subject_name, e.name AS teacher_name
                  FROM elearning_lesson_plans p

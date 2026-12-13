@@ -312,7 +312,7 @@ class TeacherController
 
         try {
             $sessionId = (int) ($pdo->query('SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1')->fetchColumn() ?: 0);
-            $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY sort_order ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
 
             $shSql = "SELECT id, shift_name FROM academic_shifts WHERE status = 'Active'";
             $shP = [];
@@ -334,7 +334,7 @@ class TeacherController
             $secSt->execute($secP);
             $sections = $secSt->fetchAll(PDO::FETCH_ASSOC);
 
-            $subjects = $pdo->query("SELECT id, class_id, subject_name FROM academic_subjects WHERE status = 'Active' ORDER BY sort_order ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $subjects = $pdo->query("SELECT id, class_id, subject_name FROM academic_subjects WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
 
             if ($sessionId > 0) {
                 $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
@@ -693,9 +693,10 @@ class TeacherController
             }
 
             $status = $submit ? 'Pending' : 'Draft';
+            $submittedAt = $submit ? date('Y-m-d H:i:s') : null;
             $ins = $pdo->prepare(
-                "INSERT INTO elearning_lesson_plans (branch_id, class_id, section_id, subject_id, teacher_id, title, chapter, lesson_date, duration_minutes, objectives, activities, approval_status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "INSERT INTO elearning_lesson_plans (branch_id, class_id, section_id, subject_id, teacher_id, title, chapter, lesson_date, duration_minutes, objectives, activities, status, submitted_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
             $ins->execute([
                 !empty($t['branch_id']) ? (int) $t['branch_id'] : null,
@@ -710,8 +711,9 @@ class TeacherController
                 $objectives,
                 $activities,
                 $status,
+                $submittedAt,
             ]);
-            api_ok(['id' => (int) $pdo->lastInsertId(), 'approval_status' => $status], 'Lesson Plan সংরক্ষণ করা হয়েছে', 201);
+            api_ok(['id' => (int) $pdo->lastInsertId(), 'status' => $status, 'approval_status' => $status], 'Lesson Plan সংরক্ষণ করা হয়েছে', 201);
         }
 
         $st = $pdo->prepare(
@@ -726,6 +728,7 @@ class TeacherController
         $st->execute([$tid]);
         $items = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $lpStatus = (string) ($r['status'] ?? 'Draft');
             $items[] = [
                 'id' => (int) $r['id'],
                 'title' => (string) $r['title'],
@@ -734,7 +737,8 @@ class TeacherController
                 'section_name' => (string) ($r['section_name'] ?? 'All'),
                 'subject_name' => (string) ($r['subject_name'] ?? ''),
                 'lesson_date' => api_str_or_null($r['lesson_date'] ?? null),
-                'approval_status' => (string) ($r['approval_status'] ?? 'Draft'),
+                'status' => $lpStatus,
+                'approval_status' => $lpStatus,
             ];
         }
         api_ok(['items' => $items]);
@@ -1025,6 +1029,51 @@ class TeacherController
         $tid = (int) $t['id'];
         $empTypeId = (int) ($t['employee_type_id'] ?? 0);
 
+        require_once __DIR__ . '/../../../config/branch_scope.php';
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS leave_types (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                employee_type_id INT NULL,
+                title VARCHAR(150) NOT NULL,
+                short_title VARCHAR(30) NOT NULL,
+                leave_days INT NOT NULL DEFAULT 0,
+                status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS leave_registers (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                branch_id INT NULL DEFAULT NULL,
+                employee_type_id INT NULL,
+                employee_id INT NOT NULL,
+                leave_type_id INT NULL,
+                from_date DATE NOT NULL,
+                to_date DATE NOT NULL,
+                total_days INT NOT NULL DEFAULT 0,
+                status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        branch_ensure_column($pdo, 'leave_registers');
+        $lrCols = $pdo->query('SHOW COLUMNS FROM leave_registers')->fetchAll(PDO::FETCH_COLUMN);
+        foreach ([
+            'approval_status' => "ENUM('Approved','Pending','Rejected') NOT NULL DEFAULT 'Approved'",
+            'reason' => 'TEXT NULL',
+            'applied_by_teacher' => 'TINYINT(1) NOT NULL DEFAULT 0',
+            'reviewed_by' => 'VARCHAR(100) NULL',
+            'reviewed_at' => 'DATETIME NULL',
+        ] as $col => $def) {
+            if (!in_array($col, $lrCols, true)) {
+                try {
+                    $pdo->exec("ALTER TABLE leave_registers ADD COLUMN `$col` $def");
+                } catch (Throwable $e) {
+                }
+            }
+        }
+
         if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $body = api_read_json_body();
             $action = (string) ($body['action'] ?? 'apply');
@@ -1139,6 +1188,8 @@ class TeacherController
             }
 
             $filePath = null;
+            $fileName = null;
+            $fileExt = null;
             $file = $_FILES['question_file'] ?? null;
             if ($file && ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
                 $ext = strtolower(pathinfo((string) $file['name'], PATHINFO_EXTENSION));
@@ -1147,16 +1198,18 @@ class TeacherController
                     if (!is_dir($dir)) {
                         @mkdir($dir, 0755, true);
                     }
-                    $fname = bin2hex(random_bytes(16)) . '.' . $ext;
+                    $fname = bin2hex(random_bytes(10)) . '.' . $ext;
                     if (move_uploaded_file((string) $file['tmp_name'], $dir . $fname)) {
-                        $filePath = tenant_upload_rel('teacher_questions') . '/' . $fname;
+                        $filePath = mb_substr(tenant_upload_rel('teacher_questions') . '/' . $fname, 0, 100);
+                        $fileName = mb_substr(basename((string) $file['name']), 0, 200);
+                        $fileExt = mb_substr($ext, 0, 10);
                     }
                 }
             }
 
             $pdo->prepare(
-                "INSERT INTO teacher_question_papers (branch_id, class_id, subject_id, teacher_id, exam_name, title, question_text, file_path, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending')"
+                "INSERT INTO teacher_question_papers (branch_id, class_id, subject_id, teacher_id, exam_name, title, question_text, file_path, file_name, file_ext, status, submitted_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', NOW())"
             )->execute([
                 !empty($t['branch_id']) ? (int) $t['branch_id'] : null,
                 $classId,
@@ -1166,6 +1219,8 @@ class TeacherController
                 $title,
                 $qText,
                 $filePath,
+                $fileName,
+                $fileExt,
             ]);
             api_ok(['id' => (int) $pdo->lastInsertId()], 'প্রশ্নপত্র আপলোড হয়েছে', 201);
         }

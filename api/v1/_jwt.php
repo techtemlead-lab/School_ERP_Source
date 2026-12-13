@@ -111,8 +111,7 @@ function api_bearer_token(): string
 
 function api_student_guardian_siblings(PDO $pdo, array $studentRow, int $branchId = 0): array
 {
-    require_once __DIR__ . '/../../config/student_helpers.php';
-    // Fallback phone normalizer compatible with student/login.php
+    // Phone normalizer compatible with student/login.php
     $normPhone = static function (string $raw): string {
         $d = (string) preg_replace('/\D+/', '', $raw);
         if (strlen($d) === 13 && str_starts_with($d, '880')) {
