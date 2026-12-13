@@ -2,6 +2,7 @@
 // admin/asset_dashboard.php - Asset Management > Dashboard
 require_once __DIR__ . '/../config/asset_helpers.php';
 require_once __DIR__ . '/../config/table_print.php';
+require_once __DIR__ . '/partials/asset_ui.php';
 
 asset_ensure_tables($pdo);
 
@@ -120,8 +121,38 @@ $canViewItems = !function_exists('perm_page_allowed') || perm_page_allowed($pdo,
 $canAddItems  = $canViewItems && (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'asset_items', 'add'));
 $canViewCats  = !function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'asset_categories');
 $canViewMaint = !function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'asset_maintenance');
+
+$expiringAssets = [];
+try {
+    $stExp = $pdo->prepare(
+        "SELECT i.id, i.asset_code, i.name, i.warranty_expiry, i.vendor_name
+         FROM asset_items i
+         $sqlActiveWhere AND i.warranty_expiry IS NOT NULL
+           AND i.warranty_expiry BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 30 DAY)
+         ORDER BY i.warranty_expiry ASC
+         LIMIT 8"
+    );
+    $stExp->execute($pItem);
+    $expiringAssets = $stExp->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {}
 ?>
 <?php echo tprint_page_css('landscape', 10); ?>
+
+<?php asset_render_top_nav('asset_dashboard', $branchName); ?>
+
+<?php if ($expiringAssets): ?>
+<div class="alert alert-warning py-2 px-3 small no-print mb-3">
+    <i class="fa-solid fa-clock me-1"></i>
+    <strong>আগামী ৩০ দিনে ওয়ারেন্টি শেষ হচ্ছে (<?php echo count($expiringAssets); ?>টি সম্পদ):</strong>
+    <?php foreach ($expiringAssets as $idxExp => $ea): ?>
+        <?php echo $idxExp > 0 ? ' · ' : ' '; ?>
+        <a href="index.php?page=asset_items&amp;view=edit&amp;id=<?php echo (int) $ea['id']; ?>" class="fw-semibold text-dark text-decoration-underline">
+            <?php echo asset_e($ea['asset_code'] . ' ' . $ea['name']); ?>
+        </a>
+        (<?php echo asset_e($ea['warranty_expiry']); ?>)
+    <?php endforeach; ?>
+</div>
+<?php endif; ?>
 
 <div class="card-custom mb-3">
     <?php echo tprint_header_html($pdo, 'Asset Management Summary', 'Scope: ' . $branchName . ' | Active Assets: ' . (int) ($kpi['active_records'] ?? 0)); ?>
