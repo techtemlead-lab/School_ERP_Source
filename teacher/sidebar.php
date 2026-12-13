@@ -115,8 +115,6 @@ $tp_brand_icon_data_uri = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d
                     </a>
                     <ul class="collapse submenu submenu-nested show" id="tExamProcedureSubmenu">
                         <?php if (tp_sb_ok('result_exam_routine')): ?><li><a href="index.php?page=result_exam_routine" class="<?php echo $tp_page === 'result_exam_routine' ? 'active' : ''; ?>">Exam Routine</a></li><?php endif; ?>
-                        <?php if (tp_sb_ok('result_marks_entry_subject')): ?><li><a href="index.php?page=result_marks_entry_blank_sheet" class="<?php echo $tp_page === 'result_marks_entry_blank_sheet' ? 'active' : ''; ?>">Blank Marks Sheet</a></li><?php endif; ?>
-                        <?php if (tp_sb_ok('result_marks_entry_subject')): ?><li><a href="index.php?page=result_v2_marks_entry" class="<?php echo $tp_page === 'result_v2_marks_entry' ? 'active' : ''; ?>">Unified Marks Entry</a></li><?php endif; ?>
                         <?php if (tp_sb_ok('result_marks_entry_subject')): ?><li><a href="index.php?page=result_marks_entry_subject" class="<?php echo $tp_page === 'result_marks_entry_subject' ? 'active' : ''; ?>">Marks Entry (Subject)</a></li><?php endif; ?>
                         <?php if (tp_sb_ok('result_formative_entry')): ?><li><a href="index.php?page=result_formative_entry" class="<?php echo $tp_page === 'result_formative_entry' ? 'active' : ''; ?>">Formative / Class Test Entry</a></li><?php endif; ?>
                         <?php if (tp_sb_ok('result_formative_report')): ?><li><a href="index.php?page=result_formative_report" class="<?php echo $tp_page === 'result_formative_report' ? 'active' : ''; ?>">Formative / Class Test Report</a></li><?php endif; ?>

@@ -137,26 +137,6 @@ if (!function_exists('ebs_marks_column_catalog')) {
                     }
                 }
             } catch (Throwable $e) {}
-            try {
-                if ($pdo->query("SHOW TABLES LIKE 'result_v2_components'")->fetchColumn()) {
-                    $vc = $pdo->prepare("SELECT comp_key, label_en, linked_part_id FROM result_v2_components WHERE session_id = ? AND status = 'Active' ORDER BY sort_order ASC, id ASC");
-                    $vc->execute([$session_id]);
-                    foreach ($vc->fetchAll(PDO::FETCH_ASSOC) as $c) {
-                        $ckey = trim((string) ($c['comp_key'] ?? ''));
-                        $clab = trim((string) ($c['label_en'] ?? ''));
-                        $lpid = (int) ($c['linked_part_id'] ?? 0);
-                        if ($ckey === '' || $clab === '') continue;
-                        $low = strtolower($clab);
-                        if (str_contains($low, 'formative') || str_contains($low, 'written') || str_contains($low, 'oral')
-                            || str_contains($low, 'monthly') || str_contains($low, 'mcq') || str_contains($low, 'practical')
-                            || $ckey === 'ct_sba' || $ckey === 'exam_mark') {
-                            continue;
-                        }
-                        if ($lpid > 0 && isset($cols['part_' . $lpid])) continue;
-                        $cols['comp_' . $ckey] = ['label' => $clab, 'width' => '74px'];
-                    }
-                }
-            } catch (Throwable $e) {}
         }
         return $cols;
     }

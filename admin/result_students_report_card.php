@@ -183,10 +183,7 @@ if ($f_session_id > 0 && $f_session_id !== $current_session_id) {
     }
 }
 $f_student_id = (int) ($_GET['student_id'] ?? 0);
-$rc_theme_cfg = json_decode((string) ($rc_settings['result_theme_json'] ?? '{}'), true);
-$rc_default_arabic = (is_array($rc_theme_cfg) && array_key_exists((string) ($rc_theme_cfg['arabic_default_mode'] ?? ''), rc_arabic_modes()))
-    ? (string) $rc_theme_cfg['arabic_default_mode'] : 'separate';
-$arabic_mode  = array_key_exists($_GET['arabic_mode'] ?? '', rc_arabic_modes()) ? $_GET['arabic_mode'] : $rc_default_arabic;
+$arabic_mode  = array_key_exists($_GET['arabic_mode'] ?? '', rc_arabic_modes()) ? $_GET['arabic_mode'] : 'separate';
 $show_merit   = isset($_GET['search_result']) ? isset($_GET['show_merit']) : true;
 $searched     = isset($_GET['search_result']);
 

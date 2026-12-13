@@ -235,9 +235,6 @@ if (!function_exists('ea_mark_states')) {
  */
 function ea_mark_states(PDO $pdo, int $class_id, int $shift_id, int $section_id, int $term_id, int $part_id, array $student_ids, array $subject_ids): array
 {
-    require_once __DIR__ . '/report_card_helpers.php';
-    $strict_gate = rc_strict_elig_att_gate($pdo);
-
     $student_ids = result_scope_students($pdo, $student_ids, $class_id, $shift_id, $section_id);
     $subject_ids = result_scope_subjects($pdo, $subject_ids, $class_id);
     $elig = ea_eligibility_map($pdo, $term_id, $class_id, $shift_id, $section_id);
@@ -259,21 +256,13 @@ function ea_mark_states(PDO $pdo, int $class_id, int $shift_id, int $section_id,
         foreach ($subject_ids as $sid) {
             $sid = (int) $sid;
             if (!sr_applicable($sub_rel[$sid] ?? '', $stu_rel[$stid] ?? '')) { $state[$stid][$sid] = 'norel'; continue; }
-            if ($strict_gate) {
-                if (empty($elig[$stid][$sid])) { $state[$stid][$sid] = 'noelig'; continue; }
-                if (!isset($att[$stid][$sid])) { $state[$stid][$sid] = 'noatt'; continue; }
-                $has_att = true;
-                $state[$stid][$sid] = ($att[$stid][$sid] === 'Present') ? 'open' : 'absent';
-            } else {
-                // Simplified mode: open by default unless explicitly marked ineligible (is_eligible === 0) or Absent
-                if (isset($elig[$stid][$sid]) && (int) $elig[$stid][$sid] === 0) { $state[$stid][$sid] = 'noelig'; continue; }
-                if (isset($att[$stid][$sid]) && $att[$stid][$sid] === 'Absent') { $state[$stid][$sid] = 'absent'; continue; }
-                $has_att = true;
-                $state[$stid][$sid] = 'open';
-            }
+            if (empty($elig[$stid][$sid])) { $state[$stid][$sid] = 'noelig'; continue; }
+            if (!isset($att[$stid][$sid])) { $state[$stid][$sid] = 'noatt'; continue; }
+            $has_att = true;
+            $state[$stid][$sid] = ($att[$stid][$sid] === 'Present') ? 'open' : 'absent';
         }
     }
-    return ['has_elig' => ($strict_gate ? !empty($elig) : true), 'has_att' => ($strict_gate ? $has_att : true), 'state' => $state];
+    return ['has_elig' => !empty($elig), 'has_att' => $has_att, 'state' => $state];
 }
 }
 
