@@ -1,0 +1,145 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * api/v1/index.php - Front Controller for School ERP Mobile REST API v1
+ */
+
+require_once __DIR__ . '/../../config/runtime.php';
+erp_session_start();
+require_once __DIR__ . '/_response.php';
+require_once __DIR__ . '/_tenant_db.php';
+require_once __DIR__ . '/_schema.php';
+require_once __DIR__ . '/_jwt.php';
+
+require_once __DIR__ . '/controllers/PublicController.php';
+require_once __DIR__ . '/controllers/AuthController.php';
+require_once __DIR__ . '/controllers/StudentController.php';
+require_once __DIR__ . '/controllers/TeacherController.php';
+
+set_exception_handler(static function (Throwable $e): never {
+    error_log('[api/v1] Uncaught ' . get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine());
+    $msg = erp_env('APP_ENV', 'production') === 'local'
+        ? ($e->getMessage() . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')')
+        : 'সার্ভারে একটি অপ্রত্যাশিত ত্রুটি হয়েছে।';
+    api_err($msg, 500, 'SERVER_ERROR');
+});
+
+$pdo = api_resolve_tenant_pdo();
+api_ensure_tables($pdo);
+
+$method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+$route = trim((string) ($_GET['_route'] ?? ''), '/');
+if ($route === '') {
+    $uriPath = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?: '');
+    if (preg_match('#/api/v1/(.*)$#', $uriPath, $m)) {
+        $route = trim($m[1], '/');
+    }
+}
+
+$key = $method . ' ' . $route;
+
+switch ($key) {
+    // Public school discovery
+    case 'GET school-info':
+        PublicController::schoolInfo($pdo);
+
+    // Authentication & bootstrap
+    case 'POST auth/login':
+        AuthController::login($pdo);
+    case 'POST auth/refresh':
+        AuthController::refresh($pdo);
+    case 'POST auth/logout':
+        AuthController::logout($pdo);
+    case 'POST auth/change-password':
+        AuthController::changePassword($pdo);
+    case 'POST device/fcm-token':
+        AuthController::registerFcmToken($pdo);
+    case 'GET bootstrap':
+        AuthController::bootstrap($pdo);
+
+    // Student & Guardian portal
+    case 'POST student/switch-child':
+        StudentController::switchChild($pdo);
+    case 'GET student/dashboard':
+        StudentController::dashboard($pdo);
+    case 'GET student/profile':
+    case 'POST student/profile':
+        StudentController::profile($pdo);
+    case 'GET student/attendance':
+        StudentController::attendance($pdo);
+    case 'GET student/routine':
+        StudentController::routine($pdo);
+    case 'GET student/exam-routine':
+        StudentController::examRoutine($pdo);
+    case 'GET student/calendar':
+        StudentController::calendar($pdo);
+    case 'GET student/syllabus':
+        StudentController::syllabus($pdo);
+    case 'GET student/teachers':
+        StudentController::teachers($pdo);
+    case 'GET student/homework':
+        StudentController::homework($pdo);
+    case 'POST student/homework/submit':
+        StudentController::submitHomework($pdo);
+    case 'GET student/lesson-plans':
+        StudentController::lessonPlans($pdo);
+    case 'GET student/live-classes':
+        StudentController::liveClasses($pdo);
+    case 'GET student/recorded-classes':
+        StudentController::recordedClasses($pdo);
+    case 'GET student/results':
+        StudentController::results($pdo);
+    case 'GET student/dues':
+        StudentController::dues($pdo);
+    case 'POST student/fees/pay-init':
+        StudentController::payInit($pdo);
+    case 'GET student/documents/url':
+        StudentController::documentUrl($pdo);
+    case 'GET student/transport':
+        StudentController::transport($pdo);
+    case 'GET student/notices':
+        StudentController::notices($pdo);
+
+    // Teacher portal
+    case 'GET teacher/dashboard':
+        TeacherController::dashboard($pdo);
+    case 'GET teacher/profile':
+    case 'POST teacher/profile':
+        TeacherController::profile($pdo);
+    case 'GET teacher/routine':
+        TeacherController::routine($pdo);
+    case 'GET teacher/exam-routine':
+        TeacherController::examRoutine($pdo);
+    case 'GET teacher/meta':
+        TeacherController::meta($pdo);
+    case 'GET teacher/attendance/students':
+        TeacherController::attendanceStudents($pdo);
+    case 'POST teacher/attendance/sync':
+        TeacherController::attendanceSync($pdo);
+    case 'GET teacher/homework':
+    case 'POST teacher/homework':
+        TeacherController::homework($pdo);
+    case 'GET teacher/lesson-plans':
+    case 'POST teacher/lesson-plans':
+        TeacherController::lessonPlans($pdo);
+    case 'GET teacher/marks/subject':
+    case 'POST teacher/marks/subject':
+        TeacherController::marksSubject($pdo);
+    case 'GET teacher/marks/formative':
+    case 'POST teacher/marks/formative':
+        TeacherController::marksFormative($pdo);
+    case 'GET teacher/leaves':
+    case 'POST teacher/leaves':
+        TeacherController::leaves($pdo);
+    case 'GET teacher/questions':
+    case 'POST teacher/questions':
+        TeacherController::questions($pdo);
+    case 'GET teacher/live-classes':
+        TeacherController::liveClasses($pdo);
+    case 'GET teacher/recorded-classes':
+        TeacherController::recordedClasses($pdo);
+
+    default:
+        api_err('API endpoint খুঁজে পাওয়া যায়নি।', 404, 'ENDPOINT_NOT_FOUND');
+}
