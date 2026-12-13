@@ -493,6 +493,7 @@ if ($tab === 'blueprint' && $sid > 0 && $sel_term_id > 0 && $sel_class_id > 0) {
                                 <option value="<?php echo (int) $t['id']; ?>" <?php echo $sel_term_id === (int) $t['id'] ? 'selected' : ''; ?>><?php echo rv2s($t['term_name']); ?></option>
                             <?php endforeach; ?>
                         </select>
+                        <div class="form-text" style="font-size:11px;">যে পরীক্ষার মার্ক কাঠামো সেট করবেন (যেমন: Annual Exam 2026)</div>
                     </div>
                     <div class="col-md-4">
                         <label class="form-label small fw-bold">Preset Template <span class="text-danger">*</span></label>
@@ -503,6 +504,7 @@ if ($tab === 'blueprint' && $sid > 0 && $sel_term_id > 0 && $sel_class_id > 0) {
                             <option value="standard_board">Board Pattern (Written 70 + MCQ 30 = 100)</option>
                             <option value="simple_single">Simple Single Mark (Exam Mark 100)</option>
                         </select>
+                        <div class="form-text" style="font-size:11px;">প্রতিষ্ঠানের ধরন অনুযায়ী রেডিমেড টেম্পলেট বেছে নিন</div>
                     </div>
                     <div class="col-md-3">
                         <label class="form-label small fw-bold">Source Exam (for Auto Monthly %)</label>
@@ -515,6 +517,7 @@ if ($tab === 'blueprint' && $sid > 0 && $sel_term_id > 0 && $sel_class_id > 0) {
                             <?php endforeach; ?>
                             <?php if (!$terms): ?><span class="text-muted small">আগে Exam Term তৈরি করুন</span><?php endif; ?>
                         </div>
+                        <div class="form-text" style="font-size:11px;">মাসিক পরীক্ষার ৫০% অটো আনতে চাইলে সোর্স টার্মে টিক দিন</div>
                     </div>
                     <div class="col-md-2 d-flex align-items-end">
                         <button type="submit" name="apply_preset" class="btn btn-primary btn-sm w-100 fw-bold"><i class="fa-solid fa-bolt me-1"></i>Apply Preset</button>
@@ -607,6 +610,7 @@ if ($tab === 'blueprint' && $sid > 0 && $sel_term_id > 0 && $sel_class_id > 0) {
                                 <option value="merged" <?php echo $cur_am === 'merged' ? 'selected' : ''; ?>>Merged (মূল রেজাল্টের সাথে একসাথে)</option>
                                 <option value="exclude" <?php echo $cur_am === 'exclude' ? 'selected' : ''; ?>>Exclude (আরবি ছাড়া)</option>
                             </select>
+                            <div class="form-text" style="font-size:11px;">নুরানি/নাজেরা/হিফজ আলাদা GPA রাখতে Separate বেছে নিন</div>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label small fw-bold">Auto-Pull Source Exam(s) <span class="text-muted fw-normal">(যেমন Monthly পরীক্ষা থেকে ৫০% অটো নিতে)</span></label>

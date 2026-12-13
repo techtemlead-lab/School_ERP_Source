@@ -41,15 +41,16 @@ function rv2_render_top_nav(string $active_page, string $session_name = '', arra
     }
 
     $nav = [
-        ['page' => 'result_v2_dashboard',   'icon' => 'fa-gauge-high',     'label' => 'Result Studio'],
-        ['page' => 'result_v2_setup',       'icon' => 'fa-sliders',        'label' => '1. Exam & Mark Setup'],
-        ['page' => 'result_v2_marks_entry', 'icon' => 'fa-pen-to-square',  'label' => '2. Unified Marks Entry'],
-        ['page' => 'result_v2_operations',  'icon' => 'fa-clipboard-check','label' => '3. Exam Operations'],
-        ['page' => 'result_v2_reports',     'icon' => 'fa-print',          'label' => '4. Reports & Print'],
-        ['page' => 'result_v2_theme',       'icon' => 'fa-palette',        'label' => 'Theme & Settings'],
+        ['page' => 'result_v2_dashboard',            'icon' => 'fa-gauge-high',     'label' => 'Result Studio'],
+        ['page' => 'result_v2_setup',                'icon' => 'fa-sliders',        'label' => '1. Exam & Mark Setup'],
+        ['page' => 'result_marks_entry_blank_sheet', 'icon' => 'fa-file-pen',       'label' => '2. Blank Marks Sheet'],
+        ['page' => 'result_v2_marks_entry',          'icon' => 'fa-pen-to-square',  'label' => '3. Unified Marks Entry'],
+        ['page' => 'result_v2_operations',           'icon' => 'fa-clipboard-check','label' => '4. Exam Operations'],
+        ['page' => 'result_v2_reports',              'icon' => 'fa-print',          'label' => '5. Reports & Print'],
+        ['page' => 'result_v2_theme',                'icon' => 'fa-palette',        'label' => 'Theme & Settings'],
     ];
 
-    echo '<div class="rv2-hero-nav">';
+    echo '<div class="rv2-hero-nav no-print d-print-none">';
     echo '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2">';
     echo '<div>';
     echo '<h4 class="rv2-title"><i class="fa-solid fa-award me-2"></i>Result Studio — Unified Exam &amp; Result Engine</h4>';

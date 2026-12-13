@@ -454,11 +454,24 @@ foreach ($grid_cols as $gc) {
         </div>
         <?php if (!$is_teacher_ctx): ?>
             <div class="d-flex flex-wrap gap-2">
+                <a href="index.php?page=result_marks_entry_blank_sheet" class="btn btn-sm btn-outline-info text-dark fw-semibold"><i class="fa-solid fa-file-pen me-1"></i>Print Blank Marks Sheet</a>
                 <a href="index.php?page=result_marks_pending" class="btn btn-sm btn-outline-warning text-dark"><i class="fa-solid fa-hourglass-half me-1"></i>Pending Status</a>
                 <a href="index.php?page=result_lock_control" class="btn btn-sm btn-outline-danger"><i class="fa-solid fa-lock me-1"></i>Lock / Unlock</a>
                 <a href="index.php?page=result_v2_setup&tab=blueprint" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-sliders me-1"></i>Edit Blueprint</a>
             </div>
+        <?php else: ?>
+            <div class="d-flex flex-wrap gap-2">
+                <a href="index.php?page=result_marks_entry_blank_sheet" class="btn btn-sm btn-outline-info text-dark fw-semibold"><i class="fa-solid fa-file-pen me-1"></i>Print Blank Marks Sheet</a>
+            </div>
         <?php endif; ?>
+    </div>
+
+    <div class="alert alert-light border py-2 px-3 small mb-3">
+        <i class="fa-solid fa-circle-info text-primary me-1"></i>
+        <strong>নম্বর ইনপুটের নিয়ম:</strong>
+        (১) নিচ থেকে <b>Class, Shift, Section, Exam Term ও Subject</b> সিলেক্ট করে <b>Load Grid</b> চাপুন &rarr;
+        (২) প্রতিটি শিক্ষার্থীর ঘরে নম্বর লিখুন (অনুপস্থিত হলে <b>Absent</b> টিক দিন; <i>Auto</i> কলাম স্বয়ংক্রিয়ভাবে হিসাব হবে) &rarr;
+        (৩) নিচে <b>Save Unified Marks</b> বাটনে ক্লিক করুন।
     </div>
 
     <?php if ($msg): ?><div class="alert alert-success py-2"><?php echo rv2m($msg); ?></div><?php endif; ?>

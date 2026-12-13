@@ -26,6 +26,21 @@ $ops_groups = [
         ['page' => 'result_exam_fee_settings',   'title' => 'Exam Fee Gateway Settings', 'icon' => 'fa-gear',           'tone' => '#64748b', 'desc' => 'অনলাইন পরীক্ষার ফি গেটওয়ে'],
         ['page' => 'result_exam_fee_collection', 'title' => 'Exam Fee Online Payments',  'icon' => 'fa-money-bill-wave','tone' => '#059669', 'desc' => 'পরীক্ষার ফি পেমেন্ট তালিকা'],
     ],
+    'Marks Entry Alternatives & Formative (বিকল্প মার্কস এন্ট্রি ও ফরমেটিভ)' => [
+        ['page' => 'result_marks_entry_subject', 'title' => 'Marks Entry (Subject)',     'icon' => 'fa-table-list',     'tone' => '#0ea5e9', 'desc' => 'পুরনো এক-পার্ট বিষয়ভিত্তিক মার্কস এন্ট্রি'],
+        ['page' => 'result_marks_entry_exam',    'title' => 'Marks Entry (Exam Wise)',   'icon' => 'fa-list-check',     'tone' => '#2563eb', 'desc' => 'একসাথে একাধিক বিষয়ের মার্কস এন্ট্রি'],
+        ['page' => 'result_formative_entry',     'title' => 'Formative / CT Marks Entry','icon' => 'fa-pen-ruler',      'tone' => '#10b981', 'desc' => 'ক্লাস টেস্ট ও ফরমেটিভ মূল্যায়ন এন্ট্রি'],
+        ['page' => 'result_formative_report',    'title' => 'Formative / CT Report',     'icon' => 'fa-file-waveform',  'tone' => '#0f766e', 'desc' => 'ফরমেটিভ ও ক্লাস টেস্ট রিপোর্ট প্রিন্ট'],
+        ['page' => 'result_formative_settings',  'title' => 'Formative / CT Settings',   'icon' => 'fa-sliders',        'tone' => '#64748b', 'desc' => 'ফরমেটিভ ও ক্লাস টেস্টের নিয়ম সেটআপ'],
+    ],
+    'Publish, Lock & Assignment Controls (পাবলিশ, লক ও শিক্ষক এসাইন)' => [
+        ['page' => 'result_term_settings',         'title' => 'Term Publish Settings',   'icon' => 'fa-globe',          'tone' => '#0d9488', 'desc' => 'ওয়েবসাইটে রেজাল্ট পাবলিশ / আনপাবলিশ'],
+        ['page' => 'result_lock_control',          'title' => 'Result Lock / Unlock',    'icon' => 'fa-lock',           'tone' => '#dc2626', 'desc' => 'ফলাফল প্রকাশের পর মার্কস এন্ট্রি লক করুন'],
+        ['page' => 'result_assign_subject_teacher','title' => 'Assign Subject to Teacher','icon' => 'fa-user-tie',      'tone' => '#6366f1', 'desc' => 'শিক্ষকদের বিষয় ও ক্লাস নির্ধারণ করুন'],
+        ['page' => 'result_working_days',          'title' => 'Working Days',            'icon' => 'fa-calendar-week',  'tone' => '#ca8a04', 'desc' => 'মোট কার্যদিবস সেট করুন (রিপোর্ট কার্ডের জন্য)'],
+        ['page' => 'result_merit_tiebreaker',      'title' => 'Merit Tie-Breaker',       'icon' => 'fa-scale-balanced', 'tone' => '#7c3aed', 'desc' => 'সমান নম্বরে মেধাক্রম নির্ধারণের নিয়ম'],
+        ['page' => 'result_settings',              'title' => 'Legacy Master Settings',  'icon' => 'fa-wrench',         'tone' => '#475569', 'desc' => 'পুরনো রেজাল্ট মাস্টার সেটিংস'],
+    ],
 ];
 ?>
 <?php rv2_render_top_nav('result_v2_operations', $sname, ['strict_gate' => $strict_gate]); ?>
