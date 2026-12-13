@@ -312,6 +312,9 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                 <?php if (sb_any_ok($pdo, ['result_v2_setup', 'result_assign_exams', 'result_exam_terms', 'result_exam_parts', 'result_grade_points'])): ?>
                     <li><a href="index.php?page=result_v2_setup"><i class="fa-solid fa-sliders me-1"></i> Exam &amp; Mark Setup</a></li>
                 <?php endif; ?>
+                <?php if (sb_any_ok($pdo, ['result_marks_entry_blank_sheet', 'result_attendance_blank_sheet'])): ?>
+                    <li><a href="index.php?page=result_marks_entry_blank_sheet"><i class="fa-solid fa-file-pen me-1"></i> Blank Marks Sheet</a></li>
+                <?php endif; ?>
                 <?php if (sb_any_ok($pdo, ['result_v2_marks_entry', 'result_marks_entry_subject', 'result_marks_entry_exam'])): ?>
                     <li><a href="index.php?page=result_v2_marks_entry"><i class="fa-solid fa-pen-to-square me-1"></i> Unified Marks Entry</a></li>
                 <?php endif; ?>
