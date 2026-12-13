@@ -2,6 +2,7 @@
 // admin/asset_categories.php - Asset Management > Categories
 require_once __DIR__ . '/../config/asset_helpers.php';
 require_once __DIR__ . '/../config/table_print.php';
+require_once __DIR__ . '/partials/asset_ui.php';
 
 asset_ensure_tables($pdo);
 
@@ -138,6 +139,8 @@ $categories = $stList->fetchAll(PDO::FETCH_ASSOC);
 ?>
 <?php echo tprint_page_css('portrait', 11); ?>
 
+<?php asset_render_top_nav('asset_categories'); ?>
+
 <?php if (($view === 'add' && $canAdd) || ($view === 'edit' && $editRow && $canEdit)): ?>
     <?php
     $d = $editRow ?: [
@@ -170,18 +173,21 @@ $categories = $stList->fetchAll(PDO::FETCH_ASSOC);
                 <label class="form-label fw-bold small">Category Name (English) <span class="text-danger">*</span></label>
                 <input type="text" name="name" class="form-control" maxlength="120" required
                        value="<?php echo asset_e($d['name']); ?>" placeholder="e.g. Lab &amp; Library">
+                <div class="form-text small">ক্যাটাগরির ইংরেজি নাম লিখুন (যেমন: IT Equipment, Science Lab)</div>
             </div>
 
             <div class="col-md-5">
                 <label class="form-label fw-bold small">Category Name (Bangla)</label>
                 <input type="text" name="name_bn" class="form-control" maxlength="150"
                        value="<?php echo asset_e($d['name_bn']); ?>" placeholder="যেমন: ল্যাব ও লাইব্রেরি">
+                <div class="form-text small">ঐচ্ছিক — বাংলায় নাম লিখলে রিপোর্টে দেখতে সহজ হবে</div>
             </div>
 
             <div class="col-md-2">
                 <label class="form-label fw-bold small">Short Code</label>
                 <input type="text" name="code" class="form-control text-uppercase" maxlength="30"
                        value="<?php echo asset_e($d['code']); ?>" placeholder="e.g. LAB">
+                <div class="form-text small">৩–৫ অক্ষরের সংক্ষিপ্ত কোড</div>
             </div>
 
             <div class="col-md-8">

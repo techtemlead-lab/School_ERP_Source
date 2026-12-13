@@ -2,6 +2,7 @@
 // admin/asset_items.php - Asset Management > Asset Register
 require_once __DIR__ . '/../config/asset_helpers.php';
 require_once __DIR__ . '/../config/table_print.php';
+require_once __DIR__ . '/partials/asset_ui.php';
 
 asset_ensure_tables($pdo);
 
@@ -46,14 +47,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $quantity      = (float) ($_POST['quantity'] ?? 1);
         $unit          = trim((string) ($_POST['unit'] ?? 'টি (Pcs)'));
         $location      = trim((string) ($_POST['location'] ?? ''));
-        $serialNo      = trim((string) ($_POST['serial_no'] ?? ''));
-        $purchaseDate  = trim((string) ($_POST['purchase_date'] ?? ''));
-        $unitCost      = max(0.0, (float) ($_POST['unit_cost'] ?? 0));
-        $totalCostRaw  = trim((string) ($_POST['total_cost'] ?? ''));
-        $currentValRaw = trim((string) ($_POST['current_value'] ?? ''));
-        $condition     = (string) ($_POST['condition_status'] ?? 'Good');
-        $assignedTo    = trim((string) ($_POST['assigned_to'] ?? ''));
-        $notes         = trim((string) ($_POST['notes'] ?? ''));
+        $serialNo       = trim((string) ($_POST['serial_no'] ?? ''));
+        $purchaseDate   = trim((string) ($_POST['purchase_date'] ?? ''));
+        $warrantyExpiry = trim((string) ($_POST['warranty_expiry'] ?? ''));
+        $unitCost       = max(0.0, (float) ($_POST['unit_cost'] ?? 0));
+        $totalCostRaw   = trim((string) ($_POST['total_cost'] ?? ''));
+        $currentValRaw  = trim((string) ($_POST['current_value'] ?? ''));
+        $condition      = (string) ($_POST['condition_status'] ?? 'Good');
+        $assignedTo     = trim((string) ($_POST['assigned_to'] ?? ''));
+        $vendorName     = trim((string) ($_POST['vendor_name'] ?? ''));
+        $notes          = trim((string) ($_POST['notes'] ?? ''));
         $status        = ($_POST['status'] ?? 'Active') === 'Archived' ? 'Archived' : 'Active';
 
         if (!in_array($condition, asset_conditions(), true)) {
@@ -89,6 +92,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($purchaseDate !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $purchaseDate)) {
             $purchaseDate = '';
         }
+        if ($warrantyExpiry !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $warrantyExpiry)) {
+            $warrantyExpiry = '';
+        }
 
         $calcTotal = round($quantity * $unitCost, 2);
         $totalCost = ($totalCostRaw !== '' && (float) $totalCostRaw >= 0) ? round((float) $totalCostRaw, 2) : $calcTotal;
@@ -105,9 +111,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $assetCode = substr($assetCode, 0, 40);
         $name      = mb_substr($name, 0, 150);
         $location  = $location !== '' ? mb_substr($location, 0, 150) : null;
-        $serialNo  = $serialNo !== '' ? mb_substr($serialNo, 0, 100) : null;
+        $serialNo   = $serialNo !== '' ? mb_substr($serialNo, 0, 100) : null;
         $assignedTo = $assignedTo !== '' ? mb_substr($assignedTo, 0, 120) : null;
-        $notes     = $notes !== '' ? $notes : null;
+        $vendorName = $vendorName !== '' ? mb_substr($vendorName, 0, 120) : null;
+        $notes      = $notes !== '' ? $notes : null;
 
         $saveBranchId = $isSuperAllBranch
             ? ((int) ($_POST['branch_id'] ?? 0) ?: null)
@@ -122,12 +129,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt = $pdo->prepare(
                     "UPDATE asset_items
                      SET branch_id=?, asset_code=?, name=?, category_id=?, quantity=?, unit=?, location=?, serial_no=?,
-                         purchase_date=?, unit_cost=?, total_cost=?, current_value=?, condition_status=?, assigned_to=?, notes=?, status=?
+                         purchase_date=?, warranty_expiry=?, unit_cost=?, total_cost=?, current_value=?, condition_status=?, assigned_to=?, vendor_name=?, notes=?, status=?
                      WHERE id=?"
                 );
                 $stmt->execute([
                     $finalBranchId, $assetCode, $name, $categoryId, $quantity, $unit, $location, $serialNo,
-                    $purchaseDate ?: null, $unitCost, $totalCost, $currentValue, $condition, $assignedTo, $notes, $status, $id
+                    $purchaseDate ?: null, $warrantyExpiry ?: null, $unitCost, $totalCost, $currentValue, $condition, $assignedTo, $vendorName, $notes, $status, $id
                 ]);
                 if (function_exists('sec_log_activity')) {
                     sec_log_activity($pdo, 'Assets', 'Update', "Asset আপডেট করা হয়েছে: {$name} ({$assetCode})");
@@ -138,17 +145,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt = $pdo->prepare(
                 "INSERT INTO asset_items
                  (branch_id, asset_code, name, category_id, quantity, unit, location, serial_no,
-                  purchase_date, unit_cost, total_cost, current_value, condition_status, assigned_to, notes, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                  purchase_date, warranty_expiry, unit_cost, total_cost, current_value, condition_status, assigned_to, vendor_name, notes, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
             $stmt->execute([
                 $saveBranchId, $assetCode, $name, $categoryId, $quantity, $unit, $location, $serialNo,
-                $purchaseDate ?: null, $unitCost, $totalCost, $currentValue, $condition, $assignedTo, $notes, $status
+                $purchaseDate ?: null, $warrantyExpiry ?: null, $unitCost, $totalCost, $currentValue, $condition, $assignedTo, $vendorName, $notes, $status
             ]);
             if (function_exists('sec_log_activity')) {
                 sec_log_activity($pdo, 'Assets', 'Create', "নতুন Asset যোগ করা হয়েছে: {$name} ({$assetCode}), মূল্য: ৳{$totalCost}");
             }
             $_SESSION['ai_msg'] = "নতুন Asset যোগ করা হয়েছে ({$assetCode})।";
+            if (($_POST['save_item'] ?? '') === 'new') {
+                header('Location: index.php?page=asset_items&view=add');
+                exit();
+            }
         }
     } elseif (isset($_POST['toggle_archive'])) {
         if (!$canEdit) {
@@ -268,11 +279,13 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
             $it['condition_status'],
             $it['assigned_to'] ?? '',
             $it['status'],
+            $it['vendor_name'] ?? '',
+            $it['warranty_expiry'] ?? '',
         ];
     }
     asset_export_csv(
         'asset_register_' . date('Y-m-d') . '.csv',
-        ['Code', 'Asset Name', 'Category', 'Qty', 'Unit', 'Location / Room', 'Serial / Reg No', 'Purchase Date', 'Unit Cost', 'Total Cost', 'Current Value', 'Condition', 'Assigned To', 'Status'],
+        ['Code', 'Asset Name', 'Category', 'Qty', 'Unit', 'Location / Room', 'Serial / Reg No', 'Purchase Date', 'Unit Cost', 'Total Cost', 'Current Value', 'Condition', 'Assigned To', 'Status', 'Vendor', 'Warranty Expiry'],
         $csvRows
     );
 }
@@ -290,6 +303,11 @@ $editRow = null;
 if ($view === 'edit') {
     $editRow = asset_scoped_item($pdo, (int) ($_GET['id'] ?? 0));
 }
+$branchDisplay = function_exists('branch_current_name') ? branch_current_name($pdo) : 'All Branch';
+$empCustodians = [];
+try {
+    $empCustodians = $pdo->query("SELECT DISTINCT name FROM employees WHERE status = 'Active' AND is_current = 1 ORDER BY name ASC LIMIT 120")->fetchAll(PDO::FETCH_COLUMN);
+} catch (Throwable $e) {}
 
 // Filter summary for print header
 $subParts = [];
@@ -322,6 +340,8 @@ $exportQuery = http_build_query(array_filter([
 ?>
 <?php echo tprint_page_css('landscape', 10); ?>
 
+<?php asset_render_top_nav($view === 'add' ? 'asset_add' : 'asset_items', $branchDisplay); ?>
+
 <?php if (($view === 'add' && $canAdd) || ($view === 'edit' && $editRow && $canEdit)): ?>
     <?php
     $isEdit = $editRow !== null;
@@ -336,11 +356,13 @@ $exportQuery = http_build_query(array_filter([
         'location'         => '',
         'serial_no'        => '',
         'purchase_date'    => date('Y-m-d'),
+        'warranty_expiry'  => '',
         'unit_cost'        => '0',
         'total_cost'       => '0',
         'current_value'    => '0',
         'condition_status' => 'Good',
         'assigned_to'      => '',
+        'vendor_name'      => '',
         'notes'            => '',
         'status'           => 'Active',
     ];
@@ -353,22 +375,23 @@ $exportQuery = http_build_query(array_filter([
     <div class="card-custom">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
             <div>
-                <h4 class="fw-bold mb-1 text-dark">
+                <h5 class="fw-bold mb-1 text-dark">
                     <i class="fa-solid <?php echo $isEdit ? 'fa-pen-to-square' : 'fa-plus-circle'; ?> text-primary me-2"></i>
                     <?php echo $isEdit ? 'Edit Asset — ' . asset_e($d['asset_code']) : 'Add New School Asset'; ?>
-                </h4>
-                <p class="text-muted mb-0" style="font-size:13px;">জমি, ভবন, শ্রেণিকক্ষ, আসবাবপত্র, কম্পিউটার ও অন্যান্য সম্পদ নিবন্ধন করুন।</p>
+                </h5>
+                <p class="text-muted mb-0" style="font-size:13px;">তিনটি সহজ ধাপে স্কুলের জমি, ভবন, আসবাবপত্র, আইটি সরঞ্জাম ও ওয়ারেন্টি তথ্য নিবন্ধন করুন।</p>
             </div>
             <a href="index.php?page=asset_items" class="btn btn-sm btn-outline-secondary">
                 <i class="fa-solid fa-arrow-left me-1"></i> Back to Register
             </a>
         </div>
 
+        <?php if ($ai_msg): ?><div class="alert alert-success py-2"><?php echo asset_e($ai_msg); ?></div><?php endif; ?>
         <?php if ($ai_err): ?><div class="alert alert-danger py-2"><?php echo asset_e($ai_err); ?></div><?php endif; ?>
 
         <?php if (!$isEdit): ?>
-            <div class="mb-3 p-2 bg-light border rounded">
-                <div class="small fw-bold text-muted mb-2"><i class="fa-solid fa-wand-magic-sparkles text-primary me-1"></i> Quick Presets (ক্লিক করলে ক্যাটাগরি ও ইউনিট অটো সেট হবে):</div>
+            <div class="mb-3 p-3 bg-light border rounded-3">
+                <div class="small fw-bold text-primary mb-2"><i class="fa-solid fa-wand-magic-sparkles me-1"></i> Quick Presets (১ ক্লিকে ক্যাটাগরি ও একক অটো সেট হবে):</div>
                 <div class="d-flex flex-wrap gap-2">
                     <?php foreach (asset_presets() as $pr):
                         $prCatId = $catByCode[$pr['cat']] ?? ($categories ? (int) $categories[0]['id'] : 0);
@@ -384,137 +407,202 @@ $exportQuery = http_build_query(array_filter([
             </div>
         <?php endif; ?>
 
-        <form method="POST" action="index.php?page=asset_items" class="row g-3" id="assetItemForm">
+        <form method="POST" action="index.php?page=asset_items" id="assetItemForm">
             <?php echo csrf_field(); ?>
             <input type="hidden" name="id" value="<?php echo (int) $d['id']; ?>">
-
-            <div class="col-md-3">
-                <label class="form-label fw-bold small">Asset Code</label>
-                <input type="text" name="asset_code" class="form-control" maxlength="40"
-                       value="<?php echo asset_e($d['asset_code']); ?>" placeholder="AST-0001">
-            </div>
-
-            <div class="col-md-5">
-                <label class="form-label fw-bold small">Asset Name <span class="text-danger">*</span></label>
-                <input type="text" name="name" id="assetNameInput" class="form-control" maxlength="150" required
-                       value="<?php echo asset_e($d['name']); ?>" placeholder="e.g. Student High-Low Bench / School Land">
-            </div>
-
-            <div class="col-md-4">
-                <label class="form-label fw-bold small">Category <span class="text-danger">*</span></label>
-                <select name="category_id" id="assetCatSelect" class="form-select" required>
-                    <option value="">-- Select Category --</option>
-                    <?php foreach ($categories as $cat): ?>
-                        <?php if ($cat['status'] !== 'Active' && (int) $d['category_id'] !== (int) $cat['id']) continue; ?>
-                        <option value="<?php echo (int) $cat['id']; ?>" <?php echo (int) $d['category_id'] === (int) $cat['id'] ? 'selected' : ''; ?>>
-                            <?php echo asset_e($cat['name'] . (!empty($cat['name_bn']) ? ' (' . $cat['name_bn'] . ')' : '')); ?>
-                        </option>
-                    <?php endforeach; ?>
-                </select>
-            </div>
-
-            <div class="col-md-2">
-                <label class="form-label fw-bold small">Quantity <span class="text-danger">*</span></label>
-                <input type="number" step="0.01" min="0.01" name="quantity" id="assetQtyInput" class="form-control" required
-                       value="<?php echo asset_e($d['quantity']); ?>">
-            </div>
-
-            <div class="col-md-3">
-                <label class="form-label fw-bold small">Unit <span class="text-danger">*</span></label>
-                <select name="unit" id="assetUnitSelect" class="form-select" required>
-                    <?php foreach ($presetUnits as $u): ?>
-                        <option value="<?php echo asset_e($u); ?>" <?php echo $curUnit === $u ? 'selected' : ''; ?>>
-                            <?php echo asset_e($u); ?>
-                        </option>
-                    <?php endforeach; ?>
-                </select>
-            </div>
-
-            <div class="col-md-3">
-                <label class="form-label fw-bold small">Unit Cost (৳)</label>
-                <input type="number" step="0.01" min="0" name="unit_cost" id="assetUnitCostInput" class="form-control"
-                       value="<?php echo asset_e($d['unit_cost']); ?>">
-            </div>
-
-            <div class="col-md-2">
-                <label class="form-label fw-bold small">Total Cost (৳)</label>
-                <input type="number" step="0.01" min="0" name="total_cost" id="assetTotalCostInput" class="form-control bg-light fw-bold"
-                       value="<?php echo asset_e($d['total_cost']); ?>">
-            </div>
-
-            <div class="col-md-2">
-                <label class="form-label fw-bold small">Current Value (৳)</label>
-                <input type="number" step="0.01" min="0" name="current_value" id="assetCurrentValInput" class="form-control"
-                       value="<?php echo asset_e($d['current_value']); ?>">
-            </div>
-
-            <div class="col-md-4">
-                <label class="form-label fw-bold small">Location / Room / Plot</label>
-                <input type="text" name="location" class="form-control" maxlength="150"
-                       value="<?php echo asset_e($d['location']); ?>" placeholder="e.g. Room 102 / Computer Lab / Main Campus">
-            </div>
-
-            <div class="col-md-3">
-                <label class="form-label fw-bold small">Serial / Deed / Reg No</label>
-                <input type="text" name="serial_no" class="form-control" maxlength="100"
-                       value="<?php echo asset_e($d['serial_no']); ?>" placeholder="Serial, Khatian/Dag, Model No">
-            </div>
-
-            <div class="col-md-2">
-                <label class="form-label fw-bold small">Purchase / Reg Date</label>
-                <input type="date" name="purchase_date" class="form-control"
-                       value="<?php echo asset_e($d['purchase_date']); ?>">
-            </div>
-
-            <div class="col-md-3">
-                <label class="form-label fw-bold small">Condition</label>
-                <select name="condition_status" class="form-select">
-                    <?php foreach (asset_conditions() as $cond): ?>
-                        <option value="<?php echo asset_e($cond); ?>" <?php echo $d['condition_status'] === $cond ? 'selected' : ''; ?>>
-                            <?php echo asset_e($cond); ?>
-                        </option>
-                    <?php endforeach; ?>
-                </select>
-            </div>
-
-            <div class="col-md-4">
-                <label class="form-label fw-bold small">Assigned To / Custodian</label>
-                <input type="text" name="assigned_to" class="form-control" maxlength="120"
-                       value="<?php echo asset_e($d['assigned_to']); ?>" placeholder="Department, Teacher, or Office">
-            </div>
-
-            <?php if ($isSuperAllBranch && $branches): ?>
-                <div class="col-md-4">
-                    <label class="form-label fw-bold small">Branch</label>
-                    <select name="branch_id" class="form-select">
-                        <option value="">-- Shared / All Branch --</option>
-                        <?php foreach ($branches as $br): ?>
-                            <option value="<?php echo (int) $br['id']; ?>" <?php echo (int) ($d['branch_id'] ?? 0) === (int) $br['id'] ? 'selected' : ''; ?>>
-                                <?php echo asset_e($br['branch_name']); ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
+            <?php if (!$isEdit): ?>
+                <input type="hidden" name="status" value="Active">
             <?php endif; ?>
 
-            <div class="col-md-4">
-                <label class="form-label fw-bold small">Record Status</label>
-                <select name="status" class="form-select">
-                    <option value="Active" <?php echo ($d['status'] ?? 'Active') === 'Active' ? 'selected' : ''; ?>>Active</option>
-                    <option value="Archived" <?php echo ($d['status'] ?? 'Active') === 'Archived' ? 'selected' : ''; ?>>Archived</option>
-                </select>
+            <!-- Section 1: Basic Identification -->
+            <div class="ast-sec-card">
+                <div class="ast-sec-head"><i class="fa-solid fa-tag"></i> ১. মূল পরিচয় (Basic Identification)</div>
+                <div class="row g-3">
+                    <div class="col-md-5">
+                        <label class="form-label fw-bold small">Asset Name <span class="text-danger">*</span></label>
+                        <input type="text" name="name" id="assetNameInput" class="form-control" maxlength="150" required
+                               value="<?php echo asset_e($d['name']); ?>" placeholder="যেমন: Student High-Low Bench বা Desktop PC">
+                        <div class="form-text small">সম্পদের পরিষ্কার নাম লিখুন (যেমন: Classroom Fan, School Land Plot-1)</div>
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold small">Category <span class="text-danger">*</span></label>
+                        <select name="category_id" id="assetCatSelect" class="form-select" required>
+                            <option value="">-- Select Category --</option>
+                            <?php foreach ($categories as $cat): ?>
+                                <?php if ($cat['status'] !== 'Active' && (int) $d['category_id'] !== (int) $cat['id']) continue; ?>
+                                <option value="<?php echo (int) $cat['id']; ?>" <?php echo (int) $d['category_id'] === (int) $cat['id'] ? 'selected' : ''; ?>>
+                                    <?php echo asset_e($cat['name'] . (!empty($cat['name_bn']) ? ' (' . $cat['name_bn'] . ')' : '')); ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                        <div class="form-text small">সম্পদটি কোন শ্রেণির (জমি, আসবাব, আইটি ইত্যাদি)</div>
+                    </div>
+
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold small">Asset Code</label>
+                        <input type="text" name="asset_code" class="form-control" maxlength="40"
+                               value="<?php echo asset_e($d['asset_code']); ?>" placeholder="AST-0001">
+                        <div class="form-text small">স্বয়ংক্রিয় কোড তৈরি হয়; চাইলে বদলাতে পারেন</div>
+                    </div>
+
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold small">Quantity <span class="text-danger">*</span></label>
+                        <input type="number" step="0.01" min="0.01" name="quantity" id="assetQtyInput" class="form-control" required
+                               value="<?php echo asset_e($d['quantity']); ?>">
+                        <div class="form-text small">মোট সংখ্যা বা পরিমাণ (যেমন: ৫০ বা ৫.৫)</div>
+                    </div>
+
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold small">Unit <span class="text-danger">*</span></label>
+                        <select name="unit" id="assetUnitSelect" class="form-select" required>
+                            <?php foreach ($presetUnits as $u): ?>
+                                <option value="<?php echo asset_e($u); ?>" <?php echo $curUnit === $u ? 'selected' : ''; ?>>
+                                    <?php echo asset_e($u); ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                        <div class="form-text small">একক: টি (Pcs), শতক, কাঠা, বর্গফুট বা কক্ষ</div>
+                    </div>
+                </div>
             </div>
 
-            <div class="col-12">
-                <label class="form-label fw-bold small">Notes / Remarks</label>
-                <textarea name="notes" class="form-control" rows="2" placeholder="Vendor details, warranty, land deed notes, specifications..."><?php echo asset_e($d['notes']); ?></textarea>
+            <!-- Section 2: Financial & Acquisition -->
+            <div class="ast-sec-card">
+                <div class="ast-sec-head"><i class="fa-solid fa-coins text-success"></i> ২. মূল্য, ক্রয় ও ওয়ারেন্টি তথ্য (Financial &amp; Acquisition)</div>
+                <div class="row g-3">
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold small">Unit Cost (৳)</label>
+                        <input type="number" step="0.01" min="0" name="unit_cost" id="assetUnitCostInput" class="form-control"
+                               value="<?php echo asset_e($d['unit_cost']); ?>">
+                        <div class="form-text small">প্রতি ১টির ক্রয়মূল্য (জমির ক্ষেত্রে প্রতি শতকের দাম)</div>
+                    </div>
+
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold small">Total Cost (৳)</label>
+                        <input type="number" step="0.01" min="0" name="total_cost" id="assetTotalCostInput" class="form-control bg-light fw-bold"
+                               value="<?php echo asset_e($d['total_cost']); ?>">
+                        <div class="form-text small">Quantity × Unit Cost থেকে অটো হিসাব হয়</div>
+                    </div>
+
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold small">Current Value (৳)</label>
+                        <input type="number" step="0.01" min="0" name="current_value" id="assetCurrentValInput" class="form-control"
+                               value="<?php echo asset_e($d['current_value']); ?>">
+                        <div class="form-text small">বর্তমান আনুমানিক বাজারমূল্য (অটোমেটিক মোট মূল্য বসে)</div>
+                    </div>
+
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold small">Purchase / Reg Date</label>
+                        <input type="date" name="purchase_date" class="form-control"
+                               value="<?php echo asset_e($d['purchase_date']); ?>">
+                        <div class="form-text small">ক্রয় বা রেজিস্ট্রির তারিখ</div>
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold small">Vendor / Supplier (ঐচ্ছিক)</label>
+                        <input type="text" name="vendor_name" class="form-control" maxlength="120"
+                               value="<?php echo asset_e($d['vendor_name'] ?? ''); ?>" placeholder="যেমন: Star Tech / Walton Plaza">
+                        <div class="form-text small">কোন দোকান বা সরবরাহকারীর কাছ থেকে কেনা হয়েছে</div>
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold small">Warranty Expiry (ঐচ্ছিক)</label>
+                        <input type="date" name="warranty_expiry" class="form-control"
+                               value="<?php echo asset_e($d['warranty_expiry'] ?? ''); ?>">
+                        <div class="form-text small">ওয়ারেন্টি থাকলে শেষ তারিখ দিন (৩০ দিন আগে ড্যাশবোর্ডে সতর্কতা দেখাবে)</div>
+                    </div>
+                </div>
             </div>
 
-            <div class="col-12 pt-2">
-                <button type="submit" name="save_item" class="btn btn-primary fw-bold px-4" style="background-color:#1e3a8a;">
+            <!-- Section 3: Location, Condition & Custodian -->
+            <div class="ast-sec-card">
+                <div class="ast-sec-head"><i class="fa-solid fa-location-dot text-info"></i> ৩. অবস্থান, অবস্থা ও দায়িত্বশীল (Location &amp; Custodian)</div>
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold small">Location / Room / Plot</label>
+                        <input type="text" name="location" list="astLocList" class="form-control" maxlength="150"
+                               value="<?php echo asset_e($d['location']); ?>" placeholder="যেমন: Room 102 / Computer Lab / Main Campus">
+                        <datalist id="astLocList">
+                            <?php foreach ($locations as $lc): ?>
+                                <option value="<?php echo asset_e($lc); ?>">
+                            <?php endforeach; ?>
+                        </datalist>
+                        <div class="form-text small">সম্পদটি কোন ভবন, কক্ষ বা ক্যাম্পাসে আছে</div>
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold small">Assigned To / Custodian</label>
+                        <input type="text" name="assigned_to" list="astEmpList" class="form-control" maxlength="120"
+                               value="<?php echo asset_e($d['assigned_to']); ?>" placeholder="শিক্ষক, স্টাফ বা বিভাগের নাম">
+                        <datalist id="astEmpList">
+                            <?php foreach ($empCustodians as $enm): ?>
+                                <option value="<?php echo asset_e($enm); ?>">
+                            <?php endforeach; ?>
+                        </datalist>
+                        <div class="form-text small">সম্পদটি কার জিম্মায় রয়েছে (টাইপ করলে শিক্ষক/স্টাফ সাজেস্ট করবে)</div>
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold small">Condition</label>
+                        <select name="condition_status" class="form-select">
+                            <?php foreach (asset_conditions() as $cond): ?>
+                                <option value="<?php echo asset_e($cond); ?>" <?php echo $d['condition_status'] === $cond ? 'selected' : ''; ?>>
+                                    <?php echo asset_e($cond); ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                        <div class="form-text small">Good (ভালো), Needs Repair (মেরামত দরকার), Damaged বা Disposed</div>
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold small">Serial / Deed / Reg No (ঐচ্ছিক)</label>
+                        <input type="text" name="serial_no" class="form-control" maxlength="100"
+                               value="<?php echo asset_e($d['serial_no']); ?>" placeholder="মডেল নম্বর, সিরিয়াল বা দলিল/দাগ-খতিয়ান নম্বর">
+                        <div class="form-text small">আইটি ডিভাইসের সিরিয়াল বা জমির দলিল/দাগ নম্বর লিখুন</div>
+                    </div>
+
+                    <?php if ($isSuperAllBranch && $branches): ?>
+                        <div class="col-md-4">
+                            <label class="form-label fw-bold small">Branch</label>
+                            <select name="branch_id" class="form-select">
+                                <option value="">-- Shared / All Branch --</option>
+                                <?php foreach ($branches as $br): ?>
+                                    <option value="<?php echo (int) $br['id']; ?>" <?php echo (int) ($d['branch_id'] ?? 0) === (int) $br['id'] ? 'selected' : ''; ?>>
+                                        <?php echo asset_e($br['branch_name']); ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                    <?php endif; ?>
+
+                    <?php if ($isEdit): ?>
+                        <div class="col-md-4">
+                            <label class="form-label fw-bold small">Record Status</label>
+                            <select name="status" class="form-select">
+                                <option value="Active" <?php echo ($d['status'] ?? 'Active') === 'Active' ? 'selected' : ''; ?>>Active</option>
+                                <option value="Archived" <?php echo ($d['status'] ?? 'Active') === 'Archived' ? 'selected' : ''; ?>>Archived</option>
+                            </select>
+                        </div>
+                    <?php endif; ?>
+
+                    <div class="col-12">
+                        <label class="form-label fw-bold small">Notes / Remarks (ঐচ্ছিক)</label>
+                        <textarea name="notes" class="form-control" rows="2" placeholder="ইনভয়েস নম্বর, স্পেসিফিকেশন বা জমির দলিল সংক্রান্ত অতিরিক্ত নোট..."><?php echo asset_e($d['notes']); ?></textarea>
+                    </div>
+                </div>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2 align-items-center pt-1">
+                <button type="submit" name="save_item" value="1" class="btn btn-primary fw-bold px-4" style="background-color:#1e3a8a;">
                     <i class="fa-solid fa-floppy-disk me-1"></i> <?php echo $isEdit ? 'Update Asset' : 'Save Asset'; ?>
                 </button>
-                <a href="index.php?page=asset_items" class="btn btn-outline-secondary ms-2">Cancel</a>
+                <?php if (!$isEdit): ?>
+                    <button type="submit" name="save_item" value="new" class="btn btn-success fw-bold px-4">
+                        <i class="fa-solid fa-plus me-1"></i> Save &amp; Add Another
+                    </button>
+                <?php endif; ?>
+                <a href="index.php?page=asset_items" class="btn btn-outline-secondary ms-auto">Cancel</a>
             </div>
         </form>
     </div>
@@ -715,6 +803,9 @@ $exportQuery = http_build_query(array_filter([
                                 <?php if (!empty($it['serial_no'])): ?>
                                     <div class="text-muted" style="font-size:11px;">S/N: <?php echo asset_e($it['serial_no']); ?></div>
                                 <?php endif; ?>
+                                <?php if (!empty($it['vendor_name'])): ?>
+                                    <div class="text-muted" style="font-size:11px;">Vendor: <?php echo asset_e($it['vendor_name']); ?></div>
+                                <?php endif; ?>
                             </td>
                             <td><?php echo asset_e($it['category_name'] ?: '-'); ?></td>
                             <td class="text-end text-nowrap fw-semibold">
@@ -722,7 +813,12 @@ $exportQuery = http_build_query(array_filter([
                                 <span class="text-muted fw-normal"><?php echo asset_e($it['unit']); ?></span>
                             </td>
                             <td><?php echo asset_e($it['location'] ?: '-'); ?></td>
-                            <td class="text-nowrap"><?php echo asset_e($it['purchase_date'] ?: '-'); ?></td>
+                            <td class="text-nowrap">
+                                <?php echo asset_e($it['purchase_date'] ?: '-'); ?>
+                                <?php if (!empty($it['warranty_expiry'])): ?>
+                                    <div class="text-muted" style="font-size:11px;">War: <?php echo asset_e($it['warranty_expiry']); ?></div>
+                                <?php endif; ?>
+                            </td>
                             <td class="text-end text-nowrap"><?php echo asset_money($it['unit_cost']); ?></td>
                             <td class="text-end text-nowrap fw-semibold"><?php echo asset_money($it['total_cost']); ?></td>
                             <td class="text-end text-nowrap fw-semibold"><?php echo asset_money($it['current_value']); ?></td>

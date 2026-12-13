@@ -141,6 +141,8 @@ if (!function_exists('asset_ensure_tables')) {
                 current_value DECIMAL(14,2) NOT NULL DEFAULT 0.00,
                 condition_status ENUM('Good','Needs Repair','Damaged','Disposed') NOT NULL DEFAULT 'Good',
                 assigned_to VARCHAR(120) NULL,
+                vendor_name VARCHAR(120) NULL,
+                warranty_expiry DATE NULL,
                 notes TEXT NULL,
                 status ENUM('Active','Archived') NOT NULL DEFAULT 'Active',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -152,6 +154,16 @@ if (!function_exists('asset_ensure_tables')) {
                 KEY idx_code (asset_code)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
+
+        try {
+            $aiCols = $pdo->query("SHOW COLUMNS FROM asset_items")->fetchAll(PDO::FETCH_COLUMN);
+            if (!in_array('vendor_name', $aiCols, true)) {
+                $pdo->exec("ALTER TABLE asset_items ADD COLUMN vendor_name VARCHAR(120) NULL AFTER assigned_to");
+            }
+            if (!in_array('warranty_expiry', $aiCols, true)) {
+                $pdo->exec("ALTER TABLE asset_items ADD COLUMN warranty_expiry DATE NULL AFTER purchase_date");
+            }
+        } catch (Throwable $e) {}
 
         $pdo->exec(
             "CREATE TABLE IF NOT EXISTS asset_maintenance_logs (

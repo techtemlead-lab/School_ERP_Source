@@ -2,6 +2,7 @@
 // admin/asset_maintenance.php - Asset Management > Maintenance, Repair, Inspection & Disposal
 require_once __DIR__ . '/../config/asset_helpers.php';
 require_once __DIR__ . '/../config/table_print.php';
+require_once __DIR__ . '/partials/asset_ui.php';
 
 asset_ensure_tables($pdo);
 
@@ -264,6 +265,8 @@ $exportQuery = http_build_query(array_filter([
 ?>
 <?php echo tprint_page_css('landscape', 10); ?>
 
+<?php asset_render_top_nav('asset_maintenance'); ?>
+
 <div class="card-custom mb-3 no-print">
     <?php if ($am_msg): ?><div class="alert alert-success py-2"><?php echo asset_e($am_msg); ?></div><?php endif; ?>
     <?php if ($am_err): ?><div class="alert alert-danger py-2"><?php echo asset_e($am_err); ?></div><?php endif; ?>
@@ -347,6 +350,7 @@ $exportQuery = http_build_query(array_filter([
                             <option value="<?php echo asset_e($lt); ?>"><?php echo asset_e($lt); ?></option>
                         <?php endforeach; ?>
                     </select>
+                    <div class="form-text" style="font-size:11px;">মেরামত, সার্ভিস, অডিট নাকি বাতিল (Disposal)</div>
                 </div>
 
                 <div class="col-md-2">
