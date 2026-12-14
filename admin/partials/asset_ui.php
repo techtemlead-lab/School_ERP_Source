@@ -56,6 +56,8 @@ function asset_render_top_nav(string $active_key, string $branch_name = '', arra
 
     $items = [
         ['key' => 'asset_dashboard',   'page' => 'asset_dashboard',   'href' => 'index.php?page=asset_dashboard',      'icon' => 'fa-chart-pie',         'label' => 'Overview & Analytics'],
+        ['key' => 'asset_campus',      'page' => 'asset_campus',      'href' => 'index.php?page=asset_campus',         'icon' => 'fa-landmark',          'label' => 'Campus, Land & Rent'],
+        ['key' => 'asset_rooms',       'page' => 'asset_rooms',       'href' => 'index.php?page=asset_rooms',          'icon' => 'fa-door-open',         'label' => 'Classrooms & Rooms'],
         ['key' => 'asset_items',       'page' => 'asset_items',       'href' => 'index.php?page=asset_items',          'icon' => 'fa-boxes-stacked',     'label' => 'Asset Register'],
         ['key' => 'asset_transfers',   'page' => 'asset_transfers',   'href' => 'index.php?page=asset_transfers',      'icon' => 'fa-people-arrows',     'label' => 'Custody & Transfers'],
         ['key' => 'asset_maintenance', 'page' => 'asset_maintenance', 'href' => 'index.php?page=asset_maintenance',    'icon' => 'fa-screwdriver-wrench','label' => 'Maintenance & Disposal'],

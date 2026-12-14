@@ -48,6 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $categoryId     = (int) ($_POST['category_id'] ?? 0);
         $quantity       = (float) ($_POST['quantity'] ?? 1);
         $unit           = trim((string) ($_POST['unit'] ?? 'টি (Pcs)'));
+        $roomId         = (int) ($_POST['room_id'] ?? 0) ?: null;
         $location       = trim((string) ($_POST['location'] ?? ''));
         $serialNo       = trim((string) ($_POST['serial_no'] ?? ''));
         $purchaseDate   = trim((string) ($_POST['purchase_date'] ?? ''));
@@ -60,6 +61,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $salvageVal     = max(0.0, (float) ($_POST['salvage_value'] ?? 0));
         $depRate        = max(0.0, min(100.0, (float) ($_POST['depreciation_rate'] ?? 0)));
         $condition      = (string) ($_POST['condition_status'] ?? 'Good');
+        $qtyGood        = max(0.0, round((float) ($_POST['qty_good'] ?? 0), 2));
+        $qtyRepair      = max(0.0, round((float) ($_POST['qty_repair'] ?? 0), 2));
+        $qtyDamaged     = max(0.0, round((float) ($_POST['qty_damaged'] ?? 0), 2));
+        $qtyDisposed    = max(0.0, round((float) ($_POST['qty_disposed'] ?? 0), 2));
         $assignedTo     = trim((string) ($_POST['assigned_to'] ?? ''));
         $vendorName     = trim((string) ($_POST['vendor_name'] ?? ''));
         $invoiceNo      = trim((string) ($_POST['invoice_no'] ?? ''));
@@ -117,6 +122,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             : $totalCost;
         $salvageVal = min($totalCost, round($salvageVal, 2));
 
+        if ($roomId !== null) {
+            $rmObj = asset_scoped_room($pdo, $roomId);
+            if ($rmObj && $location === '') {
+                $location = (string) $rmObj['room_name'];
+            } elseif (!$rmObj) {
+                $roomId = null;
+            }
+        }
+
+        $splitSum = round($qtyGood + $qtyRepair + $qtyDamaged + $qtyDisposed, 2);
+        if ($splitSum > 0) {
+            if (abs($splitSum - $quantity) > 0.01) {
+                $_SESSION['ai_err'] = "কোয়ালিটি ব্রেকডাউন (Good + Repair + Damaged + Disposed = {$splitSum}) মোট Quantity ({$quantity})-এর সমান হতে হবে।";
+                header('Location: index.php?page=asset_items&view=' . ($id > 0 ? 'edit&id=' . $id : 'add'));
+                exit();
+            }
+            $condition = asset_derive_condition($qtyGood, $qtyRepair, $qtyDamaged, $qtyDisposed, $condition);
+        } else {
+            if ($condition === 'Good') $qtyGood = $quantity;
+            elseif ($condition === 'Needs Repair') $qtyRepair = $quantity;
+            elseif ($condition === 'Damaged') $qtyDamaged = $quantity;
+            elseif ($condition === 'Disposed') $qtyDisposed = $quantity;
+        }
+
         if ($assetCode === '') {
             $assetCode = asset_generate_code($pdo);
         }
@@ -142,17 +171,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $finalBranchId = $isSuperAllBranch ? $saveBranchId : $existing['branch_id'];
                 $stmt = $pdo->prepare(
                     "UPDATE asset_items
-                     SET branch_id=?, asset_code=?, name=?, category_id=?, quantity=?, unit=?, location=?, serial_no=?,
+                     SET branch_id=?, asset_code=?, name=?, category_id=?, quantity=?, unit=?, room_id=?, location=?, serial_no=?,
                          purchase_date=?, warranty_expiry=?, unit_cost=?, total_cost=?, current_value=?,
                          depreciation_method=?, useful_life_years=?, salvage_value=?, depreciation_rate=?,
-                         condition_status=?, assigned_to=?, vendor_name=?, invoice_no=?, funding_source=?, notes=?, status=?
+                         condition_status=?, qty_good=?, qty_repair=?, qty_damaged=?, qty_disposed=?,
+                         assigned_to=?, vendor_name=?, invoice_no=?, funding_source=?, notes=?, status=?
                      WHERE id=?"
                 );
                 $stmt->execute([
-                    $finalBranchId, $assetCode, $name, $categoryId, $quantity, $unit, $location, $serialNo,
+                    $finalBranchId, $assetCode, $name, $categoryId, $quantity, $unit, $roomId, $location, $serialNo,
                     $purchaseDate ?: null, $warrantyExpiry ?: null, $unitCost, $totalCost, $currentValue,
                     $depMethod, $usefulLife, $salvageVal, $depRate,
-                    $condition, $assignedTo, $vendorName, $invoiceNo, $fundingSource, $notes, $status, $id
+                    $condition, $qtyGood, $qtyRepair, $qtyDamaged, $qtyDisposed,
+                    $assignedTo, $vendorName, $invoiceNo, $fundingSource, $notes, $status, $id
                 ]);
                 if (function_exists('sec_log_activity')) {
                     sec_log_activity($pdo, 'Assets', 'Update', "Asset আপডেট করা হয়েছে: {$name} ({$assetCode})");
@@ -163,17 +194,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $qrToken = bin2hex(random_bytes(12));
             $stmt = $pdo->prepare(
                 "INSERT INTO asset_items
-                 (branch_id, asset_code, name, category_id, quantity, unit, location, serial_no,
+                 (branch_id, asset_code, name, category_id, quantity, unit, room_id, location, serial_no,
                   purchase_date, warranty_expiry, unit_cost, total_cost, current_value,
                   depreciation_method, useful_life_years, salvage_value, depreciation_rate,
-                  condition_status, assigned_to, vendor_name, invoice_no, funding_source, qr_token, notes, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                  condition_status, qty_good, qty_repair, qty_damaged, qty_disposed,
+                  assigned_to, vendor_name, invoice_no, funding_source, qr_token, notes, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
             $stmt->execute([
-                $saveBranchId, $assetCode, $name, $categoryId, $quantity, $unit, $location, $serialNo,
+                $saveBranchId, $assetCode, $name, $categoryId, $quantity, $unit, $roomId, $location, $serialNo,
                 $purchaseDate ?: null, $warrantyExpiry ?: null, $unitCost, $totalCost, $currentValue,
                 $depMethod, $usefulLife, $salvageVal, $depRate,
-                $condition, $assignedTo, $vendorName, $invoiceNo, $fundingSource, $qrToken, $notes, $status
+                $condition, $qtyGood, $qtyRepair, $qtyDamaged, $qtyDisposed,
+                $assignedTo, $vendorName, $invoiceNo, $fundingSource, $qrToken, $notes, $status
             ]);
             if (function_exists('sec_log_activity')) {
                 sec_log_activity($pdo, 'Assets', 'Create', "নতুন Asset যোগ করা হয়েছে: {$name} ({$assetCode}), মূল্য: ৳{$totalCost}");
@@ -280,9 +313,10 @@ if ($fQuery !== '') {
 $whereSql = $where ? (' WHERE ' . implode(' AND ', $where)) : '';
 
 $stmt = $pdo->prepare(
-    "SELECT i.*, c.name AS category_name, c.name_bn AS category_name_bn, c.code AS category_code
+    "SELECT i.*, c.name AS category_name, c.name_bn AS category_name_bn, c.code AS category_code, rm.room_name AS linked_room_name
      FROM asset_items i
      LEFT JOIN asset_categories c ON c.id = i.category_id
+     LEFT JOIN asset_rooms rm ON rm.id = i.room_id
      $whereSql
      ORDER BY i.id DESC"
 );
@@ -343,6 +377,31 @@ try {
     $empCustodians = $pdo->query("SELECT DISTINCT name FROM employees WHERE status = 'Active' AND is_current = 1 ORDER BY name ASC LIMIT 120")->fetchAll(PDO::FETCH_COLUMN);
 } catch (Throwable $e) {}
 
+// Rooms list & category active item counts for clean categorized tabs
+$roomsList = [];
+try {
+    $rmW = ["status != 'Inactive'"]; $rmP = [];
+    branch_apply_filter($rmW, $rmP, 'branch_id');
+    $stRm = $pdo->prepare("SELECT id, room_name, room_category FROM asset_rooms WHERE " . implode(' AND ', $rmW) . " ORDER BY room_category ASC, room_name ASC");
+    $stRm->execute($rmP);
+    $roomsList = $stRm->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {}
+
+$catTabCounts = [];
+$allActiveTabCount = 0;
+try {
+    $cw = ["status = 'Active'"]; $cp = [];
+    branch_apply_filter($cw, $cp, 'branch_id');
+    $stCc = $pdo->prepare("SELECT category_id, COUNT(*) AS cnt FROM asset_items WHERE " . implode(' AND ', $cw) . " GROUP BY category_id");
+    $stCc->execute($cp);
+    foreach ($stCc->fetchAll(PDO::FETCH_ASSOC) as $cr) {
+        $catTabCounts[(int) $cr['category_id']] = (int) $cr['cnt'];
+        $allActiveTabCount += (int) $cr['cnt'];
+    }
+} catch (Throwable $e) {}
+$preRoomId = (int) ($_GET['room_id'] ?? 0);
+$preRoomObj = $preRoomId > 0 ? asset_scoped_room($pdo, $preRoomId) : null;
+
 $subParts = [];
 if ($fCat > 0 && isset($catById[$fCat])) { $subParts[] = 'Category: ' . $catById[$fCat]['name']; }
 if ($fCond !== '') { $subParts[] = 'Condition: ' . $fCond; }
@@ -377,7 +436,8 @@ $exportQuery = http_build_query(array_filter([
         'category_id'         => $categories ? (int) $categories[0]['id'] : 0,
         'quantity'            => '1',
         'unit'                => 'টি (Pcs)',
-        'location'            => '',
+        'room_id'             => $preRoomObj ? (int) $preRoomObj['id'] : null,
+        'location'            => $preRoomObj ? (string) $preRoomObj['room_name'] : '',
         'serial_no'           => '',
         'purchase_date'       => date('Y-m-d'),
         'warranty_expiry'     => '',
@@ -389,6 +449,10 @@ $exportQuery = http_build_query(array_filter([
         'salvage_value'       => '0',
         'depreciation_rate'   => '0',
         'condition_status'    => 'Good',
+        'qty_good'            => '1',
+        'qty_repair'          => '0',
+        'qty_damaged'         => '0',
+        'qty_disposed'        => '0',
         'assigned_to'         => '',
         'vendor_name'         => '',
         'invoice_no'          => '',
@@ -600,9 +664,21 @@ $exportQuery = http_build_query(array_filter([
                 <div class="ast-sec-head"><span><i class="fa-solid fa-location-dot text-info me-2"></i>৩. অবস্থান, অবস্থা ও দায়িত্বশীল (Location &amp; Custodian)</span></div>
                 <div class="row g-3">
                     <div class="col-md-4">
+                        <label class="form-label fw-bold small">Classroom / Room (অথবা নিচে কাস্টম লিখুন)</label>
+                        <select name="room_id" id="assetRoomSelect" class="form-select">
+                            <option value="">-- General / No Specific Room --</option>
+                            <?php foreach ($roomsList as $rm): ?>
+                                <option value="<?php echo (int) $rm['id']; ?>" data-rname="<?php echo asset_e($rm['room_name']); ?>" <?php echo (int) ($d['room_id'] ?? 0) === (int) $rm['id'] ? 'selected' : ''; ?>>
+                                    <?php echo asset_e($rm['room_name'] . ' (' . $rm['room_category'] . ')'); ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div class="col-md-4">
                         <label class="form-label fw-bold small">Location / Room / Plot</label>
-                        <input type="text" name="location" list="astLocList" class="form-control" maxlength="150"
-                               value="<?php echo asset_e($d['location']); ?>" placeholder="যেমন: Room 102 / Computer Lab / Main Campus">
+                        <input type="text" name="location" id="assetLocInput" list="astLocList" class="form-control" maxlength="150"
+                               value="<?php echo asset_e($d['location']); ?>" placeholder="যেমন: Room 102 / Nursery / Main Campus">
                         <datalist id="astLocList">
                             <?php foreach ($locations as $lc): ?>
                                 <option value="<?php echo asset_e($lc); ?>">
@@ -621,8 +697,8 @@ $exportQuery = http_build_query(array_filter([
                         </datalist>
                     </div>
 
-                    <div class="col-md-4">
-                        <label class="form-label fw-bold small">Condition</label>
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold small">Primary Condition</label>
                         <select name="condition_status" class="form-select">
                             <?php foreach (asset_conditions() as $cond): ?>
                                 <option value="<?php echo asset_e($cond); ?>" <?php echo $d['condition_status'] === $cond ? 'selected' : ''; ?>>
@@ -630,6 +706,16 @@ $exportQuery = http_build_query(array_filter([
                                 </option>
                             <?php endforeach; ?>
                         </select>
+                    </div>
+
+                    <div class="col-md-9">
+                        <label class="form-label fw-bold small">Quantity Quality Breakdown (মোট কতটা ভালো / মেরামত দরকার / নষ্ট) <span id="astSplitHint" class="text-primary fw-normal ms-1"></span></label>
+                        <div class="row g-2">
+                            <div class="col-3"><div class="input-group input-group-sm"><span class="input-group-text bg-success-subtle text-success fw-bold">Good</span><input type="number" step="0.01" min="0" name="qty_good" id="astQtyGood" class="form-control ast-qsplit" value="<?php echo asset_e($d['qty_good'] ?? $d['quantity']); ?>"></div></div>
+                            <div class="col-3"><div class="input-group input-group-sm"><span class="input-group-text bg-warning-subtle text-warning-emphasis fw-bold">Repair</span><input type="number" step="0.01" min="0" name="qty_repair" id="astQtyRepair" class="form-control ast-qsplit" value="<?php echo asset_e($d['qty_repair'] ?? '0'); ?>"></div></div>
+                            <div class="col-3"><div class="input-group input-group-sm"><span class="input-group-text bg-danger-subtle text-danger fw-bold">Damaged</span><input type="number" step="0.01" min="0" name="qty_damaged" id="astQtyDamaged" class="form-control ast-qsplit" value="<?php echo asset_e($d['qty_damaged'] ?? '0'); ?>"></div></div>
+                            <div class="col-3"><div class="input-group input-group-sm"><span class="input-group-text bg-secondary-subtle text-secondary fw-bold">Disposed</span><input type="number" step="0.01" min="0" name="qty_disposed" id="astQtyDisposed" class="form-control ast-qsplit" value="<?php echo asset_e($d['qty_disposed'] ?? '0'); ?>"></div></div>
+                        </div>
                     </div>
 
                     <div class="col-md-4">
@@ -708,6 +794,43 @@ $exportQuery = http_build_query(array_filter([
         if (qtyEl)  { qtyEl.addEventListener('input', recalcTotal); }
         if (unitEl) { unitEl.addEventListener('input', recalcTotal); }
 
+        var rmSel = document.getElementById('assetRoomSelect');
+        var locIn = document.getElementById('assetLocInput');
+        if (rmSel && locIn) {
+            rmSel.addEventListener('change', function () {
+                var o = rmSel.options[rmSel.selectedIndex];
+                if (o && o.value && (!locIn.value.trim() || locIn.dataset.fromRoom === '1')) {
+                    locIn.value = o.getAttribute('data-rname') || '';
+                    locIn.dataset.fromRoom = '1';
+                }
+            });
+        }
+
+        var splitHint = document.getElementById('astSplitHint');
+        var qSplits = document.querySelectorAll('.ast-qsplit');
+        var qGoodEl = document.getElementById('astQtyGood');
+        var splitTouched = isEdit;
+        function syncSplitHint() {
+            var q = parseFloat(qtyEl ? qtyEl.value : '0') || 0;
+            if (!splitTouched && qGoodEl) { qGoodEl.value = q; }
+            var sum = 0;
+            qSplits.forEach(function (inp) { sum += (parseFloat(inp.value) || 0); });
+            if (splitHint) {
+                if (Math.abs(sum - q) < 0.01) {
+                    splitHint.className = 'text-success fw-semibold ms-1';
+                    splitHint.textContent = '(Matched: ' + sum + ' / ' + q + ')';
+                } else {
+                    splitHint.className = 'text-danger fw-semibold ms-1';
+                    splitHint.textContent = '(Sum ' + sum + ' != Qty ' + q + ')';
+                }
+            }
+        }
+        qSplits.forEach(function (inp) {
+            inp.addEventListener('input', function () { splitTouched = true; syncSplitHint(); });
+        });
+        if (qtyEl) { qtyEl.addEventListener('input', syncSplitHint); }
+        syncSplitHint();
+
         if (catSel && !isEdit) {
             catSel.addEventListener('change', function () {
                 var opt = catSel.options[catSel.selectedIndex];
@@ -780,14 +903,31 @@ $exportQuery = http_build_query(array_filter([
             </div>
         </div>
 
+        <!-- Category Segmented Tabs (Clean Categorized View) -->
+        <div class="d-flex flex-wrap gap-2 mb-2 pb-2 border-bottom">
+            <a href="index.php?page=asset_items" class="ast-chip <?php echo ($fCat === 0 && $fStatus === 'Active' && $fCond === '' && $fWarranty === '') ? 'active' : ''; ?>">
+                <i class="fa-solid fa-layer-group"></i> All Categories <span class="badge bg-secondary ms-1"><?php echo $allActiveTabCount; ?></span>
+            </a>
+            <?php foreach ($categories as $cat):
+                if ($cat['status'] !== 'Active' && $fCat !== (int) $cat['id']) continue;
+                $cCnt = $catTabCounts[(int) $cat['id']] ?? 0;
+            ?>
+                <a href="index.php?page=asset_items&amp;category_id=<?php echo (int) $cat['id']; ?>" class="ast-chip <?php echo $fCat === (int) $cat['id'] ? 'active' : ''; ?>">
+                    <i class="fa-solid <?php echo asset_e($cat['icon_class'] ?: 'fa-cube'); ?>"></i>
+                    <?php echo asset_e($cat['name']); ?>
+                    <span class="badge bg-light text-dark border ms-1"><?php echo $cCnt; ?></span>
+                </a>
+            <?php endforeach; ?>
+        </div>
+
         <!-- Quick Status Filter Chips -->
         <div class="d-flex flex-wrap gap-2 mb-3">
-            <a href="index.php?page=asset_items" class="ast-chip <?php echo ($fCond === '' && $fWarranty === '' && $fStatus === 'Active') ? 'active' : ''; ?>">All Active</a>
-            <a href="index.php?page=asset_items&amp;condition=Good" class="ast-chip <?php echo $fCond === 'Good' ? 'active' : ''; ?>"><i class="fa-solid fa-circle-check text-success"></i> Good</a>
-            <a href="index.php?page=asset_items&amp;condition=Needs+Repair" class="ast-chip <?php echo $fCond === 'Needs Repair' ? 'active' : ''; ?>"><i class="fa-solid fa-wrench text-warning"></i> Needs Repair</a>
-            <a href="index.php?page=asset_items&amp;condition=Damaged" class="ast-chip <?php echo $fCond === 'Damaged' ? 'active' : ''; ?>"><i class="fa-solid fa-triangle-exclamation text-danger"></i> Damaged</a>
-            <a href="index.php?page=asset_items&amp;warranty=expiring" class="ast-chip <?php echo $fWarranty === 'expiring' ? 'active' : ''; ?>"><i class="fa-solid fa-clock text-info"></i> Warranty Expiring (30d)</a>
-            <a href="index.php?page=asset_items&amp;status=Archived" class="ast-chip <?php echo $fStatus === 'Archived' ? 'active' : ''; ?>"><i class="fa-solid fa-box-archive"></i> Archived</a>
+            <a href="index.php?page=asset_items<?php echo $fCat ? '&amp;category_id=' . $fCat : ''; ?>" class="ast-chip <?php echo ($fCond === '' && $fWarranty === '' && $fStatus === 'Active') ? 'active' : ''; ?>">All Active</a>
+            <a href="index.php?page=asset_items&amp;<?php echo $fCat ? 'category_id=' . $fCat . '&amp;' : ''; ?>condition=Good" class="ast-chip <?php echo $fCond === 'Good' ? 'active' : ''; ?>"><i class="fa-solid fa-circle-check text-success"></i> Good</a>
+            <a href="index.php?page=asset_items&amp;<?php echo $fCat ? 'category_id=' . $fCat . '&amp;' : ''; ?>condition=Needs+Repair" class="ast-chip <?php echo $fCond === 'Needs Repair' ? 'active' : ''; ?>"><i class="fa-solid fa-wrench text-warning"></i> Needs Repair</a>
+            <a href="index.php?page=asset_items&amp;<?php echo $fCat ? 'category_id=' . $fCat . '&amp;' : ''; ?>condition=Damaged" class="ast-chip <?php echo $fCond === 'Damaged' ? 'active' : ''; ?>"><i class="fa-solid fa-triangle-exclamation text-danger"></i> Damaged</a>
+            <a href="index.php?page=asset_items&amp;<?php echo $fCat ? 'category_id=' . $fCat . '&amp;' : ''; ?>warranty=expiring" class="ast-chip <?php echo $fWarranty === 'expiring' ? 'active' : ''; ?>"><i class="fa-solid fa-clock text-info"></i> Warranty Expiring (30d)</a>
+            <a href="index.php?page=asset_items&amp;<?php echo $fCat ? 'category_id=' . $fCat . '&amp;' : ''; ?>status=Archived" class="ast-chip <?php echo $fStatus === 'Archived' ? 'active' : ''; ?>"><i class="fa-solid fa-box-archive"></i> Archived</a>
         </div>
 
         <!-- Search & Filter Bar -->
@@ -916,7 +1056,12 @@ $exportQuery = http_build_query(array_filter([
                                 <?php echo asset_qty_fmt($it['quantity']); ?>
                                 <span class="text-muted fw-normal"><?php echo asset_e($it['unit']); ?></span>
                             </td>
-                            <td><?php echo asset_e($it['location'] ?: '-'); ?></td>
+                            <td>
+                                <?php echo asset_e($it['location'] ?: '-'); ?>
+                                <?php if (!empty($it['linked_room_name']) && $it['linked_room_name'] !== $it['location']): ?>
+                                    <div class="small text-primary"><?php echo asset_e($it['linked_room_name']); ?></div>
+                                <?php endif; ?>
+                            </td>
                             <td class="text-nowrap">
                                 <?php echo asset_e($it['purchase_date'] ?: '-'); ?>
                                 <?php if (!empty($it['warranty_expiry'])): ?>
@@ -933,7 +1078,7 @@ $exportQuery = http_build_query(array_filter([
                                     <div style="font-size:11px;color:#4338ca;">Book: <?php echo asset_money($dep['book_value']); ?></div>
                                 <?php endif; ?>
                             </td>
-                            <td class="text-center"><?php echo asset_condition_badge((string) $it['condition_status']); ?></td>
+                            <td class="text-center"><?php echo asset_quality_pills_html($it); ?></td>
                             <td><?php echo asset_e($it['assigned_to'] ?: '-'); ?></td>
                             <?php if ($isSuperAllBranch && $branchMap): ?>
                                 <td><?php echo asset_e($branchMap[(int) ($it['branch_id'] ?? 0)] ?? 'All'); ?></td>

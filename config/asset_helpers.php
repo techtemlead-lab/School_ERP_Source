@@ -77,6 +77,49 @@ if (!function_exists('asset_audit_statuses')) {
     }
 }
 
+if (!function_exists('asset_property_types')) {
+    function asset_property_types(): array
+    {
+        return ['Campus Land', 'Academic Building', 'Hostel Building', 'Playground / Field', 'Commercial / Other'];
+    }
+}
+
+if (!function_exists('asset_ownership_types')) {
+    function asset_ownership_types(): array
+    {
+        return ['Own Land', 'Rented / Leased', 'Government Allotted', 'Waqf / Trust'];
+    }
+}
+
+if (!function_exists('asset_acquisition_sources')) {
+    function asset_acquisition_sources(): array
+    {
+        return [
+            'Purchased by School',
+            'Government Grant / Khas',
+            'Donated / Waqf',
+            'Private / Founder',
+            'Community Fund',
+            'Lease / Rental',
+            'Other',
+        ];
+    }
+}
+
+if (!function_exists('asset_room_categories')) {
+    function asset_room_categories(): array
+    {
+        return [
+            'Class-Named Classroom',
+            'Numbered Classroom',
+            'Lab / Library',
+            'Office / Staff Room',
+            'Hall / Prayer Room',
+            'Other Room',
+        ];
+    }
+}
+
 if (!function_exists('asset_presets')) {
     /**
      * Quick-preset chips for fast entry in admin/asset_items.php.
@@ -143,7 +186,7 @@ if (!function_exists('asset_ensure_tables')) {
      */
     function asset_ensure_tables(PDO $pdo): void
     {
-        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'asset_tables_v2')) {
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'asset_tables_v3')) {
             return;
         }
 
@@ -186,6 +229,7 @@ if (!function_exists('asset_ensure_tables')) {
                 quantity DECIMAL(12,2) NOT NULL DEFAULT 1.00,
                 unit VARCHAR(40) NOT NULL DEFAULT 'টি (Pcs)',
                 location VARCHAR(150) NULL,
+                room_id INT NULL,
                 serial_no VARCHAR(100) NULL,
                 purchase_date DATE NULL,
                 warranty_expiry DATE NULL,
@@ -197,6 +241,10 @@ if (!function_exists('asset_ensure_tables')) {
                 salvage_value DECIMAL(14,2) NOT NULL DEFAULT 0.00,
                 depreciation_rate DECIMAL(5,2) NOT NULL DEFAULT 0.00,
                 condition_status ENUM('Good','Needs Repair','Damaged','Disposed') NOT NULL DEFAULT 'Good',
+                qty_good DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                qty_repair DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                qty_damaged DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                qty_disposed DECIMAL(12,2) NOT NULL DEFAULT 0.00,
                 assigned_to VARCHAR(120) NULL,
                 vendor_name VARCHAR(120) NULL,
                 invoice_no VARCHAR(80) NULL,
@@ -243,6 +291,29 @@ if (!function_exists('asset_ensure_tables')) {
             if (!in_array('qr_token', $aiCols, true)) {
                 $pdo->exec("ALTER TABLE asset_items ADD COLUMN qr_token VARCHAR(64) NULL AFTER funding_source");
             }
+            if (!in_array('room_id', $aiCols, true)) {
+                $pdo->exec("ALTER TABLE asset_items ADD COLUMN room_id INT NULL AFTER location");
+            }
+            if (!in_array('qty_good', $aiCols, true)) {
+                $pdo->exec("ALTER TABLE asset_items ADD COLUMN qty_good DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER condition_status");
+            }
+            if (!in_array('qty_repair', $aiCols, true)) {
+                $pdo->exec("ALTER TABLE asset_items ADD COLUMN qty_repair DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER qty_good");
+            }
+            if (!in_array('qty_damaged', $aiCols, true)) {
+                $pdo->exec("ALTER TABLE asset_items ADD COLUMN qty_damaged DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER qty_repair");
+            }
+            if (!in_array('qty_disposed', $aiCols, true)) {
+                $pdo->exec("ALTER TABLE asset_items ADD COLUMN qty_disposed DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER qty_damaged");
+            }
+            $pdo->exec(
+                "UPDATE asset_items
+                 SET qty_good     = CASE WHEN condition_status = 'Good' THEN quantity ELSE 0 END,
+                     qty_repair   = CASE WHEN condition_status = 'Needs Repair' THEN quantity ELSE 0 END,
+                     qty_damaged  = CASE WHEN condition_status = 'Damaged' THEN quantity ELSE 0 END,
+                     qty_disposed = CASE WHEN condition_status = 'Disposed' THEN quantity ELSE 0 END
+                 WHERE quantity > 0 AND (qty_good + qty_repair + qty_damaged + qty_disposed) = 0"
+            );
         } catch (Throwable $e) {}
 
         $pdo->exec(
@@ -329,6 +400,59 @@ if (!function_exists('asset_ensure_tables')) {
                 UNIQUE KEY uniq_audit_asset (audit_id, asset_id),
                 KEY idx_audit (audit_id),
                 KEY idx_status (verified_status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS asset_properties (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                branch_id INT NULL,
+                property_code VARCHAR(40) NOT NULL,
+                title VARCHAR(150) NOT NULL,
+                property_type ENUM('Campus Land','Academic Building','Hostel Building','Playground / Field','Commercial / Other') NOT NULL DEFAULT 'Campus Land',
+                ownership_type ENUM('Own Land','Rented / Leased','Government Allotted','Waqf / Trust') NOT NULL DEFAULT 'Own Land',
+                acquisition_source ENUM('Purchased by School','Government Grant / Khas','Donated / Waqf','Private / Founder','Community Fund','Lease / Rental','Other') NOT NULL DEFAULT 'Purchased by School',
+                area_qty DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                area_unit VARCHAR(40) NOT NULL DEFAULT 'শতক (Decimal)',
+                mouza_dag_khatian VARCHAR(180) NULL,
+                deed_no VARCHAR(80) NULL,
+                estimated_value DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                monthly_rent DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                advance_deposit DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+                landlord_name VARCHAR(120) NULL,
+                landlord_phone VARCHAR(30) NULL,
+                lease_start DATE NULL,
+                lease_expiry DATE NULL,
+                rent_due_day TINYINT NULL DEFAULT 5,
+                address VARCHAR(255) NULL,
+                notes TEXT NULL,
+                status ENUM('Active','Archived') NOT NULL DEFAULT 'Active',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY idx_branch (branch_id),
+                KEY idx_ownership (ownership_type),
+                KEY idx_status (status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS asset_rooms (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                branch_id INT NULL,
+                room_name VARCHAR(100) NOT NULL,
+                room_code VARCHAR(40) NULL,
+                room_category ENUM('Class-Named Classroom','Numbered Classroom','Lab / Library','Office / Staff Room','Hall / Prayer Room','Other Room') NOT NULL DEFAULT 'Numbered Classroom',
+                building_floor VARCHAR(100) NULL,
+                seat_capacity INT NOT NULL DEFAULT 40,
+                area_sqft DECIMAL(10,2) NULL,
+                custodian_name VARCHAR(120) NULL,
+                status ENUM('Active','Under Maintenance','Inactive') NOT NULL DEFAULT 'Active',
+                notes VARCHAR(255) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY idx_branch (branch_id),
+                KEY idx_cat (room_category),
+                KEY idx_status (status)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
 
@@ -709,5 +833,101 @@ if (!function_exists('asset_print_signature_bar')) {
             . '<div class="text-center" style="width:28%;border-top:1px solid #334155;padding-top:5px;font-size:11px;font-weight:600;">Checked By / Accounts</div>'
             . '<div class="text-center" style="width:28%;border-top:1px solid #334155;padding-top:5px;font-size:11px;font-weight:600;">Approved By / Principal</div>'
             . '</div>';
+    }
+}
+
+if (!function_exists('asset_generate_property_code')) {
+    function asset_generate_property_code(PDO $pdo): string
+    {
+        $maxNum = 0;
+        $rows = $pdo->query("SELECT property_code FROM asset_properties WHERE property_code LIKE 'PRP-%'")->fetchAll(PDO::FETCH_COLUMN);
+        foreach ($rows as $c) {
+            if (preg_match('/^PRP-(\d+)$/i', (string) $c, $m)) {
+                $maxNum = max($maxNum, (int) $m[1]);
+            }
+        }
+        return 'PRP-' . str_pad((string) ($maxNum + 1), 3, '0', STR_PAD_LEFT);
+    }
+}
+
+if (!function_exists('asset_derive_condition')) {
+    function asset_derive_condition(float $good, float $repair, float $damaged, float $disposed, string $fallback = 'Good'): string
+    {
+        $tot = $good + $repair + $damaged + $disposed;
+        if ($tot <= 0) {
+            return $fallback;
+        }
+        if ($good > 0 && $repair <= 0 && $damaged <= 0 && $disposed <= 0) {
+            return 'Good';
+        }
+        if ($repair > 0 && $good <= 0 && $damaged <= 0) {
+            return 'Needs Repair';
+        }
+        if ($damaged > 0 && $good <= 0 && $repair <= 0) {
+            return 'Damaged';
+        }
+        if ($disposed >= $tot) {
+            return 'Disposed';
+        }
+        if ($damaged > 0) {
+            return 'Damaged';
+        }
+        if ($repair > 0) {
+            return 'Needs Repair';
+        }
+        return 'Good';
+    }
+}
+
+if (!function_exists('asset_quality_pills_html')) {
+    function asset_quality_pills_html(array $item): string
+    {
+        $g = (float) ($item['qty_good'] ?? 0);
+        $r = (float) ($item['qty_repair'] ?? 0);
+        $d = (float) ($item['qty_damaged'] ?? 0);
+        $x = (float) ($item['qty_disposed'] ?? 0);
+        if (($g + $r + $d + $x) <= 0) {
+            return asset_condition_badge((string) ($item['condition_status'] ?? 'Good'));
+        }
+        $parts = [];
+        if ($g > 0) {
+            $parts[] = '<span class="badge rounded-pill bg-success-subtle text-success border border-success-subtle">' . asset_qty_fmt($g) . ' Good</span>';
+        }
+        if ($r > 0) {
+            $parts[] = '<span class="badge rounded-pill bg-warning-subtle text-warning-emphasis border border-warning-subtle">' . asset_qty_fmt($r) . ' Repair</span>';
+        }
+        if ($d > 0) {
+            $parts[] = '<span class="badge rounded-pill bg-danger-subtle text-danger border border-danger-subtle">' . asset_qty_fmt($d) . ' Damaged</span>';
+        }
+        if ($x > 0) {
+            $parts[] = '<span class="badge rounded-pill bg-secondary-subtle text-secondary border border-secondary-subtle">' . asset_qty_fmt($x) . ' Disposed</span>';
+        }
+        return '<div class="d-flex flex-wrap gap-1 justify-content-center">' . implode('', $parts) . '</div>';
+    }
+}
+
+if (!function_exists('asset_scoped_property')) {
+    function asset_scoped_property(PDO $pdo, int $id): ?array
+    {
+        if ($id <= 0) return null;
+        $w = ['id = ?']; $p = [$id];
+        if (function_exists('branch_apply_filter')) { branch_apply_filter($w, $p, 'branch_id'); }
+        $st = $pdo->prepare('SELECT * FROM asset_properties WHERE ' . implode(' AND ', $w) . ' LIMIT 1');
+        $st->execute($p);
+        $r = $st->fetch(PDO::FETCH_ASSOC);
+        return $r ?: null;
+    }
+}
+
+if (!function_exists('asset_scoped_room')) {
+    function asset_scoped_room(PDO $pdo, int $id): ?array
+    {
+        if ($id <= 0) return null;
+        $w = ['id = ?']; $p = [$id];
+        if (function_exists('branch_apply_filter')) { branch_apply_filter($w, $p, 'branch_id'); }
+        $st = $pdo->prepare('SELECT * FROM asset_rooms WHERE ' . implode(' AND ', $w) . ' LIMIT 1');
+        $st->execute($p);
+        $r = $st->fetch(PDO::FETCH_ASSOC);
+        return $r ?: null;
     }
 }

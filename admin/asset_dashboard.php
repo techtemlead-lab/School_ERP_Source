@@ -96,6 +96,32 @@ $stHighlights = $pdo->prepare(
 $stHighlights->execute($pItem);
 $hl = $stHighlights->fetch(PDO::FETCH_ASSOC) ?: [];
 
+// Campus Land/Rent & Rooms Summary
+$campusRentTotal = 0.0; $campusPropCnt = 0; $campusRoomCnt = 0;
+$unitGood = 0.0; $unitRepair = 0.0; $unitDamaged = 0.0;
+try {
+    $wPr = ["status = 'Active'"]; $pPr = [];
+    branch_apply_filter($wPr, $pPr, 'branch_id');
+    $stPr = $pdo->prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(CASE WHEN ownership_type='Rented / Leased' THEN monthly_rent ELSE 0 END), 0) AS rent_sum FROM asset_properties WHERE " . implode(' AND ', $wPr));
+    $stPr->execute($pPr);
+    $prAgg = $stPr->fetch(PDO::FETCH_ASSOC) ?: [];
+    $campusPropCnt = (int) ($prAgg['cnt'] ?? 0);
+    $campusRentTotal = (float) ($prAgg['rent_sum'] ?? 0);
+
+    $wRm = ["status != 'Inactive'"]; $pRm = [];
+    branch_apply_filter($wRm, $pRm, 'branch_id');
+    $stRm = $pdo->prepare("SELECT COUNT(*) FROM asset_rooms WHERE " . implode(' AND ', $wRm));
+    $stRm->execute($pRm);
+    $campusRoomCnt = (int) $stRm->fetchColumn();
+
+    $stUq = $pdo->prepare("SELECT COALESCE(SUM(qty_good),0) AS g, COALESCE(SUM(qty_repair),0) AS r, COALESCE(SUM(qty_damaged),0) AS d FROM asset_items i $sqlActiveWhere");
+    $stUq->execute($pItem);
+    $uq = $stUq->fetch(PDO::FETCH_ASSOC) ?: [];
+    $unitGood = (float) ($uq['g'] ?? 0);
+    $unitRepair = (float) ($uq['r'] ?? 0);
+    $unitDamaged = (float) ($uq['d'] ?? 0);
+} catch (Throwable $e) {}
+
 // Category Breakdown
 $catJoinFilter = "i.category_id = c.id AND i.status = 'Active'";
 $catParams = [];
@@ -319,12 +345,12 @@ $totalPurVal = max(0.01, (float) ($kpi['total_purchase'] ?? 0));
                     <span class="ast-kpi-icon bg-info bg-opacity-10 text-info"><i class="fa-solid fa-school"></i></span>
                 </div>
                 <div class="ast-kpi-foot">
-                    Rooms: <strong><?php echo asset_qty_fmt($hl['total_rooms'] ?? 0); ?></strong>
+                    Rooms: <strong><?php echo $campusRoomCnt ?: asset_qty_fmt($hl['total_rooms'] ?? 0); ?></strong>
                     &bull; IT: <strong><?php echo asset_qty_fmt($hl['it_qty'] ?? 0); ?></strong>
                     &bull; Furn: <strong><?php echo asset_qty_fmt($hl['furniture_qty'] ?? 0); ?></strong><br>
-                    Land: <strong><?php echo asset_qty_fmt($hl['land_decimal'] ?? 0); ?></strong> শতক
-                    <?php if ((float) ($hl['land_katha'] ?? 0) > 0): ?>/ <?php echo asset_qty_fmt($hl['land_katha']); ?> কাঠা<?php endif; ?>
-                    <?php if ((float) ($hl['area_sqft'] ?? 0) > 0): ?>/ <?php echo asset_qty_fmt($hl['area_sqft']); ?> Sq.Ft<?php endif; ?>
+                    Properties: <strong><?php echo $campusPropCnt; ?></strong>
+                    <?php if ($campusRentTotal > 0): ?> &bull; Rent: <strong class="text-danger"><?php echo asset_money($campusRentTotal); ?>/mo</strong><?php endif; ?>
+                    <?php if ((float) ($hl['land_decimal'] ?? 0) > 0): ?><br>Land: <strong><?php echo asset_qty_fmt($hl['land_decimal']); ?></strong> শতক<?php endif; ?>
                 </div>
             </div>
         </div>
@@ -384,9 +410,9 @@ $totalPurVal = max(0.01, (float) ($kpi['total_purchase'] ?? 0));
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
             <span class="small fw-bold text-dark"><i class="fa-solid fa-heart-pulse text-success me-1"></i> Asset Condition Health</span>
             <div class="d-flex flex-wrap gap-3 small">
-                <span><span class="badge bg-success me-1">&nbsp;</span>Good: <strong><?php echo (int) ($kpi['cond_good'] ?? 0); ?></strong> (<?php echo $pctGood; ?>%)</span>
-                <span><span class="badge bg-warning me-1">&nbsp;</span>Needs Repair: <strong><?php echo (int) ($kpi['cond_repair'] ?? 0); ?></strong> (<?php echo $pctRep; ?>%)</span>
-                <span><span class="badge bg-danger me-1">&nbsp;</span>Damaged: <strong><?php echo (int) ($kpi['cond_damaged'] ?? 0); ?></strong> (<?php echo $pctDmg; ?>%)</span>
+                <span><span class="badge bg-success me-1">&nbsp;</span>Good: <strong><?php echo (int) ($kpi['cond_good'] ?? 0); ?></strong> (<?php echo $pctGood; ?>%<?php if ($unitGood > 0): ?> · <?php echo asset_qty_fmt($unitGood); ?> pcs<?php endif; ?>)</span>
+                <span><span class="badge bg-warning me-1">&nbsp;</span>Needs Repair: <strong><?php echo (int) ($kpi['cond_repair'] ?? 0); ?></strong> (<?php echo $pctRep; ?>%<?php if ($unitRepair > 0): ?> · <?php echo asset_qty_fmt($unitRepair); ?> pcs<?php endif; ?>)</span>
+                <span><span class="badge bg-danger me-1">&nbsp;</span>Damaged: <strong><?php echo (int) ($kpi['cond_damaged'] ?? 0); ?></strong> (<?php echo $pctDmg; ?>%<?php if ($unitDamaged > 0): ?> · <?php echo asset_qty_fmt($unitDamaged); ?> pcs<?php endif; ?>)</span>
             </div>
         </div>
         <div class="progress" style="height:10px;border-radius:999px;">
