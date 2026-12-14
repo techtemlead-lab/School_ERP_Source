@@ -40,6 +40,16 @@ if (PHP_SAPI !== 'cli') {
     $path = '/' . implode('/', $pathSegments);
     if (preg_match('#^/master(?:/|$)#i',$path) && erp_host() !== erp_primary_host()) erp_stop(404,'The master panel is available only on the ERP main domain.');
     if (erp_host() === erp_primary_host()) {
+        if (preg_match('#^/api/v1(?:/|$)#i', $path)) {
+            http_response_code(404);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode([
+                'success' => false,
+                'error_code' => 'PRIMARY_HOST_NOT_TENANT',
+                'message' => 'এটি মূল ERP ডোমেইন। অনুগ্রহ করে আপনার স্কুলের নিজস্ব ওয়েবসাইট ঠিকানা (URL) দিন।',
+            ], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
         if (preg_match('#^/admin(?:/|$)#i',$path)) { header('Location: '.erp_primary_url().'/master/'); exit; }
         if (preg_match('#^/(student|teacher)(?:/|$)#i',$path)) erp_stop(404,'Open a school domain to use its portal.');
     }

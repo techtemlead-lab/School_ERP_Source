@@ -50,7 +50,7 @@ $branding = getSaasBranding($pdo_master);
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title><?php echo htmlspecialchars($branding['name']); ?> — Master Panel Login</title>
-<?php if ($branding['favicon']): ?><link rel="icon" href="<?php echo htmlspecialchars($branding['favicon']); ?>"><?php endif; ?>
+<?php if ($branding['favicon']): ?><link rel="icon" href="<?php echo htmlspecialchars($branding['favicon']); ?>"><?php else: ?><link rel="icon" type="image/svg+xml" href="../assets/erp-mark.svg"><?php endif; ?>
 <style>
 <?php echo renderThemeCSS($pdo_master); ?>
 *{margin:0;padding:0;box-sizing:border-box}
@@ -76,7 +76,8 @@ input:focus{border-color:var(--sidebar-accent)}
       <img src="<?php echo htmlspecialchars($branding['logo']); ?>" alt="Logo">
       <h1><?php echo htmlspecialchars($branding['name']); ?></h1>
     <?php else: ?>
-      <h1>🏫 <?php echo htmlspecialchars($branding['name']); ?></h1>
+      <img src="../assets/erp-mark.svg" alt="School ERP" style="width:64px;height:64px;object-fit:contain;margin-bottom:10px;">
+      <h1><?php echo htmlspecialchars($branding['name']); ?></h1>
     <?php endif; ?>
     <p>Master Control Panel</p>
   </div>

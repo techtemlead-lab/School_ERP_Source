@@ -24,6 +24,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
 <div class="sidebar" id="sidebar">
     <div class="sidebar-brand d-flex align-items-center justify-content-between px-3">
         <div class="d-flex align-items-center gap-2">
+            <img src="../assets/erp-mark.svg" alt="School ERP" style="width:28px;height:28px;flex-shrink:0;">
             <span class="brand-text fw-bold fs-5 text-white">School ERP</span>
         </div>
         <i class="fa-solid fa-bars fs-5 sidebar-toggle-btn text-white" id="toggleSidebar" style="cursor: pointer;"></i>

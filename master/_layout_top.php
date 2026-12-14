@@ -21,7 +21,7 @@ $setOpen = in_array($activeKey, ['settings_branding', 'settings_theme', 'setting
 <title><?php echo htmlspecialchars($pageTitle); ?> — Master Panel</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-<?php if ($branding['favicon']): ?><link rel="icon" href="<?php echo htmlspecialchars($branding['favicon']); ?>"><?php endif; ?>
+<?php if ($branding['favicon']): ?><link rel="icon" href="<?php echo htmlspecialchars($branding['favicon']); ?>"><?php else: ?><link rel="icon" type="image/svg+xml" href="../assets/erp-mark.svg"><?php endif; ?>
 <style>
 <?php echo renderThemeCSS($pdo_master); ?>
 *{margin:0;padding:0;box-sizing:border-box}
@@ -121,7 +121,10 @@ label,.form-label{color:var(--sidebar-text);}
         <img src="<?php echo htmlspecialchars($branding['logo']); ?>" alt="Logo">
         <h2><?php echo htmlspecialchars($branding['name']); ?></h2>
       <?php else: ?>
-        <h2>🏫 <?php echo htmlspecialchars($branding['name']); ?></h2>
+        <div class="d-flex align-items-center gap-2">
+          <img src="../assets/erp-mark.svg" alt="School ERP" style="width:30px;height:30px;flex-shrink:0;">
+          <h2><?php echo htmlspecialchars($branding['name']); ?></h2>
+        </div>
       <?php endif; ?>
       <p>Master Control</p>
     </div>
