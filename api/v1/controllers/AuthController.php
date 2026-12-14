@@ -112,6 +112,33 @@ class AuthController
         ];
     }
 
+    public static function adminSummaryPayload(array $row, bool $isSuperAdmin, ?int $branchId = null): array
+    {
+        if ($isSuperAdmin) {
+            return [
+                'id' => 0,
+                'username' => (string) ($row['username'] ?? 'admin'),
+                'full_name' => 'Super Admin',
+                'role_title' => 'Super Admin',
+                'user_type' => 'Super Admin',
+                'is_super_admin' => true,
+                'branch_id' => $branchId ?: null,
+            ];
+        }
+        $uname = (string) ($row['username'] ?? '');
+        $fullName = trim((string) ($row['full_name'] ?? '')) !== '' ? trim((string) $row['full_name']) : $uname;
+        $roleTitle = trim((string) ($row['role_title'] ?? '')) !== '' ? trim((string) $row['role_title']) : (string) ($row['user_type'] ?? 'Admin');
+        return [
+            'id' => (int) ($row['id'] ?? 0),
+            'username' => $uname,
+            'full_name' => $fullName,
+            'role_title' => $roleTitle,
+            'user_type' => (string) ($row['user_type'] ?? 'Admin'),
+            'is_super_admin' => false,
+            'branch_id' => $branchId ?: (!empty($row['branch_id']) ? (int) $row['branch_id'] : null),
+        ];
+    }
+
     private static function issueTokenPair(
         PDO $pdo,
         string $portal,
@@ -120,25 +147,28 @@ class AuthController
         int $branchId,
         ?string $guardianPhone,
         string $deviceId,
-        string $deviceName
+        string $deviceName,
+        array $extraClaims = [],
+        ?string $metaUsername = null
     ): array {
-        $accessToken = api_jwt_issue([
+        $accessToken = api_jwt_issue(array_merge([
             'portal' => $portal,
             'uid' => $uid,
             'siblings' => $siblings,
             'branch_id' => $branchId,
-        ], 1800);
+        ], $extraClaims), 1800);
 
         $rawRefresh = bin2hex(random_bytes(32));
         $hash = hash('sha256', $rawRefresh);
         $expiresAt = date('Y-m-d H:i:s', time() + 86400 * 30);
 
         $pdo->prepare(
-            "INSERT INTO api_refresh_tokens (portal, user_id, guardian_phone, branch_id, token_hash, device_id, device_name, expires_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO api_refresh_tokens (portal, user_id, meta_username, guardian_phone, branch_id, token_hash, device_id, device_name, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )->execute([
             $portal,
             $uid,
+            $metaUsername,
             $guardianPhone,
             $branchId,
             $hash,
@@ -158,8 +188,8 @@ class AuthController
     {
         $body = api_read_json_body();
         $portal = strtolower(trim((string) ($body['portal'] ?? 'student')));
-        if (!in_array($portal, ['student', 'teacher'], true)) {
-            api_err('শুধু শিক্ষার্থী/অভিভাবক অথবা শিক্ষক পোর্টাল সাপোর্টেড।', 400, 'INVALID_PORTAL');
+        if (!in_array($portal, ['student', 'teacher', 'admin'], true)) {
+            api_err('শুধু শিক্ষার্থী/অভিভাবক, শিক্ষক অথবা অ্যাডমিন পোর্টাল সাপোর্টেড।', 400, 'INVALID_PORTAL');
         }
         $identifier = trim((string) ($body['identifier'] ?? $body['username'] ?? ''));
         $password = (string) ($body['password'] ?? '');
@@ -261,6 +291,98 @@ class AuthController
             ], 'সফলভাবে লগইন হয়েছে');
         }
 
+        if ($portal === 'admin') {
+            $branches = [];
+            try {
+                $branches = $pdo->query("SELECT id FROM branches WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_COLUMN);
+            } catch (Throwable $e) {
+            }
+            if ($branchId <= 0 && count($branches) === 1) {
+                $branchId = (int) $branches[0];
+            }
+
+            $saStmt = $pdo->prepare('SELECT * FROM admin WHERE username = ? LIMIT 1');
+            $saStmt->execute([$identifier]);
+            $saRow = $saStmt->fetch(PDO::FETCH_ASSOC);
+            if ($saRow && !empty($saRow['password']) && password_verify($password, (string) $saRow['password'])) {
+                $tokens = self::issueTokenPair(
+                    $pdo,
+                    'admin',
+                    0,
+                    [],
+                    $branchId,
+                    null,
+                    $deviceId,
+                    $deviceName,
+                    [
+                        'is_super_admin' => true,
+                        'admin_username' => (string) $saRow['username'],
+                    ],
+                    (string) $saRow['username']
+                );
+                $adminSummary = self::adminSummaryPayload($saRow, true, $branchId > 0 ? $branchId : null);
+                api_ok([
+                    'access_token' => $tokens['access_token'],
+                    'refresh_token' => $tokens['refresh_token'],
+                    'expires_in' => $tokens['expires_in'],
+                    'portal' => 'admin',
+                    'must_change_password' => false,
+                    'user' => null,
+                    'admin' => $adminSummary,
+                    'children' => [],
+                ], 'সফলভাবে অ্যাডমিন লগইন হয়েছে');
+            }
+
+            $suStmt = $pdo->prepare('SELECT * FROM system_users WHERE username = ? LIMIT 1');
+            $suStmt->execute([$identifier]);
+            $suRow = $suStmt->fetch(PDO::FETCH_ASSOC);
+            if ($suRow && !empty($suRow['password']) && password_verify($password, (string) $suRow['password'])) {
+                $isExpired = !empty($suRow['expires_at']) && strtotime((string) $suRow['expires_at']) < time();
+                if ($isExpired) {
+                    api_err('এই ইউজার অ্যাকাউন্টের মেয়াদ শেষ হয়ে গেছে।', 403, 'ACCOUNT_EXPIRED');
+                }
+                if (($suRow['status'] ?? '') !== 'Active') {
+                    api_err('এই ইউজার অ্যাকাউন্টটি নিষ্ক্রিয় (Inactive)।', 403, 'USER_INACTIVE');
+                }
+                $effBranch = !empty($suRow['branch_id']) ? (int) $suRow['branch_id'] : $branchId;
+                if ($branchId > 0 && !empty($suRow['branch_id']) && (int) $suRow['branch_id'] !== $branchId) {
+                    api_err('ভুল ব্রাঞ্চ নির্বাচন করা হয়েছে।', 403, 'WRONG_BRANCH');
+                }
+                try {
+                    $pdo->prepare('UPDATE system_users SET last_login = NOW() WHERE id = ?')->execute([(int) $suRow['id']]);
+                } catch (Throwable $e) {
+                }
+                $tokens = self::issueTokenPair(
+                    $pdo,
+                    'admin',
+                    (int) $suRow['id'],
+                    [],
+                    $effBranch,
+                    null,
+                    $deviceId,
+                    $deviceName,
+                    [
+                        'is_super_admin' => false,
+                        'admin_username' => (string) $suRow['username'],
+                    ],
+                    (string) $suRow['username']
+                );
+                $adminSummary = self::adminSummaryPayload($suRow, false, $effBranch > 0 ? $effBranch : null);
+                api_ok([
+                    'access_token' => $tokens['access_token'],
+                    'refresh_token' => $tokens['refresh_token'],
+                    'expires_in' => $tokens['expires_in'],
+                    'portal' => 'admin',
+                    'must_change_password' => false,
+                    'user' => null,
+                    'admin' => $adminSummary,
+                    'children' => [],
+                ], 'সফলভাবে অ্যাডমিন লগইন হয়েছে');
+            }
+
+            api_err('ভুল Username অথবা পাসওয়ার্ড।', 401, 'INVALID_CREDENTIALS');
+        }
+
         // Teacher login
         $stmt = $pdo->prepare("SELECT * FROM employees WHERE employee_id = ? AND type = 'Teachers' AND status = 'Active' LIMIT 1");
         $stmt->execute([$identifier]);
@@ -313,6 +435,9 @@ class AuthController
         $branchId = (int) ($row['branch_id'] ?? 0);
         $siblings = [];
 
+        $extraClaims = [];
+        $metaUsername = !empty($row['meta_username']) ? (string) $row['meta_username'] : null;
+
         if ($portal === 'student') {
             $u = $pdo->prepare("SELECT * FROM students WHERE id = ? AND status = 'Active' LIMIT 1");
             $u->execute([$uid]);
@@ -328,6 +453,29 @@ class AuthController
             if (!$tch) {
                 api_err('শিক্ষক সক্রিয় নন।', 401, 'USER_INACTIVE');
             }
+        } elseif ($portal === 'admin') {
+            if ($uid === 0) {
+                if ($metaUsername === null || $metaUsername === '') {
+                    api_err('সুপার অ্যাডমিন তথ্য পাওয়া যায়নি।', 401, 'USER_INACTIVE');
+                }
+                $u = $pdo->prepare('SELECT id, username FROM admin WHERE username = ? LIMIT 1');
+                $u->execute([$metaUsername]);
+                $adm = $u->fetch(PDO::FETCH_ASSOC);
+                if (!$adm) {
+                    api_err('সুপার অ্যাডমিন সক্রিয় নন।', 401, 'USER_INACTIVE');
+                }
+                $extraClaims = ['is_super_admin' => true, 'admin_username' => (string) $adm['username']];
+            } else {
+                $u = $pdo->prepare("SELECT * FROM system_users WHERE id = ? AND status = 'Active' LIMIT 1");
+                $u->execute([$uid]);
+                $su = $u->fetch(PDO::FETCH_ASSOC);
+                $isExpired = $su && !empty($su['expires_at']) && strtotime((string) $su['expires_at']) < time();
+                if (!$su || $isExpired) {
+                    api_err('অ্যাডমিন সক্রিয় নন।', 401, 'USER_INACTIVE');
+                }
+                $metaUsername = (string) $su['username'];
+                $extraClaims = ['is_super_admin' => false, 'admin_username' => $metaUsername];
+            }
         } else {
             api_err('অবৈধ পোর্টাল।', 401, 'INVALID_PORTAL');
         }
@@ -341,10 +489,119 @@ class AuthController
             $branchId,
             api_str_or_null($row['guardian_phone'] ?? null),
             (string) ($row['device_id'] ?? 'android'),
-            (string) ($row['device_name'] ?? 'Android Device')
+            (string) ($row['device_name'] ?? 'Android Device'),
+            $extraClaims,
+            $metaUsername
         );
 
         api_ok($tokens, 'Token refreshed');
+    }
+
+    public static function sessionBridge(PDO $pdo): never
+    {
+        $body = api_read_json_body();
+        $hint = strtolower(trim((string) ($body['portal'] ?? '')));
+
+        $tryOrder = ['admin', 'teacher', 'student'];
+        if (in_array($hint, ['admin', 'teacher', 'student'], true)) {
+            $tryOrder = array_values(array_unique(array_merge([$hint], $tryOrder)));
+        }
+
+        foreach ($tryOrder as $cand) {
+            if ($cand === 'admin' && !empty($_SESSION['admin_logged'])) {
+                $isSuper = !empty($_SESSION['is_super_admin']);
+                if ($isSuper) {
+                    $uname = trim((string) ($_SESSION['admin_user'] ?? 'admin'));
+                    $st = $pdo->prepare('SELECT id, username FROM admin WHERE username = ? LIMIT 1');
+                    $st->execute([$uname]);
+                    $adm = $st->fetch(PDO::FETCH_ASSOC);
+                    if ($adm) {
+                        $branchId = (int) ($_SESSION['active_branch_id'] ?? 0);
+                        $token = api_jwt_issue([
+                            'portal' => 'admin',
+                            'uid' => 0,
+                            'siblings' => [],
+                            'branch_id' => $branchId,
+                            'is_super_admin' => true,
+                            'admin_username' => (string) $adm['username'],
+                        ], 3600);
+                        api_ok([
+                            'access_token' => $token,
+                            'portal' => 'admin',
+                            'profile' => self::adminSummaryPayload($adm, true, $branchId > 0 ? $branchId : null),
+                        ], 'Session bridged');
+                    }
+                } else {
+                    $suId = (int) ($_SESSION['system_user_id'] ?? 0);
+                    if ($suId > 0) {
+                        $st = $pdo->prepare("SELECT * FROM system_users WHERE id = ? AND status = 'Active' LIMIT 1");
+                        $st->execute([$suId]);
+                        $su = $st->fetch(PDO::FETCH_ASSOC);
+                        $isExpired = $su && !empty($su['expires_at']) && strtotime((string) $su['expires_at']) < time();
+                        if ($su && !$isExpired) {
+                            $branchId = (int) ($_SESSION['branch_id'] ?? ($su['branch_id'] ?? 0));
+                            $token = api_jwt_issue([
+                                'portal' => 'admin',
+                                'uid' => (int) $su['id'],
+                                'siblings' => [],
+                                'branch_id' => $branchId,
+                                'is_super_admin' => false,
+                                'admin_username' => (string) $su['username'],
+                            ], 3600);
+                            api_ok([
+                                'access_token' => $token,
+                                'portal' => 'admin',
+                                'profile' => self::adminSummaryPayload($su, false, $branchId > 0 ? $branchId : null),
+                            ], 'Session bridged');
+                        }
+                    }
+                }
+            }
+
+            if ($cand === 'teacher' && !empty($_SESSION['teacher_logged']) && !empty($_SESSION['teacher_id'])) {
+                $tid = (int) $_SESSION['teacher_id'];
+                $st = $pdo->prepare("SELECT * FROM employees WHERE id = ? AND type = 'Teachers' AND status = 'Active' LIMIT 1");
+                $st->execute([$tid]);
+                $t = $st->fetch(PDO::FETCH_ASSOC);
+                if ($t) {
+                    $token = api_jwt_issue([
+                        'portal' => 'teacher',
+                        'uid' => (int) $t['id'],
+                        'siblings' => [],
+                        'branch_id' => (int) ($t['branch_id'] ?? 0),
+                    ], 3600);
+                    api_ok([
+                        'access_token' => $token,
+                        'portal' => 'teacher',
+                        'profile' => self::teacherSummaryPayload($pdo, $t),
+                    ], 'Session bridged');
+                }
+            }
+
+            if ($cand === 'student' && !empty($_SESSION['student_logged']) && !empty($_SESSION['student_pk'])) {
+                $sid = (int) $_SESSION['student_pk'];
+                $st = $pdo->prepare("SELECT * FROM students WHERE id = ? AND status = 'Active' LIMIT 1");
+                $st->execute([$sid]);
+                $s = $st->fetch(PDO::FETCH_ASSOC);
+                if ($s) {
+                    $branchId = (int) ($s['branch_id'] ?? 0);
+                    $siblings = api_student_guardian_siblings($pdo, $s, $branchId);
+                    $token = api_jwt_issue([
+                        'portal' => 'student',
+                        'uid' => (int) $s['id'],
+                        'siblings' => $siblings,
+                        'branch_id' => $branchId,
+                    ], 3600);
+                    api_ok([
+                        'access_token' => $token,
+                        'portal' => 'student',
+                        'profile' => self::studentSummaryPayload($pdo, $s),
+                    ], 'Session bridged');
+                }
+            }
+        }
+
+        api_err('কোনো সক্রিয় ওয়েব সেশন পাওয়া যায়নি।', 401, 'NO_ACTIVE_WEB_SESSION');
     }
 
     public static function logout(PDO $pdo): never
@@ -411,11 +668,15 @@ class AuthController
         if ($fcm === '' || strlen($fcm) > 500) {
             api_err('সঠিক FCM token দিন।', 422, 'INVALID_FCM_TOKEN');
         }
+        $uidClaim = (int) ($auth['user']['id'] ?? 0);
+        if ($auth['portal'] === 'admin') {
+            api_err('অ্যাডমিন অ্যাকাউন্টের জন্য ডিভাইস টোকেন সাপোর্টেড নয়।', 400, 'NOT_SUPPORTED');
+        }
         $pdo->prepare(
             "INSERT INTO api_device_tokens (portal, user_id, fcm_token, platform, app_version)
              VALUES (?, ?, ?, 'android', ?)
              ON DUPLICATE KEY UPDATE app_version = VALUES(app_version), updated_at = CURRENT_TIMESTAMP"
-        )->execute([$auth['portal'], (int) $auth['user']['id'], $fcm, mb_substr($appVer, 0, 30)]);
+        )->execute([$auth['portal'], $uidClaim, $fcm, mb_substr($appVer, 0, 30)]);
 
         api_ok([], 'Device token saved');
     }
@@ -495,6 +756,29 @@ class AuthController
                 'must_change_password' => false,
                 'user' => self::studentSummaryPayload($pdo, $auth['student']),
                 'children' => self::childrenList($pdo, $auth['siblings']),
+            ]);
+        }
+
+        if ($auth['portal'] === 'admin') {
+            api_ok([
+                'portal' => 'admin',
+                'school' => [
+                    'school_code' => (string) ($tenant['school_code'] ?? ''),
+                    'school_name' => (string) ($inst['institute_name'] ?? 'School ERP'),
+                    'school_logo_url' => $schoolLogoUrl,
+                    'erp_logo_url' => api_abs_url('assets/erp-mark.svg'),
+                    'primary_color' => $wt['primary_color'],
+                    'accent_color' => $wt['accent_color'],
+                ],
+                'enabled_modules' => $modules,
+                'enabled_pages' => [
+                    'admin_panel' => true,
+                    'communication' => true,
+                ],
+                'must_change_password' => false,
+                'user' => null,
+                'admin' => $auth['admin'],
+                'children' => [],
             ]);
         }
 

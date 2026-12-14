@@ -109,4 +109,67 @@ if ($portal === 'teacher') {
     erp_stop(404, 'Unknown teacher bridge target.');
 }
 
+if ($portal === 'admin' && $target === 'admin_panel') {
+    $isSuper = !empty($params['is_super_admin']);
+    $uname = trim((string) ($params['username'] ?? ''));
+    $branchId = !empty($params['branch_id']) ? (int) $params['branch_id'] : null;
+
+    if ($isSuper) {
+        $st = $pdo->prepare('SELECT id, username FROM admin WHERE username = ? LIMIT 1');
+        $st->execute([$uname]);
+        $adm = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$adm) {
+            erp_stop(403, 'সুপার অ্যাডমিন সক্রিয় পাওয়া যায়নি।');
+        }
+        session_regenerate_id(true);
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        $_SESSION['admin_logged'] = true;
+        $_SESSION['admin_user'] = (string) $adm['username'];
+        $_SESSION['is_super_admin'] = true;
+        $_SESSION['user_role'] = 'Super Admin';
+        if ($branchId !== null && $branchId > 0) {
+            $_SESSION['active_branch_id'] = $branchId;
+        } else {
+            unset($_SESSION['active_branch_id']);
+        }
+        $logRole = 'Super Admin';
+        $logUser = (string) $adm['username'];
+    } else {
+        $st = $pdo->prepare("SELECT * FROM system_users WHERE id = ? AND status = 'Active' LIMIT 1");
+        $st->execute([$uid]);
+        $su = $st->fetch(PDO::FETCH_ASSOC);
+        $isExpired = $su && !empty($su['expires_at']) && strtotime((string) $su['expires_at']) < time();
+        if (!$su || $isExpired) {
+            erp_stop(403, 'অ্যাডমিন ইউজার সক্রিয় পাওয়া যায়নি।');
+        }
+        session_regenerate_id(true);
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        $_SESSION['admin_logged'] = true;
+        $_SESSION['admin_user'] = (string) $su['username'];
+        $_SESSION['is_super_admin'] = false;
+        $_SESSION['user_role'] = (string) $su['user_type'];
+        $_SESSION['system_user_id'] = (int) $su['id'];
+        $_SESSION['branch_id'] = !empty($su['branch_id']) ? (int) $su['branch_id'] : $branchId;
+        $logRole = (string) $su['user_type'];
+        $logUser = (string) $su['username'];
+    }
+
+    try {
+        $instRow = $pdo->query('SELECT institute_name FROM institute_settings WHERE id = 1 LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+        $_SESSION['institute_branch'] = (string) ($instRow['institute_name'] ?? ($GLOBALS['tenant']['school_name'] ?? 'School ERP'));
+    } catch (Throwable $e) {
+    }
+    if (is_file(__DIR__ . '/../../config/security_helpers.php')) {
+        require_once __DIR__ . '/../../config/security_helpers.php';
+        if (function_exists('sec_start_session')) {
+            sec_start_session($pdo, $logUser, $logRole);
+        }
+    }
+
+    $page = trim((string) ($params['page'] ?? ''));
+    $loc = '../../admin/index.php' . ($page !== '' ? '?' . http_build_query(['page' => $page]) : '');
+    header('Location: ' . $loc);
+    exit();
+}
+
 erp_stop(403, 'Invalid portal.');
