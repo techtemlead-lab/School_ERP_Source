@@ -568,6 +568,9 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
     <link rel="manifest" href="../manifest.php">
     <title>School ERP - <?php echo htmlspecialchars($_SESSION['institute_branch'] ?? ($GLOBALS['tenant']['school_name'] ?? 'Your School Name')); ?></title>
     <?php echo $_favicon_tag; ?>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
@@ -577,7 +580,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             --sidebar-width: 260px;
             --sidebar-collapsed-width: 80px;
         }
-        body { background-color: #f1f5f9; font-family: 'Segoe UI', Tahoma, sans-serif; overflow-x: hidden; }
+        body { background-color: #f1f5f9; font-family: 'Plus Jakarta Sans', 'Noto Sans Bengali', 'Segoe UI', system-ui, sans-serif; color: #0f172a; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
         
         .sidebar {
             position: fixed; top: 0; left: 0;
@@ -585,7 +588,12 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             background: #0f172a; border-right: 1px solid #1e293b;
             z-index: 1000; display: flex; flex-direction: column;
             overflow-y: auto; overflow-x: hidden; transition: all 0.3s ease-in-out;
+            scrollbar-width: thin; scrollbar-color: #334155 #0f172a;
         }
+        .sidebar::-webkit-scrollbar { width: 5px; }
+        .sidebar::-webkit-scrollbar-track { background: #0f172a; }
+        .sidebar::-webkit-scrollbar-thumb { background: #334155; border-radius: 999px; }
+        .sidebar::-webkit-scrollbar-thumb:hover { background: #475569; }
         .sidebar.collapsed { width: var(--sidebar-collapsed-width); }
         .sidebar.collapsed .brand-text,
         .sidebar.collapsed .sidebar-search,
@@ -608,13 +616,16 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
         .sidebar-menu { list-style: none; padding: 10px 0; margin: 0; white-space: nowrap; }
         .sidebar-menu li a {
             color: #cbd5e1; text-decoration: none; display: flex;
-            align-items: center; justify-content: space-between; padding: 11px 20px;
-            font-size: 13.5px; font-weight: 600; transition: all 0.2s; border-left: 4px solid transparent;
+            align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px;
+            font-size: 13px; font-weight: 600; transition: all 0.2s; border-left: 4px solid transparent;
         }
+        .sidebar-menu li a > span { min-width: 0; overflow: hidden; }
+        .sidebar-menu li a .menu-text { overflow: hidden; text-overflow: ellipsis; }
         .sidebar-menu li a:hover, .sidebar-menu li a.active {
             background: #1e293b; color: #38bdf8; border-left-color: #38bdf8;
         }
-        .sidebar-menu li a i { width: 25px; color: #94a3b8; }
+        .sidebar-menu li a i { width: 22px; flex-shrink: 0; color: #94a3b8; text-align: center; }
+        .sidebar-menu li a > i:last-child { width: auto; font-size: 10px; }
 
         .submenu { list-style: none; padding-left: 0; background: #090d16; border-bottom: 1px solid #1e293b; }
         .submenu li a { padding: 8px 20px 8px 35px !important; font-size: 12.5px !important; color: #94a3b8 !important; border-left: none !important; }
@@ -644,7 +655,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
 
         .sticky-top-area { position: sticky; top: 0; z-index: 999; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
         .top-navbar {
-            background: var(--primary); color: white; padding: 0px 20px; height: 60px;
+            background: linear-gradient(90deg, #0a2540 0%, #0f172a 100%); color: white; padding: 0px 20px; height: 60px;
             display: flex; justify-content: space-between; align-items: center;
         }
         .top-navbar .nav-icons { display: flex; gap: 12px; align-items: center; }
@@ -683,9 +694,26 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
         .side-stat-info h3 { font-size: 22px; font-weight: 800; margin: 0; line-height: 1.2; }
         .side-stat-info p { font-size: 11.5px; margin: 0; opacity: 0.95; font-weight: 500; }
         .card-custom {
-            background: white; border-radius: 10px; border: 1px solid #e2e8f0;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.02); padding: 25px; margin-bottom: 25px;
+            background: white; border-radius: 12px; border: 1px solid #e2e8f0;
+            box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04); padding: 24px; margin-bottom: 24px;
         }
+        select.form-select {
+            -webkit-appearance: none !important;
+            -moz-appearance: none !important;
+            appearance: none !important;
+            white-space: nowrap;
+        }
+        select.form-select::picker-icon, select::picker-icon { display: none !important; }
+        .form-control:focus, .form-select:focus {
+            border-color: #0284c7;
+            box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15);
+        }
+        .table thead th {
+            font-size: 0.78rem; font-weight: 700; text-transform: uppercase;
+            letter-spacing: 0.03em; color: #475569; background-color: #f8fafc;
+        }
+        .btn { border-radius: 8px; }
+        .btn-sm { border-radius: 7px; }
         .tab-btn { cursor: pointer; text-decoration: none; transition: 0.2s; }
         .sidebar-overlay {
             display: none; position: fixed; inset: 0;
@@ -716,9 +744,9 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 margin-left: 0 !important;
                 width: 100% !important;
             }
-            .content-body { padding: 14px 12px; }
+            .content-body { padding: 14px 12px; min-width: 0; max-width: 100%; }
             .content-body .table-responsive,
-            .content-body .card-custom { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+            .content-body .card-custom { overflow-x: auto; -webkit-overflow-scrolling: touch; min-width: 0; max-width: 100%; }
             .breadcrumb-bar { padding: 8px 14px; flex-wrap: wrap; gap: 4px; }
         }
     </style>

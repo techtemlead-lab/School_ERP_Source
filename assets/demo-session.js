@@ -8,7 +8,7 @@
  if(toggle){toggle.setAttribute('role','button');toggle.setAttribute('tabindex','0');toggle.setAttribute('aria-label','Toggle school navigation');toggle.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle.click()}})}
  const safe=el=>el.name&&!el.disabled&&!/password|token|secret|csrf|captcha|verification/i.test(el.name)&&!['password','file','hidden','submit','button'].includes(el.type);
  document.querySelectorAll('form[method="post" i]').forEach((form,index)=>{
-  if(form.querySelector('input[type=password]'))return;
+  if(form.querySelector('input[type=password]')||form.dataset.noDraft==='1'||![...form.elements].some(safe))return;
   const label=document.createElement('label'),checkbox=document.createElement('input');checkbox.type='checkbox';
   label.style.cssText='display:block;font:12px system-ui;padding:8px;color:#475569';
   label.append(checkbox,' Keep this form draft in this browser until the hourly reset');form.append(label);

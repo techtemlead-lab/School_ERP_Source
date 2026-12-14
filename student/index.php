@@ -208,6 +208,9 @@ if ($sp_policy_blocked) {
     <meta name="apple-mobile-web-app-capable" content="yes">
     <link rel="manifest" href="../manifest.php">
     <title>Student Portal - <?php echo sp_e($GLOBALS['tenant']['school_name'] ?? 'School ERP'); ?></title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
@@ -218,7 +221,7 @@ if ($sp_policy_blocked) {
             --sidebar-width: 260px;
             --sidebar-collapsed-width: 80px;
         }
-        body { background-color: #f1f5f9; font-family: 'Segoe UI', Tahoma, sans-serif; overflow-x: hidden; }
+        body { background-color: #f1f5f9; font-family: 'Plus Jakarta Sans', 'Noto Sans Bengali', 'Segoe UI', system-ui, sans-serif; color: #0f172a; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
 
         .sidebar {
             position: fixed; top: 0; left: 0;
@@ -226,7 +229,11 @@ if ($sp_policy_blocked) {
             background: #0f172a; border-right: 1px solid #1e293b;
             z-index: 1000; display: flex; flex-direction: column;
             overflow-y: auto; overflow-x: hidden; transition: all 0.3s ease-in-out;
+            scrollbar-width: thin; scrollbar-color: #334155 #0f172a;
         }
+        .sidebar::-webkit-scrollbar { width: 5px; }
+        .sidebar::-webkit-scrollbar-track { background: #0f172a; }
+        .sidebar::-webkit-scrollbar-thumb { background: #334155; border-radius: 999px; }
         .sidebar.collapsed { width: var(--sidebar-collapsed-width); }
         .sidebar.collapsed .brand-text,
         .sidebar.collapsed .menu-text { display: none !important; }
@@ -285,9 +292,12 @@ if ($sp_policy_blocked) {
 
         .content-body { padding: 25px 30px; flex: 1; }
         .card-custom {
-            background: white; border-radius: 10px; border: 1px solid #e2e8f0;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.02); padding: 22px; margin-bottom: 22px;
+            background: white; border-radius: 12px; border: 1px solid #e2e8f0;
+            box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04); padding: 22px; margin-bottom: 22px;
         }
+        select.form-select { -webkit-appearance: none !important; -moz-appearance: none !important; appearance: none !important; white-space: nowrap; }
+        select.form-select::picker-icon, select::picker-icon { display: none !important; }
+        .form-control:focus, .form-select:focus { border-color: #0d9488; box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.15); }
         .sidebar-overlay {
             display: none; position: fixed; inset: 0;
             background: rgba(15, 23, 42, 0.55); z-index: 1050;
@@ -310,9 +320,9 @@ if ($sp_policy_blocked) {
                 margin-left: 0 !important;
                 width: 100% !important;
             }
-            .content-body { padding: 14px 12px; }
+            .content-body { padding: 14px 12px; min-width: 0; max-width: 100%; }
             .content-body .table-responsive,
-            .content-body .card-custom { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+            .content-body .card-custom { overflow-x: auto; -webkit-overflow-scrolling: touch; min-width: 0; max-width: 100%; }
             .breadcrumb-bar { padding: 8px 14px; flex-wrap: wrap; gap: 4px; }
         }
     </style>
