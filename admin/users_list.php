@@ -55,6 +55,8 @@ function ul_ensure_column(PDO $pdo, string $table, string $column, string $defin
     }
 }
 ul_ensure_column($pdo, 'system_users', 'expires_at', 'DATETIME NULL AFTER status');
+ul_ensure_column($pdo, 'system_users', 'full_name', 'VARCHAR(120) NULL AFTER username');
+ul_ensure_column($pdo, 'system_users', 'role_title', 'VARCHAR(80) NULL AFTER full_name');
 perm_ensure_tables($pdo);
 
 function ulv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
@@ -90,6 +92,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $user_type = trim($_POST['user_type'] ?? '');
         $username  = trim($_POST['username'] ?? '');
+        $full_name = mb_substr(trim((string) ($_POST['full_name'] ?? '')), 0, 120);
+        $role_title = mb_substr(trim((string) ($_POST['role_title'] ?? '')), 0, 80);
         $email     = trim($_POST['email'] ?? '');
         $password  = (string) ($_POST['password'] ?? '');
         $retype    = (string) ($_POST['retype_password'] ?? '');
@@ -165,14 +169,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         if ($password !== '') {
                             $hash = password_hash($password, PASSWORD_DEFAULT);
                             $stmt = $pdo->prepare(
-                                "UPDATE system_users SET branch_id=?, user_type=?, username=?, email=?, password=?, status=?, expires_at=? WHERE id=?"
+                                "UPDATE system_users SET branch_id=?, user_type=?, username=?, full_name=?, role_title=?, email=?, password=?, status=?, expires_at=? WHERE id=?"
                             );
-                            $stmt->execute([$selected_branch_id, $user_type, $username, $email ?: null, $hash, $status, $expires_at, $id]);
+                            $stmt->execute([$selected_branch_id, $user_type, $username, $full_name ?: null, $role_title ?: null, $email ?: null, $hash, $status, $expires_at, $id]);
                         } else {
                             $stmt = $pdo->prepare(
-                                "UPDATE system_users SET branch_id=?, user_type=?, username=?, email=?, status=?, expires_at=? WHERE id=?"
+                                "UPDATE system_users SET branch_id=?, user_type=?, username=?, full_name=?, role_title=?, email=?, status=?, expires_at=? WHERE id=?"
                             );
-                            $stmt->execute([$selected_branch_id, $user_type, $username, $email ?: null, $status, $expires_at, $id]);
+                            $stmt->execute([$selected_branch_id, $user_type, $username, $full_name ?: null, $role_title ?: null, $email ?: null, $status, $expires_at, $id]);
                         }
                         if ($can_manage_user_perms) {
                             if ($perm_mode === 'custom') {
@@ -200,9 +204,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $pdo->beginTransaction();
                     try {
                         $stmt = $pdo->prepare(
-                            "INSERT INTO system_users (branch_id, user_type, username, email, password, status, permissions_restricted, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                            "INSERT INTO system_users (branch_id, user_type, username, full_name, role_title, email, password, status, permissions_restricted, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                         );
-                        $stmt->execute([$selected_branch_id, $user_type, $username, $email ?: null, $hash, $status, $initial_restricted, $expires_at]);
+                        $stmt->execute([$selected_branch_id, $user_type, $username, $full_name ?: null, $role_title ?: null, $email ?: null, $hash, $status, $initial_restricted, $expires_at]);
                         $new_uid = (int) $pdo->lastInsertId();
                         if ($use_custom_perms) {
                             perm_save_user_permissions($pdo, $new_uid, 1, $p_keys, $p_add, $p_edit, $p_del);
@@ -320,7 +324,7 @@ unset($_SESSION['ul_old']);
             return;
         }
     }
-    $d = $old ?: ($edit_row ?: ['id' => 0, 'user_type' => '', 'username' => '', 'email' => '', 'status' => 'Active', 'expires_at' => '', 'branch_id' => $my_branch_id]);
+    $d = $old ?: ($edit_row ?: ['id' => 0, 'user_type' => '', 'username' => '', 'full_name' => '', 'role_title' => '', 'email' => '', 'status' => 'Active', 'expires_at' => '', 'branch_id' => $my_branch_id]);
     $d['id'] = $edit_row['id'] ?? ($old['id'] ?? 0);
     if (!$is_super_admin && $my_branch_id !== null) {
         $d['branch_id'] = $my_branch_id;
@@ -447,6 +451,27 @@ unset($_SESSION['ul_old']);
                 <div class="row mb-3 align-items-center">
                     <label class="col-sm-3 col-form-label fw-bold text-end">Username <span class="text-danger">*</span></label>
                     <div class="col-sm-6"><input type="text" name="username" class="form-control" value="<?php echo ulv($d['username'] ?? ''); ?>" required></div>
+                </div>
+
+                <div class="row mb-3 align-items-center">
+                    <label class="col-sm-3 col-form-label fw-bold text-end">পূর্ণ নাম (Full Name)</label>
+                    <div class="col-sm-6"><input type="text" name="full_name" class="form-control" maxlength="120" placeholder="যেমন: মোঃ আব্দুর রহমান" value="<?php echo ulv($d['full_name'] ?? ''); ?>"></div>
+                </div>
+
+                <div class="row mb-3 align-items-center">
+                    <label class="col-sm-3 col-form-label fw-bold text-end">পদবি / রোল টাইপ (Role Title)</label>
+                    <div class="col-sm-6">
+                        <input type="text" name="role_title" class="form-control" maxlength="80" list="role_title_presets" placeholder="যেমন: Principal, Vice Principal, Admin" value="<?php echo ulv($d['role_title'] ?? ''); ?>">
+                        <datalist id="role_title_presets">
+                            <option value="Principal">
+                            <option value="Vice Principal">
+                            <option value="Admin">
+                            <option value="Accountant">
+                            <option value="Academic Coordinator">
+                            <option value="Office Staff">
+                        </datalist>
+                        <small class="text-muted">Principal / Vice Principal / Admin অথবা কাস্টম পদবি লিখুন (অ্যাপ কমিউনিকেশনে নামের পাশে দেখাবে)।</small>
+                    </div>
                 </div>
 
                 <div class="row mb-3 align-items-center">
@@ -731,6 +756,9 @@ unset($_SESSION['ul_old']);
                                 <td><?php echo ulv($row['branch_name'] ?? '-'); ?></td>
                                 <td>
                                     <div><?php echo ulv($row['user_type']); ?></div>
+                                    <?php if (!empty($row['role_title'])): ?>
+                                        <div><span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size:10px;"><?php echo ulv($row['role_title']); ?></span></div>
+                                    <?php endif; ?>
                                     <?php if (!empty($row['permissions_restricted'])): ?>
                                         <span class="badge bg-info text-dark" style="font-size:10px;" title="User-specific custom permissions">Custom Permissions (<?php echo (int) ($user_custom_counts[(int) $row['id']] ?? 0); ?>)</span>
                                     <?php elseif (!empty($role_configured[$row['user_type']]) || perm_is_privileged_role($row['user_type'])): ?>
@@ -739,7 +767,12 @@ unset($_SESSION['ul_old']);
                                         <span class="badge bg-warning text-dark" style="font-size:10px;" title="Role has no template configured — Fail-Closed">Role Template (Locked)</span>
                                     <?php endif; ?>
                                 </td>
-                                <td><?php echo ulv($row['username']); ?></td>
+                                <td>
+                                    <div class="fw-semibold"><?php echo ulv($row['username']); ?></div>
+                                    <?php if (!empty($row['full_name'])): ?>
+                                        <small class="text-muted"><?php echo ulv($row['full_name']); ?></small>
+                                    <?php endif; ?>
+                                </td>
                                 <td><?php echo $row['email'] ? '<a href="mailto:' . ulv($row['email']) . '">' . ulv($row['email']) . '</a>' : '-'; ?></td>
                                 <td><?php echo $row['last_login'] ? ulv(date('Y-m-d H:i:s', strtotime($row['last_login']))) : '<span class="fst-italic text-muted">(not set)</span>'; ?></td>
                                 <td>

@@ -16,6 +16,8 @@ require_once __DIR__ . '/controllers/PublicController.php';
 require_once __DIR__ . '/controllers/AuthController.php';
 require_once __DIR__ . '/controllers/StudentController.php';
 require_once __DIR__ . '/controllers/TeacherController.php';
+require_once __DIR__ . '/controllers/AdminController.php';
+require_once __DIR__ . '/controllers/CommunicationController.php';
 
 set_exception_handler(static function (Throwable $e): never {
     error_log('[api/v1] Uncaught ' . get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine());
@@ -51,6 +53,8 @@ switch ($key) {
         AuthController::refresh($pdo);
     case 'POST auth/logout':
         AuthController::logout($pdo);
+    case 'POST auth/session-bridge':
+        AuthController::sessionBridge($pdo);
     case 'POST auth/change-password':
         AuthController::changePassword($pdo);
     case 'POST device/fcm-token':
@@ -139,6 +143,30 @@ switch ($key) {
         TeacherController::liveClasses($pdo);
     case 'GET teacher/recorded-classes':
         TeacherController::recordedClasses($pdo);
+
+    // Admin portal (Mobile App)
+    case 'GET admin/dashboard':
+        AdminController::dashboard($pdo);
+    case 'GET admin/web-ticket':
+        AdminController::webTicket($pdo);
+
+    // App-only Communication module (Android + PC Desktop apps)
+    case 'GET comm/settings':
+        CommunicationController::getSettings($pdo);
+    case 'POST comm/settings':
+        CommunicationController::updateSettings($pdo);
+    case 'GET comm/directory':
+        CommunicationController::directory($pdo);
+    case 'GET comm/threads':
+        CommunicationController::listThreads($pdo);
+    case 'POST comm/threads':
+        CommunicationController::createThread($pdo);
+    case 'GET comm/messages':
+        CommunicationController::listMessages($pdo);
+    case 'POST comm/messages':
+        CommunicationController::sendMessage($pdo);
+    case 'POST comm/assign-teacher':
+        CommunicationController::assignTeacher($pdo);
 
     default:
         api_err('API endpoint খুঁজে পাওয়া যায়নি।', 404, 'ENDPOINT_NOT_FOUND');

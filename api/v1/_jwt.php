@@ -174,7 +174,7 @@ function api_require_auth(PDO $pdo, ?string $expectedPortal = null, bool $allowM
         api_err('সেশনের মেয়াদ শেষ হয়ে গেছে।', 401, 'TOKEN_EXPIRED');
     }
     $portal = (string) ($claims['portal'] ?? '');
-    if (!in_array($portal, ['student', 'teacher'], true)) {
+    if (!in_array($portal, ['student', 'teacher', 'admin'], true)) {
         api_err('অবৈধ টোকেন।', 401, 'INVALID_PORTAL');
     }
     if ($expectedPortal !== null && $portal !== $expectedPortal) {
@@ -182,6 +182,71 @@ function api_require_auth(PDO $pdo, ?string $expectedPortal = null, bool $allowM
     }
 
     $uid = (int) ($claims['uid'] ?? 0);
+    if ($portal === 'admin') {
+        $isSuper = !empty($claims['is_super_admin']);
+        if ($isSuper) {
+            $uname = trim((string) ($claims['admin_username'] ?? ''));
+            if ($uname === '') {
+                api_err('অবৈধ অ্যাডমিন টোকেন।', 401, 'INVALID_USER');
+            }
+            $st = $pdo->prepare("SELECT id, username FROM admin WHERE username = ? LIMIT 1");
+            $st->execute([$uname]);
+            $adm = $st->fetch(PDO::FETCH_ASSOC);
+            if (!$adm) {
+                api_err('সুপার অ্যাডমিন অ্যাকাউন্ট পাওয়া যায়নি।', 401, 'USER_INACTIVE');
+            }
+            $user = [
+                'id' => 0,
+                'username' => (string) $adm['username'],
+                'full_name' => 'Super Admin',
+                'role_title' => 'Super Admin',
+                'user_type' => 'Super Admin',
+                'is_super_admin' => true,
+                'branch_id' => !empty($claims['branch_id']) ? (int) $claims['branch_id'] : null,
+            ];
+            return [
+                'portal' => 'admin',
+                'claims' => $claims,
+                'user' => $user,
+                'admin' => $user,
+                'siblings' => [],
+            ];
+        }
+
+        if ($uid <= 0) {
+            api_err('অবৈধ ইউজার টোকেন।', 401, 'INVALID_USER');
+        }
+        $st = $pdo->prepare("SELECT * FROM system_users WHERE id = ? LIMIT 1");
+        $st->execute([$uid]);
+        $su = $st->fetch(PDO::FETCH_ASSOC);
+        $isExpired = $su && !empty($su['expires_at']) && strtotime((string) $su['expires_at']) < time();
+        if (!$su || ($su['status'] ?? '') !== 'Active' || $isExpired) {
+            api_err('অ্যাডমিন অ্যাকাউন্ট সক্রিয় পাওয়া যায়নি।', 401, 'USER_INACTIVE');
+        }
+        $fullName = trim((string) ($su['full_name'] ?? '')) !== '' ? trim((string) $su['full_name']) : (string) $su['username'];
+        $roleTitle = trim((string) ($su['role_title'] ?? '')) !== '' ? trim((string) $su['role_title']) : (string) $su['user_type'];
+        $user = [
+            'id' => (int) $su['id'],
+            'username' => (string) $su['username'],
+            'full_name' => $fullName,
+            'role_title' => $roleTitle,
+            'user_type' => (string) $su['user_type'],
+            'is_super_admin' => false,
+            'branch_id' => !empty($su['branch_id']) ? (int) $su['branch_id'] : null,
+        ];
+        if (!empty($user['branch_id'])) {
+            $_SESSION['branch_id'] = (int) $user['branch_id'];
+            $_SESSION['active_branch_id'] = (int) $user['branch_id'];
+        }
+        return [
+            'portal' => 'admin',
+            'claims' => $claims,
+            'user' => $user,
+            'admin' => $user,
+            'siblings' => [],
+        ];
+    }
+
     if ($uid <= 0) {
         api_err('অবৈধ ইউজার টোকেন।', 401, 'INVALID_USER');
     }

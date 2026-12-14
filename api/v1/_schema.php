@@ -12,6 +12,7 @@ function api_ensure_tables(PDO $pdo): void
             id BIGINT AUTO_INCREMENT PRIMARY KEY,
             portal VARCHAR(20) NOT NULL,
             user_id INT NOT NULL,
+            meta_username VARCHAR(100) NULL,
             guardian_phone VARCHAR(30) NULL,
             branch_id INT NOT NULL DEFAULT 0,
             token_hash CHAR(64) NOT NULL,
@@ -25,6 +26,18 @@ function api_ensure_tables(PDO $pdo): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
 
+    try {
+        $chkRt = $pdo->prepare(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'api_refresh_tokens' AND COLUMN_NAME = 'meta_username'"
+        );
+        $chkRt->execute();
+        if (!$chkRt->fetch()) {
+            $pdo->exec("ALTER TABLE api_refresh_tokens ADD COLUMN meta_username VARCHAR(100) NULL AFTER user_id");
+        }
+    } catch (Throwable $e) {
+    }
+
     $pdo->exec(
         "CREATE TABLE IF NOT EXISTS api_device_tokens (
             id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -35,6 +48,106 @@ function api_ensure_tables(PDO $pdo): void
             app_version VARCHAR(30) NULL,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             UNIQUE KEY uniq_device (portal, user_id, fcm_token(191))
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    // Ensure system_users has full_name and role_title (App-Only Communication + User Management)
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS system_users (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            branch_id INT NULL,
+            user_type VARCHAR(30) NOT NULL,
+            username VARCHAR(100) NOT NULL UNIQUE,
+            full_name VARCHAR(120) NULL,
+            role_title VARCHAR(80) NULL,
+            email VARCHAR(150) NULL,
+            password VARCHAR(255) NOT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'Active',
+            expires_at DATETIME NULL,
+            last_login DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+    foreach ([
+        'full_name' => 'VARCHAR(120) NULL AFTER username',
+        'role_title' => 'VARCHAR(80) NULL AFTER full_name',
+        'expires_at' => 'DATETIME NULL AFTER status',
+    ] as $suCol => $suDef) {
+        try {
+            $chkSu = $pdo->prepare(
+                "SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'system_users' AND COLUMN_NAME = ?"
+            );
+            $chkSu->execute([$suCol]);
+            if (!$chkSu->fetch()) {
+                $pdo->exec("ALTER TABLE system_users ADD COLUMN `$suCol` $suDef");
+            }
+        } catch (Throwable $e) {
+        }
+    }
+
+    // App-only Communication module tables
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS comm_settings (
+            id TINYINT PRIMARY KEY DEFAULT 1,
+            routing_template VARCHAR(30) NOT NULL DEFAULT 'dedicated_only',
+            updated_by VARCHAR(120) NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+    $pdo->exec("INSERT IGNORE INTO comm_settings (id, routing_template) VALUES (1, 'dedicated_only')");
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS comm_class_teachers (
+            class_id INT PRIMARY KEY,
+            employee_id INT NOT NULL,
+            updated_by VARCHAR(120) NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS comm_dedicated_teachers (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            thread_id BIGINT NULL,
+            employee_id INT NOT NULL,
+            assigned_by VARCHAR(120) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_thread_emp (thread_id, employee_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS comm_threads (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            channel_type VARCHAR(30) NOT NULL,
+            student_id INT NULL,
+            class_id INT NULL,
+            teacher_id INT NULL,
+            admin_user_id INT NULL,
+            subject VARCHAR(200) NOT NULL DEFAULT '',
+            last_message_at DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_channel_student (channel_type, student_id),
+            KEY idx_channel_teacher (channel_type, teacher_id),
+            KEY idx_last_msg (last_message_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS comm_messages (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            thread_id BIGINT NOT NULL,
+            sender_portal VARCHAR(20) NOT NULL,
+            sender_id INT NOT NULL DEFAULT 0,
+            sender_name VARCHAR(150) NOT NULL,
+            sender_role_title VARCHAR(100) NOT NULL DEFAULT '',
+            message_type VARCHAR(20) NOT NULL DEFAULT 'text',
+            body TEXT NOT NULL,
+            meeting_url VARCHAR(500) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_thread_created (thread_id, created_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
 }
