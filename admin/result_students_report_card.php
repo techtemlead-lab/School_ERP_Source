@@ -197,7 +197,7 @@ $selected_cols  = ($rc_cols_custom || (!$RC_STUDENT_VIEW && isset($_GET['cols'])
     ? rc_normalize_selected_columns($_GET['cols'] ?? [], $rc_avail_cols)
     : $rc_saved_cols;
 $use_custom_col_tpl = ($rc_template === 'Custom Column Breakdown' || $rc_cols_custom);
-$rc_is_landscape    = in_array($rc_template, ['School (Classic)', 'Multi-Term Grand Final'], true) || ($use_custom_col_tpl && count($selected_cols) > 10);
+$rc_is_landscape    = in_array($rc_template, ['School (Classic)', 'Multi-Term Grand Final', 'Modern Emerald Multi-Term'], true) || ($use_custom_col_tpl && count($selected_cols) > 10);
 // Class Teacher স্কোপে অন্য ক্লাসের স্টুডেন্ট আইডি দিলে ব্লক
 if ($f_student_id && function_exists('ct_scope_active') && ct_scope_active()
     && !in_array($f_student_id, array_map('intval', array_column($all_students, 'id')), true)) {
@@ -314,7 +314,7 @@ if ($searched && $f_class_id && $f_term_id) {
                 $arabic_position = null;
                 $subject_highest_map = [];
                 $need_cohort = $show_merit
-                    || in_array($rc_template, ['Framed Crest & Highest Marks', 'Madrasah Bilingual Crest', 'Custom Column Breakdown'], true)
+                    || in_array($rc_template, ['Framed Crest & Highest Marks', 'Madrasah Bilingual Crest', 'Custom Column Breakdown', 'Modern Emerald & Gold', 'Modern Emerald Multi-Term'], true)
                     || ($use_custom_col_tpl && in_array('highest_marks', $selected_cols, true));
                 if ($need_cohort) {
                     $stu_group_id = (int) ($stu_row['group_id'] ?? 0);
@@ -846,7 +846,7 @@ if ($searched) {
 
         <?php
         $mt_session_term_ids = [];
-        if ($rc_template === 'Multi-Term Grand Final') {
+        if (in_array($rc_template, ['Multi-Term Grand Final', 'Modern Emerald Multi-Term'], true)) {
             $mt_ts = $pdo->prepare("SELECT id FROM exam_terms WHERE session_id = ? AND status = 'Active' AND (parent_term_id IS NULL OR parent_term_id = 0) ORDER BY rank ASC, id ASC");
             $mt_ts->execute([$f_session_id]);
             $mt_session_term_ids = array_map('intval', $mt_ts->fetchAll(PDO::FETCH_COLUMN));
@@ -925,7 +925,11 @@ if ($searched) {
         <?php include __DIR__ . '/partials/report_card_framed_crest.php'; ?>
         <?php elseif ($rc_template === 'Madrasah Bilingual Crest'): ?>
         <?php include __DIR__ . '/partials/report_card_madrasah.php'; ?>
-        <?php elseif ($rc_template === 'Multi-Term Grand Final'): ?>
+        <?php elseif ($rc_template === 'Modern Emerald & Gold'): ?>
+        <?php include __DIR__ . '/partials/report_card_modern_emerald.php'; ?>
+        <?php elseif ($rc_template === 'Bangladesh Board Transcript'): ?>
+        <?php include __DIR__ . '/partials/report_card_board_transcript.php'; ?>
+        <?php elseif (in_array($rc_template, ['Multi-Term Grand Final', 'Modern Emerald Multi-Term'], true)): ?>
         <?php
             $mt_data = rc_build_multiterm_sheet_data(
                 $pdo,
@@ -940,7 +944,7 @@ if ($searched) {
             if ($f_term_id && isset($mt_data['terms'][$f_term_id]) && $class_position !== null) {
                 $mt_data['terms'][$f_term_id]['summary']['position'] = $class_position;
             }
-            include __DIR__ . '/partials/report_card_multiterm_landscape.php';
+            include __DIR__ . ($rc_template === 'Modern Emerald Multi-Term' ? '/partials/report_card_modern_multiterm.php' : '/partials/report_card_multiterm_landscape.php');
         ?>
         <?php elseif ($rc_template === 'International (IB / Cambridge)'): ?>
         <?php include __DIR__ . '/partials/report_card_international.php'; ?>

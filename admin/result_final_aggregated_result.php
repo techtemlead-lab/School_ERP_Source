@@ -355,13 +355,25 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
             );
             $mt_total_count = count($mt_target_rows);
             ?>
+            <?php
+            $mt_tpl_sel = (($_GET['mt_tpl'] ?? '') === 'modern_emerald') ? 'modern_emerald' : 'classic';
+            $mt_tpl_classic_qs = $mt_tpl_emerald_qs = $_GET;
+            unset($mt_tpl_classic_qs['mt_tpl']);
+            $mt_tpl_emerald_qs['mt_tpl'] = 'modern_emerald';
+            ?>
             <div class="no-print d-flex justify-content-between align-items-center mb-3 mt-3 flex-wrap gap-2">
                 <a href="index.php?<?php echo farv(http_build_query($back_qs)); ?>" class="btn btn-secondary btn-sm fw-bold">
                     <i class="fa-solid fa-arrow-left me-1"></i> Back to Summary
                 </a>
-                <button type="button" class="btn btn-primary fw-bold" onclick="window.print()">
-                    <i class="fa-solid fa-print me-1"></i> Print Multi-Term Marksheet<?php echo $mt_total_count > 1 ? 's' : ''; ?>
-                </button>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Template">
+                        <a href="index.php?<?php echo farv(http_build_query($mt_tpl_classic_qs)); ?>" class="btn <?php echo $mt_tpl_sel === 'classic' ? 'btn-primary fw-bold' : 'btn-outline-primary'; ?>">Classic Multi-Term</a>
+                        <a href="index.php?<?php echo farv(http_build_query($mt_tpl_emerald_qs)); ?>" class="btn <?php echo $mt_tpl_sel === 'modern_emerald' ? 'btn-success fw-bold' : 'btn-outline-success'; ?>">Modern Emerald</a>
+                    </div>
+                    <button type="button" class="btn btn-primary fw-bold" onclick="window.print()">
+                        <i class="fa-solid fa-print me-1"></i> Print Multi-Term Marksheet<?php echo $mt_total_count > 1 ? 's' : ''; ?>
+                    </button>
+                </div>
             </div>
             <?php if (!$mt_target_rows): ?>
                 <div class="alert alert-warning">নির্বাচিত শিক্ষার্থী পাওয়া যায়নি।</div>
@@ -383,7 +395,7 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
                     } catch (Throwable $e) {}
                     $mt_data = rc_build_multiterm_sheet_data($pdo, $f_session_id, $f_class_id, $student, $f_term_ids, $grade_bands, $aggregate_type);
                     $mt_grand_position = $mr['merit'] !== '-' ? $mr['merit'] : null;
-                    include __DIR__ . '/partials/report_card_multiterm_landscape.php';
+                    include __DIR__ . ($mt_tpl_sel === 'modern_emerald' ? '/partials/report_card_modern_multiterm.php' : '/partials/report_card_multiterm_landscape.php');
                     ?>
                 <?php endforeach; ?>
             <?php endif; ?>

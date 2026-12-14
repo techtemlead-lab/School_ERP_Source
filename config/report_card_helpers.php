@@ -1659,6 +1659,9 @@ function rc_report_card_templates(): array
         'International (IB / Cambridge)' => 'Portrait corporate navy/slate transcript with progress bars & QR verification',
         'Madrasah Bilingual Crest'       => 'Emerald & gold Islamic arch border, Arabic Bismillah calligraphy, subject highest marks, attendance & triple signatures.',
         'Custom Column Breakdown'        => 'Dynamic marksheet with selectable mark components (Formative, Written, Oral, Monthly, etc.) & custom columns',
+        'Modern Emerald & Gold'          => 'Portrait sage/emerald & gold marksheet with pill marks, 1st+2nd paper GP merge, optional GPA note, progress checkboxes & QR',
+        'Bangladesh Board Transcript'    => 'Portrait official Bangladesh Education Board double-bordered Academic Transcript with Additional Subject GP Above 2',
+        'Modern Emerald Multi-Term'      => 'Landscape emerald & gold multi-term marksheet with per-term comparison, weighted final & QR',
     ];
 }
 }
