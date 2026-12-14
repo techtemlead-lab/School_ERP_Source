@@ -104,8 +104,14 @@ if (!function_exists('sp_modules_catalog')) {
             ],
             'assets' => [
                 'label'   => 'Asset Management',
-                'desc'    => 'Land, Buildings, Classrooms, Furniture, IT Assets & Maintenance Logs',
+                'desc'    => 'Land, Buildings, Furniture, IT Assets, Transfers, Depreciation, Audits & QR Tags',
                 'icon'    => 'fa-boxes-stacked',
+                'default' => true,
+            ],
+            'hostel' => [
+                'label'   => 'Hostel & Boarding Management',
+                'desc'    => 'Buildings, Rooms & Bed Matrix, Resident Allocation, Mess, Gate Pass, Night Roll Call & Fees',
+                'icon'    => 'fa-bed',
                 'default' => true,
             ],
             'canteen' => [
@@ -324,6 +330,7 @@ if (!function_exists('sp_page_module')) {
             'student_transport'           => 'transport',
             'student_leave'               => 'attendance',
             'student_scholarship'         => 'scholarship',
+            'my_hostel'                   => 'hostel',
             'attendance_rfid_kiosk'       => 'attendance',
             'student_bulk_edit'           => 'student',
             'result_summary_report'       => 'result',
@@ -354,6 +361,7 @@ if (!function_exists('sp_page_module')) {
             'transport_'           => 'transport',
             'inventory'            => 'inventory',
             'asset_'               => 'assets',
+            'hostel_'              => 'hostel',
             'canteen_'             => 'canteen',
             'website_'             => 'website',
             'promo_'               => 'promotional',

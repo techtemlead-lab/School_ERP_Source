@@ -34,6 +34,13 @@ if (!in_array('group_id', $stl_cols, true)) {
 if (!in_array('optional_subject_id', $stl_cols, true)) {
     $pdo->exec("ALTER TABLE students ADD COLUMN optional_subject_id INT NULL AFTER group_id");
 }
+$sl_has_hostel = function_exists('sp_module_enabled') && sp_module_enabled('hostel');
+if ($sl_has_hostel) {
+    require_once __DIR__ . '/../config/hostel_helpers.php';
+    hostel_ensure_tables($pdo);
+} elseif (!in_array('is_hostel_student', $stl_cols, true)) {
+    $pdo->exec("ALTER TABLE students ADD COLUMN is_hostel_student TINYINT(1) NOT NULL DEFAULT 0");
+}
 
 $stl_err = $_SESSION['stl_err'] ?? '';
 $stl_msg = $_SESSION['stl_msg'] ?? '';
@@ -63,6 +70,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_student'])) {
         }
     }
     header('Location: index.php?page=' . $list_page_slug);
+    exit();
+}
+
+// Toggle Hostel Student Mark Handler
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_hostel_student'])) {
+    if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+        $_SESSION['stl_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+    } elseif (!$stl_can_edit) {
+        $_SESSION['stl_err'] = 'আপনার শিক্ষার্থীর তথ্য পরিবর্তন করার অনুমতি নেই।';
+    } else {
+        $id = (int) ($_POST['id'] ?? 0);
+        if (!$id || !branch_student_ok($pdo, $id)) {
+            $_SESSION['stl_err'] = 'শিক্ষার্থী আপনার Branch-এ পাওয়া যায়নি।';
+        } else {
+            $curSt = $pdo->prepare("SELECT name_en, COALESCE(is_hostel_student, 0) AS is_hostel_student FROM students WHERE id = ? LIMIT 1");
+            $curSt->execute([$id]);
+            $stuRow = $curSt->fetch(PDO::FETCH_ASSOC);
+            if ($stuRow) {
+                $nextFlag = ((int) $stuRow['is_hostel_student'] === 1) ? 0 : 1;
+                $pdo->prepare("UPDATE students SET is_hostel_student = ? WHERE id = ?")->execute([$nextFlag, $id]);
+                $_SESSION['stl_msg'] = $stuRow['name_en'] . ($nextFlag ? ' কে Hostel শিক্ষার্থী হিসেবে মার্ক করা হয়েছে।' : ' কে Hostel তালিকা থেকে সরানো হয়েছে।');
+            }
+        }
+    }
+    $redir = 'index.php?page=' . $list_page_slug;
+    if (!empty($_SERVER['HTTP_REFERER'])) {
+        $refQuery = parse_url((string) $_SERVER['HTTP_REFERER'], PHP_URL_QUERY);
+        if (is_string($refQuery) && strpos($refQuery, 'page=' . $list_page_slug) !== false) {
+            $redir = 'index.php?' . $refQuery;
+        }
+    }
+    header('Location: ' . $redir);
     exit();
 }
 
@@ -108,6 +147,7 @@ $f_finger  = trim($_GET['f_finger'] ?? '');
 $f_phone   = trim($_GET['f_phone'] ?? '');
 $f_dob     = trim($_GET['f_dob'] ?? '');
 $f_status  = $_GET['f_status'] ?? 'All';
+$f_hostel  = $_GET['f_hostel'] ?? 'All';
 
 // Section ড্রপডাউন — academic_sections-এ প্রতিটা Class-এর জন্য আলাদা রো থাকে,
 // তাই একই নামের Section (যেমন "Tista") একাধিক Class-এ থাকলে আগে ড্রপডাউনে
@@ -169,10 +209,25 @@ if ($f_finger !== '') { $where[] = 'students.tracking_id LIKE ?'; $params[] = "%
 if ($f_phone !== '')  { $where[] = 'students.guardian_phone LIKE ?'; $params[] = "%$f_phone%"; }
 if ($f_dob !== '')    { $where[] = 'students.dob = ?'; $params[] = $f_dob; }
 if ($f_status !== 'All') { $where[] = 'students.status = ?'; $params[] = $f_status; }
+if ($sl_has_hostel && $f_hostel === 'Hostel') {
+    $where[] = "(COALESCE(students.is_hostel_student, 0) = 1 OR EXISTS (SELECT 1 FROM hostel_allocations ha WHERE ha.student_id = students.id AND ha.status = 'Active'))";
+} elseif ($sl_has_hostel && $f_hostel === 'Non-Hostel') {
+    $where[] = "(COALESCE(students.is_hostel_student, 0) = 0 AND NOT EXISTS (SELECT 1 FROM hostel_allocations ha WHERE ha.student_id = students.id AND ha.status = 'Active'))";
+}
 branch_apply_filter($where, $params, 'students.branch_id'); // লগইন করা branch অনুযায়ী স্টুডেন্ট ফিল্টার
+
+$hostelSelectCol = $sl_has_hostel
+    ? ", (SELECT CONCAT(hb.name, ' · R-', hr.room_no, ' · ', hbd.bed_label)
+          FROM hostel_allocations ha
+          LEFT JOIN hostel_buildings hb ON hb.id = ha.building_id
+          LEFT JOIN hostel_rooms hr ON hr.id = ha.room_id
+          LEFT JOIN hostel_beds hbd ON hbd.id = ha.bed_id
+          WHERE ha.student_id = students.id AND ha.status = 'Active' LIMIT 1) AS hostel_seat_label"
+    : ", NULL AS hostel_seat_label";
 
 $sql = "SELECT students.*, academic_sessions.session_name, academic_classes.class_name, academic_groups.group_name,
                academic_shifts.shift_name, academic_sections.section_name, opt_sub.subject_name AS optional_subject_name
+               $hostelSelectCol
         FROM students
         LEFT JOIN academic_sessions ON academic_sessions.id = students.session_id
         LEFT JOIN academic_classes ON academic_classes.id = students.class_id
@@ -195,9 +250,13 @@ if (!in_array($per_page, $per_page_opts, true)) $per_page = 50;
 $cur_page = max(1, (int) ($_GET['p'] ?? 1));
 
 // টোটাল গণনা (একই ফিল্টার সহ, কিন্তু LIMIT ছাড়া)
+$hostelCountExpr = $sl_has_hostel
+    ? "SUM(CASE WHEN COALESCE(is_hostel_student, 0) = 1 OR EXISTS (SELECT 1 FROM hostel_allocations ha WHERE ha.student_id = students.id AND ha.status = 'Active') THEN 1 ELSE 0 END) AS hostel_count,"
+    : "0 AS hostel_count,";
 $count_sql = "SELECT
         SUM(CASE WHEN gender = 'Male' THEN 1 ELSE 0 END) AS male_count,
         SUM(CASE WHEN gender = 'Female' THEN 1 ELSE 0 END) AS female_count,
+        $hostelCountExpr
         COUNT(*) AS total_count
     FROM students";
 if ($where) $count_sql .= " WHERE " . implode(' AND ', $where);
@@ -284,9 +343,12 @@ function stl_page_url(int $pg): string {
         <?php else: ?>
             <span class="no-print"></span>
         <?php endif; ?>
-        <div class="d-flex gap-4">
+        <div class="d-flex gap-4 flex-wrap">
             <span class="text-info fw-bold"><i class="fa-solid fa-person"></i> Total Male : <?php echo (int) ($counts['male_count'] ?? 0); ?></span>
             <span class="text-success fw-bold"><i class="fa-solid fa-person-dress"></i> Total Female : <?php echo (int) ($counts['female_count'] ?? 0); ?></span>
+            <?php if ($sl_has_hostel): ?>
+                <span class="text-primary fw-bold"><i class="fa-solid fa-bed"></i> Total Hostel : <?php echo (int) ($counts['hostel_count'] ?? 0); ?></span>
+            <?php endif; ?>
         </div>
         <div class="d-flex align-items-center gap-2 flex-wrap">
             <span class="text-muted small no-print">Showing <?php echo $total_count ? ($offset + 1) : 0; ?>-<?php echo $offset + count($rows); ?> of <?php echo $total_count; ?> items.</span>
@@ -349,6 +411,7 @@ function stl_page_url(int $pg): string {
                         <th>Guardian's Phone</th>
                         <th>Date of Birth</th>
                         <th>Status</th>
+                        <?php if ($sl_has_hostel): ?><th>Hostel</th><?php endif; ?>
                         <th class="no-print">Actions</th>
                     </tr>
                     <tr class="no-print">
@@ -400,6 +463,15 @@ function stl_page_url(int $pg): string {
                                 <option value="Transfer" <?php echo $f_status === 'Transfer' ? 'selected' : ''; ?>>Transfer</option>
                             </select>
                         </th>
+                        <?php if ($sl_has_hostel): ?>
+                        <th>
+                            <select name="f_hostel" class="form-select form-select-sm" onchange="this.form.submit()">
+                                <option value="All" <?php echo $f_hostel === 'All' ? 'selected' : ''; ?>>All</option>
+                                <option value="Hostel" <?php echo $f_hostel === 'Hostel' ? 'selected' : ''; ?>>Hostel</option>
+                                <option value="Non-Hostel" <?php echo $f_hostel === 'Non-Hostel' ? 'selected' : ''; ?>>Non-Hostel</option>
+                            </select>
+                        </th>
+                        <?php endif; ?>
                         <th><button type="submit" class="btn btn-sm btn-outline-primary">Filter</button></th>
                     </tr>
                 </thead>
@@ -440,6 +512,31 @@ function stl_page_url(int $pg): string {
                                 $badge_class = $status_badges[$row['status']] ?? 'secondary';
                                 echo '<span class="badge bg-' . $badge_class . '">' . slv($row['status']) . '</span>';
                             ?></td>
+                            <?php if ($sl_has_hostel):
+                                $isHst = !empty($row['is_hostel_student']) || !empty($row['hostel_seat_label']);
+                            ?>
+                            <td class="text-nowrap">
+                                <?php if (!empty($row['hostel_seat_label'])): ?>
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle"><i class="fa-solid fa-bed me-1"></i>Hostel</span>
+                                    <div class="small text-muted" style="font-size:10.5px;"><?php echo slv($row['hostel_seat_label']); ?></div>
+                                <?php elseif ($isHst): ?>
+                                    <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Hostel (No Bed)</span>
+                                    <?php if (!$is_archive): ?>
+                                        <div><a href="index.php?page=hostel_allocations&amp;view=add&amp;student_id=<?php echo (int) $row['id']; ?>" class="small text-decoration-none no-print">Assign Bed &rarr;</a></div>
+                                    <?php endif; ?>
+                                <?php else: ?>
+                                    <span class="text-muted small">Day Scholar</span>
+                                <?php endif; ?>
+                                <?php if ($stl_can_edit && empty($row['hostel_seat_label'])): ?>
+                                    <div class="no-print mt-1">
+                                        <button type="button" class="btn btn-link p-0 small text-decoration-none" style="font-size:11px;"
+                                                onclick="return wcRowAction('index.php?page=<?php echo $list_page_slug; ?>', 'toggle_hostel_student', <?php echo (int) $row['id']; ?>);">
+                                            <?php echo $isHst ? 'Unmark Hostel' : '+ Mark Hostel'; ?>
+                                        </button>
+                                    </div>
+                                <?php endif; ?>
+                            </td>
+                            <?php endif; ?>
                             <td class="text-nowrap no-print">
                                 <a href="index.php?page=print_admission_form&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-secondary" title="Print"><i class="fa-solid fa-print"></i></a>
                                 <a href="index.php?page=student_admission&view=view&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-info" title="View"><i class="fa-solid fa-eye"></i></a>
@@ -452,7 +549,7 @@ function stl_page_url(int $pg): string {
                             </td>
                         </tr>
                     <?php endforeach; else: ?>
-                        <tr><td colspan="16" class="text-center text-muted py-3">No students found</td></tr>
+                        <tr><td colspan="<?php echo $sl_has_hostel ? 17 : 16; ?>" class="text-center text-muted py-3">No students found</td></tr>
                     <?php endif; ?>
                 </tbody>
             </table>

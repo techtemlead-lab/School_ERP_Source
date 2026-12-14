@@ -43,6 +43,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $assetId     = (int) ($_POST['asset_id'] ?? 0);
         $logType     = (string) ($_POST['log_type'] ?? 'Maintenance');
         $logDate     = trim((string) ($_POST['log_date'] ?? date('Y-m-d')));
+        $nextService = trim((string) ($_POST['next_service_date'] ?? ''));
         $cost        = max(0.0, round((float) ($_POST['cost'] ?? 0), 2));
         $vendor      = trim((string) ($_POST['vendor_or_person'] ?? ''));
         $details     = trim((string) ($_POST['details'] ?? ''));
@@ -54,6 +55,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $logDate)) {
             $logDate = date('Y-m-d');
+        }
+        if ($nextService !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $nextService)) {
+            $nextService = '';
         }
         if ($newCond !== '' && !in_array($newCond, asset_conditions(), true)) {
             $newCond = '';
@@ -77,6 +81,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $recordedCond = $newCond !== '' ? $newCond : null;
 
             if ($logType === 'Disposal') {
+                $nextService = '';
                 if ($disposalQty > 0 && $disposalQty < $curQty) {
                     $newQty = round($curQty - $disposalQty, 2);
                     $ratio = $curQty > 0 ? ($newQty / $curQty) : 0;
@@ -117,10 +122,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $logBranchId = $asset['branch_id'] ?? branch_id_for_insert();
             $pdo->prepare(
                 "INSERT INTO asset_maintenance_logs
-                 (branch_id, asset_id, log_type, log_date, cost, vendor_or_person, details, new_condition, created_by)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                 (branch_id, asset_id, log_type, log_date, next_service_date, cost, vendor_or_person, details, new_condition, created_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             )->execute([
-                $logBranchId, $assetId, $logType, $logDate, $cost, $vendor, $details, $recordedCond, $actor
+                $logBranchId, $assetId, $logType, $logDate, ($nextService !== '' ? $nextService : null), $cost, $vendor, $details, $recordedCond, $actor
             ]);
 
             $pdo->commit();
@@ -217,6 +222,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
     foreach ($logs as $lg) {
         $csvRows[] = [
             $lg['log_date'],
+            $lg['next_service_date'] ?? '',
             $lg['asset_code'] ?? '',
             $lg['asset_name'] ?? ('Asset #' . (int) $lg['asset_id']),
             $lg['category_name'] ?? '',
@@ -230,12 +236,29 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
     }
     asset_export_csv(
         'asset_maintenance_' . date('Y-m-d') . '.csv',
-        ['Date', 'Asset Code', 'Asset Name', 'Category', 'Type', 'Vendor / Person', 'Cost', 'New Condition', 'Details', 'Logged By'],
+        ['Date', 'Next Service', 'Asset Code', 'Asset Name', 'Category', 'Type', 'Vendor / Person', 'Cost', 'New Condition', 'Details', 'Logged By'],
         $csvRows
     );
 }
 
-// Summary calculations for filtered set
+// Upcoming Scheduled Services
+$upcomingDue = [];
+try {
+    $wUp = ["l.next_service_date IS NOT NULL", "l.next_service_date <= DATE_ADD(CURDATE(), INTERVAL 14 DAY)", "i.status = 'Active'"];
+    $pUp = [];
+    branch_apply_filter($wUp, $pUp, 'l.branch_id');
+    $stUp = $pdo->prepare(
+        "SELECT l.asset_id, MAX(l.next_service_date) AS next_date, i.asset_code, i.name
+         FROM asset_maintenance_logs l
+         INNER JOIN asset_items i ON i.id = l.asset_id
+         WHERE " . implode(' AND ', $wUp) . "
+         GROUP BY l.asset_id, i.asset_code, i.name
+         ORDER BY next_date ASC LIMIT 6"
+    );
+    $stUp->execute($pUp);
+    $upcomingDue = $stUp->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {}
+
 $totalSpend = 0.0;
 $typeCounts = ['Maintenance' => 0, 'Repair' => 0, 'Inspection' => 0, 'Disposal' => 0];
 $typeSpend  = ['Maintenance' => 0.0, 'Repair' => 0.0, 'Inspection' => 0.0, 'Disposal' => 0.0];
@@ -262,10 +285,25 @@ $exportQuery = http_build_query(array_filter([
     'q'         => $fQuery ?: null,
     'export'    => 'csv',
 ]));
+$branchDisplay = function_exists('branch_current_name') ? branch_current_name($pdo) : '';
 ?>
 <?php echo tprint_page_css('landscape', 10); ?>
 
-<?php asset_render_top_nav('asset_maintenance'); ?>
+<?php asset_render_top_nav('asset_maintenance', $branchDisplay); ?>
+
+<?php if ($upcomingDue): ?>
+<div class="alert alert-info py-2 px-3 small no-print mb-3">
+    <i class="fa-solid fa-calendar-check me-1"></i>
+    <strong>আসন্ন / মেয়াদোত্তীর্ণ নির্ধারিত সার্ভিসিং (<?php echo count($upcomingDue); ?>টি):</strong>
+    <?php foreach ($upcomingDue as $idxU => $ud): ?>
+        <?php echo $idxU > 0 ? ' · ' : ' '; ?>
+        <a href="index.php?page=asset_maintenance&amp;asset_id=<?php echo (int) $ud['asset_id']; ?>" class="fw-semibold text-dark text-decoration-underline">
+            <?php echo asset_e($ud['asset_code'] . ' ' . $ud['name']); ?>
+        </a>
+        (<?php echo asset_e($ud['next_date']); ?>)
+    <?php endforeach; ?>
+</div>
+<?php endif; ?>
 
 <div class="card-custom mb-3 no-print">
     <?php if ($am_msg): ?><div class="alert alert-success py-2"><?php echo asset_e($am_msg); ?></div><?php endif; ?>
@@ -273,18 +311,15 @@ $exportQuery = http_build_query(array_filter([
 
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <div>
-            <h4 class="fw-bold mb-1 text-dark"><i class="fa-solid fa-screwdriver-wrench text-primary me-2"></i>Asset Management &raquo; Maintenance &amp; Repair</h4>
-            <p class="text-muted mb-0" style="font-size:13px;">সম্পদের মেরামত, রক্ষণাবেক্ষণ, পরিদর্শন ও বাতিল (Disposal) লগ সংরক্ষণ করুন।</p>
+            <h5 class="fw-bold mb-1 text-dark"><i class="fa-solid fa-screwdriver-wrench text-primary me-2"></i>Maintenance, Repair &amp; Disposal</h5>
+            <p class="text-muted mb-0" style="font-size:13px;">সম্পদের মেরামত, রক্ষণাবেক্ষণ শিডিউল, পরিদর্শন ও বাতিল (Disposal) লগ সংরক্ষণ করুন।</p>
         </div>
         <div class="d-flex align-items-center gap-2 flex-wrap">
             <a href="index.php?<?php echo asset_e($exportQuery); ?>" class="btn btn-sm btn-outline-success fw-semibold">
                 <i class="fa-solid fa-file-csv me-1"></i> Export CSV
             </a>
             <a href="index.php?page=asset_items" class="btn btn-sm btn-outline-primary">
-                <i class="fa-solid fa-list-check me-1"></i> Asset Register
-            </a>
-            <a href="index.php?page=asset_dashboard" class="btn btn-sm btn-outline-secondary">
-                <i class="fa-solid fa-gauge-high me-1"></i> Dashboard
+                <i class="fa-solid fa-boxes-stacked me-1"></i> Asset Register
             </a>
         </div>
     </div>
@@ -292,37 +327,36 @@ $exportQuery = http_build_query(array_filter([
     <!-- Summary Strip -->
     <div class="row g-2 mb-3">
         <div class="col-6 col-md-3">
-            <div class="border rounded p-2 bg-light">
-                <div class="small text-muted">Total Spend (Filtered)</div>
-                <div class="fs-5 fw-bold text-danger"><?php echo asset_money($totalSpend); ?></div>
+            <div class="ast-kpi p-3">
+                <div class="ast-kpi-label">Total Spend (Filtered)</div>
+                <div class="fs-5 fw-bold text-danger mt-1"><?php echo asset_money($totalSpend); ?></div>
                 <div class="small text-muted"><?php echo count($logs); ?> log(s)</div>
             </div>
         </div>
         <div class="col-6 col-md-3">
-            <div class="border rounded p-2 bg-light">
-                <div class="small text-muted">Repair Spend</div>
-                <div class="fs-5 fw-bold text-warning text-dark"><?php echo asset_money($typeSpend['Repair']); ?></div>
+            <div class="ast-kpi p-3">
+                <div class="ast-kpi-label">Repair Spend</div>
+                <div class="fs-5 fw-bold text-dark mt-1"><?php echo asset_money($typeSpend['Repair']); ?></div>
                 <div class="small text-muted"><?php echo $typeCounts['Repair']; ?> repair(s)</div>
             </div>
         </div>
         <div class="col-6 col-md-3">
-            <div class="border rounded p-2 bg-light">
-                <div class="small text-muted">Maintenance Spend</div>
-                <div class="fs-5 fw-bold text-info text-dark"><?php echo asset_money($typeSpend['Maintenance']); ?></div>
+            <div class="ast-kpi p-3">
+                <div class="ast-kpi-label">Maintenance Spend</div>
+                <div class="fs-5 fw-bold text-dark mt-1"><?php echo asset_money($typeSpend['Maintenance']); ?></div>
                 <div class="small text-muted"><?php echo $typeCounts['Maintenance']; ?> maintenance</div>
             </div>
         </div>
         <div class="col-6 col-md-3">
-            <div class="border rounded p-2 bg-light">
-                <div class="small text-muted">Inspections / Disposals</div>
-                <div class="fs-5 fw-bold text-primary"><?php echo $typeCounts['Inspection']; ?> / <?php echo $typeCounts['Disposal']; ?></div>
+            <div class="ast-kpi p-3">
+                <div class="ast-kpi-label">Inspections / Disposals</div>
+                <div class="fs-5 fw-bold text-primary mt-1"><?php echo $typeCounts['Inspection']; ?> / <?php echo $typeCounts['Disposal']; ?></div>
                 <div class="small text-muted">Inspection / Disposal</div>
             </div>
         </div>
     </div>
 
     <?php if ($canAdd): ?>
-        <!-- Log Maintenance / Repair / Inspection / Disposal Form -->
         <div class="border rounded-3 p-3 bg-light mb-3">
             <h6 class="fw-bold mb-3 text-dark"><i class="fa-solid fa-plus-circle text-success me-1"></i> Record Maintenance / Repair / Inspection / Disposal</h6>
             <form method="POST" action="index.php?page=asset_maintenance" class="row g-2">
@@ -350,12 +384,16 @@ $exportQuery = http_build_query(array_filter([
                             <option value="<?php echo asset_e($lt); ?>"><?php echo asset_e($lt); ?></option>
                         <?php endforeach; ?>
                     </select>
-                    <div class="form-text" style="font-size:11px;">মেরামত, সার্ভিস, অডিট নাকি বাতিল (Disposal)</div>
                 </div>
 
                 <div class="col-md-2">
-                    <label class="form-label small fw-bold mb-1">Date <span class="text-danger">*</span></label>
+                    <label class="form-label small fw-bold mb-1">Service Date <span class="text-danger">*</span></label>
                     <input type="date" name="log_date" class="form-control form-control-sm" value="<?php echo date('Y-m-d'); ?>" required>
+                </div>
+
+                <div class="col-md-2">
+                    <label class="form-label small fw-bold mb-1">Next Service Due</label>
+                    <input type="date" name="next_service_date" class="form-control form-control-sm">
                 </div>
 
                 <div class="col-md-2">
@@ -379,12 +417,12 @@ $exportQuery = http_build_query(array_filter([
                     <div class="text-muted" style="font-size:11px;" id="amDisposalHint">Blank/0 = Full Disposal</div>
                 </div>
 
-                <div class="col-md-4">
-                    <label class="form-label small fw-bold mb-1">Vendor / Technician / Inspector</label>
+                <div class="col-md-3">
+                    <label class="form-label small fw-bold mb-1">Vendor / Technician</label>
                     <input type="text" name="vendor_or_person" class="form-control form-control-sm" maxlength="120" placeholder="Technician, Workshop, or Committee">
                 </div>
 
-                <div class="col-md-6">
+                <div class="col-md-5">
                     <label class="form-label small fw-bold mb-1">Details / Work Done</label>
                     <input type="text" name="details" class="form-control form-control-sm" placeholder="Parts replaced, inspection notes, disposal reason...">
                 </div>
@@ -453,7 +491,7 @@ $exportQuery = http_build_query(array_filter([
             <thead class="table-light">
                 <tr>
                     <th style="width:40px;">#</th>
-                    <th>Date</th>
+                    <th>Date / Next Due</th>
                     <th>Asset</th>
                     <th>Category</th>
                     <th>Type</th>
@@ -469,7 +507,12 @@ $exportQuery = http_build_query(array_filter([
                 <?php if ($logs): foreach ($logs as $idx => $lg): ?>
                     <tr>
                         <td><?php echo $idx + 1; ?></td>
-                        <td class="text-nowrap"><?php echo asset_e($lg['log_date']); ?></td>
+                        <td class="text-nowrap">
+                            <div><?php echo asset_e($lg['log_date']); ?></div>
+                            <?php if (!empty($lg['next_service_date'])): ?>
+                                <div class="text-primary small">Next: <?php echo asset_e($lg['next_service_date']); ?></div>
+                            <?php endif; ?>
+                        </td>
                         <td>
                             <div class="fw-semibold"><?php echo asset_e($lg['asset_name'] ?: ('Asset #' . (int) $lg['asset_id'])); ?></div>
                             <div class="text-muted small">
