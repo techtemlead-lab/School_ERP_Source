@@ -146,7 +146,83 @@ $stRecentAl = $pdo->prepare(
 );
 $stRecentAl->execute($pRa);
 $recentAllocs = $stRecentAl->fetchAll(PDO::FETCH_ASSOC);
+
+if (($_GET['print_report'] ?? '') === '1'):
+    require_once __DIR__ . '/../config/modern_print_kit.php';
+
+    $base_fee_map = [];
+    try {
+        $wBf = []; $pBf = [];
+        branch_apply_filter($wBf, $pBf, 'branch_id');
+        $bfSql = "SELECT building_id, COALESCE(MIN(NULLIF(monthly_seat_fee, 0)), 0) AS min_fee
+                  FROM hostel_rooms" . ($wBf ? (' WHERE ' . implode(' AND ', $wBf)) : '') . " GROUP BY building_id";
+        $stBf = $pdo->prepare($bfSql);
+        $stBf->execute($pBf);
+        foreach ($stBf->fetchAll(PDO::FETCH_ASSOC) as $bfr) {
+            $base_fee_map[(int) $bfr['building_id']] = (float) $bfr['min_fee'];
+        }
+    } catch (Throwable $e) {}
+
+    $mpk_hostels = [];
+    foreach ($buildings as $b) {
+        $w_parts = array_filter([trim((string) ($b['warden_name'] ?? '')), trim((string) ($b['warden_phone'] ?? ''))]);
+        $mpk_hostels[] = [
+            'hostel_name'    => (string) ($b['name'] ?? ''),
+            'hostel_type'    => (string) ($b['hostel_type'] ?? 'Hostel'),
+            'warden_info'    => $w_parts ? implode(' · ', $w_parts) : '—',
+            'total_rooms'    => (int) ($b['room_count'] ?? 0),
+            'total_seats'    => (int) ($b['total_beds'] ?? 0),
+            'occupied_seats' => (int) ($b['occupied_beds'] ?? 0),
+            'base_fee'       => $base_fee_map[(int) ($b['id'] ?? 0)] ?? 0.0,
+        ];
+    }
+
+    $mpk_residents = [];
+    $expected_fee = 0.0;
+    try {
+        $wRes = ["a.status = 'Active'"]; $pRes = [];
+        branch_apply_filter($wRes, $pRes, 'a.branch_id');
+        $stRes = $pdo->prepare(
+            "SELECT s.name_en AS student_name, s.roll_no, COALESCE(ac.class_name, '—') AS class_name,
+                    b.name AS hostel_name, r.room_no, COALESCE(bd.bed_label, '—') AS bed_no,
+                    (COALESCE(a.monthly_seat_fee, 0) + COALESCE(a.monthly_mess_fee, 0)) AS monthly_fee
+             FROM hostel_allocations a
+             LEFT JOIN students s ON s.id = a.student_id
+             LEFT JOIN academic_classes ac ON ac.id = s.class_id
+             LEFT JOIN hostel_buildings b ON b.id = a.building_id
+             LEFT JOIN hostel_rooms r ON r.id = a.room_id
+             LEFT JOIN hostel_beds bd ON bd.id = a.bed_id
+             WHERE " . implode(' AND ', $wRes) . "
+             ORDER BY b.name ASC, r.room_no ASC, (s.roll_no + 0) ASC, s.roll_no ASC"
+        );
+        $stRes->execute($pRes);
+        foreach ($stRes->fetchAll(PDO::FETCH_ASSOC) as $rr) {
+            $mf = (float) ($rr['monthly_fee'] ?? 0);
+            $expected_fee += $mf;
+            $mpk_residents[] = [
+                'student_name' => (string) ($rr['student_name'] ?? 'Student'),
+                'roll_no'      => (string) ($rr['roll_no'] ?? ''),
+                'class_name'   => (string) ($rr['class_name'] ?? '—'),
+                'hostel_name'  => (string) ($rr['hostel_name'] ?? ''),
+                'room_no'      => (string) ($rr['room_no'] ?? ''),
+                'bed_no'       => (string) ($rr['bed_no'] ?? '—'),
+                'monthly_fee'  => $mf,
+            ];
+        }
+    } catch (Throwable $e) {}
 ?>
+<div class="no-print d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <a href="index.php?page=hostel_dashboard" class="btn btn-secondary btn-sm fw-bold"><i class="fa-solid fa-arrow-left me-1"></i> Back to Hostel Dashboard</a>
+    <button type="button" class="btn btn-success btn-sm fw-bold" onclick="window.print()"><i class="fa-solid fa-print me-1"></i> Print Hostel Report</button>
+</div>
+<?php echo mpk_render_hostel_report($pdo, $mpk_hostels, $mpk_residents, [
+    'hostels'      => $totalBldgs,
+    'rooms'        => $totalRooms,
+    'seats'        => $totalBeds,
+    'residents'    => count($mpk_residents),
+    'expected_fee' => $expected_fee,
+]); ?>
+<?php else: ?>
 <?php echo tprint_page_css('landscape', 10); ?>
 
 <?php hostel_render_top_nav('hostel_dashboard', $branchName); ?>
@@ -178,6 +254,7 @@ $recentAllocs = $stRecentAl->fetchAll(PDO::FETCH_ASSOC);
         <div class="d-flex gap-2 flex-wrap no-print">
             <a href="index.php?page=hostel_rooms" class="btn btn-sm btn-outline-success fw-semibold"><i class="fa-solid fa-building me-1"></i> Rooms &amp; Bed Matrix</a>
             <a href="index.php?page=hostel_attendance" class="btn btn-sm btn-outline-dark fw-semibold"><i class="fa-solid fa-moon me-1"></i> Night Roll Call</a>
+            <a href="index.php?page=hostel_dashboard&print_report=1" class="btn btn-sm btn-success fw-semibold"><i class="fa-solid fa-file-invoice me-1"></i> Emerald Report</a>
             <?php echo tprint_controls(['orient' => 'landscape', 'wrap' => false]); ?>
         </div>
     </div>
@@ -358,3 +435,4 @@ $recentAllocs = $stRecentAl->fetchAll(PDO::FETCH_ASSOC);
 
     <?php echo hostel_print_signature_bar(); ?>
 </div>
+<?php endif; ?>
