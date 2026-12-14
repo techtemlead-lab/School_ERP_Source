@@ -136,13 +136,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['ha_err'] = 'সিট বাতিল করা সম্ভব নয়।';
         } else {
             try {
+                $secDep = (float) ($alloc['security_deposit'] ?? 0);
+                $damageDed = max(0.0, round((float) ($_POST['damage_deduction'] ?? 0), 2));
+                $rawRef = trim((string) ($_POST['deposit_refunded'] ?? ''));
+                $depRefund = ($rawRef !== '' && is_numeric($rawRef)) ? max(0.0, round((float) $rawRef, 2)) : max(0.0, round($secDep - $damageDed, 2));
+                $refNote = trim((string) ($_POST['refund_note'] ?? ''));
                 $pdo->beginTransaction();
-                $pdo->prepare("UPDATE hostel_allocations SET status = 'Vacated', vacated_date = CURDATE() WHERE id = ?")->execute([$allocId]);
+                $pdo->prepare(
+                    "UPDATE hostel_allocations
+                     SET status = 'Vacated', vacated_date = CURDATE(), damage_deduction = ?, deposit_refunded = ?, refund_date = CURDATE(), refund_note = ?
+                     WHERE id = ?"
+                )->execute([$damageDed, $depRefund, ($refNote !== '' ? mb_substr($refNote, 0, 255) : null), $allocId]);
                 $pdo->prepare("UPDATE hostel_beds SET status = 'Available', current_student_id = NULL WHERE id = ?")->execute([(int) $alloc['bed_id']]);
                 $pdo->prepare("UPDATE students SET is_hostel_student = 0 WHERE id = ?")->execute([(int) $alloc['student_id']]);
                 hostel_refresh_room_status($pdo, (int) $alloc['room_id']);
                 $pdo->commit();
-                $_SESSION['ha_msg'] = 'আবাসিক সিট Vacate (খালি) করা হয়েছে।';
+                $_SESSION['ha_msg'] = 'আবাসিক সিট Vacate (খালি) ও Caution Deposit সমন্বয় (৳' . number_format($depRefund, 2) . ') করা হয়েছে।';
             } catch (Throwable $e) {
                 if ($pdo->inTransaction()) { $pdo->rollBack(); }
                 $_SESSION['ha_err'] = 'সিট খালি করতে সমস্যা হয়েছে।';
@@ -192,6 +201,52 @@ if ($printSlipId > 0) {
                     <tr><th>Security Deposit</th><td><?php echo hostel_money($sl['security_deposit']); ?></td><th>Night Curfew</th><td><?php echo hostel_e(substr((string) $sl['curfew_time'], 0, 5)); ?></td></tr>
                     <tr><th>Warden</th><td colspan="3"><?php echo hostel_e(($sl['warden_name'] ?: '-') . ($sl['warden_phone'] ? ' (' . $sl['warden_phone'] . ')' : '')); ?></td></tr>
                     <?php if (!empty($sl['medical_notes'])): ?><tr><th>Medical / Allergy Notes</th><td colspan="3"><?php echo hostel_e($sl['medical_notes']); ?></td></tr><?php endif; ?>
+                </table>
+                <?php echo hostel_print_signature_bar(); ?>
+            </div>
+            <?php
+            return;
+        }
+    }
+}
+
+// Printable Hostel Clearance & Caution Deposit Settlement Slip
+$printClrId = (int) ($_GET['print_clearance'] ?? 0);
+if ($printClrId > 0) {
+    $clrRow = hostel_scoped_row($pdo, 'hostel_allocations', $printClrId);
+    if ($clrRow) {
+        $stC = $pdo->prepare(
+            "SELECT a.*, s.name_en, s.student_id AS stu_code, s.roll_no, s.father_name,
+                    ac.class_name, b.name AS building_name, r.room_no, bd.bed_label
+             FROM hostel_allocations a
+             LEFT JOIN students s ON s.id = a.student_id
+             LEFT JOIN academic_classes ac ON ac.id = s.class_id
+             LEFT JOIN hostel_buildings b ON b.id = a.building_id
+             LEFT JOIN hostel_rooms r ON r.id = a.room_id
+             LEFT JOIN hostel_beds bd ON bd.id = a.bed_id
+             WHERE a.id = ?"
+        );
+        $stC->execute([$printClrId]);
+        $cl = $stC->fetch(PDO::FETCH_ASSOC);
+        if ($cl) {
+            $stDues = $pdo->prepare("SELECT COALESCE(SUM(net_amount - paid_amount), 0) FROM hostel_fee_invoices WHERE student_id = ? AND status != 'Paid'");
+            $stDues->execute([(int) $cl['student_id']]);
+            $unpaidDues = max(0.0, (float) $stDues->fetchColumn());
+            echo tprint_page_css('portrait', 12);
+            hostel_render_top_nav('hostel_allocations', $branchDisplay);
+            ?>
+            <div class="card-custom" style="max-width:760px;margin:0 auto;">
+                <?php echo tprint_header_html($pdo, 'Hostel Clearance & Caution Deposit Settlement', 'Allotment #' . (int) $cl['id'] . ' | Status: ' . $cl['status']); ?>
+                <div class="d-flex justify-content-end gap-2 mb-3 no-print">
+                    <a href="index.php?page=hostel_allocations&amp;status=All" class="btn btn-sm btn-outline-secondary">Back</a>
+                    <button type="button" onclick="window.print()" class="btn btn-sm btn-dark"><i class="fa-solid fa-print me-1"></i> Print Clearance</button>
+                </div>
+                <table class="table table-bordered table-sm mb-3" style="font-size:13px;">
+                    <tr><th>Student</th><td><strong><?php echo hostel_e($cl['name_en']); ?></strong></td><th>ID / Class</th><td><?php echo hostel_e($cl['stu_code'] . ($cl['class_name'] ? ' · ' . $cl['class_name'] : '')); ?></td></tr>
+                    <tr><th>Hostel Seat</th><td><?php echo hostel_e($cl['building_name'] . ' · Room ' . $cl['room_no'] . ' · ' . $cl['bed_label']); ?></td><th>Stay Period</th><td><?php echo hostel_e($cl['allocated_date'] . ' → ' . ($cl['vacated_date'] ?: 'Present')); ?></td></tr>
+                    <tr><th>Caution / Security Deposit Held</th><td class="fw-bold"><?php echo hostel_money($cl['security_deposit']); ?></td><th>Damage / Fine Deduction</th><td class="text-danger fw-bold">-<?php echo hostel_money($cl['damage_deduction'] ?? 0); ?></td></tr>
+                    <tr><th>Net Deposit Refunded</th><td class="text-success fw-bold"><?php echo hostel_money($cl['deposit_refunded'] ?? 0); ?></td><th>Pending Hostel Fee Dues</th><td class="fw-bold <?php echo $unpaidDues > 0 ? 'text-danger' : 'text-success'; ?>"><?php echo hostel_money($unpaidDues); ?></td></tr>
+                    <tr><th>Refund Date &amp; Note</th><td colspan="3"><?php echo hostel_e(($cl['refund_date'] ?: '-') . ($cl['refund_note'] ? ' — ' . $cl['refund_note'] : '')); ?></td></tr>
                 </table>
                 <?php echo hostel_print_signature_bar(); ?>
             </div>
@@ -490,13 +545,16 @@ $preBedId = (int) ($_GET['bed_id'] ?? 0);
                         <td><?php echo hostel_bed_badge((string) $al['status']); ?></td>
                         <td class="text-center no-print text-nowrap">
                             <a href="index.php?page=hostel_allocations&amp;print_slip=<?php echo (int) $al['id']; ?>" class="btn btn-sm btn-outline-dark" title="Print Seat Allotment Slip"><i class="fa-solid fa-print"></i></a>
+                            <a href="index.php?page=hostel_allocations&amp;print_clearance=<?php echo (int) $al['id']; ?>" class="btn btn-sm btn-outline-secondary" title="Clearance &amp; Deposit Settlement"><i class="fa-solid fa-file-shield"></i></a>
                             <?php if ($al['status'] === 'Active' && $canEdit): ?>
                                 <a href="index.php?page=hostel_allocations&amp;view=transfer&amp;id=<?php echo (int) $al['id']; ?>" class="btn btn-sm btn-outline-primary" title="Transfer Bed"><i class="fa-solid fa-right-left"></i></a>
-                                <form method="POST" action="index.php?page=hostel_allocations" class="d-inline" onsubmit="return confirm('এই শিক্ষার্থীর হোস্টেল সিট খালি (Vacate) করতে চান?');">
-                                    <?php echo csrf_field(); ?>
-                                    <input type="hidden" name="allocation_id" value="<?php echo (int) $al['id']; ?>">
-                                    <button type="submit" name="vacate_bed" class="btn btn-sm btn-outline-danger" title="Vacate Bed"><i class="fa-solid fa-right-from-bracket"></i></button>
-                                </form>
+                                <button type="button" class="btn btn-sm btn-outline-danger hst-vacate-btn" title="Vacate &amp; Settle Deposit"
+                                        data-bs-toggle="modal" data-bs-target="#hstVacateModal"
+                                        data-id="<?php echo (int) $al['id']; ?>"
+                                        data-name="<?php echo hostel_e($al['student_name'] ?: ('#' . $al['student_id'])); ?>"
+                                        data-dep="<?php echo number_format((float) $al['security_deposit'], 2, '.', ''); ?>">
+                                    <i class="fa-solid fa-right-from-bracket"></i>
+                                </button>
                             <?php endif; ?>
                         </td>
                     </tr>
@@ -508,3 +566,60 @@ $preBedId = (int) ($_GET['bed_id'] ?? 0);
     </div>
     <?php echo hostel_print_signature_bar(); ?>
 </div>
+
+<?php if ($canEdit): ?>
+<div class="modal fade no-print" id="hstVacateModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form method="POST" action="index.php?page=hostel_allocations" class="modal-content">
+            <?php echo csrf_field(); ?>
+            <input type="hidden" name="allocation_id" id="vacAllocId" value="">
+            <div class="modal-header py-2">
+                <h6 class="modal-title fw-bold"><i class="fa-solid fa-right-from-bracket text-danger me-1"></i> Vacate Seat &amp; Settle Caution Deposit</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body row g-2">
+                <div class="col-12 small text-muted">Resident: <strong id="vacStuName"></strong> &bull; Security Deposit: <strong id="vacDepDisp">৳0.00</strong></div>
+                <div class="col-6">
+                    <label class="form-label small fw-bold mb-1">Damage / Fine Deduction (৳)</label>
+                    <input type="number" step="0.01" min="0" name="damage_deduction" id="vacDmgInp" class="form-control form-control-sm" value="0.00">
+                </div>
+                <div class="col-6">
+                    <label class="form-label small fw-bold mb-1">Deposit Refunded (৳)</label>
+                    <input type="number" step="0.01" min="0" name="deposit_refunded" id="vacRefInp" class="form-control form-control-sm" value="0.00">
+                </div>
+                <div class="col-12">
+                    <label class="form-label small fw-bold mb-1">Clearance / Settlement Note</label>
+                    <input type="text" name="refund_note" class="form-control form-control-sm" placeholder="Room key &amp; furniture verified ok">
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" name="vacate_bed" class="btn btn-sm btn-danger fw-bold">Confirm Vacate &amp; Settle</button>
+            </div>
+        </form>
+    </div>
+</div>
+<script>
+(function(){
+    var baseDep = 0;
+    var dmg = document.getElementById('vacDmgInp');
+    var ref = document.getElementById('vacRefInp');
+    document.querySelectorAll('.hst-vacate-btn').forEach(function(btn){
+        btn.addEventListener('click', function(){
+            document.getElementById('vacAllocId').value = btn.getAttribute('data-id') || '';
+            document.getElementById('vacStuName').textContent = btn.getAttribute('data-name') || '';
+            baseDep = parseFloat(btn.getAttribute('data-dep') || '0') || 0;
+            document.getElementById('vacDepDisp').textContent = '৳' + baseDep.toFixed(2);
+            if (dmg) dmg.value = '0.00';
+            if (ref) ref.value = baseDep.toFixed(2);
+        });
+    });
+    if (dmg && ref) {
+        dmg.addEventListener('input', function(){
+            var d = parseFloat(dmg.value || '0') || 0;
+            ref.value = Math.max(0, baseDep - d).toFixed(2);
+        });
+    }
+})();
+</script>
+<?php endif; ?>

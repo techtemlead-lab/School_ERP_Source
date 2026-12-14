@@ -138,7 +138,11 @@ if ($printInvId > 0) {
 // Fetch invoices
 $wInv = ["inv.month_year = ?"]; $pInv = [$fMonth];
 branch_apply_filter($wInv, $pInv, 'inv.branch_id');
-if (in_array($fStatus, ['Unpaid', 'Partial', 'Paid'], true)) { $wInv[] = 'inv.status = ?'; $pInv[] = $fStatus; }
+if ($fStatus === 'defaulters') {
+    $wInv[] = "inv.status IN ('Unpaid','Partial') AND inv.net_amount > inv.paid_amount";
+} elseif (in_array($fStatus, ['Unpaid', 'Partial', 'Paid'], true)) {
+    $wInv[] = 'inv.status = ?'; $pInv[] = $fStatus;
+}
 if ($fBldg > 0) { $wInv[] = 'a.building_id = ?'; $pInv[] = $fBldg; }
 
 $stInv = $pdo->prepare(
@@ -218,12 +222,16 @@ $buildings = $stB->fetchAll(PDO::FETCH_ASSOC);
             <label class="form-label small fw-bold mb-1">Payment Status</label>
             <select name="status" class="form-select form-select-sm">
                 <option value="All" <?php echo $fStatus === 'All' ? 'selected' : ''; ?>>All</option>
+                <option value="defaulters" <?php echo $fStatus === 'defaulters' ? 'selected' : ''; ?>>Defaulters (Unpaid &amp; Partial Due)</option>
                 <option value="Unpaid" <?php echo $fStatus === 'Unpaid' ? 'selected' : ''; ?>>Unpaid</option>
                 <option value="Partial" <?php echo $fStatus === 'Partial' ? 'selected' : ''; ?>>Partial</option>
                 <option value="Paid" <?php echo $fStatus === 'Paid' ? 'selected' : ''; ?>>Paid</option>
             </select>
         </div>
-        <div class="col-md-3"><button type="submit" class="btn btn-sm btn-success fw-semibold w-100"><i class="fa-solid fa-filter me-1"></i> Filter Invoices</button></div>
+        <div class="col-md-3 d-flex gap-1">
+            <button type="submit" class="btn btn-sm btn-success fw-semibold w-100"><i class="fa-solid fa-filter me-1"></i> Filter</button>
+            <a href="index.php?page=hostel_fees&amp;month=<?php echo urlencode($fMonth); ?>&amp;status=defaulters" class="btn btn-sm btn-outline-danger text-nowrap fw-semibold">Defaulters</a>
+        </div>
     </form>
 </div>
 

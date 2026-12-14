@@ -14,7 +14,7 @@ $canAdd  = !function_exists('perm_action_allowed') || perm_action_allowed($pdo, 
 $canEdit = !function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'hostel_gatepass', 'edit');
 
 $tab = (string) ($_GET['tab'] ?? 'gatepass');
-if (!in_array($tab, ['gatepass', 'visitors'], true)) { $tab = 'gatepass'; }
+if (!in_array($tab, ['gatepass', 'visitors', 'complaints'], true)) { $tab = 'gatepass'; }
 $branchDisplay = function_exists('branch_current_name') ? branch_current_name($pdo) : '';
 
 // POST Handlers
@@ -121,6 +121,76 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         header('Location: index.php?page=hostel_gatepass&tab=visitors');
         exit();
+    } elseif (isset($_POST['save_complaint'])) {
+        if (!$canAdd) {
+            $_SESSION['hg_err'] = 'অভিযোগ / মেইনটেন্যান্স টিকেট তৈরি করার অনুমতি নেই।';
+        } else {
+            $studentId = (int) ($_POST['student_id'] ?? 0) ?: null;
+            $cat       = trim((string) ($_POST['category'] ?? 'Electrical'));
+            $priority  = trim((string) ($_POST['priority'] ?? 'Normal'));
+            $subject   = trim((string) ($_POST['subject'] ?? ''));
+            $desc      = trim((string) ($_POST['description'] ?? ''));
+            $assigned  = trim((string) ($_POST['assigned_to'] ?? ''));
+            if (!in_array($priority, hostel_complaint_priorities(), true)) { $priority = 'Normal'; }
+            if ($subject === '') {
+                $_SESSION['hg_err'] = 'সমস্যার শিরোনাম (Subject) অবশ্যই লিখতে হবে।';
+            } else {
+                $allocRow = null;
+                if ($studentId) {
+                    $stAlC = $pdo->prepare("SELECT id, branch_id, building_id, room_id FROM hostel_allocations WHERE student_id = ? AND status = 'Active' LIMIT 1");
+                    $stAlC->execute([$studentId]);
+                    $allocRow = $stAlC->fetch(PDO::FETCH_ASSOC) ?: null;
+                }
+                $ticketNo = hostel_generate_ticket_no($pdo);
+                $bid = $allocRow ? $allocRow['branch_id'] : branch_id_for_insert();
+                $actor = (string) ($_SESSION['admin_user'] ?? 'Admin');
+                $pdo->prepare(
+                    "INSERT INTO hostel_complaints
+                     (branch_id, ticket_no, student_id, allocation_id, building_id, room_id, category, priority, subject, description, status, assigned_to, created_by)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?, ?)"
+                )->execute([
+                    $bid,
+                    $ticketNo,
+                    $studentId,
+                    $allocRow ? (int) $allocRow['id'] : null,
+                    $allocRow ? (int) $allocRow['building_id'] : null,
+                    $allocRow ? (int) $allocRow['room_id'] : null,
+                    mb_substr($cat, 0, 60),
+                    $priority,
+                    mb_substr($subject, 0, 160),
+                    $desc !== '' ? $desc : null,
+                    $assigned !== '' ? mb_substr($assigned, 0, 120) : null,
+                    $actor,
+                ]);
+                $_SESSION['hg_msg'] = "মেইনটেন্যান্স টিকেট ({$ticketNo}) তৈরি করা হয়েছে।";
+            }
+        }
+        header('Location: index.php?page=hostel_gatepass&tab=complaints');
+        exit();
+    } elseif (isset($_POST['update_complaint'])) {
+        $cid = (int) ($_POST['id'] ?? 0);
+        $cmp = hostel_scoped_row($pdo, 'hostel_complaints', $cid);
+        if (!$cmp || !$canEdit) {
+            $_SESSION['hg_err'] = 'টিকেট আপডেট করার অনুমতি নেই বা রেকর্ড পাওয়া যায়নি।';
+        } else {
+            $nextSt   = trim((string) ($_POST['status'] ?? 'In Progress'));
+            $assigned = trim((string) ($_POST['assigned_to'] ?? ''));
+            $resNote  = trim((string) ($_POST['resolution_note'] ?? ''));
+            if (!in_array($nextSt, ['Open', 'In Progress', 'Resolved', 'Closed'], true)) { $nextSt = 'Open'; }
+            $resAt = in_array($nextSt, ['Resolved', 'Closed'], true) ? date('Y-m-d H:i:s') : null;
+            $pdo->prepare(
+                "UPDATE hostel_complaints SET status = ?, assigned_to = ?, resolution_note = ?, resolved_at = ? WHERE id = ?"
+            )->execute([
+                $nextSt,
+                $assigned !== '' ? mb_substr($assigned, 0, 120) : $cmp['assigned_to'],
+                $resNote !== '' ? mb_substr($resNote, 0, 255) : $cmp['resolution_note'],
+                $resAt,
+                $cid,
+            ]);
+            $_SESSION['hg_msg'] = "{$cmp['ticket_no']} স্ট্যাটাস '{$nextSt}' করা হয়েছে।";
+        }
+        header('Location: index.php?page=hostel_gatepass&tab=complaints');
+        exit();
     }
 }
 
@@ -212,6 +282,28 @@ $stVis = $pdo->prepare(
 );
 $stVis->execute($pVis);
 $visitors = $stVis->fetchAll(PDO::FETCH_ASSOC);
+
+// Maintenance & Complaints Tickets
+$fCmpStatus = trim((string) ($_GET['cmp_status'] ?? ''));
+$wCmp = []; $pCmp = [];
+branch_apply_filter($wCmp, $pCmp, 'c.branch_id');
+if (in_array($fCmpStatus, ['Open', 'In Progress', 'Resolved', 'Closed'], true)) {
+    $wCmp[] = 'c.status = ?';
+    $pCmp[] = $fCmpStatus;
+}
+$stCmp = $pdo->prepare(
+    "SELECT c.*, s.name_en AS student_name, s.student_id AS student_code, b.name AS building_name, r.room_no
+     FROM hostel_complaints c
+     LEFT JOIN students s ON s.id = c.student_id
+     LEFT JOIN hostel_buildings b ON b.id = c.building_id
+     LEFT JOIN hostel_rooms r ON r.id = c.room_id"
+    . ($wCmp ? ' WHERE ' . implode(' AND ', $wCmp) : '')
+    . " ORDER BY FIELD(c.status,'Open','In Progress','Resolved','Closed'), FIELD(c.priority,'Urgent','High','Normal','Low'), c.id DESC LIMIT 80"
+);
+$stCmp->execute($pCmp);
+$complaints = $stCmp->fetchAll(PDO::FETCH_ASSOC);
+$openCmpCnt = 0;
+foreach ($complaints as $cm) { if (in_array($cm['status'], ['Open', 'In Progress'], true)) $openCmpCnt++; }
 ?>
 <?php echo tprint_page_css('landscape', 10); ?>
 
@@ -226,9 +318,10 @@ $visitors = $stVis->fetchAll(PDO::FETCH_ASSOC);
             <h5 class="fw-bold mb-1 text-dark"><i class="fa-solid fa-id-badge text-success me-2"></i>Gate Pass &amp; Visitor Security Desk</h5>
             <p class="text-muted mb-0" style="font-size:13px;">আবাসিক শিক্ষার্থীদের ডিজিটাল ছুটি/গেট পাস অনুমোদন, গার্ড চেক-আউট/ইন এবং অভিভাবক-ভিজিটর লগ।</p>
         </div>
-        <div class="d-flex gap-2">
+        <div class="d-flex gap-2 flex-wrap">
             <a href="index.php?page=hostel_gatepass&amp;tab=gatepass" class="hst-chip <?php echo $tab === 'gatepass' ? 'active' : ''; ?>"><i class="fa-solid fa-id-card-clip"></i> Gate Passes (<?php echo count($passes); ?>)</a>
             <a href="index.php?page=hostel_gatepass&amp;tab=visitors" class="hst-chip <?php echo $tab === 'visitors' ? 'active' : ''; ?>"><i class="fa-solid fa-user-check"></i> Visitor Log (<?php echo count($visitors); ?>)</a>
+            <a href="index.php?page=hostel_gatepass&amp;tab=complaints" class="hst-chip <?php echo $tab === 'complaints' ? 'active' : ''; ?>"><i class="fa-solid fa-screwdriver-wrench"></i> Room Complaints &amp; Maintenance (<?php echo $openCmpCnt; ?> Open)</a>
         </div>
     </div>
 </div>
@@ -313,7 +406,7 @@ $visitors = $stVis->fetchAll(PDO::FETCH_ASSOC);
             </table>
         </div>
     </div>
-<?php else: ?>
+<?php elseif ($tab === 'visitors'): ?>
     <?php if ($canAdd): ?>
     <div class="card-custom mb-3 no-print">
         <h6 class="fw-bold mb-3 text-dark"><i class="fa-solid fa-user-plus text-success me-1"></i> Log Campus / Hostel Visitor</h6>
@@ -356,13 +449,106 @@ $visitors = $stVis->fetchAll(PDO::FETCH_ASSOC);
                                         <input type="hidden" name="id" value="<?php echo (int) $v['id']; ?>">
                                         <button type="submit" name="checkout_visitor" class="btn btn-sm btn-outline-primary">Check Out</button>
                                     </form>
-                                <?php else: ?>
+                                <?php elseif ($tab === 'visitors'): ?>
                                     <span class="text-muted small">Done</span>
                                 <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; else: ?>
                         <tr><td colspan="7" class="text-center text-muted py-4">কোনো ভিজিটর লগ পাওয়া যায়নি।</td></tr>
+                    <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+<?php else: ?>
+    <?php if ($canAdd): ?>
+    <div class="card-custom mb-3 no-print">
+        <h6 class="fw-bold mb-3 text-dark"><i class="fa-solid fa-screwdriver-wrench text-success me-1"></i> Log Hostel Room Complaint / Maintenance Ticket</h6>
+        <form method="POST" action="index.php?page=hostel_gatepass&amp;tab=complaints" class="row g-2">
+            <?php echo csrf_field(); ?>
+            <div class="col-md-3">
+                <label class="form-label small fw-bold mb-1">Resident Student (Optional)</label>
+                <select name="student_id" class="form-select form-select-sm">
+                    <option value="">-- General / Hostel Office --</option>
+                    <?php foreach ($boarders as $bd): ?><option value="<?php echo (int) $bd['id']; ?>"><?php echo hostel_e($bd['student_id'] . ' — ' . $bd['name_en'] . ' (R-' . $bd['room_no'] . ')'); ?></option><?php endforeach; ?>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-bold mb-1">Category</label>
+                <select name="category" class="form-select form-select-sm">
+                    <?php foreach (hostel_complaint_categories() as $cc): ?><option value="<?php echo hostel_e($cc); ?>"><?php echo hostel_e($cc); ?></option><?php endforeach; ?>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-bold mb-1">Priority</label>
+                <select name="priority" class="form-select form-select-sm">
+                    <?php foreach (hostel_complaint_priorities() as $cp): ?><option value="<?php echo hostel_e($cp); ?>" <?php echo $cp === 'Normal' ? 'selected' : ''; ?>><?php echo hostel_e($cp); ?></option><?php endforeach; ?>
+                </select>
+            </div>
+            <div class="col-md-3"><label class="form-label small fw-bold mb-1">Issue / Subject <span class="text-danger">*</span></label><input type="text" name="subject" class="form-control form-control-sm" required placeholder="যেমন: ফ্যান নষ্ট / পানির ট্যাপ লিক"></div>
+            <div class="col-md-2"><label class="form-label small fw-bold mb-1">Assign Staff</label><input type="text" name="assigned_to" class="form-control form-control-sm" placeholder="Technician / Caretaker"></div>
+            <div class="col-md-10"><input type="text" name="description" class="form-control form-control-sm" placeholder="বিস্তারিত বিবরণ..."></div>
+            <div class="col-md-2"><button type="submit" name="save_complaint" class="btn btn-sm btn-success fw-bold w-100">Create Ticket</button></div>
+        </form>
+    </div>
+    <?php endif; ?>
+
+    <div class="card-custom">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 no-print">
+            <h6 class="fw-bold mb-0 text-dark">Hostel Maintenance &amp; Complaint Tickets (<?php echo count($complaints); ?>)</h6>
+            <div class="d-flex gap-1 flex-wrap">
+                <?php foreach (['' => 'All', 'Open' => 'Open', 'In Progress' => 'In Progress', 'Resolved' => 'Resolved', 'Closed' => 'Closed'] as $sk => $sl): ?>
+                    <a href="index.php?page=hostel_gatepass&amp;tab=complaints<?php echo $sk !== '' ? '&amp;cmp_status=' . urlencode($sk) : ''; ?>" class="hst-chip <?php echo $fCmpStatus === $sk ? 'active' : ''; ?>"><?php echo hostel_e($sl); ?></a>
+                <?php endforeach; ?>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-bordered table-hover align-middle mb-0" style="font-size:12.5px;">
+                <thead class="table-light"><tr><th>Ticket</th><th>Room / Resident</th><th>Category &amp; Priority</th><th>Subject &amp; Details</th><th>Status</th><th class="no-print" style="width:270px;">Resolve / Update</th></tr></thead>
+                <tbody>
+                    <?php if ($complaints): foreach ($complaints as $cm):
+                        $priCls = $cm['priority'] === 'Urgent' ? 'bg-danger text-white' : ($cm['priority'] === 'High' ? 'bg-warning text-dark' : 'bg-light text-dark border');
+                        $stCls = $cm['status'] === 'Resolved' || $cm['status'] === 'Closed' ? 'bg-success-subtle text-success border border-success-subtle' : ($cm['status'] === 'In Progress' ? 'bg-info-subtle text-info-emphasis border border-info-subtle' : 'bg-danger-subtle text-danger border border-danger-subtle');
+                    ?>
+                        <tr>
+                            <td class="fw-bold text-primary text-nowrap"><?php echo hostel_e($cm['ticket_no']); ?><div class="small text-muted fw-normal"><?php echo hostel_e(substr((string) $cm['created_at'], 0, 10)); ?></div></td>
+                            <td class="small">
+                                <strong><?php echo hostel_e($cm['student_name'] ?: 'General Hostel'); ?></strong>
+                                <?php if ($cm['building_name'] || $cm['room_no']): ?><div class="text-muted"><?php echo hostel_e(($cm['building_name'] ?: '') . ($cm['room_no'] ? ' · R-' . $cm['room_no'] : '')); ?></div><?php endif; ?>
+                            </td>
+                            <td class="small">
+                                <span class="badge bg-light text-dark border"><?php echo hostel_e($cm['category']); ?></span>
+                                <span class="badge <?php echo $priCls; ?>"><?php echo hostel_e($cm['priority']); ?></span>
+                            </td>
+                            <td class="small">
+                                <div class="fw-semibold"><?php echo hostel_e($cm['subject']); ?></div>
+                                <?php if ($cm['description']): ?><div class="text-muted"><?php echo hostel_e($cm['description']); ?></div><?php endif; ?>
+                                <?php if ($cm['resolution_note']): ?><div class="text-success">Resolution: <?php echo hostel_e($cm['resolution_note']); ?></div><?php endif; ?>
+                            </td>
+                            <td>
+                                <span class="badge rounded-pill <?php echo $stCls; ?>"><?php echo hostel_e($cm['status']); ?></span>
+                                <?php if ($cm['assigned_to']): ?><div class="small text-muted mt-1">Tech: <?php echo hostel_e($cm['assigned_to']); ?></div><?php endif; ?>
+                            </td>
+                            <td class="no-print">
+                                <?php if ($canEdit): ?>
+                                    <form method="POST" action="index.php?page=hostel_gatepass&amp;tab=complaints" class="row g-1 align-items-center">
+                                        <?php echo csrf_field(); ?>
+                                        <input type="hidden" name="id" value="<?php echo (int) $cm['id']; ?>">
+                                        <div class="col-6">
+                                            <select name="status" class="form-select form-select-sm" data-ss="off">
+                                                <?php foreach (['Open', 'In Progress', 'Resolved', 'Closed'] as $ost): ?><option value="<?php echo $ost; ?>" <?php echo $cm['status'] === $ost ? 'selected' : ''; ?>><?php echo $ost; ?></option><?php endforeach; ?>
+                                            </select>
+                                        </div>
+                                        <div class="col-6"><input type="text" name="assigned_to" class="form-control form-control-sm" value="<?php echo hostel_e($cm['assigned_to'] ?? ''); ?>" placeholder="Staff"></div>
+                                        <div class="col-8"><input type="text" name="resolution_note" class="form-control form-control-sm" value="<?php echo hostel_e($cm['resolution_note'] ?? ''); ?>" placeholder="Resolution note"></div>
+                                        <div class="col-4"><button type="submit" name="update_complaint" class="btn btn-sm btn-primary w-100">Save</button></div>
+                                    </form>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; else: ?>
+                        <tr><td colspan="6" class="text-center text-muted py-4">কোনো মেইনটেন্যান্স টিকেট পাওয়া যায়নি।</td></tr>
                     <?php endif; ?>
                 </tbody>
             </table>

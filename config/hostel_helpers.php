@@ -93,6 +93,20 @@ if (!function_exists('hostel_income_categories')) {
     }
 }
 
+if (!function_exists('hostel_complaint_categories')) {
+    function hostel_complaint_categories(): array
+    {
+        return ['Electrical', 'Plumbing & Water', 'Furniture & Bed', 'AC / Fan', 'Wi-Fi / Network', 'Cleaning & Hygiene', 'Mess / Food Quality', 'Security / Other'];
+    }
+}
+
+if (!function_exists('hostel_complaint_priorities')) {
+    function hostel_complaint_priorities(): array
+    {
+        return ['Low', 'Normal', 'High', 'Urgent'];
+    }
+}
+
 if (!function_exists('hostel_days_of_week')) {
     function hostel_days_of_week(): array
     {
@@ -111,7 +125,7 @@ if (!function_exists('hostel_days_of_week')) {
 if (!function_exists('hostel_ensure_tables')) {
     function hostel_ensure_tables(PDO $pdo): void
     {
-        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'hostel_tables_v2')) {
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'hostel_tables_v3')) {
             return;
         }
 
@@ -197,6 +211,10 @@ if (!function_exists('hostel_ensure_tables')) {
                 monthly_seat_fee DECIMAL(10,2) NOT NULL DEFAULT 0.00,
                 monthly_mess_fee DECIMAL(10,2) NOT NULL DEFAULT 0.00,
                 security_deposit DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+                damage_deduction DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                deposit_refunded DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                refund_date DATE NULL,
+                refund_note VARCHAR(255) NULL,
                 meal_plan ENUM('Full Board','Veg Only','Special Diet','No Mess') NOT NULL DEFAULT 'Full Board',
                 emergency_contact_name VARCHAR(120) NULL,
                 emergency_contact_phone VARCHAR(30) NULL,
@@ -403,6 +421,49 @@ if (!function_exists('hostel_ensure_tables')) {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
 
+        try {
+            $alCols = $pdo->query("SHOW COLUMNS FROM hostel_allocations")->fetchAll(PDO::FETCH_COLUMN);
+            if (!in_array('damage_deduction', $alCols, true)) {
+                $pdo->exec("ALTER TABLE hostel_allocations ADD COLUMN damage_deduction DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER security_deposit");
+            }
+            if (!in_array('deposit_refunded', $alCols, true)) {
+                $pdo->exec("ALTER TABLE hostel_allocations ADD COLUMN deposit_refunded DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER damage_deduction");
+            }
+            if (!in_array('refund_date', $alCols, true)) {
+                $pdo->exec("ALTER TABLE hostel_allocations ADD COLUMN refund_date DATE NULL AFTER deposit_refunded");
+            }
+            if (!in_array('refund_note', $alCols, true)) {
+                $pdo->exec("ALTER TABLE hostel_allocations ADD COLUMN refund_note VARCHAR(255) NULL AFTER refund_date");
+            }
+        } catch (Throwable $e) {}
+
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS hostel_complaints (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                branch_id INT NULL,
+                ticket_no VARCHAR(40) NOT NULL,
+                student_id INT NULL,
+                allocation_id INT NULL,
+                building_id INT NULL,
+                room_id INT NULL,
+                category VARCHAR(60) NOT NULL DEFAULT 'Electrical',
+                priority ENUM('Low','Normal','High','Urgent') NOT NULL DEFAULT 'Normal',
+                subject VARCHAR(160) NOT NULL,
+                description TEXT NULL,
+                status ENUM('Open','In Progress','Resolved','Closed') NOT NULL DEFAULT 'Open',
+                assigned_to VARCHAR(120) NULL,
+                resolution_note VARCHAR(255) NULL,
+                resolved_at DATETIME NULL,
+                created_by VARCHAR(100) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                KEY idx_branch (branch_id),
+                KEY idx_student (student_id),
+                KEY idx_status (status),
+                KEY idx_priority (priority)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
         // Seed default weekly mess menu once
         $menuCnt = (int) $pdo->query("SELECT COUNT(*) FROM hostel_mess_menu")->fetchColumn();
         if ($menuCnt === 0) {
@@ -512,13 +573,29 @@ if (!function_exists('hostel_generate_invoice_no')) {
     }
 }
 
+if (!function_exists('hostel_generate_ticket_no')) {
+    function hostel_generate_ticket_no(PDO $pdo): string
+    {
+        $prefix = 'HTK-' . date('Ym') . '-';
+        $maxNum = 0;
+        $st = $pdo->prepare("SELECT ticket_no FROM hostel_complaints WHERE ticket_no LIKE ?");
+        $st->execute([$prefix . '%']);
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $tno) {
+            if (preg_match('/-(\d+)$/', (string) $tno, $m)) {
+                $maxNum = max($maxNum, (int) $m[1]);
+            }
+        }
+        return $prefix . str_pad((string) ($maxNum + 1), 4, '0', STR_PAD_LEFT);
+    }
+}
+
 if (!function_exists('hostel_scoped_row')) {
     function hostel_scoped_row(PDO $pdo, string $table, int $id): ?array
     {
         $allowedTables = [
             'hostel_buildings', 'hostel_rooms', 'hostel_beds', 'hostel_allocations',
             'hostel_gate_passes', 'hostel_visitors', 'hostel_fee_invoices',
-            'hostel_staff', 'hostel_expenses', 'hostel_other_incomes',
+            'hostel_staff', 'hostel_expenses', 'hostel_other_incomes', 'hostel_complaints',
         ];
         if ($id <= 0 || !in_array($table, $allowedTables, true)) {
             return null;

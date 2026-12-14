@@ -52,6 +52,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['request_gatepass']) &
     }
     header('Location: index.php?page=my_hostel');
     exit();
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_complaint']) && $alloc) {
+    if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+        $_SESSION['mh_err'] = 'Session expired. Please reload and try again.';
+    } else {
+        $cat      = trim((string) ($_POST['category'] ?? 'Electrical'));
+        $priority = trim((string) ($_POST['priority'] ?? 'Normal'));
+        $subject  = trim((string) ($_POST['subject'] ?? ''));
+        $desc     = trim((string) ($_POST['description'] ?? ''));
+        if (!in_array($priority, hostel_complaint_priorities(), true)) { $priority = 'Normal'; }
+        if ($subject === '') {
+            $_SESSION['mh_err'] = 'Please enter a subject for your maintenance request.';
+        } else {
+            $ticketNo = hostel_generate_ticket_no($pdo);
+            $pdo->prepare(
+                "INSERT INTO hostel_complaints
+                 (branch_id, ticket_no, student_id, allocation_id, building_id, room_id, category, priority, subject, description, status, created_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?)"
+            )->execute([
+                $alloc['branch_id'], $ticketNo, $stuPk, (int) $alloc['id'],
+                (int) $alloc['building_id'], (int) $alloc['room_id'],
+                mb_substr($cat, 0, 60), $priority, mb_substr($subject, 0, 160),
+                ($desc !== '' ? $desc : null), (string) ($student['name_en'] ?? 'Student'),
+            ]);
+            $_SESSION['mh_msg'] = "Maintenance request ({$ticketNo}) submitted to Hostel Warden.";
+        }
+    }
+    header('Location: index.php?page=my_hostel');
+    exit();
 }
 
 $days = hostel_days_of_week();
@@ -64,6 +92,10 @@ $invoices = $stInv->fetchAll(PDO::FETCH_ASSOC);
 $stGp = $pdo->prepare("SELECT * FROM hostel_gate_passes WHERE student_id = ? ORDER BY id DESC LIMIT 12");
 $stGp->execute([$stuPk]);
 $passes = $stGp->fetchAll(PDO::FETCH_ASSOC);
+
+$stCmp = $pdo->prepare("SELECT * FROM hostel_complaints WHERE student_id = ? ORDER BY id DESC LIMIT 10");
+$stCmp->execute([$stuPk]);
+$myComplaints = $stCmp->fetchAll(PDO::FETCH_ASSOC);
 ?>
 <div class="container-fluid px-0">
     <?php if ($mh_msg): ?><div class="alert alert-success py-2"><?php echo hostel_e($mh_msg); ?></div><?php endif; ?>
@@ -162,6 +194,47 @@ $passes = $stGp->fetchAll(PDO::FETCH_ASSOC);
                         </table>
                     </div>
                 </div>
+            </div>
+        </div>
+
+        <!-- Room Maintenance & Complaints -->
+        <div class="card border-0 shadow-sm mb-3">
+            <div class="card-header bg-white fw-bold"><i class="fa-solid fa-screwdriver-wrench text-warning me-1"></i> Room Maintenance &amp; Complaint Request</div>
+            <div class="card-body">
+                <form method="POST" action="index.php?page=my_hostel" class="row g-2 mb-3">
+                    <?php echo csrf_field(); ?>
+                    <div class="col-md-3">
+                        <select name="category" class="form-select form-select-sm" data-ss="off">
+                            <?php foreach (hostel_complaint_categories() as $cc): ?><option value="<?php echo hostel_e($cc); ?>"><?php echo hostel_e($cc); ?></option><?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <select name="priority" class="form-select form-select-sm" data-ss="off">
+                            <?php foreach (hostel_complaint_priorities() as $cp): ?><option value="<?php echo hostel_e($cp); ?>" <?php echo $cp === 'Normal' ? 'selected' : ''; ?>><?php echo hostel_e($cp); ?></option><?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-md-5"><input type="text" name="subject" class="form-control form-control-sm" placeholder="Describe room issue (e.g. Fan / Tap / Lock repair)" required></div>
+                    <div class="col-md-2"><button type="submit" name="submit_complaint" class="btn btn-sm btn-warning fw-bold w-100">Submit Ticket</button></div>
+                    <div class="col-12"><input type="text" name="description" class="form-control form-control-sm" placeholder="Additional details (optional)"></div>
+                </form>
+                <?php if ($myComplaints): ?>
+                <div class="table-responsive">
+                    <table class="table table-sm table-bordered mb-0" style="font-size:12.5px;">
+                        <thead class="table-light"><tr><th>Ticket</th><th>Category</th><th>Issue</th><th>Status</th><th>Note</th></tr></thead>
+                        <tbody>
+                            <?php foreach ($myComplaints as $mc): ?>
+                                <tr>
+                                    <td class="fw-semibold"><?php echo hostel_e($mc['ticket_no']); ?></td>
+                                    <td><?php echo hostel_e($mc['category']); ?></td>
+                                    <td><?php echo hostel_e($mc['subject']); ?></td>
+                                    <td><span class="badge bg-secondary-subtle text-dark border"><?php echo hostel_e($mc['status']); ?></span></td>
+                                    <td class="small text-muted"><?php echo hostel_e($mc['resolution_note'] ?: '-'); ?></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <?php endif; ?>
             </div>
         </div>
 
