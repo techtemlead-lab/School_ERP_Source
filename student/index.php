@@ -21,6 +21,7 @@ if (!function_exists('sp_student_portal_page_enabled')) {
             'report_card'       => 'result',
             'my_dues'           => 'finance',
             'scholarship_apply' => 'scholarship',
+            'my_hostel'         => 'hostel',
         ];
         if (isset($mod_map[$page])) {
             return sp_module_enabled($mod_map[$page]);
@@ -165,6 +166,7 @@ $page_map = [
     'admit_card'      => __DIR__ . '/admit_card.php',
     'report_card'     => __DIR__ . '/report_card.php',
     'my_dues'         => __DIR__ . '/my_dues.php',
+    'my_hostel'       => __DIR__ . '/my_hostel.php',
 ];
 
 $breadcrumb_labels = [
@@ -187,6 +189,7 @@ $breadcrumb_labels = [
     'admit_card'      => 'My Admit Card',
     'report_card'     => 'My Report Card',
     'my_dues'         => 'My Dues (Monthly)',
+    'my_hostel'       => 'My Hostel & Boarding',
 ];
 
 $target_file = $page_map[$page] ?? __DIR__ . '/dashboard.php';

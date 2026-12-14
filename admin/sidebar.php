@@ -766,13 +766,37 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
             <ul class="collapse submenu" id="assetManagementSubmenu">
-                <?php if (sb_page_ok($pdo, 'asset_dashboard')): ?><li><a href="index.php?page=asset_dashboard">Asset Overview</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_dashboard')): ?><li><a href="index.php?page=asset_dashboard">Overview &amp; Analytics</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'asset_items')): ?><li><a href="index.php?page=asset_items">Asset Register</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'asset_categories')): ?><li><a href="index.php?page=asset_categories">Asset Categories</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_transfers')): ?><li><a href="index.php?page=asset_transfers">Custody &amp; Transfers</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'asset_maintenance')): ?><li><a href="index.php?page=asset_maintenance">Maintenance &amp; Disposal</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_audit')): ?><li><a href="index.php?page=asset_audit">Audit &amp; QR Tags</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_categories')): ?><li><a href="index.php?page=asset_categories">Asset Categories</a></li><?php endif; ?>
             </ul>
         </li>
         <?php endif; // perm: assets ?>
+
+        <?php if (sb_mod_ok($pdo, $__perm_tree, 'hostel')): ?>
+        <!-- Hostel Management -->
+        <li class="has-submenu">
+            <a href="#" data-bs-toggle="collapse" data-bs-target="#hostelManagementSubmenu" aria-expanded="false" title="Hostel Management">
+                <span class="d-flex align-items-center gap-2">
+                    <i class="fa-solid fa-bed menu-icon"></i>
+                    <span class="menu-text">Hostel Management</span>
+                </span>
+                <i class="fa-solid fa-chevron-down small menu-text"></i>
+            </a>
+            <ul class="collapse submenu" id="hostelManagementSubmenu">
+                <?php if (sb_page_ok($pdo, 'hostel_dashboard')): ?><li><a href="index.php?page=hostel_dashboard">Overview &amp; Occupancy</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_rooms')): ?><li><a href="index.php?page=hostel_rooms">Buildings &amp; Rooms</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_allocations')): ?><li><a href="index.php?page=hostel_allocations">Resident Allocation</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_mess')): ?><li><a href="index.php?page=hostel_mess">Mess &amp; Meal Plans</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_gatepass')): ?><li><a href="index.php?page=hostel_gatepass">Gate Pass &amp; Visitors</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_attendance')): ?><li><a href="index.php?page=hostel_attendance">Night Roll Call</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_fees')): ?><li><a href="index.php?page=hostel_fees">Hostel Fees &amp; Billing</a></li><?php endif; ?>
+            </ul>
+        </li>
+        <?php endif; // perm: hostel ?>
 
         <!-- User Management -->
         <?php
