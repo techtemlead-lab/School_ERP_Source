@@ -11,7 +11,12 @@ $at_err = $_SESSION['at_err'] ?? '';
 unset($_SESSION['at_msg'], $_SESSION['at_err']);
 
 $canAdd    = !function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'asset_transfers', 'add');
+$canEdit   = !function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'asset_transfers', 'edit');
 $canDelete = !function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'asset_transfers', 'delete');
+$tab = (string) ($_GET['tab'] ?? 'transfers');
+if (!in_array($tab, ['transfers', 'checkouts'], true)) {
+    $tab = 'transfers';
+}
 
 // Load active scoped assets
 $wAssets = ["status = 'Active'"];
@@ -146,6 +151,85 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         header('Location: index.php?page=asset_transfers');
         exit();
+    } elseif (isset($_POST['save_checkout'])) {
+        if (!$canAdd) {
+            $_SESSION['at_err'] = 'আপনার চেক-আউট ইস্যু করার অনুমতি নেই।';
+        } else {
+            $assetId    = (int) ($_POST['asset_id'] ?? 0);
+            $bType      = (string) ($_POST['borrower_type'] ?? 'Teacher');
+            $bName      = trim((string) ($_POST['borrower_name'] ?? ''));
+            $bPhone     = trim((string) ($_POST['borrower_phone'] ?? ''));
+            $qty        = max(0.01, round((float) ($_POST['quantity'] ?? 1), 2));
+            $chkDate    = trim((string) ($_POST['checkout_date'] ?? date('Y-m-d')));
+            $expRetDate = trim((string) ($_POST['expected_return_date'] ?? date('Y-m-d', strtotime('+7 days'))));
+            $notes      = trim((string) ($_POST['notes'] ?? ''));
+            $asset      = asset_scoped_item($pdo, $assetId);
+            if (!in_array($bType, asset_borrower_types(), true)) { $bType = 'Teacher'; }
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $chkDate)) { $chkDate = date('Y-m-d'); }
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $expRetDate)) { $expRetDate = date('Y-m-d', strtotime('+7 days')); }
+
+            if (!$asset || $bName === '') {
+                $_SESSION['at_err'] = 'সঠিক Asset এবং Borrower-এর নাম নির্বাচন করুন।';
+            } else {
+                $chkNo = asset_generate_checkout_no($pdo);
+                $actor = (string) ($_SESSION['admin_user'] ?? 'Admin');
+                $pdo->prepare(
+                    "INSERT INTO asset_checkouts
+                     (branch_id, checkout_no, asset_id, borrower_type, borrower_name, borrower_phone, quantity, checkout_date, expected_return_date, status, notes, issued_by)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Checked Out', ?, ?)"
+                )->execute([
+                    $asset['branch_id'] ?? branch_id_for_insert(),
+                    $chkNo,
+                    $assetId,
+                    $bType,
+                    mb_substr($bName, 0, 120),
+                    $bPhone !== '' ? mb_substr($bPhone, 0, 30) : null,
+                    $qty,
+                    $chkDate,
+                    $expRetDate,
+                    $notes !== '' ? mb_substr($notes, 0, 255) : null,
+                    $actor,
+                ]);
+                if (function_exists('sec_log_activity')) {
+                    sec_log_activity($pdo, 'Assets', 'Create', "Asset Checkout {$chkNo}: {$asset['asset_code']} -> {$bName}");
+                }
+                $_SESSION['at_msg'] = "Asset Check-Out ({$chkNo}) ইস্যু করা হয়েছে।";
+            }
+        }
+        header('Location: index.php?page=asset_transfers&tab=checkouts');
+        exit();
+    } elseif (isset($_POST['return_checkout'])) {
+        $cid = (int) ($_POST['id'] ?? 0);
+        $chk = asset_scoped_checkout($pdo, $cid);
+        if (!$chk || !$canEdit) {
+            $_SESSION['at_err'] = 'চেক-ইন আপডেট করার অনুমতি নেই বা রেকর্ড পাওয়া যায়নি।';
+        } else {
+            $retCond = (string) ($_POST['return_condition'] ?? 'Good');
+            if (!in_array($retCond, asset_conditions(), true)) { $retCond = 'Good'; }
+            $retDate = trim((string) ($_POST['actual_return_date'] ?? date('Y-m-d')));
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $retDate)) { $retDate = date('Y-m-d'); }
+            $actor = (string) ($_SESSION['admin_user'] ?? 'Admin');
+            $pdo->prepare(
+                "UPDATE asset_checkouts SET status = 'Returned', actual_return_date = ?, return_condition = ?, returned_to = ? WHERE id = ?"
+            )->execute([$retDate, $retCond, $actor, $cid]);
+            if (function_exists('sec_log_activity')) {
+                sec_log_activity($pdo, 'Assets', 'Update', "Asset Returned {$chk['checkout_no']} ({$retCond})");
+            }
+            $_SESSION['at_msg'] = "{$chk['checkout_no']} সফলভাবে ফেরত নেওয়া হয়েছে ({$retCond})।";
+        }
+        header('Location: index.php?page=asset_transfers&tab=checkouts');
+        exit();
+    } elseif (isset($_POST['delete_checkout'])) {
+        $cid = (int) ($_POST['id'] ?? 0);
+        $chk = asset_scoped_checkout($pdo, $cid);
+        if (!$chk || !$canDelete) {
+            $_SESSION['at_err'] = 'চেক-আউট রেকর্ড মুছে ফেলার অনুমতি নেই।';
+        } else {
+            $pdo->prepare("DELETE FROM asset_checkouts WHERE id = ?")->execute([$cid]);
+            $_SESSION['at_msg'] = 'চেক-আউট রেকর্ড মুছে ফেলা হয়েছে।';
+        }
+        header('Location: index.php?page=asset_transfers&tab=checkouts');
+        exit();
     }
 }
 
@@ -212,10 +296,81 @@ foreach ($transfers as $t) {
     elseif ($t['transfer_type'] === 'Return') $cntRet++;
 }
 $branchDisplay = function_exists('branch_current_name') ? branch_current_name($pdo) : '';
+
+// Load Temporary Check-Outs / Lending
+$fChkStatus = trim((string) ($_GET['chk_status'] ?? ''));
+$wCk = [];
+$pCk = [];
+branch_apply_filter($wCk, $pCk, 'ck.branch_id');
+if ($fAssetId > 0) {
+    $wCk[] = 'ck.asset_id = ?';
+    $pCk[] = $fAssetId;
+}
+if ($fQuery !== '') {
+    $like = '%' . $fQuery . '%';
+    $wCk[] = '(ck.checkout_no LIKE ? OR ck.borrower_name LIKE ? OR i.asset_code LIKE ? OR i.name LIKE ?)';
+    array_push($pCk, $like, $like, $like, $like);
+}
+$ckWhere = $wCk ? (' WHERE ' . implode(' AND ', $wCk)) : '';
+$stCk = $pdo->prepare(
+    "SELECT ck.*, i.asset_code, i.name AS asset_name, i.unit
+     FROM asset_checkouts ck
+     LEFT JOIN asset_items i ON i.id = ck.asset_id
+     $ckWhere
+     ORDER BY (ck.status = 'Checked Out') DESC, ck.expected_return_date ASC, ck.id DESC"
+);
+$stCk->execute($pCk);
+$allCheckouts = $stCk->fetchAll(PDO::FETCH_ASSOC);
+
+$cntOut = 0; $cntOverdue = 0; $cntReturned = 0;
+$todayStr = date('Y-m-d');
+$checkouts = [];
+foreach ($allCheckouts as $ck) {
+    $isOverdue = ($ck['status'] === 'Checked Out' && $ck['expected_return_date'] < $todayStr);
+    if ($ck['status'] === 'Checked Out') {
+        $cntOut++;
+        if ($isOverdue) $cntOverdue++;
+    } elseif ($ck['status'] === 'Returned') {
+        $cntReturned++;
+    }
+    if ($fChkStatus === 'overdue' && !$isOverdue) continue;
+    if ($fChkStatus === 'Checked Out' && $ck['status'] !== 'Checked Out') continue;
+    if ($fChkStatus === 'Returned' && $ck['status'] !== 'Returned') continue;
+    $ck['_is_overdue'] = $isOverdue;
+    $checkouts[] = $ck;
+}
+
+if ($tab === 'checkouts' && isset($_GET['export']) && $_GET['export'] === 'csv') {
+    $rows = [];
+    foreach ($checkouts as $ck) {
+        $rows[] = [
+            $ck['checkout_no'],
+            $ck['asset_code'] ?? '',
+            $ck['asset_name'] ?? '',
+            $ck['borrower_type'],
+            $ck['borrower_name'],
+            $ck['borrower_phone'] ?? '',
+            $ck['quantity'],
+            $ck['checkout_date'],
+            $ck['expected_return_date'],
+            $ck['actual_return_date'] ?? '',
+            $ck['_is_overdue'] ? 'Overdue' : $ck['status'],
+            $ck['return_condition'] ?? '',
+        ];
+    }
+    asset_export_csv(
+        'asset_checkouts_' . date('Y-m-d') . '.csv',
+        ['Checkout No', 'Asset Code', 'Asset Name', 'Borrower Type', 'Borrower', 'Phone', 'Qty', 'Out Date', 'Due Date', 'Return Date', 'Status', 'Return Condition'],
+        $rows
+    );
+}
+
 $exportQuery = http_build_query(array_filter([
     'page'          => 'asset_transfers',
+    'tab'           => $tab,
     'asset_id'      => $fAssetId ?: null,
     'transfer_type' => $fType ?: null,
+    'chk_status'    => $fChkStatus ?: null,
     'q'             => $fQuery ?: null,
     'export'        => 'csv',
 ]));
@@ -230,15 +385,187 @@ $exportQuery = http_build_query(array_filter([
 
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <div>
-            <h5 class="fw-bold mb-1 text-dark"><i class="fa-solid fa-people-arrows text-primary me-2"></i>Custody &amp; Room Transfers</h5>
-            <p class="text-muted mb-0" style="font-size:13px;">কোন সম্পদ কোন কক্ষ বা শিক্ষকের/স্টাফের জিম্মায় গেল তার সম্পূর্ণ চেইন অব কাস্টডি রেকর্ড রাখুন।</p>
+            <h5 class="fw-bold mb-1 text-dark"><i class="fa-solid fa-people-arrows text-primary me-2"></i>Custody Transfers &amp; Temporary Check-Out</h5>
+            <p class="text-muted mb-0" style="font-size:13px;">স্থায়ী জিম্মা/রুম ট্রান্সফার এবং প্রজেক্টর, ল্যাপটপ, ক্রীড়া বা ল্যাব সরঞ্জামের অস্থায়ী চেক-আউট / ফেরত রেকর্ড রাখুন।</p>
         </div>
         <div class="d-flex align-items-center gap-2 flex-wrap">
+            <a href="index.php?page=asset_transfers&amp;tab=transfers" class="ast-chip <?php echo $tab === 'transfers' ? 'active' : ''; ?>">
+                <i class="fa-solid fa-right-left"></i> Permanent Transfers (<?php echo count($transfers); ?>)
+            </a>
+            <a href="index.php?page=asset_transfers&amp;tab=checkouts" class="ast-chip <?php echo $tab === 'checkouts' ? 'active' : ''; ?>">
+                <i class="fa-solid fa-hand-holding"></i> Check-Out / Lending (<?php echo $cntOut; ?> Active<?php echo $cntOverdue > 0 ? ' · ' . $cntOverdue . ' Overdue' : ''; ?>)
+            </a>
             <a href="index.php?<?php echo asset_e($exportQuery); ?>" class="btn btn-sm btn-outline-success fw-semibold">
                 <i class="fa-solid fa-file-csv me-1"></i> Export CSV
             </a>
         </div>
     </div>
+
+    <?php if ($tab === 'checkouts'): ?>
+        <div class="row g-2 mb-3">
+            <div class="col-6 col-md-4"><div class="ast-kpi p-3"><div class="ast-kpi-label">Active Checked Out</div><div class="fs-5 fw-bold text-primary mt-1"><?php echo $cntOut; ?></div></div></div>
+            <div class="col-6 col-md-4"><div class="ast-kpi p-3"><div class="ast-kpi-label">Overdue Returns</div><div class="fs-5 fw-bold <?php echo $cntOverdue > 0 ? 'text-danger' : 'text-success'; ?> mt-1"><?php echo $cntOverdue; ?></div></div></div>
+            <div class="col-12 col-md-4"><div class="ast-kpi p-3"><div class="ast-kpi-label">Total Returned</div><div class="fs-5 fw-bold text-success mt-1"><?php echo $cntReturned; ?></div></div></div>
+        </div>
+
+        <?php if ($canAdd): ?>
+        <div class="border rounded-3 p-3 bg-light mb-3">
+            <h6 class="fw-bold mb-2 text-dark"><i class="fa-solid fa-hand-holding-heart text-primary me-1"></i> Issue Asset Check-Out (অস্থায়ী লেন্ডিং)</h6>
+            <form method="POST" action="index.php?page=asset_transfers&amp;tab=checkouts" class="row g-2">
+                <?php echo csrf_field(); ?>
+                <div class="col-md-4">
+                    <label class="form-label small fw-bold mb-1">Asset <span class="text-danger">*</span></label>
+                    <select name="asset_id" class="form-select form-select-sm" required>
+                        <option value="">-- Select Asset --</option>
+                        <?php foreach ($assetsList as $as): ?>
+                            <option value="<?php echo (int) $as['id']; ?>" <?php echo $fAssetId === (int) $as['id'] ? 'selected' : ''; ?>>
+                                <?php echo asset_e($as['asset_code'] . ' — ' . $as['name']); ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-bold mb-1">Borrower Type</label>
+                    <select name="borrower_type" class="form-select form-select-sm">
+                        <?php foreach (asset_borrower_types() as $bt): ?>
+                            <option value="<?php echo asset_e($bt); ?>"><?php echo asset_e($bt); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-bold mb-1">Borrower Name <span class="text-danger">*</span></label>
+                    <input type="text" name="borrower_name" list="atEmpList" class="form-control form-control-sm" required placeholder="শিক্ষক/শিক্ষার্থী/বিভাগ">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-bold mb-1">Phone</label>
+                    <input type="text" name="borrower_phone" class="form-control form-control-sm" maxlength="30" placeholder="017...">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-bold mb-1">Qty</label>
+                    <input type="number" step="0.01" min="0.01" name="quantity" class="form-control form-control-sm" value="1">
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-bold mb-1">Check-Out Date</label>
+                    <input type="date" name="checkout_date" class="form-control form-control-sm" value="<?php echo date('Y-m-d'); ?>" required>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-bold mb-1">Expected Return</label>
+                    <input type="date" name="expected_return_date" class="form-control form-control-sm" value="<?php echo date('Y-m-d', strtotime('+7 days')); ?>" required>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label small fw-bold mb-1">Purpose / Notes</label>
+                    <input type="text" name="notes" class="form-control form-control-sm" maxlength="255" placeholder="ইভেন্ট, ক্লাস প্রেজেন্টেশন বা স্পোর্টস...">
+                </div>
+                <div class="col-md-2 d-flex align-items-end">
+                    <button type="submit" name="save_checkout" class="btn btn-sm btn-primary fw-bold w-100" style="background:#1e3a8a;">
+                        <i class="fa-solid fa-paper-plane me-1"></i> Issue Asset
+                    </button>
+                </div>
+            </form>
+        </div>
+        <?php endif; ?>
+
+        <form method="GET" action="index.php" class="row g-2">
+            <input type="hidden" name="page" value="asset_transfers">
+            <input type="hidden" name="tab" value="checkouts">
+            <div class="col-md-4"><input type="text" name="q" class="form-control form-control-sm" value="<?php echo asset_e($fQuery); ?>" placeholder="Search checkout #, borrower, or asset..."></div>
+            <div class="col-md-3">
+                <select name="chk_status" class="form-select form-select-sm">
+                    <option value="">All Statuses</option>
+                    <option value="Checked Out" <?php echo $fChkStatus === 'Checked Out' ? 'selected' : ''; ?>>Checked Out</option>
+                    <option value="overdue" <?php echo $fChkStatus === 'overdue' ? 'selected' : ''; ?>>Overdue Only</option>
+                    <option value="Returned" <?php echo $fChkStatus === 'Returned' ? 'selected' : ''; ?>>Returned</option>
+                </select>
+            </div>
+            <div class="col-md-2 d-flex gap-1">
+                <button type="submit" class="btn btn-sm btn-primary w-100"><i class="fa-solid fa-filter me-1"></i> Filter</button>
+                <a href="index.php?page=asset_transfers&amp;tab=checkouts" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-rotate-left"></i></a>
+            </div>
+        </form>
+    </div>
+
+    <div class="card-custom">
+        <?php echo tprint_header_html($pdo, 'Asset Temporary Check-Out & Return Register', 'Total Records: ' . count($checkouts)); ?>
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <h6 class="fw-bold mb-0 text-dark d-print-none"><i class="fa-solid fa-hand-holding text-primary me-1"></i> Asset Lending / Check-Out Ledger (<?php echo count($checkouts); ?>)</h6>
+            <?php echo tprint_controls(['orient' => 'landscape', 'wrap' => false]); ?>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-bordered table-hover align-middle mb-0" style="font-size:12.5px;">
+                <thead class="table-light">
+                    <tr>
+                        <th>Checkout #</th>
+                        <th>Asset</th>
+                        <th>Borrower</th>
+                        <th class="text-center">Qty</th>
+                        <th>Out / Due Date</th>
+                        <th>Status</th>
+                        <th class="no-print" style="width:240px;">Check-In / Return</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php if ($checkouts): foreach ($checkouts as $ck): ?>
+                        <tr>
+                            <td class="fw-semibold text-primary text-nowrap"><?php echo asset_e($ck['checkout_no']); ?></td>
+                            <td>
+                                <div class="fw-semibold"><?php echo asset_e($ck['asset_name'] ?: ('Asset #' . (int) $ck['asset_id'])); ?></div>
+                                <div class="small text-muted"><?php echo asset_e($ck['asset_code'] ?? ''); ?></div>
+                            </td>
+                            <td>
+                                <span class="badge bg-light text-dark border me-1"><?php echo asset_e($ck['borrower_type']); ?></span>
+                                <strong><?php echo asset_e($ck['borrower_name']); ?></strong>
+                                <?php if (!empty($ck['borrower_phone'])): ?><div class="small text-muted"><?php echo asset_e($ck['borrower_phone']); ?></div><?php endif; ?>
+                            </td>
+                            <td class="text-center fw-bold"><?php echo asset_qty_fmt($ck['quantity']); ?></td>
+                            <td class="small text-nowrap">
+                                Out: <?php echo asset_e($ck['checkout_date']); ?><br>
+                                Due: <strong class="<?php echo $ck['_is_overdue'] ? 'text-danger' : ''; ?>"><?php echo asset_e($ck['expected_return_date']); ?></strong>
+                                <?php if (!empty($ck['actual_return_date'])): ?><br><span class="text-success">Ret: <?php echo asset_e($ck['actual_return_date']); ?></span><?php endif; ?>
+                            </td>
+                            <td>
+                                <?php if ($ck['status'] === 'Returned'): ?>
+                                    <span class="badge bg-success-subtle text-success border border-success-subtle">Returned (<?php echo asset_e($ck['return_condition'] ?: 'Good'); ?>)</span>
+                                <?php elseif ($ck['_is_overdue']): ?>
+                                    <span class="badge bg-danger text-white">Overdue</span>
+                                <?php else: ?>
+                                    <span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Checked Out</span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="no-print">
+                                <div class="d-flex flex-wrap gap-1 align-items-center">
+                                    <?php if ($ck['status'] !== 'Returned' && $canEdit): ?>
+                                        <form method="POST" action="index.php?page=asset_transfers&amp;tab=checkouts" class="d-flex gap-1 align-items-center">
+                                            <?php echo csrf_field(); ?>
+                                            <input type="hidden" name="id" value="<?php echo (int) $ck['id']; ?>">
+                                            <select name="return_condition" class="form-select form-select-sm" style="width:auto;" data-ss="off">
+                                                <option value="Good">Good</option>
+                                                <option value="Needs Repair">Needs Repair</option>
+                                                <option value="Damaged">Damaged</option>
+                                            </select>
+                                            <button type="submit" name="return_checkout" class="btn btn-sm btn-success fw-semibold">
+                                                <i class="fa-solid fa-rotate-left me-1"></i> Return
+                                            </button>
+                                        </form>
+                                    <?php endif; ?>
+                                    <?php if ($canDelete): ?>
+                                        <form method="POST" action="index.php?page=asset_transfers&amp;tab=checkouts" class="d-inline" onsubmit="return confirm('Delete checkout record?');">
+                                            <?php echo csrf_field(); ?>
+                                            <input type="hidden" name="id" value="<?php echo (int) $ck['id']; ?>">
+                                            <button type="submit" name="delete_checkout" class="btn btn-sm btn-outline-danger"><i class="fa-solid fa-trash"></i></button>
+                                        </form>
+                                    <?php endif; ?>
+                                </div>
+                            </td>
+                        </tr>
+                    <?php endforeach; else: ?>
+                        <tr><td colspan="7" class="text-center text-muted py-4">কোনো Check-Out / Lending রেকর্ড পাওয়া যায়নি।</td></tr>
+                    <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+        <?php echo asset_print_signature_bar(); ?>
+    </div>
+    <?php else: ?>
 
     <div class="row g-2 mb-3">
         <div class="col-6 col-md-3">
@@ -420,6 +747,7 @@ $exportQuery = http_build_query(array_filter([
     </div>
     <?php echo asset_print_signature_bar(); ?>
 </div>
+    <?php endif; ?>
 
 <script>
 (function () {

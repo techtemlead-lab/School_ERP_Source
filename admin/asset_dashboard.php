@@ -236,6 +236,37 @@ try {
     $dueServices = $stDue->fetchAll(PDO::FETCH_ASSOC);
 } catch (Throwable $e) {}
 
+// Expiring AMC, Insurance & Campus Leases (within 30 days) & Active Checkouts
+$expiringAmc = [];
+$expiringIns = [];
+$expiringLeases = [];
+$activeCheckoutCnt = 0;
+$overdueCheckoutCnt = 0;
+try {
+    $stAmc = $pdo->prepare("SELECT id, asset_code, name, amc_provider, amc_expiry FROM asset_items i $sqlActiveWhere AND i.amc_expiry IS NOT NULL AND i.amc_expiry <= DATE_ADD(CURDATE(), INTERVAL 30 DAY) ORDER BY i.amc_expiry ASC LIMIT 6");
+    $stAmc->execute($pItem);
+    $expiringAmc = $stAmc->fetchAll(PDO::FETCH_ASSOC);
+
+    $stIns = $pdo->prepare("SELECT id, asset_code, name, insurance_policy_no, insurance_expiry FROM asset_items i $sqlActiveWhere AND i.insurance_expiry IS NOT NULL AND i.insurance_expiry <= DATE_ADD(CURDATE(), INTERVAL 30 DAY) ORDER BY i.insurance_expiry ASC LIMIT 6");
+    $stIns->execute($pItem);
+    $expiringIns = $stIns->fetchAll(PDO::FETCH_ASSOC);
+
+    $wLse = ["status = 'Active'", "ownership_type = 'Rented / Leased'", "lease_expiry IS NOT NULL", "lease_expiry <= DATE_ADD(CURDATE(), INTERVAL 30 DAY)"];
+    $pLse = [];
+    branch_apply_filter($wLse, $pLse, 'branch_id');
+    $stLse = $pdo->prepare("SELECT id, property_code, title, lease_expiry FROM asset_properties WHERE " . implode(' AND ', $wLse) . " ORDER BY lease_expiry ASC LIMIT 6");
+    $stLse->execute($pLse);
+    $expiringLeases = $stLse->fetchAll(PDO::FETCH_ASSOC);
+
+    $wCkAgg = ["status = 'Checked Out'"]; $pCkAgg = [];
+    branch_apply_filter($wCkAgg, $pCkAgg, 'branch_id');
+    $stCkAgg = $pdo->prepare("SELECT COUNT(*) AS out_cnt, SUM(CASE WHEN expected_return_date < CURDATE() THEN 1 ELSE 0 END) AS ov_cnt FROM asset_checkouts WHERE " . implode(' AND ', $wCkAgg));
+    $stCkAgg->execute($pCkAgg);
+    $ckRow = $stCkAgg->fetch(PDO::FETCH_ASSOC) ?: [];
+    $activeCheckoutCnt = (int) ($ckRow['out_cnt'] ?? 0);
+    $overdueCheckoutCnt = (int) ($ckRow['ov_cnt'] ?? 0);
+} catch (Throwable $e) {}
+
 $canViewItems     = !function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'asset_items');
 $canAddItems      = $canViewItems && (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'asset_items', 'add'));
 $canViewCats      = !function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'asset_categories');
@@ -254,10 +285,10 @@ $totalPurVal = max(0.01, (float) ($kpi['total_purchase'] ?? 0));
 
 <?php asset_render_top_nav('asset_dashboard', $branchName); ?>
 
-<?php if ($expiringAssets || $dueServices): ?>
+<?php if ($expiringAssets || $dueServices || $expiringAmc || $expiringIns || $expiringLeases): ?>
 <div class="row g-2 mb-3 no-print">
     <?php if ($expiringAssets): ?>
-    <div class="<?php echo $dueServices ? 'col-lg-6' : 'col-12'; ?>">
+    <div class="col-lg-6">
         <div class="alert alert-warning py-2 px-3 small mb-0 border-warning-subtle rounded-3">
             <i class="fa-solid fa-shield-halved me-1"></i>
             <strong>আগামী ৩০ দিনে ওয়ারেন্টি শেষ হচ্ছে (<?php echo count($expiringAssets); ?>টি):</strong>
@@ -272,7 +303,7 @@ $totalPurVal = max(0.01, (float) ($kpi['total_purchase'] ?? 0));
     </div>
     <?php endif; ?>
     <?php if ($dueServices): ?>
-    <div class="<?php echo $expiringAssets ? 'col-lg-6' : 'col-12'; ?>">
+    <div class="col-lg-6">
         <div class="alert alert-info py-2 px-3 small mb-0 border-info-subtle rounded-3">
             <i class="fa-solid fa-calendar-check me-1"></i>
             <strong>নির্ধারিত সার্ভিস / মেইনটেন্যান্স বাকি (<?php echo count($dueServices); ?>টি):</strong>
@@ -282,6 +313,23 @@ $totalPurVal = max(0.01, (float) ($kpi['total_purchase'] ?? 0));
                     <?php echo asset_e($ds['asset_code'] . ' ' . $ds['name']); ?>
                 </a>
                 (<?php echo asset_e($ds['next_date']); ?>)
+            <?php endforeach; ?>
+        </div>
+    </div>
+    <?php endif; ?>
+    <?php if ($expiringAmc || $expiringIns || $expiringLeases): ?>
+    <div class="col-12">
+        <div class="alert alert-danger py-2 px-3 small mb-0 border-danger-subtle rounded-3">
+            <i class="fa-solid fa-bell me-1"></i>
+            <strong>Renewals &amp; Compliance Alerts (AMC / Insurance / Rent Lease — 30d):</strong>
+            <?php foreach ($expiringAmc as $amc): ?>
+                &bull; AMC: <a href="index.php?page=asset_items&amp;view=edit&amp;id=<?php echo (int) $amc['id']; ?>" class="fw-semibold text-dark text-decoration-underline"><?php echo asset_e($amc['asset_code'] . ' ' . $amc['name']); ?></a> (<?php echo asset_e($amc['amc_expiry']); ?>)
+            <?php endforeach; ?>
+            <?php foreach ($expiringIns as $ins): ?>
+                &bull; Insurance: <a href="index.php?page=asset_items&amp;view=edit&amp;id=<?php echo (int) $ins['id']; ?>" class="fw-semibold text-dark text-decoration-underline"><?php echo asset_e($ins['asset_code'] . ' ' . $ins['name']); ?></a> (<?php echo asset_e($ins['insurance_expiry']); ?>)
+            <?php endforeach; ?>
+            <?php foreach ($expiringLeases as $lse): ?>
+                &bull; Lease: <a href="index.php?page=asset_campus" class="fw-semibold text-dark text-decoration-underline"><?php echo asset_e($lse['property_code'] . ' ' . $lse['title']); ?></a> (<?php echo asset_e($lse['lease_expiry']); ?>)
             <?php endforeach; ?>
         </div>
     </div>
@@ -398,6 +446,7 @@ $totalPurVal = max(0.01, (float) ($kpi['total_purchase'] ?? 0));
                 <div class="ast-kpi-foot">
                     Logs: <strong><?php echo (int) ($maintKpi['log_count'] ?? 0); ?></strong>
                     &bull; Transfers: <strong><?php echo $transferCount; ?></strong>
+                    &bull; Check-Outs: <a href="index.php?page=asset_transfers&amp;tab=checkouts" class="fw-bold text-decoration-none <?php echo $overdueCheckoutCnt > 0 ? 'text-danger' : 'text-primary'; ?>"><?php echo $activeCheckoutCnt; ?><?php echo $overdueCheckoutCnt > 0 ? " ({$overdueCheckoutCnt} overdue)" : ''; ?></a>
                     &bull; Open Audits: <strong class="<?php echo $openAuditCount > 0 ? 'text-warning' : 'text-success'; ?>"><?php echo $openAuditCount; ?></strong>
                 </div>
             </div>

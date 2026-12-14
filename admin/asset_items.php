@@ -53,6 +53,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $serialNo       = trim((string) ($_POST['serial_no'] ?? ''));
         $purchaseDate   = trim((string) ($_POST['purchase_date'] ?? ''));
         $warrantyExpiry = trim((string) ($_POST['warranty_expiry'] ?? ''));
+        $amcProvider    = trim((string) ($_POST['amc_provider'] ?? ''));
+        $amcExpiry      = trim((string) ($_POST['amc_expiry'] ?? ''));
+        $insPolicyNo    = trim((string) ($_POST['insurance_policy_no'] ?? ''));
+        $insExpiry      = trim((string) ($_POST['insurance_expiry'] ?? ''));
         $unitCost       = max(0.0, (float) ($_POST['unit_cost'] ?? 0));
         $totalCostRaw   = trim((string) ($_POST['total_cost'] ?? ''));
         $currentValRaw  = trim((string) ($_POST['current_value'] ?? ''));
@@ -111,6 +115,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($warrantyExpiry !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $warrantyExpiry)) {
             $warrantyExpiry = '';
         }
+        if ($amcExpiry !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $amcExpiry)) {
+            $amcExpiry = '';
+        }
+        if ($insExpiry !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $insExpiry)) {
+            $insExpiry = '';
+        }
 
         $calcTotal = round($quantity * $unitCost, 2);
         $totalCost = ($totalCostRaw !== '' && (float) $totalCostRaw >= 0) ? round((float) $totalCostRaw, 2) : $calcTotal;
@@ -155,6 +165,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $serialNo      = $serialNo !== '' ? mb_substr($serialNo, 0, 100) : null;
         $assignedTo    = $assignedTo !== '' ? mb_substr($assignedTo, 0, 120) : null;
         $vendorName    = $vendorName !== '' ? mb_substr($vendorName, 0, 120) : null;
+        $amcProvider   = $amcProvider !== '' ? mb_substr($amcProvider, 0, 140) : null;
+        $insPolicyNo   = $insPolicyNo !== '' ? mb_substr($insPolicyNo, 0, 100) : null;
         $invoiceNo     = $invoiceNo !== '' ? mb_substr($invoiceNo, 0, 80) : null;
         $fundingSource = $fundingSource !== '' ? mb_substr($fundingSource, 0, 100) : null;
         $notes         = $notes !== '' ? $notes : null;
@@ -172,7 +184,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt = $pdo->prepare(
                     "UPDATE asset_items
                      SET branch_id=?, asset_code=?, name=?, category_id=?, quantity=?, unit=?, room_id=?, location=?, serial_no=?,
-                         purchase_date=?, warranty_expiry=?, unit_cost=?, total_cost=?, current_value=?,
+                         purchase_date=?, warranty_expiry=?, amc_provider=?, amc_expiry=?, insurance_policy_no=?, insurance_expiry=?,
+                         unit_cost=?, total_cost=?, current_value=?,
                          depreciation_method=?, useful_life_years=?, salvage_value=?, depreciation_rate=?,
                          condition_status=?, qty_good=?, qty_repair=?, qty_damaged=?, qty_disposed=?,
                          assigned_to=?, vendor_name=?, invoice_no=?, funding_source=?, notes=?, status=?
@@ -180,7 +193,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
                 $stmt->execute([
                     $finalBranchId, $assetCode, $name, $categoryId, $quantity, $unit, $roomId, $location, $serialNo,
-                    $purchaseDate ?: null, $warrantyExpiry ?: null, $unitCost, $totalCost, $currentValue,
+                    $purchaseDate ?: null, $warrantyExpiry ?: null, $amcProvider, $amcExpiry ?: null, $insPolicyNo, $insExpiry ?: null,
+                    $unitCost, $totalCost, $currentValue,
                     $depMethod, $usefulLife, $salvageVal, $depRate,
                     $condition, $qtyGood, $qtyRepair, $qtyDamaged, $qtyDisposed,
                     $assignedTo, $vendorName, $invoiceNo, $fundingSource, $notes, $status, $id
@@ -195,15 +209,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt = $pdo->prepare(
                 "INSERT INTO asset_items
                  (branch_id, asset_code, name, category_id, quantity, unit, room_id, location, serial_no,
-                  purchase_date, warranty_expiry, unit_cost, total_cost, current_value,
+                  purchase_date, warranty_expiry, amc_provider, amc_expiry, insurance_policy_no, insurance_expiry,
+                  unit_cost, total_cost, current_value,
                   depreciation_method, useful_life_years, salvage_value, depreciation_rate,
                   condition_status, qty_good, qty_repair, qty_damaged, qty_disposed,
                   assigned_to, vendor_name, invoice_no, funding_source, qr_token, notes, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
             $stmt->execute([
                 $saveBranchId, $assetCode, $name, $categoryId, $quantity, $unit, $roomId, $location, $serialNo,
-                $purchaseDate ?: null, $warrantyExpiry ?: null, $unitCost, $totalCost, $currentValue,
+                $purchaseDate ?: null, $warrantyExpiry ?: null, $amcProvider, $amcExpiry ?: null, $insPolicyNo, $insExpiry ?: null,
+                $unitCost, $totalCost, $currentValue,
                 $depMethod, $usefulLife, $salvageVal, $depRate,
                 $condition, $qtyGood, $qtyRepair, $qtyDamaged, $qtyDisposed,
                 $assignedTo, $vendorName, $invoiceNo, $fundingSource, $qrToken, $notes, $status
@@ -441,6 +457,10 @@ $exportQuery = http_build_query(array_filter([
         'serial_no'           => '',
         'purchase_date'       => date('Y-m-d'),
         'warranty_expiry'     => '',
+        'amc_provider'        => '',
+        'amc_expiry'          => '',
+        'insurance_policy_no' => '',
+        'insurance_expiry'    => '',
         'unit_cost'           => '0',
         'total_cost'          => '0',
         'current_value'       => '0',
@@ -722,6 +742,28 @@ $exportQuery = http_build_query(array_filter([
                         <label class="form-label fw-bold small">Serial / Reg / Khatian No (ঐচ্ছিক)</label>
                         <input type="text" name="serial_no" class="form-control" maxlength="100"
                                value="<?php echo asset_e($d['serial_no']); ?>" placeholder="মডেল নম্বর, সিরিয়াল বা খতিয়ান নম্বর">
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold small">AMC / Service Contract Provider (ঐচ্ছিক)</label>
+                        <input type="text" name="amc_provider" class="form-control" maxlength="140"
+                               value="<?php echo asset_e($d['amc_provider'] ?? ''); ?>" placeholder="বার্ষিক সার্ভিস ভেন্ডরের নাম">
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold small">AMC Expiry Date</label>
+                        <input type="date" name="amc_expiry" class="form-control" value="<?php echo asset_e($d['amc_expiry'] ?? ''); ?>">
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold small">Insurance Policy No (ঐচ্ছিক)</label>
+                        <input type="text" name="insurance_policy_no" class="form-control" maxlength="100"
+                               value="<?php echo asset_e($d['insurance_policy_no'] ?? ''); ?>" placeholder="বীমা পলিসি নম্বর">
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold small">Insurance Expiry Date</label>
+                        <input type="date" name="insurance_expiry" class="form-control" value="<?php echo asset_e($d['insurance_expiry'] ?? ''); ?>">
                     </div>
 
                     <?php if ($isSuperAllBranch && $branches): ?>

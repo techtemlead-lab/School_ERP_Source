@@ -313,6 +313,24 @@ if ($tab === 'depreciation' && isset($_GET['export']) && $_GET['export'] === 'cs
                 <div class="progress-bar bg-success" style="width:<?php echo $pctDone; ?>%"></div>
             </div>
 
+            <!-- Quick Barcode / Asset Code Scanner & Discrepancy Filter -->
+            <div class="row g-2 mb-3 align-items-center no-print">
+                <div class="col-md-5">
+                    <div class="input-group input-group-sm">
+                        <span class="input-group-text bg-dark text-white"><i class="fa-solid fa-barcode"></i></span>
+                        <input type="text" id="aaScanInput" class="form-control" placeholder="Scan / type Asset Code (e.g. AST-0001) &amp; press Enter...">
+                        <button type="button" id="aaScanMarkBtn" class="btn btn-success fw-semibold">Verify Found</button>
+                    </div>
+                </div>
+                <div class="col-md-4 d-flex gap-2 align-items-center">
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" id="aaDiscrepancyOnly">
+                        <label class="form-check-label small fw-semibold text-danger" for="aaDiscrepancyOnly">Show Discrepancies Only (Missing / Damaged / Repair)</label>
+                    </div>
+                </div>
+                <div class="col-md-3 text-md-end small text-muted" id="aaScanStatus"></div>
+            </div>
+
             <form method="POST" action="index.php?page=asset_audit&amp;tab=audits">
                 <?php echo csrf_field(); ?>
                 <input type="hidden" name="audit_id" value="<?php echo (int) $activeAudit['id']; ?>">
@@ -331,7 +349,7 @@ if ($tab === 'depreciation' && isset($_GET['export']) && $_GET['export'] === 'cs
                         </thead>
                         <tbody>
                             <?php if ($auditItems): foreach ($auditItems as $idx => $ai): ?>
-                                <tr>
+                                <tr class="aa-audit-row" data-code="<?php echo asset_e(strtoupper((string) $ai['asset_code'])); ?>" data-name="<?php echo asset_e(strtolower((string) $ai['asset_name'])); ?>" data-status="<?php echo asset_e($ai['verified_status']); ?>">
                                     <td><?php echo $idx + 1; ?></td>
                                     <td>
                                         <div class="fw-semibold"><?php echo asset_e($ai['asset_code'] . ' — ' . $ai['asset_name']); ?></div>
@@ -377,6 +395,46 @@ if ($tab === 'depreciation' && isset($_GET['export']) && $_GET['export'] === 'cs
             </form>
             <?php echo asset_print_signature_bar(); ?>
         </div>
+        <script>
+        (function(){
+            var scanInp = document.getElementById('aaScanInput');
+            var scanBtn = document.getElementById('aaScanMarkBtn');
+            var scanMsg = document.getElementById('aaScanStatus');
+            var discChk = document.getElementById('aaDiscrepancyOnly');
+            var rows = Array.prototype.slice.call(document.querySelectorAll('.aa-audit-row'));
+            function filterRows(){
+                var q = (scanInp ? scanInp.value.trim().toLowerCase() : '');
+                var onlyDisc = !!(discChk && discChk.checked);
+                rows.forEach(function(tr){
+                    var sel = tr.querySelector('select');
+                    var curSt = sel ? sel.value : (tr.getAttribute('data-status') || '');
+                    var isDisc = (curSt === 'Missing' || curSt === 'Damaged' || curSt === 'Needs Repair');
+                    var matchQ = !q || (tr.getAttribute('data-code') || '').toLowerCase().indexOf(q) !== -1 || (tr.getAttribute('data-name') || '').indexOf(q) !== -1;
+                    tr.style.display = ((!onlyDisc || isDisc) && matchQ) ? '' : 'none';
+                });
+            }
+            function markFound(){
+                if (!scanInp) return;
+                var code = scanInp.value.trim().toUpperCase();
+                if (!code) return;
+                var hit = rows.find(function(tr){ return (tr.getAttribute('data-code') || '') === code; });
+                if (!hit) { if (scanMsg) scanMsg.textContent = 'Not found: ' + code; return; }
+                var sel = hit.querySelector('select');
+                if (sel && !sel.disabled) { sel.value = 'Found'; }
+                hit.classList.add('table-success');
+                if (scanMsg) scanMsg.textContent = 'Marked Found: ' + code + ' (click Save Progress)';
+                scanInp.value = '';
+                filterRows();
+                hit.scrollIntoView({behavior:'smooth',block:'center'});
+            }
+            if (scanInp) {
+                scanInp.addEventListener('input', filterRows);
+                scanInp.addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); markFound(); } });
+            }
+            if (scanBtn) { scanBtn.addEventListener('click', markFound); }
+            if (discChk) { discChk.addEventListener('change', filterRows); }
+        })();
+        </script>
     <?php else: ?>
         <?php if ($canAdd): ?>
         <div class="card-custom mb-3 no-print">

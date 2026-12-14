@@ -120,6 +120,13 @@ if (!function_exists('asset_room_categories')) {
     }
 }
 
+if (!function_exists('asset_borrower_types')) {
+    function asset_borrower_types(): array
+    {
+        return ['Teacher', 'Staff', 'Student', 'Department', 'External'];
+    }
+}
+
 if (!function_exists('asset_presets')) {
     /**
      * Quick-preset chips for fast entry in admin/asset_items.php.
@@ -186,7 +193,7 @@ if (!function_exists('asset_ensure_tables')) {
      */
     function asset_ensure_tables(PDO $pdo): void
     {
-        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'asset_tables_v3')) {
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'asset_tables_v4')) {
             return;
         }
 
@@ -306,6 +313,18 @@ if (!function_exists('asset_ensure_tables')) {
             if (!in_array('qty_disposed', $aiCols, true)) {
                 $pdo->exec("ALTER TABLE asset_items ADD COLUMN qty_disposed DECIMAL(12,2) NOT NULL DEFAULT 0.00 AFTER qty_damaged");
             }
+            if (!in_array('amc_provider', $aiCols, true)) {
+                $pdo->exec("ALTER TABLE asset_items ADD COLUMN amc_provider VARCHAR(140) NULL AFTER warranty_expiry");
+            }
+            if (!in_array('amc_expiry', $aiCols, true)) {
+                $pdo->exec("ALTER TABLE asset_items ADD COLUMN amc_expiry DATE NULL AFTER amc_provider");
+            }
+            if (!in_array('insurance_policy_no', $aiCols, true)) {
+                $pdo->exec("ALTER TABLE asset_items ADD COLUMN insurance_policy_no VARCHAR(100) NULL AFTER amc_expiry");
+            }
+            if (!in_array('insurance_expiry', $aiCols, true)) {
+                $pdo->exec("ALTER TABLE asset_items ADD COLUMN insurance_expiry DATE NULL AFTER insurance_policy_no");
+            }
             $pdo->exec(
                 "UPDATE asset_items
                  SET qty_good     = CASE WHEN condition_status = 'Good' THEN quantity ELSE 0 END,
@@ -362,6 +381,32 @@ if (!function_exists('asset_ensure_tables')) {
                 KEY idx_branch (branch_id),
                 KEY idx_asset (asset_id),
                 KEY idx_transfer_date (transfer_date)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS asset_checkouts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                branch_id INT NULL,
+                checkout_no VARCHAR(40) NOT NULL,
+                asset_id INT NOT NULL,
+                borrower_type ENUM('Teacher','Staff','Student','Department','External') NOT NULL DEFAULT 'Teacher',
+                borrower_name VARCHAR(120) NOT NULL,
+                borrower_phone VARCHAR(30) NULL,
+                quantity DECIMAL(12,2) NOT NULL DEFAULT 1.00,
+                checkout_date DATE NOT NULL,
+                expected_return_date DATE NOT NULL,
+                actual_return_date DATE NULL,
+                return_condition VARCHAR(30) NULL,
+                status ENUM('Checked Out','Returned','Overdue','Lost') NOT NULL DEFAULT 'Checked Out',
+                notes VARCHAR(255) NULL,
+                issued_by VARCHAR(100) NULL,
+                returned_to VARCHAR(100) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                KEY idx_branch (branch_id),
+                KEY idx_asset (asset_id),
+                KEY idx_status (status),
+                KEY idx_expected (expected_return_date)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
 
@@ -926,6 +971,35 @@ if (!function_exists('asset_scoped_room')) {
         $w = ['id = ?']; $p = [$id];
         if (function_exists('branch_apply_filter')) { branch_apply_filter($w, $p, 'branch_id'); }
         $st = $pdo->prepare('SELECT * FROM asset_rooms WHERE ' . implode(' AND ', $w) . ' LIMIT 1');
+        $st->execute($p);
+        $r = $st->fetch(PDO::FETCH_ASSOC);
+        return $r ?: null;
+    }
+}
+
+if (!function_exists('asset_generate_checkout_no')) {
+    function asset_generate_checkout_no(PDO $pdo): string
+    {
+        $prefix = 'CHK-' . date('Ym') . '-';
+        $maxNum = 0;
+        $st = $pdo->prepare("SELECT checkout_no FROM asset_checkouts WHERE checkout_no LIKE ?");
+        $st->execute([$prefix . '%']);
+        foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $code) {
+            if (preg_match('/-(\d+)$/', (string) $code, $m)) {
+                $maxNum = max($maxNum, (int) $m[1]);
+            }
+        }
+        return $prefix . str_pad((string) ($maxNum + 1), 3, '0', STR_PAD_LEFT);
+    }
+}
+
+if (!function_exists('asset_scoped_checkout')) {
+    function asset_scoped_checkout(PDO $pdo, int $id): ?array
+    {
+        if ($id <= 0) return null;
+        $w = ['id = ?']; $p = [$id];
+        if (function_exists('branch_apply_filter')) { branch_apply_filter($w, $p, 'branch_id'); }
+        $st = $pdo->prepare('SELECT * FROM asset_checkouts WHERE ' . implode(' AND ', $w) . ' LIMIT 1');
         $st->execute($p);
         $r = $st->fetch(PDO::FETCH_ASSOC);
         return $r ?: null;
