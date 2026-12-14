@@ -322,4 +322,135 @@ check(inv_st == 'Paid', 'hostel fee invoice status updates to Paid')
 s_st, st_raw, _ = demo.get('/student/index.php?page=my_hostel')
 check(s_st in (200, 302), 'student my_hostel route responds cleanly')
 
+# C) Asset Management Campus/Rent, Classrooms/Rooms & Quality Split
+for apg2 in ['asset_campus', 'asset_rooms']:
+    sa2, ra2, _ = demo.get(f'/admin/index.php?page={apg2}')
+    check(sa2 == 200 and 'পেজটি লোড করতে সমস্যা হয়েছে'.encode('utf-8') not in ra2, f'{apg2} renders cleanly')
+
+_, acp_raw, _ = demo.get('/admin/index.php?page=asset_campus&view=add')
+s_acp1, _, _ = demo.get('/admin/index.php?page=asset_campus', {
+    'csrf_token': csrf(acp_raw),
+    'save_property': '1',
+    'title': 'Waqf Main Plot',
+    'property_type': 'Campus Land',
+    'ownership_type': 'Own Land',
+    'acquisition_source': 'Donated / Waqf',
+    'area_qty': '45',
+    'area_unit': 'শতক (Decimal)',
+    'estimated_value': '4500000',
+})
+check(s_acp1 in (200, 302, 303), 'asset_campus own/waqf land POST succeeds')
+_, acp_raw2, _ = demo.get('/admin/index.php?page=asset_campus&view=add')
+s_acp2, _, _ = demo.get('/admin/index.php?page=asset_campus', {
+    'csrf_token': csrf(acp_raw2),
+    'save_property': '1',
+    'title': 'Annex Rented Building',
+    'property_type': 'Academic Building',
+    'ownership_type': 'Rented / Leased',
+    'acquisition_source': 'Lease / Rental',
+    'area_qty': '3200',
+    'area_unit': 'বর্গফুট (Sq.Ft)',
+    'monthly_rent': '25000',
+    'landlord_name': 'Haji Rahim',
+})
+check(s_acp2 in (200, 302, 303), 'asset_campus rented building POST succeeds')
+_, acp_list, _ = demo.get('/admin/index.php?page=asset_campus')
+check(b'Waqf Main Plot' in acp_list and b'25,000.00' in acp_list, 'asset_campus lists Waqf own land and 25,000 monthly rent')
+
+_, arm_raw, _ = demo.get('/admin/index.php?page=asset_rooms')
+s_arm1, _, _ = demo.get('/admin/index.php?page=asset_rooms', {
+    'csrf_token': csrf(arm_raw),
+    'save_room': '1',
+    'room_name': 'Nursery',
+    'room_category': 'Class-Named Classroom',
+    'building_floor': 'Ground Floor',
+    'seat_capacity': '35',
+})
+s_arm2, _, _ = demo.get('/admin/index.php?page=asset_rooms', {
+    'csrf_token': csrf(arm_raw),
+    'save_room': '1',
+    'room_name': '101',
+    'room_category': 'Numbered Classroom',
+    'building_floor': '1st Floor',
+    'seat_capacity': '45',
+})
+check(s_arm1 in (200, 302, 303) and s_arm2 in (200, 302, 303), 'asset_rooms creates Class-Named (Nursery) & Numbered (101) rooms')
+rm101_id = int(php(db_head + "echo (int)$pdo->query(\"SELECT id FROM asset_rooms WHERE room_name='101' ORDER BY id DESC LIMIT 1\")->fetchColumn();", service='worker').decode().strip())
+check(rm101_id > 0, 'asset_rooms persisted room 101')
+
+_, ai_qraw, _ = demo.get(f'/admin/index.php?page=asset_items&view=add&room_id={rm101_id}')
+s_aiq, _, _ = demo.get('/admin/index.php?page=asset_items', {
+    'csrf_token': csrf(ai_qraw),
+    'save_item': '1',
+    'name': 'Classroom Bench Set',
+    'category_id': str(cat_id),
+    'quantity': '101',
+    'unit': 'টি (Pcs)',
+    'room_id': str(rm101_id),
+    'location': '101',
+    'unit_cost': '1000',
+    'qty_good': '90',
+    'qty_repair': '7',
+    'qty_damaged': '4',
+    'qty_disposed': '0',
+})
+check(s_aiq in (200, 302, 303), 'asset_items create POST with quality breakdown (90/7/4) succeeds')
+_, arm_after, _ = demo.get('/admin/index.php?page=asset_rooms')
+check(b'Classroom Bench Set' in arm_after and b'90 Good' in arm_after and b'7 Repair' in arm_after and b'4 Damaged' in arm_after,
+      'asset_rooms displays Room 101 asset quality breakdown (90 Good, 7 Repair, 4 Damaged)')
+
+# D) Hostel Staff Assignment, Full Student List Tagging/Filter, Daily Expense & Monthly Statement
+for hpg2 in ['hostel_staff', 'hostel_accounts']:
+    sh2, rh2, _ = demo.get(f'/admin/index.php?page={hpg2}')
+    check(sh2 == 200 and 'পেজটি লোড করতে সমস্যা হয়েছে'.encode('utf-8') not in rh2, f'{hpg2} renders cleanly')
+
+_, hst_raw, _ = demo.get('/admin/index.php?page=hostel_staff')
+s_hst, _, _ = demo.get('/admin/index.php?page=hostel_staff', {
+    'csrf_token': csrf(hst_raw),
+    'save_staff': '1',
+    'building_id': str(bldg_id),
+    'staff_name': 'Maulana Abdur Rahman',
+    'role_title': 'Night Duty Teacher',
+    'duty_shift': 'Night',
+    'phone': '01712345678',
+    'assigned_date': '2026-12-14',
+})
+check(s_hst in (200, 302, 303), 'hostel_staff assign teacher POST succeeds')
+_, hst_after, _ = demo.get('/admin/index.php?page=hostel_staff')
+check(b'Maulana Abdur Rahman' in hst_after, 'hostel_staff displays assigned teacher')
+
+# Student List: mark 2nd student as Hostel student & filter f_hostel=Hostel
+stu2_id = int(php(db_head + f"echo (int)$pdo->query(\"SELECT id FROM students WHERE status='Active' AND is_current=1 AND id != {stu_id} ORDER BY id ASC LIMIT 1\")->fetchColumn();", service='worker').decode().strip())
+_, stl_raw, _ = demo.get('/admin/index.php?page=current_student_list')
+check(b'f_hostel' in stl_raw and b'Total Hostel' in stl_raw, 'current_student_list exposes Hostel filter & Total Hostel counter')
+if stu2_id > 0:
+    s_tog, _, _ = demo.get('/admin/index.php?page=current_student_list', {
+        'csrf_token': csrf(stl_raw),
+        'toggle_hostel_student': '1',
+        'id': str(stu2_id),
+    })
+    check(s_tog in (200, 302, 303), 'current_student_list toggle_hostel_student POST succeeds')
+    is_h = int(php(db_head + f"echo (int)$pdo->query('SELECT is_hostel_student FROM students WHERE id={stu2_id}')->fetchColumn();", service='worker').decode().strip())
+    check(is_h == 1, 'toggle_hostel_student sets students.is_hostel_student = 1')
+
+_, stl_filt, _ = demo.get('/admin/index.php?page=current_student_list&f_hostel=Hostel')
+check(b'Hostel' in stl_filt, 'current_student_list f_hostel=Hostel filter renders cleanly')
+
+# Daily Expense & Monthly Income vs Expense Statement
+_, hexp_raw, _ = demo.get('/admin/index.php?page=hostel_accounts&tab=expenses&month=2026-12')
+s_hexp, _, _ = demo.get('/admin/index.php?page=hostel_accounts&tab=expenses&month=2026-12', {
+    'csrf_token': csrf(hexp_raw),
+    'save_expense': '1',
+    'building_id': str(bldg_id),
+    'expense_date': '2026-12-14',
+    'category': 'Bazar / Groceries (বাজার ও খাদ্য)',
+    'title': 'Rice & Fish Bazar',
+    'amount': '1500',
+    'payment_method': 'Cash',
+})
+check(s_hexp in (200, 302, 303), 'hostel_accounts save_expense POST succeeds')
+_, hmon_raw, _ = demo.get('/admin/index.php?page=hostel_accounts&tab=monthly&month=2026-12')
+check(b'6,000.00' in hmon_raw and b'1,500.00' in hmon_raw and b'4,500.00' in hmon_raw,
+      'hostel_accounts monthly statement computes Income (6,000) - Expense (1,500) = +4,500.00')
+
 print('ALL_ASSET_AND_HOSTEL_TESTS_PASSED')
