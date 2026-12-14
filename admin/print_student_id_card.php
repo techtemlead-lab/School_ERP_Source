@@ -21,8 +21,13 @@ function idc_valid_templates(): array
         'executive_stripe'       => 'Executive Stripe (Bold Accent & Emergency)',
         'royal_crest'            => 'Royal Crest (Gold Trim & Watermark)',
         'minimal_tech'           => 'Minimal Tech (High-Contrast & QR)',
-        'cambridge_campus_badge' => 'Cambridge Smart Badge (Chip + Lanyard)',
-        'madrasah_emerald_crest' => 'Madrasah Emerald Crest (Islamic Arch)',
+        'cambridge_campus_badge'   => 'Cambridge Smart Badge (Chip + Lanyard)',
+        'madrasah_emerald_crest'   => 'Madrasah Emerald Crest (Islamic Arch)',
+        'minimal_gold_frame'       => 'Minimal Gold Frame (Portrait)',
+        'minimal_sidebar_landscape'=> 'Minimal Vertical Ribbon (Landscape)',
+        'minimal_soft_portrait'    => 'Minimal Soft Header (Portrait)',
+        'minimal_clean_landscape'  => 'Minimal Clean Card (Landscape)',
+        'qr_attendance_card'       => 'QR Attendance Card (Portrait Navy)',
     ];
 }
 
@@ -310,6 +315,11 @@ $view = $_GET['view'] ?? 'config';
     $g_validation_date = icv($g['validation_date'] ?? '');
     $g_orientation = ($g['orientation'] ?? 'Portrait') === 'Landscape' ? 'Landscape' : 'Portrait';
     $g_tpl_style = idc_normalize_style($g['template_style'] ?? ($idc_settings['template_style'] ?? 'general'));
+    if (in_array($g_tpl_style, ['minimal_gold_frame', 'minimal_soft_portrait', 'qr_attendance_card'], true)) {
+        $g_orientation = 'Portrait';
+    } elseif (in_array($g_tpl_style, ['minimal_sidebar_landscape', 'minimal_clean_landscape'], true)) {
+        $g_orientation = 'Landscape';
+    }
     $g_sheet_mode = ($g['print_sheet_mode'] ?? ($idc_settings['print_sheet_mode'] ?? 'a4_grid')) === 'pvc_cr80_direct' ? 'pvc_cr80_direct' : 'a4_grid';
     $idc_page_css = dt_page_print_css(
         $g_sheet_mode === 'pvc_cr80_direct' ? ($g_orientation === 'Portrait' ? 'CR80_PORTRAIT' : 'CR80_LANDSCAPE') : 'A4',
@@ -508,6 +518,77 @@ $view = $_GET['view'] ?? 'config';
         .idcard.tpl-madrasah_emerald_crest .photo { border: 1.4pt solid #059669; border-radius: 1.8mm; }
         .idcard.tpl-madrasah_emerald_crest .bottom-bar { background: linear-gradient(90deg, #064e3b, #047857); border-top: 0.7pt solid #d97706; height: 2.1mm; }
 
+        /* --- Design 8: Minimal Gold Frame (Portrait) --- */
+        .idcard.tpl-minimal_gold_frame { border: 1.6pt solid #ca8a04; outline: 0.7pt solid #881337; outline-offset: -1.6mm; background: #fff; }
+        .idcard.tpl-minimal_gold_frame .top-bar, .idcard.tpl-minimal_gold_frame .bottom-bar { display: none; }
+        .idcard.tpl-minimal_gold_frame .mgf-head {
+            margin: 1.4mm 1.4mm 0; padding: 2mm 2.2mm 1.6mm; background: #f7f3eb; border-bottom: 0.6pt solid #ca8a04;
+            text-align: center; position: relative; z-index: 2;
+        }
+        .idcard.tpl-minimal_gold_frame .mgf-inst { font-size: 7.4pt; font-weight: 800; color: #581c28; line-height: 1.15; margin-top: 0.8mm; }
+        .idcard.tpl-minimal_gold_frame .mgf-sub { font-size: 5pt; font-weight: 700; color: #854d0e; letter-spacing: 1.2px; }
+        .idcard.tpl-minimal_gold_frame .photo { border-radius: 50%; width: 15.5mm; height: 15.5mm; border: 1.5pt solid #ca8a04; margin-top: 0.5mm; }
+        .idcard.tpl-minimal_gold_frame .idc-name { border-bottom: 0.5pt solid #d4a348; padding-bottom: 1mm; margin-bottom: 1.2mm; }
+
+        /* --- Design 9: Minimal Vertical Ribbon (Landscape) --- */
+        .idcard.tpl-minimal_sidebar_landscape { border: 0.6pt solid #cbd5e1; background: #fff; flex-direction: row !important; }
+        .idcard.tpl-minimal_sidebar_landscape .top-bar, .idcard.tpl-minimal_sidebar_landscape .bottom-bar { display: none; }
+        .idcard.tpl-minimal_sidebar_landscape .msl-rail {
+            width: 11.5mm; background: #f3ecee; border-right: 1pt solid #881337; display: flex; flex-direction: column;
+            align-items: center; justify-content: space-between; padding: 2.2mm 1mm; flex-shrink: 0; position: relative; z-index: 2;
+        }
+        .idcard.tpl-minimal_sidebar_landscape .msl-dot { width: 4.5mm; height: 4.5mm; border-radius: 50%; background: #881337; }
+        .idcard.tpl-minimal_sidebar_landscape .msl-vtext {
+            writing-mode: vertical-rl; text-orientation: mixed; font-size: 5.5pt; font-weight: 800; color: #881337;
+            letter-spacing: 0.9px; text-transform: uppercase; max-height: 30mm; overflow: hidden;
+        }
+        .idcard.tpl-minimal_sidebar_landscape .msl-main { flex: 1; padding: 2.5mm 3mm; display: flex; flex-direction: column; min-width: 0; }
+        .idcard.tpl-minimal_sidebar_landscape .msl-tag { font-size: 5.5pt; font-weight: 800; color: #881337; letter-spacing: 1px; margin-bottom: 1.2mm; }
+        .idcard.tpl-minimal_sidebar_landscape .content { padding: 0; gap: 2.4mm; }
+        .idcard.tpl-minimal_sidebar_landscape .photo { border-radius: 2mm; width: 14mm; height: 15mm; }
+
+        /* --- Design 10: Minimal Soft Header (Portrait) --- */
+        .idcard.tpl-minimal_soft_portrait { border: 0.6pt solid #cbd5e1; background: #fff; }
+        .idcard.tpl-minimal_soft_portrait .top-bar { display: none; }
+        .idcard.tpl-minimal_soft_portrait .msp-head {
+            background: #f1e9eb; border-bottom: 1.2pt solid #881337; padding: 2mm 2mm 4.5mm; text-align: center; position: relative; z-index: 2;
+        }
+        .idcard.tpl-minimal_soft_portrait .msp-inst { font-size: 7.4pt; font-weight: 800; color: #581c28; line-height: 1.15; margin-top: 0.8mm; }
+        .idcard.tpl-minimal_soft_portrait .msp-sub { font-size: 5pt; font-weight: 700; color: #881337; letter-spacing: 1px; }
+        .idcard.tpl-minimal_soft_portrait .photo {
+            border-radius: 50%; width: 15.5mm; height: 15.5mm; border: 2pt solid #fff; margin-top: -6mm;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.18); position: relative; z-index: 3;
+        }
+        .idcard.tpl-minimal_soft_portrait .bottom-bar { background: #881337; height: 0.8mm; margin: auto 3mm 3mm; border-radius: 99px; }
+
+        /* --- Design 11: Minimal Clean Card (Landscape) --- */
+        .idcard.tpl-minimal_clean_landscape { border: 0.6pt solid #cbd5e1; background: #fff; }
+        .idcard.tpl-minimal_clean_landscape .top-bar { display: none; }
+        .idcard.tpl-minimal_clean_landscape .mcl-head {
+            background: #f3ecee; border-bottom: 1pt solid #881337; padding: 2mm 3mm; display: flex; align-items: center; gap: 2mm; position: relative; z-index: 2;
+        }
+        .idcard.tpl-minimal_clean_landscape .mcl-inst { font-size: 8pt; font-weight: 800; color: #581c28; line-height: 1.1; }
+        .idcard.tpl-minimal_clean_landscape .mcl-sub { font-size: 5.2pt; font-weight: 700; color: #881337; letter-spacing: 0.9px; }
+        .idcard.tpl-minimal_clean_landscape .photo { border-radius: 50%; width: 18mm; height: 18mm; border: 1.2pt solid #a77482; }
+        .idcard.tpl-minimal_clean_landscape .bottom-bar { background: #881337; height: 2mm; }
+
+        /* --- Design 12: QR Attendance Card (Portrait Navy) --- */
+        .idcard.tpl-qr_attendance_card { border: 0.8pt solid #cbd5e1; background: #fff; }
+        .idcard.tpl-qr_attendance_card .top-bar { display: none; }
+        .idcard.tpl-qr_attendance_card .qac-head {
+            background: #eef0f6; border-bottom: 1.2pt solid #312e81; padding: 1.8mm 2.4mm; position: relative; z-index: 2;
+        }
+        .idcard.tpl-qr_attendance_card .qac-inst { font-size: 7.2pt; font-weight: 800; color: #1e1b4b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .idcard.tpl-qr_attendance_card .qac-sub { font-size: 5pt; font-weight: 700; color: #4338ca; letter-spacing: 0.8px; }
+        .idcard.tpl-qr_attendance_card .qac-top { display: flex; align-items: center; gap: 2mm; padding: 1.8mm 2.4mm 1mm; position: relative; z-index: 2; }
+        .idcard.tpl-qr_attendance_card .qac-top .photo { border-radius: 50%; width: 11mm; height: 11mm; border: 1.2pt solid #6366f1; }
+        .idcard.tpl-qr_attendance_card .qac-qr-box {
+            margin: 0.8mm auto 1.4mm; padding: 1.5mm; border: 1pt solid #312e81; border-radius: 2mm; background: #fff;
+            display: inline-flex; flex-direction: column; align-items: center; position: relative; z-index: 2;
+        }
+        .idcard.tpl-qr_attendance_card .qac-qr-lbl { font-size: 4.8pt; font-weight: 800; color: #312e81; letter-spacing: 0.5px; margin-top: 0.8mm; line-height: 1.15; text-align: center; }
+        .idcard.tpl-qr_attendance_card .bottom-bar { background: #312e81; height: 0.9mm; margin: auto 3mm 2.6mm; border-radius: 99px; }
+
         /* --- Back Side & QR --- */
         .idcard.idcard-back .content { flex-direction: column; justify-content: flex-start; text-align: center; padding: 2mm 3mm; gap: 1mm; }
         .idcard.idcard-back .parent-photo-row { display: flex; gap: 2mm; justify-content: center; margin-bottom: 1mm; }
@@ -545,12 +626,93 @@ $view = $_GET['view'] ?? 'config';
                 $pvc_cls = $g_sheet_mode === 'pvc_cr80_direct' ? ' pvc-direct' : '';
             ?>
                 <div class="idcard tpl-<?php echo icv($g_tpl_style); ?><?php echo $g_orientation === 'Portrait' ? ' idcard-portrait' : ''; ?><?php echo $pvc_cls; ?>" style="<?php echo $front_tpl ? "background-image:url('../" . icv($front_tpl['image_path']) . "');" : ''; ?>">
+                    <?php
+                    $idc_photo_box = !empty($st['photo_path'])
+                        ? '<img class="photo" src="../' . icv($st['photo_path']) . '" alt="">'
+                        : '<div class="photo d-flex align-items-center justify-content-center text-muted" style="font-size:7pt;">Photo</div>';
+                    $idc_rows = [];
+                    if ($g_tpl_style !== 'minimal_tech') {
+                        $idc_rows[] = ['ID', $st['student_id']];
+                    }
+                    if ($toggles['show_class_section']) {
+                        $idc_rows[] = ['Class', ($st['class_name'] ?? '-') . (!empty($st['section_name']) ? ' (' . $st['section_name'] . ')' : '')];
+                    }
+                    if ($toggles['show_roll'])   { $idc_rows[] = ['Roll', $st['roll_no']]; }
+                    if ($toggles['show_shift'])  { $idc_rows[] = ['Shift', $st['shift_name'] ?? '-']; }
+                    if ($toggles['show_session']) { $idc_rows[] = ['Session', $st['session_name'] ?? '-']; }
+                    if ($toggles['show_group'] && $st['group_name']) { $idc_rows[] = ['Group', $st['group_name']]; }
+                    if ($toggles['show_dob'] && $st['dob']) { $idc_rows[] = ['DOB', $st['dob']]; }
+                    if ($toggles['show_blood'] && $st['blood_group'] && $g_tpl_style !== 'executive_stripe') {
+                        $idc_rows[] = ['Blood', $st['blood_group']];
+                    }
+                    ?>
+                    <?php if ($g_tpl_style === 'minimal_sidebar_landscape'): ?>
+                        <div class="msl-rail">
+                            <span class="msl-dot"></span>
+                            <div class="msl-vtext"><?php echo icv($inst_name); ?></div>
+                            <span style="font-size:5pt;font-weight:700;color:#881337;">ID</span>
+                        </div>
+                        <div class="msl-main">
+                            <div class="msl-tag">STUDENT ID CARD</div>
+                            <div class="content">
+                                <?php echo $idc_photo_box; ?>
+                                <div class="info">
+                                    <strong class="idc-name"><?php echo icv($st['name_en']); ?></strong>
+                                    <div class="info-table">
+                                        <?php foreach ($idc_rows as $idc_row): ?>
+                                            <div class="idc-row"><div class="idc-label"><?php echo icv($idc_row[0]); ?></div><div class="idc-colon">:</div><div class="idc-value"><?php echo icv($idc_row[1]); ?></div></div>
+                                        <?php endforeach; ?>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    <?php elseif ($g_tpl_style === 'qr_attendance_card'): ?>
+                        <div class="qac-head">
+                            <div class="qac-inst"><?php echo icv($inst_name); ?></div>
+                            <div class="qac-sub">STUDENT ID CARD</div>
+                        </div>
+                        <div class="qac-top">
+                            <?php echo $idc_photo_box; ?>
+                            <div style="min-width:0;flex:1;"><strong style="font-size:7.6pt;color:#0f172a;display:block;line-height:1.15;"><?php echo icv($st['name_en']); ?></strong></div>
+                        </div>
+                        <div class="qac-qr-box">
+                            <?php echo dt_qr_img($qr_payload, 58); ?>
+                            <div class="qac-qr-lbl">SCAN FOR<br>ATTENDANCE</div>
+                        </div>
+                        <div class="content" style="padding:0.5mm 2.8mm;">
+                            <div class="info">
+                                <div class="info-table" style="width:100%;">
+                                    <?php foreach ($idc_rows as $idc_row): ?>
+                                        <div class="idc-row"><div class="idc-label"><?php echo icv($idc_row[0]); ?></div><div class="idc-colon">:</div><div class="idc-value"><?php echo icv($idc_row[1]); ?></div></div>
+                                    <?php endforeach; ?>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="bottom-bar"></div>
+                    <?php else: ?>
                     <div class="top-bar"></div>
                     <?php if ($logo_src !== '' && (in_array($g_tpl_style, ['royal_crest', 'madrasah_emerald_crest'], true) || !$front_tpl)): ?>
                         <img class="idc-watermark" src="<?php echo icv($logo_src); ?>" alt="">
                     <?php endif; ?>
 
-                    <?php if ($g_tpl_style === 'modern_lanyard'): ?>
+                    <?php if ($g_tpl_style === 'minimal_gold_frame'): ?>
+                        <div class="mgf-head">
+                            <?php if ($logo_src !== ''): ?><img src="<?php echo icv($logo_src); ?>" style="height:5mm;width:auto;" alt=""><?php endif; ?>
+                            <div class="mgf-inst"><?php echo icv($inst_name); ?></div>
+                            <div class="mgf-sub">STUDENT ID CARD</div>
+                        </div>
+                    <?php elseif ($g_tpl_style === 'minimal_soft_portrait'): ?>
+                        <div class="msp-head">
+                            <?php if ($logo_src !== ''): ?><img src="<?php echo icv($logo_src); ?>" style="height:5mm;width:auto;" alt=""><?php endif; ?>
+                            <div class="msp-inst"><?php echo icv($inst_name); ?></div>
+                            <div class="msp-sub">STUDENT ID CARD</div>
+                        </div>
+                    <?php elseif ($g_tpl_style === 'minimal_clean_landscape'): ?>
+                        <div class="mcl-head">
+                            <?php if ($logo_src !== ''): ?><img src="<?php echo icv($logo_src); ?>" style="height:6mm;width:auto;border-radius:1mm;background:#fff;padding:0.3mm;" alt=""><?php endif; ?>
+                            <div><div class="mcl-inst"><?php echo icv($inst_name); ?></div><div class="mcl-sub">STUDENT ID CARD</div></div>
+                        </div>
+                    <?php elseif ($g_tpl_style === 'modern_lanyard'): ?>
                         <div class="ml-hero">
                             <div class="ml-inst"><?php echo icv($inst_name); ?></div>
                             <span class="ml-pill">STUDENT ID</span>
@@ -585,30 +747,9 @@ $view = $_GET['view'] ?? 'config';
                     <?php endif; ?>
 
                     <div class="content">
-                        <?php if (!empty($st['photo_path'])): ?>
-                            <img class="photo" src="../<?php echo icv($st['photo_path']); ?>" alt="">
-                        <?php else: ?>
-                            <div class="photo d-flex align-items-center justify-content-center text-muted" style="font-size:7pt;">Photo</div>
-                        <?php endif; ?>
+                        <?php echo $idc_photo_box; ?>
                         <div class="info">
                             <strong class="idc-name"><?php echo icv($st['name_en']); ?></strong>
-                            <?php
-                            $idc_rows = [];
-                            if ($g_tpl_style !== 'minimal_tech') {
-                                $idc_rows[] = ['ID', $st['student_id']];
-                            }
-                            if ($toggles['show_class_section']) {
-                                $idc_rows[] = ['Class', ($st['class_name'] ?? '-') . (!empty($st['section_name']) ? ' (' . $st['section_name'] . ')' : '')];
-                            }
-                            if ($toggles['show_roll'])   { $idc_rows[] = ['Roll', $st['roll_no']]; }
-                            if ($toggles['show_shift'])  { $idc_rows[] = ['Shift', $st['shift_name'] ?? '-']; }
-                            if ($toggles['show_session']) { $idc_rows[] = ['Session', $st['session_name'] ?? '-']; }
-                            if ($toggles['show_group'] && $st['group_name']) { $idc_rows[] = ['Group', $st['group_name']]; }
-                            if ($toggles['show_dob'] && $st['dob']) { $idc_rows[] = ['DOB', $st['dob']]; }
-                            if ($toggles['show_blood'] && $st['blood_group'] && $g_tpl_style !== 'executive_stripe') {
-                                $idc_rows[] = ['Blood', $st['blood_group']];
-                            }
-                            ?>
                             <div class="info-table">
                                 <?php foreach ($idc_rows as $idc_row): ?>
                                     <div class="idc-row">
@@ -635,6 +776,7 @@ $view = $_GET['view'] ?? 'config';
                         <div class="rc-sig-strip"><span class="rc-sig-rule">Principal / Authority</span></div>
                     <?php endif; ?>
                     <div class="bottom-bar"></div>
+                    <?php endif; ?>
                 </div>
             <?php endforeach; ?>
         </div>
@@ -707,7 +849,7 @@ $view = $_GET['view'] ?? 'config';
         </div>
     <?php endif; ?>
 
-    <?php if ($g_show_qr && $students): ?>
+    <?php if (($g_show_qr || $g_tpl_style === 'qr_attendance_card') && $students): ?>
         <?php echo dt_qr_script(); ?>
     <?php endif; ?>
 
