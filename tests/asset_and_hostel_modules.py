@@ -453,4 +453,97 @@ _, hmon_raw, _ = demo.get('/admin/index.php?page=hostel_accounts&tab=monthly&mon
 check(b'6,000.00' in hmon_raw and b'1,500.00' in hmon_raw and b'4,500.00' in hmon_raw,
       'hostel_accounts monthly statement computes Income (6,000) - Expense (1,500) = +4,500.00')
 
+# E) Wave-3 Gap Features & Global UI Polish Checks
+# 1. Asset Check-Out (Temporary Lending) + Check-In Return
+_, chk_raw, _ = demo.get('/admin/index.php?page=asset_transfers&tab=checkouts')
+check(b'save_checkout' in chk_raw, 'asset_transfers tab=checkouts renders lending form')
+s_chk, _, _ = demo.get('/admin/index.php?page=asset_transfers&tab=checkouts', {
+    'csrf_token': csrf(chk_raw),
+    'save_checkout': '1',
+    'asset_id': str(asset_id),
+    'borrower_type': 'Teacher',
+    'borrower_name': 'Kamrul Hasan Lecturer',
+    'borrower_phone': '01755000001',
+    'quantity': '1',
+    'checkout_date': '2026-12-14',
+    'expected_return_date': '2026-12-20',
+    'notes': 'Seminar Room Event',
+})
+check(s_chk in (200, 302, 303), 'asset_transfers save_checkout POST succeeds')
+chk_id = int(php(db_head + "echo (int)$pdo->query(\"SELECT id FROM asset_checkouts WHERE borrower_name='Kamrul Hasan Lecturer' ORDER BY id DESC LIMIT 1\")->fetchColumn();", service='worker').decode().strip())
+check(chk_id > 0, 'asset_checkouts row persisted in DB')
+_, chk_list, _ = demo.get('/admin/index.php?page=asset_transfers&tab=checkouts')
+check(b'Kamrul Hasan Lecturer' in chk_list and b'Checked Out' in chk_list, 'asset checkouts list displays Checked Out record')
+s_ret, _, _ = demo.get('/admin/index.php?page=asset_transfers&tab=checkouts', {
+    'csrf_token': csrf(chk_list),
+    'return_checkout': '1',
+    'id': str(chk_id),
+    'return_condition': 'Good',
+})
+check(s_ret in (200, 302, 303), 'asset return_checkout POST succeeds')
+chk_st = php(db_head + f"echo $pdo->query('SELECT status FROM asset_checkouts WHERE id={chk_id}')->fetchColumn();", service='worker').decode().strip()
+check(chk_st == 'Returned', 'asset_checkouts status updates to Returned')
+
+# 2. AMC & Insurance Coverage + Dashboard Renewal Alerts
+php(db_head + f"$pdo->exec(\"UPDATE asset_items SET amc_provider='TechCare Ltd', amc_expiry=DATE_ADD(CURDATE(), INTERVAL 10 DAY), insurance_policy_no='POL-9988', insurance_expiry=DATE_ADD(CURDATE(), INTERVAL 15 DAY) WHERE id={asset_id}\");", service='worker')
+_, dsh_ren, _ = demo.get('/admin/index.php?page=asset_dashboard')
+check(b'Renewals' in dsh_ren and b'AMC:' in dsh_ren and b'Insurance:' in dsh_ren, 'asset_dashboard shows AMC & Insurance renewal alerts')
+check(b'Plus Jakarta Sans' in dsh_ren and b'appearance: none' in dsh_ren, 'global UI typography & select appearance polish rendered on admin shell')
+
+# 3. Audit Barcode Scanner & Discrepancy Filter
+aud_id = int(php(db_head + "echo (int)$pdo->query('SELECT id FROM asset_audits ORDER BY id DESC LIMIT 1')->fetchColumn();", service='worker').decode().strip())
+_, aud_sheet, _ = demo.get(f'/admin/index.php?page=asset_audit&tab=audits&audit_id={aud_id}')
+check(b'aaScanInput' in aud_sheet and b'aaDiscrepancyOnly' in aud_sheet, 'asset_audit renders scanner lookup & discrepancy filter')
+
+# 4. Hostel Maintenance & Complaints Desk + Defaulters View
+_, cmp_raw, _ = demo.get('/admin/index.php?page=hostel_gatepass&tab=complaints')
+check(b'save_complaint' in cmp_raw, 'hostel_gatepass tab=complaints renders maintenance desk')
+s_cmp, _, _ = demo.get('/admin/index.php?page=hostel_gatepass&tab=complaints', {
+    'csrf_token': csrf(cmp_raw),
+    'save_complaint': '1',
+    'student_id': str(stu_id),
+    'category': 'Electrical',
+    'priority': 'High',
+    'subject': 'Ceiling Fan Noise in Room 101',
+    'description': 'Bearing making loud sound at night',
+    'assigned_to': 'Electrician Rafiq',
+})
+check(s_cmp in (200, 302, 303), 'hostel_gatepass save_complaint POST succeeds')
+cmp_id = int(php(db_head + "echo (int)$pdo->query(\"SELECT id FROM hostel_complaints WHERE subject='Ceiling Fan Noise in Room 101' ORDER BY id DESC LIMIT 1\")->fetchColumn();", service='worker').decode().strip())
+check(cmp_id > 0, 'hostel_complaints ticket persisted in DB')
+_, cmp_list, _ = demo.get('/admin/index.php?page=hostel_gatepass&tab=complaints')
+s_upd_cmp, _, _ = demo.get('/admin/index.php?page=hostel_gatepass&tab=complaints', {
+    'csrf_token': csrf(cmp_list),
+    'update_complaint': '1',
+    'id': str(cmp_id),
+    'status': 'Resolved',
+    'assigned_to': 'Electrician Rafiq',
+    'resolution_note': 'Replaced capacitor & oiled bearing',
+})
+check(s_upd_cmp in (200, 302, 303), 'hostel_gatepass update_complaint POST succeeds')
+_, cmp_res, _ = demo.get('/admin/index.php?page=hostel_gatepass&tab=complaints&cmp_status=Resolved')
+check(b'Ceiling Fan Noise in Room 101' in cmp_res and b'Replaced capacitor' in cmp_res, 'hostel_complaints filter shows Resolved ticket & note')
+
+_, hdef_raw, _ = demo.get('/admin/index.php?page=hostel_fees&month=2026-12&status=defaulters')
+check(b'Defaulters' in hdef_raw, 'hostel_fees status=defaulters filter renders cleanly')
+
+# 5. Hostel Vacate with Caution Deposit Settlement & Printable Clearance Slip
+cur_alloc_id = int(php(db_head + f"echo (int)$pdo->query(\"SELECT id FROM hostel_allocations WHERE student_id={stu_id} AND status='Active' ORDER BY id DESC LIMIT 1\")->fetchColumn();", service='worker').decode().strip())
+_, hal_cur, _ = demo.get('/admin/index.php?page=hostel_allocations')
+s_vac, _, _ = demo.get('/admin/index.php?page=hostel_allocations', {
+    'csrf_token': csrf(hal_cur),
+    'vacate_bed': '1',
+    'allocation_id': str(cur_alloc_id),
+    'damage_deduction': '500',
+    'deposit_refunded': '4500',
+    'refund_note': 'Keys returned cleanly',
+})
+check(s_vac in (200, 302, 303), 'hostel vacate_bed with deposit settlement POST succeeds')
+_, clr_raw, _ = demo.get(f'/admin/index.php?page=hostel_allocations&print_clearance={cur_alloc_id}')
+check(b'Hostel Clearance' in clr_raw and b'4,500.00' in clr_raw and b'500.00' in clr_raw, 'hostel print_clearance renders deposit settlement slip')
+
+# 6. Demo draft fix present in assets/demo-session.js
+_, djs_raw, _ = demo.get('/assets/demo-session.js')
+check(b'noDraft' in djs_raw, 'assets/demo-session.js skips empty/noDraft action forms')
+
 print('ALL_ASSET_AND_HOSTEL_TESTS_PASSED')
