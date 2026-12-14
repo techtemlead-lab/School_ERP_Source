@@ -10,10 +10,12 @@ if (!function_exists('sc_seat_templates')) {
     function sc_seat_templates(): array
     {
         return [
-            'modern_card'    => 'Modern Card (Default 2×4)',
-            'ribbon_10up'    => 'Ribbon Compact (2×5 — 10 Cards/Page)',
-            'bench_bold_8up' => 'Bench Bold Desk Label (2×4 — 8 Cards/Page)',
-            'room_matrix'    => 'Notice-Board Room Matrix',
+            'modern_card'          => 'Modern Card (Default 2×4)',
+            'ribbon_10up'          => 'Ribbon Compact (2×5 — 10 Cards/Page)',
+            'bench_bold_8up'       => 'Bench Bold Desk Label (2×4 — 8 Cards/Page)',
+            'room_matrix'          => 'Notice-Board Room Matrix',
+            'modern_emerald_8up'   => 'Modern Emerald Seat Card (2×4 — 8 Cards/Page)',
+            'modern_emerald_roster'=> 'Modern Emerald Room Roster (3-Column)',
         ];
     }
 }
@@ -31,7 +33,7 @@ if (!function_exists('sc_css')) {
     function sc_css(string $template = 'modern_card'): string
     {
         $tpl = sc_normalize_seat_template($template);
-        $page_css = $tpl === 'room_matrix'
+        $page_css = in_array($tpl, ['room_matrix', 'modern_emerald_roster'], true)
             ? '@page { size: A4 portrait; margin: 8mm 8mm 14mm 8mm; }'
             : '@page { size: A4 portrait; margin: 0; }';
         $css = '<style>' . "\n" . $page_css . "\n" . <<<'CSS'
@@ -238,6 +240,59 @@ if (!function_exists('sc_css')) {
 .sc-grid.sc-gray .seatcard .sc-photo,
 .sc-pages-wrap.sc-gray .sc-rib-photo,
 .sc-pages-wrap.sc-gray .sc-bench-photo { border-color: #374151 !important; }
+
+/* ====== Modern Emerald Seat Card (2x4 = 8 Cards/Page) ====== */
+.sc-me-card {
+    width: 95mm; height: 67.5mm; box-sizing: border-box; background: #ffffff;
+    border: 1.5px solid #14533c; border-radius: 9px; padding: 7px 9px;
+    display: flex; flex-direction: column; font-family: 'Segoe UI', 'Noto Sans Bengali', Arial, sans-serif; color: #0f172a;
+    overflow: hidden; page-break-inside: avoid; break-inside: avoid; text-align: left;
+}
+.sc-me-head {
+    background: #edf5f1; border-bottom: 1.5px solid #14533c; border-radius: 6px; padding: 5px 8px;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px;
+}
+.sc-me-logo { width: 26px; height: 26px; border-radius: 6px; background: #fff; border: 1px solid #cfe0d6; display: flex; align-items: center; justify-content: center; overflow: hidden; flex: 0 0 26px; }
+.sc-me-logo img { width: 100%; height: 100%; object-fit: contain; }
+.sc-me-inst { font-size: 10px; font-weight: 800; color: #0f3f2d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc-me-addr { font-size: 7.5px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc-me-tag { font-size: 7.8px; font-weight: 800; color: #14533c; letter-spacing: .3px; white-space: nowrap; }
+.sc-me-exam {
+    background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 3px 7px;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 8.5px; margin-bottom: 6px;
+}
+.sc-me-body { display: flex; align-items: center; gap: 7px; flex: 1 1 auto; }
+.sc-me-init {
+    width: 40px; height: 40px; border-radius: 50%; background: #edf5f1; color: #14533c; border: 1px solid #cfe0d6;
+    display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; flex: 0 0 40px; overflow: hidden;
+}
+.sc-me-init img { width: 100%; height: 100%; object-fit: cover; }
+.sc-me-stu { flex: 1.1; border: 1px solid #e2e8f0; border-radius: 6px; padding: 5px 7px; min-width: 0; }
+.sc-me-stu .lbl { font-size: 7px; color: #64748b; text-transform: uppercase; font-weight: 700; }
+.sc-me-stu .roll { font-size: 14px; font-weight: 800; color: #0f172a; line-height: 1.1; margin-bottom: 2px; }
+.sc-me-stu .nm { font-size: 9px; font-weight: 700; color: #1e293b; line-height: 1.2; }
+.sc-me-seat { flex: 0.9; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 5px 7px; text-align: center; }
+.sc-me-seat .lbl { font-size: 7.5px; color: #64748b; }
+.sc-me-seat .rm { font-size: 11px; font-weight: 800; color: #0f172a; margin-bottom: 2px; }
+.sc-me-seat .num { font-size: 16px; font-weight: 800; color: #14533c; line-height: 1.05; }
+
+/* ====== Modern Emerald Room Roster (3-Col) ====== */
+.sc-er-block {
+    background: #ffffff; border: 1.4px solid #cbd9d1; border-radius: 10px; padding: 12px 14px;
+    font-family: 'Segoe UI', 'Noto Sans Bengali', Arial, sans-serif; color: #0f172a; page-break-inside: avoid; break-inside: avoid;
+}
+.sc-er-head {
+    background: #edf5f1; border-radius: 8px; padding: 9px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px;
+}
+.sc-er-room-bar {
+    background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px 10px;
+    display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; color: #0f3f2d; margin-bottom: 6px;
+}
+.sc-er-grid3 {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px 10px; font-size: 10px;
+    border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 8px; background: #fff;
+}
+.sc-er-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 3px; border-bottom: 1px solid #f1f5f9; }
 </style>
 CSS;
         return $css;
@@ -431,6 +486,73 @@ if (!function_exists('sc_render_seat_plan')) {
         $tpl = sc_normalize_seat_template($opts['template'] ?? 'modern_card');
         $gray = (($opts['color_mode'] ?? 'color') === 'grayscale');
         $gray_cls = $gray ? ' sc-gray' : '';
+        if ($tpl === 'modern_emerald_8up') {
+            $html = '<div class="sc-pages-wrap' . $gray_cls . '">';
+            foreach (array_chunk($cards, 8) as $chunk) {
+                $html .= '<div class="sc-page-8up">';
+                foreach ($chunk as $idx => $c) {
+                    $inst = trim((string) ($c['institute'] ?? ''));
+                    $addr = trim((string) ($c['address'] ?? ''));
+                    $logo = !empty($c['logo']) ? ac_asset_url($c['logo']) : '';
+                    $ph = !empty($c['show_photo']) && !empty($c['photo']) ? ac_asset_url($c['photo']) : '';
+                    $nm = trim((string) ($c['name'] ?? 'Student'));
+                    $init = mb_strtoupper(mb_substr($nm, 0, 2));
+                    $term = trim((string) ($c['term'] ?? ''));
+                    $cls_sec = trim(implode(' · ', array_filter([trim((string) ($c['class'] ?? '')), trim((string) ($c['section'] ?? ''))])));
+                    $rm = trim((string) ($c['room'] ?? '')) ?: 'TBA';
+                    $seat = trim((string) ($c['seat_no'] ?? ($c['bench'] ?? ($idx + 1))));
+                    $html .= '<div class="sc-me-card">'
+                        . '<div class="sc-me-head">'
+                        . '<div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">'
+                        . '<div class="sc-me-logo">' . ($logo !== '' ? '<img src="' . sc_e($logo) . '" alt="">' : '<span style="font-weight:800;color:#14533c;font-size:10px;">' . sc_e(mb_substr($inst ?: 'S', 0, 1)) . '</span>') . '</div>'
+                        . '<div style="min-width:0;"><div class="sc-me-inst">' . sc_e($inst ?: 'School') . '</div>' . ($addr !== '' ? '<div class="sc-me-addr">' . sc_e($addr) . '</div>' : '') . '</div>'
+                        . '</div>'
+                        . '<div class="sc-me-tag">EXAM SEAT CARD</div>'
+                        . '</div>'
+                        . '<div class="sc-me-exam"><strong style="color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' . sc_e($term ?: 'Examination') . '</strong><span style="color:#475569;white-space:nowrap;">' . sc_e($cls_sec) . '</span></div>'
+                        . '<div class="sc-me-body">'
+                        . '<div class="sc-me-init">' . ($ph !== '' ? '<img src="' . sc_e($ph) . '" alt="">' : sc_e($init)) . '</div>'
+                        . '<div class="sc-me-stu"><div class="lbl">ROLL</div><div class="roll">' . sc_e(($c['roll'] ?? '') ?: '—') . '</div><div class="lbl">NAME</div><div class="nm">' . sc_e($nm) . '</div></div>'
+                        . '<div class="sc-me-seat"><div class="lbl">Room</div><div class="rm">' . sc_e($rm) . '</div><div class="lbl">Seat</div><div class="num">' . sc_e($seat) . '</div></div>'
+                        . '</div></div>';
+                }
+                $html .= '</div>';
+            }
+            return $html . '</div>';
+        }
+        if ($tpl === 'modern_emerald_roster') {
+            $groups = [];
+            foreach ($cards as $c) {
+                $rk = trim((string) ($c['room'] ?? ''));
+                $groups[$rk !== '' ? $rk : 'General Room'][] = $c;
+            }
+            $first = $cards[0] ?? [];
+            $inst = trim((string) ($opts['institute'] ?? ($first['institute'] ?? '')));
+            $logo = ac_asset_url($opts['logo'] ?? ($first['logo'] ?? ''));
+            $term = trim((string) ($opts['term'] ?? ($first['term'] ?? '')));
+            $year = trim((string) ($opts['year'] ?? ($first['year'] ?? '')));
+            $school_pow = !array_key_exists('show_powered_by', $opts) || !empty($opts['show_powered_by']);
+            $html = '<div class="sc-matrix-wrap' . $gray_cls . '"><div class="sc-er-block">'
+                . '<div class="sc-er-head">'
+                . '<div style="display:flex;align-items:center;gap:10px;">'
+                . ($logo !== '' ? '<img src="' . sc_e($logo) . '" style="max-height:40px;max-width:40px;border-radius:6px;">' : '')
+                . '<div><h5 style="margin:0;font-weight:800;color:#0f3f2d;">' . sc_e($inst) . '</h5>'
+                . '<small style="color:#475569;font-weight:600;">Exam Seat Plan — ' . sc_e($term) . ($year !== '' ? ' · ' . sc_e($year) : '') . '</small></div>'
+                . '</div>'
+                . '<div style="font-size:11px;font-weight:700;color:#0f3f2d;">Students: ' . count($cards) . ' · Rooms: ' . count($groups) . '</div>'
+                . '</div>';
+            foreach ($groups as $rname => $list) {
+                $html .= '<div class="sc-er-room-bar"><span>Room: ' . sc_e($rname) . '</span><span>Seat 1–' . count($list) . ' (' . count($list) . ')</span></div>'
+                    . '<div class="sc-er-grid3">';
+                foreach ($list as $idx => $c) {
+                    $seat = trim((string) ($c['seat_no'] ?? ($idx + 1)));
+                    $html .= '<div class="sc-er-item"><strong style="color:#14533c;">#' . sc_e($seat) . '</strong> · <strong>' . sc_e(($c['roll'] ?? '') ?: '—') . '</strong> — ' . sc_e($c['name'] ?? '') . '</div>';
+                }
+                $html .= '</div><div style="height:8px;"></div>';
+            }
+            $html .= '<div style="margin-top:6px;">' . erp_render_powered_by_block(['surface' => 'seat_plan', 'school_pref' => $school_pow, 'size' => 'full', 'align' => 'center']) . '</div></div></div>';
+            return $html;
+        }
         if ($tpl === 'ribbon_10up') {
             $html = '<div class="sc-pages-wrap' . $gray_cls . '">';
             foreach (array_chunk($cards, 10) as $chunk) {
@@ -965,15 +1087,17 @@ if (!function_exists('ac_layout_labels')) {
     function ac_layout_labels(): array
     {
         return [
-            '1full_modern'    => '১ টা / পাতা — টেম্পলেট ২ (Modern Routine & QR)',
-            '1full_classic'   => '১ টা / পাতা — টেম্পলেট ১ (Classic Official Grid)',
-            '2ornate_filigree'=> '২ টা / পাতা — Ornate Filigree & Subjects (Heritage)',
-            '2modern_qr'      => '২ টা / পাতা — Modern Executive (Routine & QR)',
-            '2half'           => '২ টা / পাতা — Half Page',
-            '3rect'           => '৩ টা / পাতা — Rectangular',
-            '4rect'           => '৪ টা / পাতা — Rectangular',
-            '4sq'             => '৪ টা / পাতা — Square',
-            'custom'          => 'Custom Layout (নিজে সাইজ ও অপশন বসাব)',
+            '1full_modern'            => '১ টা / পাতা — টেম্পলেট ২ (Modern Routine & QR)',
+            '1full_classic'           => '১ টা / পাতা — টেম্পলেট ১ (Classic Official Grid)',
+            'modern_emerald_detailed' => '১ টা / পাতা — Modern Emerald Detailed (Routine & QR)',
+            'modern_emerald_minimal'  => '২ টা / পাতা — Modern Emerald Minimal (Compact)',
+            '2ornate_filigree'        => '২ টা / পাতা — Ornate Filigree & Subjects (Heritage)',
+            '2modern_qr'              => '২ টা / পাতা — Modern Executive (Routine & QR)',
+            '2half'                   => '২ টা / পাতা — Half Page',
+            '3rect'                   => '৩ টা / পাতা — Rectangular',
+            '4rect'                   => '৪ টা / পাতা — Rectangular',
+            '4sq'                     => '৪ টা / পাতা — Square',
+            'custom'                  => 'Custom Layout (নিজে সাইজ ও অপশন বসাব)',
         ];
     }
 }
@@ -985,7 +1109,7 @@ if (!function_exists('ac_normalize_layout_key')) {
         if ($l === '1full') {
             return trim((string) ($full_template ?? 'modern')) === 'classic' ? '1full_classic' : '1full_modern';
         }
-        $valid = ['1full_modern', '1full_classic', '2ornate_filigree', '2modern_qr', '2half', '3rect', '4rect', '4sq', 'custom'];
+        $valid = ['1full_modern', '1full_classic', 'modern_emerald_detailed', 'modern_emerald_minimal', '2ornate_filigree', '2modern_qr', '2half', '3rect', '4rect', '4sq', 'custom'];
         return in_array($l, $valid, true) ? $l : '1full_modern';
     }
 }
@@ -1594,14 +1718,16 @@ if (!function_exists('ac_layout')) {
     function ac_layout(array $in = []): array
     {
         $presets = [
-            '1full_modern'     => ['portrait', 193, 278],
-            '1full_classic'    => ['portrait', 193, 278],
-            '2ornate_filigree' => ['portrait', 194, 132],
-            '2modern_qr'       => ['portrait', 194, 132],
-            '2half'            => ['portrait', 193, 118],
-            '3rect'            => ['portrait', 194, 90],
-            '4rect'            => ['portrait', 94, 135],
-            '4sq'              => ['portrait', 94, 94],
+            '1full_modern'            => ['portrait', 193, 278],
+            '1full_classic'           => ['portrait', 193, 278],
+            'modern_emerald_detailed' => ['portrait', 193, 278],
+            'modern_emerald_minimal'  => ['portrait', 194, 132],
+            '2ornate_filigree'        => ['portrait', 194, 132],
+            '2modern_qr'              => ['portrait', 194, 132],
+            '2half'                   => ['portrait', 193, 118],
+            '3rect'                   => ['portrait', 194, 90],
+            '4rect'                   => ['portrait', 94, 135],
+            '4sq'                     => ['portrait', 94, 94],
         ];
         $preset = ac_normalize_layout_key((string) ($in['preset'] ?? '1full_modern'), (string) ($in['full_template'] ?? 'modern'));
         if ($preset === 'custom') {
@@ -1613,7 +1739,7 @@ if (!function_exists('ac_layout')) {
             [$ori, $w, $h] = $presets[$preset];
             if ($preset === '2half') {
                 $gap = 28.0;
-            } elseif ($preset === '2ornate_filigree' || $preset === '2modern_qr') {
+            } elseif (in_array($preset, ['2ornate_filigree', '2modern_qr', 'modern_emerald_minimal'], true)) {
                 $gap = 10.0;
             } else {
                 $gap = 4.0;
@@ -1633,8 +1759,8 @@ if (!function_exists('ac_layout')) {
 
         $margin_in = (string) ($in['margin'] ?? 'normal');
         $margin = in_array($margin_in, ['normal', 'narrow', 'wide', 'none'], true) ? $margin_in : 'normal';
-        $is_2up = in_array($preset, ['2ornate_filigree', '2modern_qr'], true);
-        if ($preset === '1full_modern') {
+        $is_2up = in_array($preset, ['2ornate_filigree', '2modern_qr', 'modern_emerald_minimal'], true);
+        if (in_array($preset, ['1full_modern', 'modern_emerald_detailed'], true)) {
             $margin_map = [
                 'normal' => [16, 16],
                 'narrow' => [10, 10],
@@ -1661,7 +1787,7 @@ if (!function_exists('ac_layout')) {
         $pw = max(60.0, $page_w - 2 * $margin_x);
         // Subtract 2.0mm print safety buffer so exact grid height never overflows A4/Letter/Legal onto a blank extra page
         $ph = max(60.0, $page_h - 2 * $margin_y - 2.0);
-        if ($preset === '1full_modern') {
+        if (in_array($preset, ['1full_modern', 'modern_emerald_detailed'], true)) {
             $w = $pw;
             $h = $ph;
         } elseif ($preset === '2half') {
@@ -2251,13 +2377,44 @@ if (!function_exists('ac_css')) {
 .ac-pages.ac-gray .admit-m2 .am2-head { background: #fff !important; color: #111827 !important; border-bottom: 1.5px solid #111827; }
 .ac-pages.ac-gray .admit-m2 .am2-badge,
 .ac-pages.ac-gray .admit-ornate .dt-ribbon-pill { background: #1f2937 !important; color: #fff !important; }
+
+/* ====== Modern Emerald Detailed & Minimal Admit Cards ====== */
+.admit-me-card {
+    width: 100%; height: 100%; background: #ffffff; border: 1.5px solid #14533c; border-radius: 10px;
+    padding: 12px 14px 10px; box-sizing: border-box; display: flex; flex-direction: column;
+    font-family: 'Segoe UI', 'Noto Sans Bengali', Arial, sans-serif; color: #0f172a; text-align: left;
+}
+.admit-me-head {
+    background: #edf5f1; border-bottom: 1.5px solid #14533c; border-radius: 8px; padding: 8px 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px;
+}
+.admit-me-logo { width: 42px; height: 42px; border-radius: 8px; background: #fff; border: 1px solid #cfe0d6; display: flex; align-items: center; justify-content: center; overflow: hidden; flex: 0 0 42px; }
+.admit-me-logo img { width: 100%; height: 100%; object-fit: contain; }
+.admit-me-stu {
+    background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 9px 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 9px;
+}
+.admit-me-photo { width: 58px; height: 70px; border: 1px dashed #94a3b8; border-radius: 6px; background: #fff; display: flex; align-items: center; justify-content: center; font-size: 9px; color: #64748b; flex: 0 0 58px; overflow: hidden; }
+.admit-me-photo img { width: 100%; height: 100%; object-fit: cover; }
+.admit-me-fields { flex: 1; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px 10px; font-size: 10.5px; }
+.admit-me-fields span { display: block; font-size: 8.5px; color: #64748b; }
+.admit-me-fields strong { display: block; font-size: 11px; color: #0f172a; line-height: 1.25; }
+.admit-me-qr { width: 66px; text-align: center; flex: 0 0 66px; }
+.admit-me-qr .ad-qr { width: 58px; height: 58px; margin: 0 auto; border: 1px solid #14533c; padding: 2px; border-radius: 5px; background: #fff; }
+.admit-me-qr .ad-qr canvas, .admit-me-qr .ad-qr img { width: 100% !important; height: 100% !important; }
+.admit-me-rt { width: 100%; border-collapse: collapse; font-size: 10px; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; margin-bottom: 10px; }
+.admit-me-rt th { background: #edf5f1; color: #0f3f2d; padding: 4px 7px; border-bottom: 1px solid #cbd5e1; text-align: left; font-weight: 700; }
+.admit-me-rt td { padding: 3.5px 7px; border-bottom: 1px solid #f1f5f9; }
+.admit-me-instr { background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 7px 11px; font-size: 9.5px; color: #475569; margin-bottom: 10px; }
+.admit-me-sigs { margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; font-size: 10px; color: #475569; padding-top: 8px; }
+.admit-me-foot { margin-top: 6px; padding-top: 4px; border-top: 1px solid #e2e8f0; }
 </style>
 CSS;
         $my = (float) ($L['my'] ?? 8);
         $mx = (float) ($L['mx'] ?? 8);
         $paper = in_array($L['paper'] ?? 'A4', ['A4', 'Letter', 'Legal'], true) ? (string) $L['paper'] : 'A4';
         $page = '@page { size: ' . $paper . ' ' . $L['ori'] . '; margin: 0; }';
-        $page_pad = in_array($L['preset'], ['2half', '1full_modern', '2ornate_filigree', '2modern_qr'], true)
+        $page_pad = in_array($L['preset'], ['2half', '1full_modern', 'modern_emerald_detailed', 'modern_emerald_minimal', '2ornate_filigree', '2modern_qr'], true)
             ? 'padding: ' . $my . 'mm ' . $mx . 'mm; width: fit-content; background: #fff;'
             : '';
         $dyn  = '.ac-page { grid-template-columns: repeat(' . (int) $L['cols'] . ', ' . $L['w'] . 'mm); gap: ' . (float) $L['gap'] . 'mm;' . $page_pad . ' }'
@@ -3396,6 +3553,124 @@ if (!function_exists('ac_card')) {
         $L = $d['layout'] ?? ac_layout();
         $S = ac_cfg($d);
         $preset = ac_normalize_layout_key((string) ($L['preset'] ?? ''), (string) ($S['full_template'] ?? 'modern'));
+        if (in_array($preset, ['modern_emerald_detailed', 'modern_emerald_minimal'], true)) {
+            $is_min = ($preset === 'modern_emerald_minimal');
+            $admit_type = ac_normalize_type($d['admit_type'] ?? ($S['admit_type'] ?? 'general'));
+            $is_admission = ($admit_type === 'admission');
+            $H = ac_resolve_header($d, $S);
+            $inst = $H['inst'];
+            $logo = !empty($S['show_logo']) ? $H['logo'] : '';
+            $photo = !empty($S['show_photo']) ? ac_asset_url($d['photo'] ?? '') : '';
+            $term = trim((string) ($d['term'] ?? ''));
+            $part = trim((string) ($d['part'] ?? ''));
+            $session = trim((string) ($d['session'] ?? '')) ?: trim((string) ($d['year'] ?? ''));
+            $cls_sec = trim(implode(' · ', array_filter([trim((string) ($d['class'] ?? '')), trim((string) ($d['section'] ?? ''))])));
+            $exam_line = trim($term . ($part !== '' ? ' (' . $part . ')' : ''), ' ') . ($cls_sec !== '' ? ' — ' . $cls_sec : '');
+            $contact = implode(' · ', array_filter([
+                (!empty($S['show_address']) && $H['address'] !== '') ? $H['address'] : '',
+                (!empty($S['show_phone']) && $H['phone'] !== '') ? $H['phone'] : '',
+            ]));
+            $qr_id = trim((string) ($d['qr_id'] ?? '')) ?: ('acqr-me-' . ($is_min ? 'min' : 'det'));
+            $stu_id_str = trim((string) ($d['student_id'] ?? ($d['roll'] ?? '0')));
+            $vcode = 'ERP-' . strtoupper(substr(hash('sha1', $stu_id_str . '|' . $term), 0, 4)) . '-' . strtoupper(substr(hash('sha1', $inst . '|' . $stu_id_str), 0, 4));
+            $qr_payload = '[VERIFIED] ' . $vcode . "\n" . $inst . "\nID: " . $stu_id_str . "\nRoll: " . trim((string) ($d['roll'] ?? ''));
+            $routine_rows = (!$is_min && !$is_admission && is_array($d['routine_rows'] ?? null)) ? $d['routine_rows'] : [];
+            $date_span = trim((string) ($d['exam_date'] ?? ''));
+            if ($date_span === '' && $routine_rows) {
+                $first_d = trim((string) ($routine_rows[0]['date'] ?? ''));
+                $last_d  = trim((string) ($routine_rows[count($routine_rows) - 1]['date'] ?? ''));
+                $date_span = ($first_d && $last_d && $first_d !== $last_d) ? ($first_d . ' → ' . $last_d) : ($first_d ?: $last_d);
+            }
+            $instr = is_array($d['instructions'] ?? null) ? $d['instructions'] : ac_default_instructions($admit_type);
+            $rules_lines = array_values(array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', trim((string) ($instr['rules_text'] ?? ''))) ?: [])));
+            $school_pow = !isset($S['show_powered_by']) || !empty($S['show_powered_by']);
+            ob_start(); ?>
+            <div class="ac-cell <?php echo $is_min ? 'ac-cell-2up' : 'ac-cell-full'; ?>">
+                <div class="admit-me-card">
+                    <div class="admit-me-head">
+                        <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+                            <?php if (!empty($S['show_logo'])): ?>
+                            <div class="admit-me-logo">
+                                <?php if ($logo !== ''): ?><img src="<?php echo sc_e($logo); ?>" alt="Logo">
+                                <?php else: ?><strong style="color:#14533c;"><?php echo sc_e(mb_substr($inst ?: 'S', 0, 1)); ?></strong><?php endif; ?>
+                            </div>
+                            <?php endif; ?>
+                            <div style="min-width:0;">
+                                <div style="font-size:14.5px;font-weight:800;color:#0f3f2d;line-height:1.15;"><?php echo sc_e($inst); ?></div>
+                                <?php if ($contact !== ''): ?><div style="font-size:9.5px;color:#475569;margin-top:2px;"><?php echo sc_e($contact); ?></div><?php endif; ?>
+                            </div>
+                        </div>
+                        <div style="text-align:right;white-space:nowrap;">
+                            <div style="font-size:11.5px;font-weight:800;color:#0f3f2d;"><?php echo sc_e($H['card_title']); ?></div>
+                            <div style="font-size:9.5px;color:#14533c;font-weight:600;"><?php echo $is_min ? 'Minimal' : 'Detailed'; ?></div>
+                        </div>
+                    </div>
+
+                    <div style="font-size:12px;font-weight:800;color:#14533c;margin-bottom:8px;"><?php echo sc_e($exam_line); ?></div>
+
+                    <div class="admit-me-stu">
+                        <?php if (!empty($S['show_photo'])): ?>
+                        <div class="admit-me-photo">
+                            <?php if ($photo !== ''): ?><img src="<?php echo sc_e($photo); ?>" alt="Photo"><?php else: ?>Photo<?php endif; ?>
+                        </div>
+                        <?php endif; ?>
+                        <div class="admit-me-fields">
+                            <div><span>Roll</span><strong><?php echo sc_e(trim((string) ($d['roll'] ?? '')) ?: '—'); ?></strong></div>
+                            <div><span>Name</span><strong><?php echo sc_e(trim((string) ($d['name'] ?? '')) ?: '—'); ?></strong></div>
+                            <div><span>Class</span><strong><?php echo sc_e(trim((string) ($d['class'] ?? '')) ?: '—'); ?></strong></div>
+                            <div><span>Section</span><strong><?php echo sc_e(trim((string) ($d['section'] ?? '')) ?: '—'); ?></strong></div>
+                            <div><span>Student ID</span><strong><?php echo sc_e($stu_id_str ?: '—'); ?></strong></div>
+                        </div>
+                        <?php if (!empty($S['show_qr'])): ?>
+                        <div class="admit-me-qr">
+                            <div class="ad-qr" id="<?php echo sc_e($qr_id); ?>" data-qr="<?php echo sc_e($qr_payload); ?>"></div>
+                            <div style="font-size:7.5px;font-weight:800;color:#0f3f2d;margin-top:2px;"><?php echo sc_e($vcode); ?></div>
+                            <div style="font-size:7px;color:#64748b;">Scan to verify</div>
+                        </div>
+                        <?php endif; ?>
+                    </div>
+
+                    <?php if ($date_span !== ''): ?>
+                    <div style="font-size:10.5px;margin-bottom:6px;"><strong>Date:</strong> <?php echo sc_e($date_span); ?></div>
+                    <?php endif; ?>
+
+                    <?php if (!$is_min && $routine_rows): ?>
+                    <table class="admit-me-rt">
+                        <thead><tr><th>Subject</th><th>Date</th><th>Time</th><th>Room</th><th>Marks (Full / Pass)</th></tr></thead>
+                        <tbody>
+                            <?php foreach (array_slice($routine_rows, 0, 18) as $rr): ?>
+                            <tr>
+                                <td><strong><?php echo sc_e($rr['subject'] ?? '—'); ?></strong></td>
+                                <td><?php echo sc_e($rr['date'] ?? '—'); ?></td>
+                                <td><?php echo sc_e($rr['time'] ?? '—'); ?></td>
+                                <td><?php echo sc_e(($rr['room'] ?? '') ?: '—'); ?></td>
+                                <td><?php echo sc_e(($rr['marks'] ?? '') ?: '100'); ?></td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                    <?php endif; ?>
+
+                    <?php if (!$is_min && $rules_lines): ?>
+                    <div class="admit-me-instr">
+                        <strong style="display:block;color:#0f3f2d;margin-bottom:3px;">Instructions:</strong>
+                        <?php foreach (array_slice($rules_lines, 0, 4) as $rl): ?>
+                            <div><?php echo sc_e($rl); ?></div>
+                        <?php endforeach; ?>
+                    </div>
+                    <?php endif; ?>
+
+                    <div class="admit-me-sigs">
+                        <div>Signature (Student): _______________________</div>
+                        <div>Signature (Invigilator): _______________________</div>
+                    </div>
+                    <div class="admit-me-foot">
+                        <?php echo erp_render_powered_by_block(['surface' => 'admit_1full_modern', 'school_pref' => $school_pow, 'size' => 'full', 'align' => 'center']); ?>
+                    </div>
+                </div>
+            </div>
+            <?php return ob_get_clean();
+        }
         if ($preset === '2ornate_filigree') {
             return ac_card_ornate_filigree($d);
         }

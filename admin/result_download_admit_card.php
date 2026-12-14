@@ -251,7 +251,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_admit_cards'
     $post_preset = ac_normalize_layout_key((string) ($post_ac_settings['default_layout'] ?? '1full_modern'), (string) ($post_ac_settings['full_template'] ?? 'modern'));
     $routine_required = ($post_type === 'general')
         && !empty($post_ac_settings['show_routine'])
-        && ($post_preset === '1full_modern');
+        && in_array($post_preset, ['1full_modern', 'modern_emerald_detailed'], true);
 
     if ($routine_required && !dac_fetch_routine_rows($pdo, $post_g)) {
         unset($_SESSION['dac_generate']);
@@ -435,7 +435,7 @@ $all_students = $rdac_stmt->fetchAll();
 
     $routine_required = ($admit_type === 'general')
         && !empty($ac_settings['show_routine'])
-        && ($dac_layout['preset'] === '1full_modern');
+        && in_array($dac_layout['preset'], ['1full_modern', 'modern_emerald_detailed'], true);
     $output_routine_blocked = $routine_required && !$all_routine_rows;
 
     $admit_year = date('Y');

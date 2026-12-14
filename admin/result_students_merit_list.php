@@ -287,12 +287,21 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
             $is_fail = $res['overall_fail'];
             if ($is_fail) { $total_fail++; } else { $total_pass++; }
 
+            $mrl_failed_names = [];
+            foreach (($res['subject_rows'] ?? []) as $msr) {
+                if (!empty($msr['fail']) && empty($msr['optional'])) {
+                    $mrl_failed_names[] = (string) ($msr['name'] ?? '');
+                }
+            }
             $students_report[] = [
                 'id' => $sid, 'student_id' => $stu['student_id'], 'roll_no' => $stu['roll_no'],
                 'name_en' => $stu['name_en'], 'guardian_phone' => $stu['guardian_phone'],
                 'arabic_department' => $stu['arabic_department'] ?? '', 'arabic_class' => $stu['arabic_class'] ?? '',
                 'subject_marks' => $subject_marks, 'tie_subject_marks' => $tie_subject_marks,
-                'total' => $res['obtained_total'], 'gp' => $res['overall_gpa'], 'gl' => $res['overall_gl'],
+                'total' => $res['obtained_total'], 'full_total' => $res['full_total'],
+                'fail_count' => (int) ($res['fail_subject_count'] ?? count($mrl_failed_names)),
+                'failed_subjects' => $mrl_failed_names,
+                'gp' => $res['overall_gpa'], 'gl' => $res['overall_gl'],
                 'is_fail' => $is_fail, 'merit' => '-',
             ];
         }
@@ -538,14 +547,88 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
             <?php echo csrf_field(); ?>
             <input type="hidden" name="result_map" value='<?php echo $result_map_json; ?>'>
 
-            <div class="no-print d-flex justify-content-between align-items-center mb-3 mt-3">
-                <span></span>
+            <?php
+            $mrl_print_tpl = (($_GET['print_tpl'] ?? '') === 'modern_emerald') ? 'modern_emerald' : 'classic';
+            $mrl_classic_qs = $mrl_emerald_qs = $_GET;
+            unset($mrl_classic_qs['print_tpl']);
+            $mrl_emerald_qs['print_tpl'] = 'modern_emerald';
+            ?>
+            <div class="no-print d-flex justify-content-between align-items-center mb-3 mt-3 flex-wrap gap-2">
+                <div class="btn-group btn-group-sm" role="group" aria-label="Merit Template">
+                    <a href="index.php?<?php echo mlv(http_build_query($mrl_classic_qs)); ?>" class="btn <?php echo $mrl_print_tpl === 'classic' ? 'btn-primary fw-bold' : 'btn-outline-primary'; ?>">Classic Sheet</a>
+                    <a href="index.php?<?php echo mlv(http_build_query($mrl_emerald_qs)); ?>" class="btn <?php echo $mrl_print_tpl === 'modern_emerald' ? 'btn-success fw-bold' : 'btn-outline-success'; ?>">Modern Emerald</a>
+                </div>
                 <div class="d-flex gap-2">
                     <button type="submit" name="send_result_sms" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;" onclick="return confirm('সিলেক্ট করা অভিভাবকদের রেজাল্ট SMS পাঠানো হবে, নিশ্চিত?');"><i class="fa-solid fa-paper-plane"></i> Send SMS (All)</button>
-                    <?php ea_print_controls('landscape', false); ?>
+                    <?php ea_print_controls($mrl_print_tpl === 'modern_emerald' ? 'portrait' : 'landscape', false); ?>
                 </div>
             </div>
 
+            <?php if ($mrl_print_tpl === 'modern_emerald'): ?>
+                <?php
+                require_once __DIR__ . '/../config/modern_print_kit.php';
+                $mrl_inst = mpk_fetch_institute($pdo);
+                $mrl_code = mpk_verify_code('MRL', (string) ($f_session_id . '|' . $f_class_id . '|' . $f_term_id));
+                $mrl_sub = ($arabic_mode === 'arabic_only' ? 'Arabic Merit List — ' : '')
+                    . $term_name . ($part_name !== '' ? ' (' . $part_name . ')' : '')
+                    . ' · ' . $class_name . ' (' . $shift_name . ' / ' . $section_name . ') · ' . $sheet_session_name;
+                echo mpk_css('portrait');
+                ?>
+                <div class="mpk-sheet">
+                    <?php echo mpk_header($mrl_inst, 'MERIT LIST', [
+                        'subtitle'   => $mrl_sub,
+                        'qr_value'   => $mrl_code,
+                        'qr_caption' => 'SCAN TO VERIFY',
+                    ]); ?>
+                    <table class="mpk-table">
+                        <thead>
+                            <tr>
+                                <th class="no-print tc" style="width:28px;"><input type="checkbox" onclick="document.querySelectorAll('.mrl-stu-chk').forEach(c=>c.checked=this.checked)"></th>
+                                <th class="tc" style="width:50px;">Merit</th>
+                                <th>Name</th>
+                                <th class="tc" style="width:105px;">Total</th>
+                                <th class="tc" style="width:65px;">Failed</th>
+                                <th style="width:170px;">Failed Subjects</th>
+                                <th class="tc" style="width:65px;">Grade</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($students_report as $idx => $r):
+                                $gl_str = $r['is_fail'] ? 'F' : (string) ($r['gl'] ?? '-');
+                                $gl_pill = $r['is_fail']
+                                    ? '<span class="mpk-pill-red">F</span>'
+                                    : (in_array(strtoupper($gl_str), ['A+', 'A'], true)
+                                        ? '<span class="mpk-pill-emerald-solid">' . mpk_e($gl_str) . '</span>'
+                                        : (in_array(strtoupper($gl_str), ['A-', 'B'], true)
+                                            ? '<span class="mpk-pill-gold-solid">' . mpk_e($gl_str) . '</span>'
+                                            : '<span class="mpk-pill-slate">' . mpk_e($gl_str) . '</span>'));
+                                $f_list = $r['failed_subjects'] ?? [];
+                                $f_cnt = (int) ($r['fail_count'] ?? count($f_list));
+                            ?>
+                            <tr<?php echo ($idx % 2 === 1) ? ' class="mpk-row-soft"' : ''; ?>>
+                                <td class="no-print tc"><input type="checkbox" class="mrl-stu-chk" name="student_ids[]" value="<?php echo (int) $r['id']; ?>"></td>
+                                <td class="tc"><strong><?php echo mpk_e($r['merit']); ?></strong></td>
+                                <td>
+                                    <span class="mpk-pill-slate" style="margin-right:5px;"><?php echo mpk_e($r['roll_no']); ?></span>
+                                    <strong><?php echo mpk_e($r['name_en']); ?></strong>
+                                </td>
+                                <td class="tc"><strong><?php echo number_format((float) $r['total'], 0); ?>/<?php echo number_format((float) ($r['full_total'] ?? 0), 0); ?></strong></td>
+                                <td class="tc"><?php echo $f_cnt > 0 ? '<span class="mpk-pill-red">' . $f_cnt . '</span>' : '—'; ?></td>
+                                <td><?php echo $f_list ? mpk_e(implode(', ', $f_list)) : '—'; ?></td>
+                                <td class="tc"><?php echo $gl_pill; ?></td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                    <?php echo mpk_signatures([
+                        ['label' => 'Class Teacher'],
+                        ['label' => 'Exam Controller'],
+                        ['label' => "Principal's Signature", 'img' => $mrl_inst['principal_sig'] ?? ''],
+                    ]); ?>
+                    <?php echo mpk_footer('report_card', true, 'Merit List'); ?>
+                </div>
+                <?php echo mpk_qr_script(); ?>
+            <?php else: ?>
             <div class="card-custom">
                 <div class="mrl-header">
                     <h4><?php echo mlv($inst_display_name); ?></h4>
@@ -646,6 +729,7 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                 ]);
                 ?>
             </div>
+            <?php endif; ?>
         </form>
         <script>
         if (typeof window.eaPrint === 'function') {
