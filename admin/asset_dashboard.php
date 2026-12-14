@@ -1,5 +1,5 @@
 <?php
-// admin/asset_dashboard.php - Asset Management > Dashboard
+// admin/asset_dashboard.php - Asset Management > Overview & Analytics
 require_once __DIR__ . '/../config/asset_helpers.php';
 require_once __DIR__ . '/../config/table_print.php';
 require_once __DIR__ . '/partials/asset_ui.php';
@@ -9,13 +9,11 @@ asset_ensure_tables($pdo);
 $bid = function_exists('branch_current_id') ? branch_current_id() : null;
 $branchName = function_exists('branch_current_name') ? branch_current_name($pdo) : 'All Branch';
 
-// Base scope for asset_items
 $wItem = [];
 $pItem = [];
 branch_apply_filter($wItem, $pItem, 'i.branch_id');
 $whereActiveItem = array_merge($wItem, ["i.status = 'Active'"]);
 $sqlActiveWhere = ' WHERE ' . implode(' AND ', $whereActiveItem);
-$sqlAllWhere    = $wItem ? (' WHERE ' . implode(' AND ', $wItem)) : '';
 
 // KPI totals
 $stKpi = $pdo->prepare(
@@ -26,11 +24,26 @@ $stKpi = $pdo->prepare(
         COALESCE(SUM(i.current_value), 0) AS total_current,
         SUM(CASE WHEN i.condition_status = 'Good' THEN 1 ELSE 0 END) AS cond_good,
         SUM(CASE WHEN i.condition_status = 'Needs Repair' THEN 1 ELSE 0 END) AS cond_repair,
-        SUM(CASE WHEN i.condition_status = 'Damaged' THEN 1 ELSE 0 END) AS cond_damaged
+        SUM(CASE WHEN i.condition_status = 'Damaged' THEN 1 ELSE 0 END) AS cond_damaged,
+        SUM(CASE WHEN i.condition_status = 'Disposed' THEN 1 ELSE 0 END) AS cond_disposed
      FROM asset_items i $sqlActiveWhere"
 );
 $stKpi->execute($pItem);
 $kpi = $stKpi->fetch(PDO::FETCH_ASSOC) ?: [];
+
+// Compute live Book Value across active assets (respecting Straight-Line / Reducing-Balance)
+$stAllActive = $pdo->prepare(
+    "SELECT id, total_cost, current_value, depreciation_method, useful_life_years, salvage_value, depreciation_rate, purchase_date, condition_status
+     FROM asset_items i $sqlActiveWhere"
+);
+$stAllActive->execute($pItem);
+$totalBookValue = 0.0;
+$totalAccDep = 0.0;
+foreach ($stAllActive->fetchAll(PDO::FETCH_ASSOC) as $arow) {
+    $dep = asset_compute_depreciation($arow);
+    $totalBookValue += $dep['book_value'];
+    $totalAccDep += $dep['accumulated_depreciation'];
+}
 
 $stArch = $pdo->prepare(
     "SELECT COUNT(*) FROM asset_items i WHERE i.status = 'Archived'" . ($wItem ? ' AND ' . implode(' AND ', $wItem) : '')
@@ -48,7 +61,26 @@ $stMaint = $pdo->prepare("SELECT COUNT(*) AS log_count, COALESCE(SUM(l.cost), 0)
 $stMaint->execute($pLog);
 $maintKpi = $stMaint->fetch(PDO::FETCH_ASSOC) ?: [];
 
-// Unit / Category highlights (Rooms, Land, IT/Computers, Furniture)
+// Transfers & Audits KPI
+$transferCount = 0;
+$openAuditCount = 0;
+try {
+    $wTr = [];
+    $pTr = [];
+    branch_apply_filter($wTr, $pTr, 'branch_id');
+    $stTrCnt = $pdo->prepare("SELECT COUNT(*) FROM asset_transfers" . ($wTr ? ' WHERE ' . implode(' AND ', $wTr) : ''));
+    $stTrCnt->execute($pTr);
+    $transferCount = (int) $stTrCnt->fetchColumn();
+
+    $wAu = ["status = 'Open'"];
+    $pAu = [];
+    branch_apply_filter($wAu, $pAu, 'branch_id');
+    $stAuCnt = $pdo->prepare("SELECT COUNT(*) FROM asset_audits WHERE " . implode(' AND ', $wAu));
+    $stAuCnt->execute($pAu);
+    $openAuditCount = (int) $stAuCnt->fetchColumn();
+} catch (Throwable $e) {}
+
+// Unit / Category highlights
 $stHighlights = $pdo->prepare(
     "SELECT
         COALESCE(SUM(CASE WHEN i.unit LIKE '%Room%' OR i.unit LIKE '%কক্ষ%' THEN i.quantity ELSE 0 END), 0) AS total_rooms,
@@ -73,7 +105,7 @@ if ($wCatItem) {
     $catJoinFilter .= ' AND ' . implode(' AND ', $wCatItem);
 }
 $stCat = $pdo->prepare(
-    "SELECT c.id, c.name, c.name_bn, c.code, c.status,
+    "SELECT c.id, c.name, c.name_bn, c.code, c.icon_class, c.status,
             COUNT(i.id) AS item_count,
             COALESCE(SUM(i.quantity), 0) AS total_qty,
             COALESCE(SUM(i.total_cost), 0) AS purchase_val,
@@ -83,7 +115,7 @@ $stCat = $pdo->prepare(
             SUM(CASE WHEN i.condition_status = 'Disposed' THEN 1 ELSE 0 END) AS disposed_cnt
      FROM asset_categories c
      LEFT JOIN asset_items i ON ($catJoinFilter)
-     GROUP BY c.id, c.name, c.name_bn, c.code, c.status
+     GROUP BY c.id, c.name, c.name_bn, c.code, c.icon_class, c.status
      ORDER BY purchase_val DESC, c.id ASC"
 );
 $stCat->execute($catParams);
@@ -100,7 +132,7 @@ $stLoc = $pdo->prepare(
      $sqlActiveWhere
      GROUP BY loc_name
      ORDER BY current_val DESC, item_count DESC
-     LIMIT 12"
+     LIMIT 10"
 );
 $stLoc->execute($pItem);
 $locRows = $stLoc->fetchAll(PDO::FETCH_ASSOC);
@@ -112,16 +144,40 @@ $stRec = $pdo->prepare(
      LEFT JOIN asset_items i ON i.id = l.asset_id
      $sqlLogWhere
      ORDER BY l.log_date DESC, l.id DESC
-     LIMIT 10"
+     LIMIT 8"
 );
 $stRec->execute($pLog);
 $recentLogs = $stRec->fetchAll(PDO::FETCH_ASSOC);
 
-$canViewItems = !function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'asset_items');
-$canAddItems  = $canViewItems && (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'asset_items', 'add'));
-$canViewCats  = !function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'asset_categories');
-$canViewMaint = !function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'asset_maintenance');
+// Recent Custody Transfers
+$recentTransfers = [];
+try {
+    $wTrL = [];
+    $pTrL = [];
+    branch_apply_filter($wTrL, $pTrL, 't.branch_id');
+    $stTrL = $pdo->prepare(
+        "SELECT t.*, i.asset_code, i.name AS asset_name
+         FROM asset_transfers t
+         LEFT JOIN asset_items i ON i.id = t.asset_id"
+        . ($wTrL ? ' WHERE ' . implode(' AND ', $wTrL) : '')
+        . " ORDER BY t.transfer_date DESC, t.id DESC LIMIT 6"
+    );
+    $stTrL->execute($pTrL);
+    $recentTransfers = $stTrL->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {}
 
+// Recently Registered Assets
+$stRecentAssets = $pdo->prepare(
+    "SELECT i.id, i.asset_code, i.name, i.quantity, i.unit, i.location, i.total_cost, i.condition_status, c.name AS category_name
+     FROM asset_items i
+     LEFT JOIN asset_categories c ON c.id = i.category_id
+     $sqlActiveWhere
+     ORDER BY i.id DESC LIMIT 6"
+);
+$stRecentAssets->execute($pItem);
+$recentAssets = $stRecentAssets->fetchAll(PDO::FETCH_ASSOC);
+
+// Warranty expiring within 30 days
 $expiringAssets = [];
 try {
     $stExp = $pdo->prepare(
@@ -135,96 +191,137 @@ try {
     $stExp->execute($pItem);
     $expiringAssets = $stExp->fetchAll(PDO::FETCH_ASSOC);
 } catch (Throwable $e) {}
+
+// Upcoming / Overdue Scheduled Services (within 14 days)
+$dueServices = [];
+try {
+    $wDue = ["l.next_service_date IS NOT NULL", "l.next_service_date <= DATE_ADD(CURDATE(), INTERVAL 14 DAY)", "i.status = 'Active'"];
+    $pDue = [];
+    branch_apply_filter($wDue, $pDue, 'l.branch_id');
+    $stDue = $pdo->prepare(
+        "SELECT l.asset_id, MAX(l.next_service_date) AS next_date, i.asset_code, i.name
+         FROM asset_maintenance_logs l
+         INNER JOIN asset_items i ON i.id = l.asset_id
+         WHERE " . implode(' AND ', $wDue) . "
+         GROUP BY l.asset_id, i.asset_code, i.name
+         ORDER BY next_date ASC LIMIT 6"
+    );
+    $stDue->execute($pDue);
+    $dueServices = $stDue->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {}
+
+$canViewItems     = !function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'asset_items');
+$canAddItems      = $canViewItems && (!function_exists('perm_action_allowed') || perm_action_allowed($pdo, 'asset_items', 'add'));
+$canViewCats      = !function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'asset_categories');
+$canViewMaint     = !function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'asset_maintenance');
+$canViewTransfers = !function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'asset_transfers');
+$canViewAudit     = !function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'asset_audit');
+
+$totalRecs = max(1, (int) ($kpi['active_records'] ?? 0));
+$pctGood = round(((int) ($kpi['cond_good'] ?? 0) / $totalRecs) * 100, 1);
+$pctRep  = round(((int) ($kpi['cond_repair'] ?? 0) / $totalRecs) * 100, 1);
+$pctDmg  = round(((int) ($kpi['cond_damaged'] ?? 0) / $totalRecs) * 100, 1);
+$pctDisp = max(0.0, 100 - $pctGood - $pctRep - $pctDmg);
+$totalPurVal = max(0.01, (float) ($kpi['total_purchase'] ?? 0));
 ?>
 <?php echo tprint_page_css('landscape', 10); ?>
 
 <?php asset_render_top_nav('asset_dashboard', $branchName); ?>
 
-<?php if ($expiringAssets): ?>
-<div class="alert alert-warning py-2 px-3 small no-print mb-3">
-    <i class="fa-solid fa-clock me-1"></i>
-    <strong>আগামী ৩০ দিনে ওয়ারেন্টি শেষ হচ্ছে (<?php echo count($expiringAssets); ?>টি সম্পদ):</strong>
-    <?php foreach ($expiringAssets as $idxExp => $ea): ?>
-        <?php echo $idxExp > 0 ? ' · ' : ' '; ?>
-        <a href="index.php?page=asset_items&amp;view=edit&amp;id=<?php echo (int) $ea['id']; ?>" class="fw-semibold text-dark text-decoration-underline">
-            <?php echo asset_e($ea['asset_code'] . ' ' . $ea['name']); ?>
-        </a>
-        (<?php echo asset_e($ea['warranty_expiry']); ?>)
-    <?php endforeach; ?>
+<?php if ($expiringAssets || $dueServices): ?>
+<div class="row g-2 mb-3 no-print">
+    <?php if ($expiringAssets): ?>
+    <div class="<?php echo $dueServices ? 'col-lg-6' : 'col-12'; ?>">
+        <div class="alert alert-warning py-2 px-3 small mb-0 border-warning-subtle rounded-3">
+            <i class="fa-solid fa-shield-halved me-1"></i>
+            <strong>আগামী ৩০ দিনে ওয়ারেন্টি শেষ হচ্ছে (<?php echo count($expiringAssets); ?>টি):</strong>
+            <?php foreach ($expiringAssets as $idxExp => $ea): ?>
+                <?php echo $idxExp > 0 ? ' · ' : ' '; ?>
+                <a href="index.php?page=asset_items&amp;view=edit&amp;id=<?php echo (int) $ea['id']; ?>" class="fw-semibold text-dark text-decoration-underline">
+                    <?php echo asset_e($ea['asset_code'] . ' ' . $ea['name']); ?>
+                </a>
+                (<?php echo asset_e($ea['warranty_expiry']); ?>)
+            <?php endforeach; ?>
+        </div>
+    </div>
+    <?php endif; ?>
+    <?php if ($dueServices): ?>
+    <div class="<?php echo $expiringAssets ? 'col-lg-6' : 'col-12'; ?>">
+        <div class="alert alert-info py-2 px-3 small mb-0 border-info-subtle rounded-3">
+            <i class="fa-solid fa-calendar-check me-1"></i>
+            <strong>নির্ধারিত সার্ভিস / মেইনটেন্যান্স বাকি (<?php echo count($dueServices); ?>টি):</strong>
+            <?php foreach ($dueServices as $idxDs => $ds): ?>
+                <?php echo $idxDs > 0 ? ' · ' : ' '; ?>
+                <a href="index.php?page=asset_maintenance&amp;asset_id=<?php echo (int) $ds['asset_id']; ?>" class="fw-semibold text-dark text-decoration-underline">
+                    <?php echo asset_e($ds['asset_code'] . ' ' . $ds['name']); ?>
+                </a>
+                (<?php echo asset_e($ds['next_date']); ?>)
+            <?php endforeach; ?>
+        </div>
+    </div>
+    <?php endif; ?>
 </div>
 <?php endif; ?>
 
 <div class="card-custom mb-3">
-    <?php echo tprint_header_html($pdo, 'Asset Management Summary', 'Scope: ' . $branchName . ' | Active Assets: ' . (int) ($kpi['active_records'] ?? 0)); ?>
+    <?php echo tprint_header_html($pdo, 'Asset Management Executive Summary', 'Scope: ' . $branchName . ' | Active Assets: ' . (int) ($kpi['active_records'] ?? 0)); ?>
 
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <div>
-            <h4 class="fw-bold mb-1 text-dark d-print-none">
-                <i class="fa-solid fa-boxes-stacked text-primary me-2"></i>Asset Management &raquo; Dashboard
-            </h4>
+            <h5 class="fw-bold mb-0 text-dark d-print-none">
+                <i class="fa-solid fa-chart-pie text-primary me-2"></i>Overview &amp; Analytics
+            </h5>
             <p class="text-muted mb-0 no-print" style="font-size:13px;">
-                স্কুলের জমি, ভবন, শ্রেণিকক্ষ, আসবাবপত্র, আইটি ও অন্যান্য স্থায়ী সম্পদের সারসংক্ষেপ (<span class="fw-semibold"><?php echo asset_e($branchName); ?></span>)।
+                সম্পদ মূল্যায়ন, অবচয়, অবস্থানভিত্তিক বণ্টন ও রক্ষণাবেক্ষণের সারসংক্ষেপ (<span class="fw-semibold"><?php echo asset_e($branchName); ?></span>)।
             </p>
         </div>
         <div class="d-flex align-items-center gap-2 flex-wrap no-print">
-            <?php if ($canAddItems): ?>
-                <a href="index.php?page=asset_items&amp;view=add" class="btn btn-sm btn-success fw-semibold">
-                    <i class="fa-solid fa-plus me-1"></i> Add Asset
+            <?php if ($canViewTransfers): ?>
+                <a href="index.php?page=asset_transfers" class="btn btn-sm btn-outline-primary fw-semibold">
+                    <i class="fa-solid fa-people-arrows me-1"></i> Transfer Custody
                 </a>
             <?php endif; ?>
-            <?php if ($canViewItems): ?>
-                <a href="index.php?page=asset_items" class="btn btn-sm btn-outline-primary fw-semibold">
-                    <i class="fa-solid fa-list-check me-1"></i> Asset Register
-                </a>
-            <?php endif; ?>
-            <?php if ($canViewCats): ?>
-                <a href="index.php?page=asset_categories" class="btn btn-sm btn-outline-secondary fw-semibold">
-                    <i class="fa-solid fa-tags me-1"></i> Categories
-                </a>
-            <?php endif; ?>
-            <?php if ($canViewMaint): ?>
-                <a href="index.php?page=asset_maintenance" class="btn btn-sm btn-outline-warning text-dark fw-semibold">
-                    <i class="fa-solid fa-screwdriver-wrench me-1"></i> Maintenance
+            <?php if ($canViewAudit): ?>
+                <a href="index.php?page=asset_audit&amp;tab=tags" class="btn btn-sm btn-outline-dark fw-semibold">
+                    <i class="fa-solid fa-qrcode me-1"></i> Print QR Tags
                 </a>
             <?php endif; ?>
             <?php echo tprint_controls(['orient' => 'landscape', 'wrap' => false]); ?>
         </div>
     </div>
 
-    <!-- KPI Cards -->
+    <!-- Executive KPI Grid -->
     <div class="row g-3 mb-3">
-        <div class="col-6 col-md-4 col-xl">
-            <div class="border rounded-3 p-3 h-100 bg-light">
-                <div class="d-flex justify-content-between align-items-start">
+        <div class="col-6 col-md-4 col-xl-4 col-xxl">
+            <div class="ast-kpi">
+                <div class="d-flex justify-content-between align-items-start gap-2">
                     <div>
-                        <div class="text-muted small fw-semibold">Total Asset Records</div>
-                        <div class="fs-4 fw-bold text-primary mt-1"><?php echo (int) ($kpi['active_records'] ?? 0); ?></div>
+                        <div class="ast-kpi-label">Active Assets</div>
+                        <div class="ast-kpi-val text-primary"><?php echo (int) ($kpi['active_records'] ?? 0); ?></div>
                     </div>
-                    <span class="badge bg-primary bg-opacity-10 text-primary p-2"><i class="fa-solid fa-cubes"></i></span>
+                    <span class="ast-kpi-icon bg-primary bg-opacity-10 text-primary"><i class="fa-solid fa-cubes"></i></span>
                 </div>
-                <div class="small text-muted mt-2">
+                <div class="ast-kpi-foot">
                     Good: <strong class="text-success"><?php echo (int) ($kpi['cond_good'] ?? 0); ?></strong>
                     &bull; Alert: <strong class="text-warning"><?php echo (int) (($kpi['cond_repair'] ?? 0) + ($kpi['cond_damaged'] ?? 0)); ?></strong>
-                    <?php if ($archivedCount > 0): ?>
-                        &bull; Archived: <?php echo $archivedCount; ?>
-                    <?php endif; ?>
+                    <?php if ($archivedCount > 0): ?>&bull; Arch: <?php echo $archivedCount; ?><?php endif; ?>
                 </div>
             </div>
         </div>
 
-        <div class="col-6 col-md-4 col-xl">
-            <div class="border rounded-3 p-3 h-100 bg-light">
-                <div class="d-flex justify-content-between align-items-start">
+        <div class="col-6 col-md-4 col-xl-4 col-xxl">
+            <div class="ast-kpi">
+                <div class="d-flex justify-content-between align-items-start gap-2">
                     <div>
-                        <div class="text-muted small fw-semibold">Quantity &amp; Land Summary</div>
-                        <div class="fs-4 fw-bold text-dark mt-1"><?php echo asset_qty_fmt($kpi['total_qty'] ?? 0); ?> <span class="fs-6 fw-normal text-muted">units</span></div>
+                        <div class="ast-kpi-label">Physical Footprint</div>
+                        <div class="ast-kpi-val"><?php echo asset_qty_fmt($kpi['total_qty'] ?? 0); ?> <span class="fs-6 fw-normal text-muted">units</span></div>
                     </div>
-                    <span class="badge bg-info bg-opacity-10 text-info p-2"><i class="fa-solid fa-school"></i></span>
+                    <span class="ast-kpi-icon bg-info bg-opacity-10 text-info"><i class="fa-solid fa-school"></i></span>
                 </div>
-                <div class="small text-muted mt-2" style="line-height:1.35;">
+                <div class="ast-kpi-foot">
                     Rooms: <strong><?php echo asset_qty_fmt($hl['total_rooms'] ?? 0); ?></strong>
                     &bull; IT: <strong><?php echo asset_qty_fmt($hl['it_qty'] ?? 0); ?></strong>
-                    &bull; Furniture: <strong><?php echo asset_qty_fmt($hl['furniture_qty'] ?? 0); ?></strong><br>
+                    &bull; Furn: <strong><?php echo asset_qty_fmt($hl['furniture_qty'] ?? 0); ?></strong><br>
                     Land: <strong><?php echo asset_qty_fmt($hl['land_decimal'] ?? 0); ?></strong> শতক
                     <?php if ((float) ($hl['land_katha'] ?? 0) > 0): ?>/ <?php echo asset_qty_fmt($hl['land_katha']); ?> কাঠা<?php endif; ?>
                     <?php if ((float) ($hl['area_sqft'] ?? 0) > 0): ?>/ <?php echo asset_qty_fmt($hl['area_sqft']); ?> Sq.Ft<?php endif; ?>
@@ -232,51 +329,80 @@ try {
             </div>
         </div>
 
-        <div class="col-6 col-md-4 col-xl">
-            <div class="border rounded-3 p-3 h-100 bg-light">
-                <div class="d-flex justify-content-between align-items-start">
+        <div class="col-6 col-md-4 col-xl-4 col-xxl">
+            <div class="ast-kpi">
+                <div class="d-flex justify-content-between align-items-start gap-2">
                     <div>
-                        <div class="text-muted small fw-semibold">Total Purchase Value</div>
-                        <div class="fs-4 fw-bold text-success mt-1"><?php echo asset_money($kpi['total_purchase'] ?? 0); ?></div>
+                        <div class="ast-kpi-label">Purchase Value</div>
+                        <div class="ast-kpi-val text-success"><?php echo asset_money($kpi['total_purchase'] ?? 0); ?></div>
                     </div>
-                    <span class="badge bg-success bg-opacity-10 text-success p-2"><i class="fa-solid fa-sack-dollar"></i></span>
+                    <span class="ast-kpi-icon bg-success bg-opacity-10 text-success"><i class="fa-solid fa-sack-dollar"></i></span>
                 </div>
-                <div class="small text-muted mt-2">Original acquisition cost (Active)</div>
+                <div class="ast-kpi-foot">Original acquisition cost across active assets</div>
             </div>
         </div>
 
-        <div class="col-6 col-md-6 col-xl">
-            <div class="border rounded-3 p-3 h-100 bg-light">
-                <div class="d-flex justify-content-between align-items-start">
+        <div class="col-6 col-md-6 col-xl-6 col-xxl">
+            <div class="ast-kpi">
+                <div class="d-flex justify-content-between align-items-start gap-2">
                     <div>
-                        <div class="text-muted small fw-semibold">Current Estimated Value</div>
-                        <div class="fs-4 fw-bold text-indigo mt-1" style="color:#4338ca;"><?php echo asset_money($kpi['total_current'] ?? 0); ?></div>
+                        <div class="ast-kpi-label">Net Book / Current Value</div>
+                        <div class="ast-kpi-val" style="color:#4338ca;"><?php echo asset_money($totalBookValue); ?></div>
                     </div>
-                    <span class="badge bg-primary bg-opacity-10 text-primary p-2"><i class="fa-solid fa-chart-line"></i></span>
+                    <span class="ast-kpi-icon" style="background:rgba(67,56,202,.1);color:#4338ca;"><i class="fa-solid fa-chart-line"></i></span>
                 </div>
-                <div class="small text-muted mt-2">Present valuation across categories</div>
+                <div class="ast-kpi-foot">
+                    Recorded Current: <strong><?php echo asset_money($kpi['total_current'] ?? 0); ?></strong>
+                    <?php if ($totalAccDep > 0): ?>
+                        <br>Depreciation: <span class="text-danger">-<?php echo asset_money($totalAccDep); ?></span>
+                    <?php endif; ?>
+                </div>
             </div>
         </div>
 
-        <div class="col-12 col-md-6 col-xl">
-            <div class="border rounded-3 p-3 h-100 bg-light">
-                <div class="d-flex justify-content-between align-items-start">
+        <div class="col-12 col-md-6 col-xl-6 col-xxl">
+            <div class="ast-kpi">
+                <div class="d-flex justify-content-between align-items-start gap-2">
                     <div>
-                        <div class="text-muted small fw-semibold">Maintenance Spent</div>
-                        <div class="fs-4 fw-bold text-danger mt-1"><?php echo asset_money($maintKpi['total_spent'] ?? 0); ?></div>
+                        <div class="ast-kpi-label">Maintenance &amp; Governance</div>
+                        <div class="ast-kpi-val text-danger"><?php echo asset_money($maintKpi['total_spent'] ?? 0); ?></div>
                     </div>
-                    <span class="badge bg-danger bg-opacity-10 text-danger p-2"><i class="fa-solid fa-wrench"></i></span>
+                    <span class="ast-kpi-icon bg-danger bg-opacity-10 text-danger"><i class="fa-solid fa-wrench"></i></span>
                 </div>
-                <div class="small text-muted mt-2">Across <strong><?php echo (int) ($maintKpi['log_count'] ?? 0); ?></strong> service/repair log(s)</div>
+                <div class="ast-kpi-foot">
+                    Logs: <strong><?php echo (int) ($maintKpi['log_count'] ?? 0); ?></strong>
+                    &bull; Transfers: <strong><?php echo $transferCount; ?></strong>
+                    &bull; Open Audits: <strong class="<?php echo $openAuditCount > 0 ? 'text-warning' : 'text-success'; ?>"><?php echo $openAuditCount; ?></strong>
+                </div>
             </div>
         </div>
     </div>
 
+    <!-- Asset Health Bar -->
+    <?php if ((int) ($kpi['active_records'] ?? 0) > 0): ?>
+    <div class="ast-sec-card py-3 mb-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <span class="small fw-bold text-dark"><i class="fa-solid fa-heart-pulse text-success me-1"></i> Asset Condition Health</span>
+            <div class="d-flex flex-wrap gap-3 small">
+                <span><span class="badge bg-success me-1">&nbsp;</span>Good: <strong><?php echo (int) ($kpi['cond_good'] ?? 0); ?></strong> (<?php echo $pctGood; ?>%)</span>
+                <span><span class="badge bg-warning me-1">&nbsp;</span>Needs Repair: <strong><?php echo (int) ($kpi['cond_repair'] ?? 0); ?></strong> (<?php echo $pctRep; ?>%)</span>
+                <span><span class="badge bg-danger me-1">&nbsp;</span>Damaged: <strong><?php echo (int) ($kpi['cond_damaged'] ?? 0); ?></strong> (<?php echo $pctDmg; ?>%)</span>
+            </div>
+        </div>
+        <div class="progress" style="height:10px;border-radius:999px;">
+            <div class="progress-bar bg-success" style="width:<?php echo $pctGood; ?>%"></div>
+            <div class="progress-bar bg-warning" style="width:<?php echo $pctRep; ?>%"></div>
+            <div class="progress-bar bg-danger" style="width:<?php echo $pctDmg; ?>%"></div>
+            <div class="progress-bar bg-secondary" style="width:<?php echo $pctDisp; ?>%"></div>
+        </div>
+    </div>
+    <?php endif; ?>
+
     <!-- Category Breakdown Table -->
     <div class="d-flex justify-content-between align-items-center mb-2">
-        <h6 class="fw-bold mb-0 text-dark"><i class="fa-solid fa-layer-group text-primary me-1"></i> Category-Wise Asset Breakdown</h6>
+        <h6 class="fw-bold mb-0 text-dark"><i class="fa-solid fa-layer-group text-primary me-1"></i> Category-Wise Asset Portfolio</h6>
         <?php if ($canViewItems): ?>
-            <a href="index.php?page=asset_items" class="small text-decoration-none no-print">View Full Register &rarr;</a>
+            <a href="index.php?page=asset_items" class="small text-decoration-none no-print fw-semibold">View Full Register &rarr;</a>
         <?php endif; ?>
     </div>
     <div class="table-responsive mb-4">
@@ -289,14 +415,14 @@ try {
                     <th class="text-end">Total Qty</th>
                     <th class="text-end">Purchase Value</th>
                     <th class="text-end">Current Value</th>
+                    <th style="width:130px;">Portfolio Share</th>
                     <th class="text-center">Good</th>
-                    <th class="text-center">Needs Repair / Damaged</th>
-                    <th class="text-center">Disposed</th>
+                    <th class="text-center">Alerts</th>
                 </tr>
             </thead>
             <tbody>
                 <?php
-                $sumRec = 0; $sumQty = 0.0; $sumPur = 0.0; $sumCur = 0.0; $sumGood = 0; $sumIss = 0; $sumDisp = 0;
+                $sumRec = 0; $sumQty = 0.0; $sumPur = 0.0; $sumCur = 0.0; $sumGood = 0; $sumIss = 0;
                 if ($catRows):
                     foreach ($catRows as $cr):
                         $sumRec  += (int) $cr['item_count'];
@@ -305,23 +431,33 @@ try {
                         $sumCur  += (float) $cr['current_val'];
                         $sumGood += (int) $cr['good_cnt'];
                         $sumIss  += (int) $cr['issue_cnt'];
-                        $sumDisp += (int) $cr['disposed_cnt'];
+                        $sharePct = $totalPurVal > 0 ? min(100, round(((float) $cr['purchase_val'] / $totalPurVal) * 100, 1)) : 0;
+                        $cIcon = !empty($cr['icon_class']) ? $cr['icon_class'] : 'fa-cube';
                 ?>
                     <tr>
                         <td>
-                            <a href="index.php?page=asset_items&amp;category_id=<?php echo (int) $cr['id']; ?>" class="fw-semibold text-decoration-none text-dark">
-                                <?php echo asset_e($cr['name']); ?>
+                            <a href="index.php?page=asset_items&amp;category_id=<?php echo (int) $cr['id']; ?>" class="fw-semibold text-decoration-none text-dark d-inline-flex align-items-center gap-2">
+                                <span class="badge bg-primary-subtle text-primary p-2"><i class="fa-solid <?php echo asset_e($cIcon); ?>"></i></span>
+                                <span>
+                                    <?php echo asset_e($cr['name']); ?>
+                                    <?php if (!empty($cr['name_bn'])): ?>
+                                        <span class="d-block text-muted small fw-normal"><?php echo asset_e($cr['name_bn']); ?></span>
+                                    <?php endif; ?>
+                                </span>
                             </a>
-                            <?php if (!empty($cr['name_bn'])): ?>
-                                <div class="text-muted small"><?php echo asset_e($cr['name_bn']); ?></div>
-                            <?php endif; ?>
                         </td>
                         <td class="text-center"><span class="badge bg-light text-dark border"><?php echo asset_e($cr['code'] ?: '-'); ?></span></td>
                         <td class="text-end fw-semibold"><?php echo (int) $cr['item_count']; ?></td>
                         <td class="text-end"><?php echo asset_qty_fmt($cr['total_qty']); ?></td>
                         <td class="text-end"><?php echo asset_money($cr['purchase_val']); ?></td>
                         <td class="text-end fw-semibold"><?php echo asset_money($cr['current_val']); ?></td>
-                        <td class="text-center"><span class="badge bg-success"><?php echo (int) $cr['good_cnt']; ?></span></td>
+                        <td>
+                            <div class="d-flex align-items-center gap-2">
+                                <div class="ast-progress flex-grow-1"><div style="width:<?php echo $sharePct; ?>%;height:100%;background:#1e3a8a;"></div></div>
+                                <span class="small text-muted" style="min-width:36px;text-align:right;"><?php echo $sharePct; ?>%</span>
+                            </div>
+                        </td>
+                        <td class="text-center"><span class="badge bg-success-subtle text-success border border-success-subtle"><?php echo (int) $cr['good_cnt']; ?></span></td>
                         <td class="text-center">
                             <?php if ((int) $cr['issue_cnt'] > 0): ?>
                                 <span class="badge bg-warning text-dark"><?php echo (int) $cr['issue_cnt']; ?></span>
@@ -329,7 +465,6 @@ try {
                                 <span class="text-muted">0</span>
                             <?php endif; ?>
                         </td>
-                        <td class="text-center"><?php echo (int) $cr['disposed_cnt']; ?></td>
                     </tr>
                 <?php endforeach; else: ?>
                     <tr><td colspan="9" class="text-center text-muted py-3">No categories found.</td></tr>
@@ -342,18 +477,18 @@ try {
                     <td class="text-end"><?php echo asset_qty_fmt($sumQty); ?></td>
                     <td class="text-end"><?php echo asset_money($sumPur); ?></td>
                     <td class="text-end"><?php echo asset_money($sumCur); ?></td>
+                    <td></td>
                     <td class="text-center"><?php echo $sumGood; ?></td>
                     <td class="text-center"><?php echo $sumIss; ?></td>
-                    <td class="text-center"><?php echo $sumDisp; ?></td>
                 </tr>
             </tfoot>
         </table>
     </div>
 
-    <div class="row g-3">
+    <div class="row g-3 mb-3">
         <!-- Room / Location Summary -->
         <div class="col-lg-5">
-            <h6 class="fw-bold mb-2 text-dark"><i class="fa-solid fa-location-dot text-danger me-1"></i> Room / Location Summary</h6>
+            <h6 class="fw-bold mb-2 text-dark"><i class="fa-solid fa-location-dot text-danger me-1"></i> Room / Location Matrix</h6>
             <div class="table-responsive">
                 <table class="table table-bordered table-sm align-middle mb-0" style="font-size:12.5px;">
                     <thead class="table-light">
@@ -362,13 +497,17 @@ try {
                             <th class="text-end">Items</th>
                             <th class="text-end">Qty</th>
                             <th class="text-end">Current Value</th>
-                            <th class="text-center">Alerts</th>
+                            <th class="text-center">Status</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php if ($locRows): foreach ($locRows as $lr): ?>
                             <tr>
-                                <td class="fw-semibold"><?php echo asset_e($lr['loc_name']); ?></td>
+                                <td class="fw-semibold">
+                                    <a href="index.php?page=asset_items&amp;location=<?php echo urlencode((string) $lr['loc_name']); ?>" class="text-dark text-decoration-none">
+                                        <?php echo asset_e($lr['loc_name']); ?>
+                                    </a>
+                                </td>
                                 <td class="text-end"><?php echo (int) $lr['item_count']; ?></td>
                                 <td class="text-end"><?php echo asset_qty_fmt($lr['total_qty']); ?></td>
                                 <td class="text-end"><?php echo asset_money($lr['current_val']); ?></td>
@@ -388,15 +527,15 @@ try {
             </div>
         </div>
 
-        <!-- Recent Maintenance Logs -->
+        <!-- Recent Maintenance & Custody Activity -->
         <div class="col-lg-7">
             <div class="d-flex justify-content-between align-items-center mb-2">
-                <h6 class="fw-bold mb-0 text-dark"><i class="fa-solid fa-clock-rotate-left text-warning me-1"></i> Recent Maintenance &amp; Inspection Logs</h6>
+                <h6 class="fw-bold mb-0 text-dark"><i class="fa-solid fa-clock-rotate-left text-warning me-1"></i> Recent Maintenance &amp; Service Logs</h6>
                 <?php if ($canViewMaint): ?>
                     <a href="index.php?page=asset_maintenance" class="small text-decoration-none no-print">Manage Logs &rarr;</a>
                 <?php endif; ?>
             </div>
-            <div class="table-responsive">
+            <div class="table-responsive mb-3">
                 <table class="table table-bordered table-sm align-middle mb-0" style="font-size:12.5px;">
                     <thead class="table-light">
                         <tr>
@@ -415,7 +554,7 @@ try {
                                 <td>
                                     <span class="fw-semibold"><?php echo asset_e($lg['asset_name'] ?: ('Asset #' . (int) $lg['asset_id'])); ?></span>
                                     <?php if (!empty($lg['asset_code'])): ?>
-                                        <div class="text-muted small"><?php echo asset_e($lg['asset_code']); ?></div>
+                                        <span class="text-muted small ms-1">(<?php echo asset_e($lg['asset_code']); ?>)</span>
                                     <?php endif; ?>
                                 </td>
                                 <td><?php echo asset_log_type_badge((string) $lg['log_type']); ?></td>
@@ -429,8 +568,72 @@ try {
                     </tbody>
                 </table>
             </div>
+
+            <?php if ($recentTransfers): ?>
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h6 class="fw-bold mb-0 text-dark"><i class="fa-solid fa-people-arrows text-info me-1"></i> Recent Custody &amp; Room Transfers</h6>
+                    <?php if ($canViewTransfers): ?>
+                        <a href="index.php?page=asset_transfers" class="small text-decoration-none no-print">View All &rarr;</a>
+                    <?php endif; ?>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-bordered table-sm align-middle mb-0" style="font-size:12px;">
+                        <thead class="table-light">
+                            <tr><th>Date</th><th>Asset</th><th>Type</th><th>Movement</th></tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($recentTransfers as $tr): ?>
+                                <tr>
+                                    <td class="text-nowrap"><?php echo asset_e($tr['transfer_date']); ?></td>
+                                    <td class="fw-semibold"><?php echo asset_e(($tr['asset_code'] ? $tr['asset_code'] . ' — ' : '') . ($tr['asset_name'] ?: 'Asset')); ?></td>
+                                    <td><?php echo asset_transfer_type_badge((string) $tr['transfer_type']); ?></td>
+                                    <td class="small">
+                                        <?php echo asset_e(($tr['from_location'] ?: 'Store') . ' (' . ($tr['from_custodian'] ?: 'Unassigned') . ')'); ?>
+                                        &rarr;
+                                        <strong><?php echo asset_e(($tr['to_location'] ?: 'Store') . ' (' . ($tr['to_custodian'] ?: 'Unassigned') . ')'); ?></strong>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
         </div>
     </div>
+
+    <?php if ($recentAssets): ?>
+    <div class="d-flex justify-content-between align-items-center mb-2 mt-2">
+        <h6 class="fw-bold mb-0 text-dark"><i class="fa-solid fa-clock text-primary me-1"></i> Recently Registered Assets</h6>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-bordered table-sm align-middle mb-0" style="font-size:12.5px;">
+            <thead class="table-light">
+                <tr>
+                    <th>Code</th>
+                    <th>Asset Name</th>
+                    <th>Category</th>
+                    <th class="text-end">Qty</th>
+                    <th>Location</th>
+                    <th class="text-end">Total Cost</th>
+                    <th class="text-center">Condition</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($recentAssets as $ra): ?>
+                    <tr>
+                        <td class="fw-semibold"><?php echo asset_e($ra['asset_code']); ?></td>
+                        <td class="fw-semibold"><?php echo asset_e($ra['name']); ?></td>
+                        <td><?php echo asset_e($ra['category_name'] ?: '-'); ?></td>
+                        <td class="text-end"><?php echo asset_qty_fmt($ra['quantity']) . ' ' . asset_e($ra['unit']); ?></td>
+                        <td><?php echo asset_e($ra['location'] ?: '-'); ?></td>
+                        <td class="text-end fw-semibold"><?php echo asset_money($ra['total_cost']); ?></td>
+                        <td class="text-center"><?php echo asset_condition_badge((string) $ra['condition_status']); ?></td>
+                    </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+    <?php endif; ?>
 
     <?php echo asset_print_signature_bar(); ?>
 </div>
