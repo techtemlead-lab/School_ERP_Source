@@ -834,19 +834,21 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                             'inventory_reports' => 'Reports', 'inventory_settings' => 'Settings',
                         ];
                         echo 'Inventory & Sales > ' . ($inv_labels[$page] ?? 'Management');
-                    } elseif (in_array($page, ['asset_dashboard', 'asset_items', 'asset_transfers', 'asset_categories', 'asset_maintenance', 'asset_audit'], true)) {
+                    } elseif (in_array($page, ['asset_dashboard', 'asset_campus', 'asset_rooms', 'asset_items', 'asset_transfers', 'asset_categories', 'asset_maintenance', 'asset_audit'], true)) {
                         $asset_labels = [
-                            'asset_dashboard' => 'Overview & Analytics', 'asset_items' => 'Asset Register',
+                            'asset_dashboard' => 'Overview & Analytics', 'asset_campus' => 'Campus, Land & Rent',
+                            'asset_rooms' => 'Classrooms & Rooms', 'asset_items' => 'Asset Register',
                             'asset_transfers' => 'Custody & Transfers', 'asset_categories' => 'Asset Categories',
                             'asset_maintenance' => 'Maintenance & Disposal', 'asset_audit' => 'Audit & QR Tags',
                         ];
                         echo 'Asset Management > ' . ($asset_labels[$page] ?? 'Management');
-                    } elseif (in_array($page, ['hostel_dashboard', 'hostel_rooms', 'hostel_allocations', 'hostel_mess', 'hostel_gatepass', 'hostel_attendance', 'hostel_fees'], true)) {
+                    } elseif (in_array($page, ['hostel_dashboard', 'hostel_rooms', 'hostel_allocations', 'hostel_staff', 'hostel_mess', 'hostel_gatepass', 'hostel_attendance', 'hostel_fees', 'hostel_accounts'], true)) {
                         $hostel_labels = [
                             'hostel_dashboard' => 'Overview & Occupancy', 'hostel_rooms' => 'Buildings & Rooms',
-                            'hostel_allocations' => 'Resident Allocation', 'hostel_mess' => 'Mess & Meal Plans',
-                            'hostel_gatepass' => 'Gate Pass & Visitors', 'hostel_attendance' => 'Night Roll Call',
-                            'hostel_fees' => 'Hostel Fees & Billing',
+                            'hostel_allocations' => 'Resident Allocation', 'hostel_staff' => 'Staff & Wardens',
+                            'hostel_mess' => 'Mess & Meal Plans', 'hostel_gatepass' => 'Gate Pass & Visitors',
+                            'hostel_attendance' => 'Night Roll Call', 'hostel_fees' => 'Hostel Fees & Billing',
+                            'hostel_accounts' => 'Expenses & Accounts',
                         ];
                         echo 'Hostel Management > ' . ($hostel_labels[$page] ?? 'Management');
                     } elseif (in_array($page, ['canteen_raw_materials', 'canteen_purchase', 'canteen_supplier', 'canteen_menu', 'canteen_pos', 'canteen_due', 'canteen_stock_adjustment', 'canteen_reports', 'canteen_settings'], true)) {
@@ -1445,6 +1447,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'finance_report_fees_collection' => 'finance_report_fees_collection.php',
                 'finance_income_expense_report'  => 'finance_income_expense_report.php',
                 'asset_dashboard'              => 'asset_dashboard.php',
+                'asset_campus'                 => 'asset_campus.php',
+                'asset_rooms'                  => 'asset_rooms.php',
                 'asset_items'                  => 'asset_items.php',
                 'asset_transfers'              => 'asset_transfers.php',
                 'asset_categories'             => 'asset_categories.php',
@@ -1453,10 +1457,12 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'hostel_dashboard'             => 'hostel_dashboard.php',
                 'hostel_rooms'                 => 'hostel_rooms.php',
                 'hostel_allocations'           => 'hostel_allocations.php',
+                'hostel_staff'                 => 'hostel_staff.php',
                 'hostel_mess'                  => 'hostel_mess.php',
                 'hostel_gatepass'              => 'hostel_gatepass.php',
                 'hostel_attendance'            => 'hostel_attendance.php',
                 'hostel_fees'                  => 'hostel_fees.php',
+                'hostel_accounts'              => 'hostel_accounts.php',
                 'finance_students_dues'        => 'finance_students_dues.php',
                 'finance_students_due_details' => 'finance_students_due_details.php',
                 'finance_student_due_month_details' => 'finance_student_due_month_details.php',

@@ -373,6 +373,8 @@ return [
         'label' => 'Asset Management',
         'children' => [
             ['type'=>'leaf','key'=>'asset_dashboard','label'=>'Overview & Analytics'],
+            ['type'=>'leaf','key'=>'asset_campus','label'=>'Campus, Land & Rent'],
+            ['type'=>'leaf','key'=>'asset_rooms','label'=>'Classrooms & Rooms'],
             ['type'=>'leaf','key'=>'asset_items','label'=>'Asset Register'],
             ['type'=>'leaf','key'=>'asset_transfers','label'=>'Custody & Transfers'],
             ['type'=>'leaf','key'=>'asset_maintenance','label'=>'Maintenance & Disposal'],
@@ -387,10 +389,12 @@ return [
             ['type'=>'leaf','key'=>'hostel_dashboard','label'=>'Overview & Occupancy'],
             ['type'=>'leaf','key'=>'hostel_rooms','label'=>'Buildings & Rooms'],
             ['type'=>'leaf','key'=>'hostel_allocations','label'=>'Resident Allocation'],
+            ['type'=>'leaf','key'=>'hostel_staff','label'=>'Staff & Wardens'],
             ['type'=>'leaf','key'=>'hostel_mess','label'=>'Mess & Meal Plans'],
             ['type'=>'leaf','key'=>'hostel_gatepass','label'=>'Gate Pass & Visitors'],
             ['type'=>'leaf','key'=>'hostel_attendance','label'=>'Night Roll Call'],
             ['type'=>'leaf','key'=>'hostel_fees','label'=>'Hostel Fees & Billing'],
+            ['type'=>'leaf','key'=>'hostel_accounts','label'=>'Expenses & Accounts'],
         ],
     ],
     'user_management' => [
