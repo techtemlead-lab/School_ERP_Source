@@ -102,6 +102,23 @@ $stFee->execute($pFee);
 $feeKpi = $stFee->fetch(PDO::FETCH_ASSOC) ?: [];
 $feeDue = max(0.0, (float) ($feeKpi['billed'] ?? 0) - (float) ($feeKpi['collected'] ?? 0));
 
+// Monthly Expenses & Assigned Hostel Staff
+$monthExpense = 0.0;
+$hostelStaffCnt = 0;
+try {
+    $wEx = ["expense_date BETWEEN ? AND ?"]; $pEx = [$curYm . '-01', date('Y-m-t', strtotime($curYm . '-01'))];
+    branch_apply_filter($wEx, $pEx, 'branch_id');
+    $stEx = $pdo->prepare("SELECT COALESCE(SUM(amount),0) FROM hostel_expenses WHERE " . implode(' AND ', $wEx));
+    $stEx->execute($pEx);
+    $monthExpense = (float) $stEx->fetchColumn();
+
+    $wHs = ["status = 'Active'"]; $pHs = [];
+    branch_apply_filter($wHs, $pHs, 'branch_id');
+    $stHs = $pdo->prepare("SELECT COUNT(*) FROM hostel_staff WHERE " . implode(' AND ', $wHs));
+    $stHs->execute($pHs);
+    $hostelStaffCnt = (int) $stHs->fetchColumn();
+} catch (Throwable $e) {}
+
 // Recent Gate Passes
 $stRecentGp = $pdo->prepare(
     "SELECT gp.*, s.name_en AS student_name, s.student_id AS student_code
@@ -192,7 +209,7 @@ $recentAllocs = $stRecentAl->fetchAll(PDO::FETCH_ASSOC);
                     </div>
                     <span class="hst-kpi-icon bg-primary bg-opacity-10 text-primary"><i class="fa-solid fa-users"></i></span>
                 </div>
-                <div class="hst-kpi-foot">Currently allotted residential students<?php if ($maintBeds > 0): ?><br>Beds in maintenance: <?php echo $maintBeds; ?><?php endif; ?></div>
+                <div class="hst-kpi-foot">Currently allotted residential students<?php if ($hostelStaffCnt > 0): ?> &bull; Staff/Wardens: <strong><?php echo $hostelStaffCnt; ?></strong><?php endif; ?><?php if ($maintBeds > 0): ?><br>Beds in maintenance: <?php echo $maintBeds; ?><?php endif; ?></div>
             </div>
         </div>
 
@@ -240,6 +257,8 @@ $recentAllocs = $stRecentAl->fetchAll(PDO::FETCH_ASSOC);
                 <div class="hst-kpi-foot">
                     Billed: <strong><?php echo hostel_money($feeKpi['billed'] ?? 0); ?></strong>
                     &bull; Due: <strong class="text-danger"><?php echo hostel_money($feeDue); ?></strong>
+                    <br>Expenses: <strong class="text-danger"><?php echo hostel_money($monthExpense); ?></strong>
+                    &bull; <a href="index.php?page=hostel_accounts&amp;tab=monthly" class="text-decoration-none">P&amp;L &rarr;</a>
                 </div>
             </div>
         </div>

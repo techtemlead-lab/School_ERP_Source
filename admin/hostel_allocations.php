@@ -69,6 +69,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ]);
                         $pdo->prepare("UPDATE hostel_beds SET status = 'Occupied', current_student_id = ? WHERE id = ?")
                             ->execute([$studentId, $bedId]);
+                        $pdo->prepare("UPDATE students SET is_hostel_student = 1 WHERE id = ?")->execute([$studentId]);
                         hostel_refresh_room_status($pdo, (int) $room['id']);
                         $pdo->commit();
                         if (function_exists('sec_log_activity')) {
@@ -138,6 +139,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->beginTransaction();
                 $pdo->prepare("UPDATE hostel_allocations SET status = 'Vacated', vacated_date = CURDATE() WHERE id = ?")->execute([$allocId]);
                 $pdo->prepare("UPDATE hostel_beds SET status = 'Available', current_student_id = NULL WHERE id = ?")->execute([(int) $alloc['bed_id']]);
+                $pdo->prepare("UPDATE students SET is_hostel_student = 0 WHERE id = ?")->execute([(int) $alloc['student_id']]);
                 hostel_refresh_room_status($pdo, (int) $alloc['room_id']);
                 $pdo->commit();
                 $_SESSION['ha_msg'] = 'আবাসিক সিট Vacate (খালি) করা হয়েছে।';
@@ -259,12 +261,12 @@ $availableBeds = $stAvBeds->fetchAll(PDO::FETCH_ASSOC);
 $wStu = ["s.status = 'Active'", "s.is_current = 1"]; $pStu = [];
 branch_apply_filter($wStu, $pStu, 's.branch_id');
 $stStus = $pdo->prepare(
-    "SELECT s.id, s.student_id, s.name_en, s.roll_no, ac.class_name
+    "SELECT s.id, s.student_id, s.name_en, s.roll_no, COALESCE(s.is_hostel_student, 0) AS is_hostel_student, ac.class_name
      FROM students s
      LEFT JOIN academic_classes ac ON ac.id = s.class_id
      WHERE " . implode(' AND ', $wStu) . "
        AND s.id NOT IN (SELECT student_id FROM hostel_allocations WHERE status = 'Active')
-     ORDER BY s.name_en ASC LIMIT 500"
+     ORDER BY COALESCE(s.is_hostel_student, 0) DESC, s.name_en ASC LIMIT 500"
 );
 $stStus->execute($pStu);
 $eligibleStudents = $stStus->fetchAll(PDO::FETCH_ASSOC);
@@ -299,8 +301,8 @@ $preBedId = (int) ($_GET['bed_id'] ?? 0);
                 <select name="student_id" class="form-select" required>
                     <option value="">-- Choose Student --</option>
                     <?php foreach ($eligibleStudents as $st): ?>
-                        <option value="<?php echo (int) $st['id']; ?>">
-                            <?php echo hostel_e($st['student_id'] . ' — ' . $st['name_en'] . ($st['class_name'] ? ' (' . $st['class_name'] . ', Roll ' . $st['roll_no'] . ')' : '')); ?>
+                        <option value="<?php echo (int) $st['id']; ?>" <?php echo ((int) ($_GET['student_id'] ?? 0) === (int) $st['id']) ? 'selected' : ''; ?>>
+                            <?php echo (!empty($st['is_hostel_student']) ? '[Hostel] ' : '') . hostel_e($st['student_id'] . ' — ' . $st['name_en'] . ($st['class_name'] ? ' (' . $st['class_name'] . ', Roll ' . $st['roll_no'] . ')' : '')); ?>
                         </option>
                     <?php endforeach; ?>
                 </select>

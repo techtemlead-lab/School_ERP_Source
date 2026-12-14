@@ -49,6 +49,50 @@ if (!function_exists('hostel_pass_types')) {
     }
 }
 
+if (!function_exists('hostel_staff_roles')) {
+    function hostel_staff_roles(): array
+    {
+        return ['Chief Warden', 'Assistant Warden', 'Night Duty Teacher', 'Mess Supervisor', 'House Tutor', 'Security Guard', 'Caretaker / Cleaner', 'Other'];
+    }
+}
+
+if (!function_exists('hostel_duty_shifts')) {
+    function hostel_duty_shifts(): array
+    {
+        return ['Full-Time Residential', 'Morning', 'Evening', 'Night', 'Rotational'];
+    }
+}
+
+if (!function_exists('hostel_expense_categories')) {
+    function hostel_expense_categories(): array
+    {
+        return [
+            'Bazar / Groceries (বাজার ও খাদ্য)',
+            'Gas / Electricity / Water (বিল)',
+            'Cook & Staff Salary (বাবুর্চি/স্টাফ বেতন)',
+            'Room Repair & Maintenance (মেরামত)',
+            'Medical / First Aid (চিকিৎসা)',
+            'Cleaning & Toiletries (পরিচ্ছন্নতা)',
+            'Furniture & Bedding (আসবাব/বিছানা)',
+            'Other Hostel Expense (অন্যান্য)',
+        ];
+    }
+}
+
+if (!function_exists('hostel_income_categories')) {
+    function hostel_income_categories(): array
+    {
+        return [
+            'Hostel Admission / Seat Fee',
+            'Caution / Security Deposit',
+            'Guest Meal Charge',
+            'Damage / Late Fine',
+            'Laundry / Utility Fee',
+            'Other Hostel Income',
+        ];
+    }
+}
+
 if (!function_exists('hostel_days_of_week')) {
     function hostel_days_of_week(): array
     {
@@ -67,9 +111,16 @@ if (!function_exists('hostel_days_of_week')) {
 if (!function_exists('hostel_ensure_tables')) {
     function hostel_ensure_tables(PDO $pdo): void
     {
-        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'hostel_tables_v1')) {
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'hostel_tables_v2')) {
             return;
         }
+
+        try {
+            $stuCols = $pdo->query("SHOW COLUMNS FROM students")->fetchAll(PDO::FETCH_COLUMN);
+            if (!in_array('is_hostel_student', $stuCols, true)) {
+                $pdo->exec("ALTER TABLE students ADD COLUMN is_hostel_student TINYINT(1) NOT NULL DEFAULT 0");
+            }
+        } catch (Throwable $e) {}
 
         $pdo->exec(
             "CREATE TABLE IF NOT EXISTS hostel_buildings (
@@ -289,6 +340,69 @@ if (!function_exists('hostel_ensure_tables')) {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
 
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS hostel_staff (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                branch_id INT NULL,
+                building_id INT NULL,
+                employee_id INT NULL,
+                staff_name VARCHAR(120) NOT NULL,
+                role_title ENUM('Chief Warden','Assistant Warden','Night Duty Teacher','Mess Supervisor','House Tutor','Security Guard','Caretaker / Cleaner','Other') NOT NULL DEFAULT 'Night Duty Teacher',
+                duty_shift ENUM('Full-Time Residential','Morning','Evening','Night','Rotational') NOT NULL DEFAULT 'Full-Time Residential',
+                phone VARCHAR(30) NULL,
+                assigned_date DATE NULL,
+                status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
+                remarks VARCHAR(255) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                KEY idx_branch (branch_id),
+                KEY idx_building (building_id),
+                KEY idx_employee (employee_id),
+                KEY idx_status (status)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS hostel_expenses (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                branch_id INT NULL,
+                building_id INT NULL,
+                expense_date DATE NOT NULL,
+                category VARCHAR(80) NOT NULL,
+                title VARCHAR(180) NOT NULL,
+                amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                payment_method VARCHAR(40) NOT NULL DEFAULT 'Cash',
+                voucher_no VARCHAR(60) NULL,
+                paid_to VARCHAR(120) NULL,
+                notes VARCHAR(255) NULL,
+                created_by VARCHAR(100) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                KEY idx_branch (branch_id),
+                KEY idx_building (building_id),
+                KEY idx_exp_date (expense_date),
+                KEY idx_category (category)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS hostel_other_incomes (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                branch_id INT NULL,
+                building_id INT NULL,
+                income_date DATE NOT NULL,
+                category VARCHAR(80) NOT NULL,
+                title VARCHAR(180) NOT NULL,
+                amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+                payment_method VARCHAR(40) NOT NULL DEFAULT 'Cash',
+                receipt_no VARCHAR(60) NULL,
+                received_from VARCHAR(120) NULL,
+                notes VARCHAR(255) NULL,
+                created_by VARCHAR(100) NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                KEY idx_branch (branch_id),
+                KEY idx_inc_date (income_date)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+
         // Seed default weekly mess menu once
         $menuCnt = (int) $pdo->query("SELECT COUNT(*) FROM hostel_mess_menu")->fetchColumn();
         if ($menuCnt === 0) {
@@ -404,6 +518,7 @@ if (!function_exists('hostel_scoped_row')) {
         $allowedTables = [
             'hostel_buildings', 'hostel_rooms', 'hostel_beds', 'hostel_allocations',
             'hostel_gate_passes', 'hostel_visitors', 'hostel_fee_invoices',
+            'hostel_staff', 'hostel_expenses', 'hostel_other_incomes',
         ];
         if ($id <= 0 || !in_array($table, $allowedTables, true)) {
             return null;

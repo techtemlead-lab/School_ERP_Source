@@ -58,10 +58,12 @@ function hostel_render_top_nav(string $active_key, string $branch_name = '', arr
         ['key' => 'hostel_dashboard',   'page' => 'hostel_dashboard',   'href' => 'index.php?page=hostel_dashboard',   'icon' => 'fa-chart-pie',         'label' => 'Overview & Occupancy'],
         ['key' => 'hostel_rooms',       'page' => 'hostel_rooms',       'href' => 'index.php?page=hostel_rooms',       'icon' => 'fa-building',          'label' => 'Buildings & Rooms'],
         ['key' => 'hostel_allocations', 'page' => 'hostel_allocations', 'href' => 'index.php?page=hostel_allocations', 'icon' => 'fa-bed',               'label' => 'Resident Allocation'],
+        ['key' => 'hostel_staff',       'page' => 'hostel_staff',       'href' => 'index.php?page=hostel_staff',       'icon' => 'fa-user-tie',          'label' => 'Staff & Wardens'],
         ['key' => 'hostel_mess',        'page' => 'hostel_mess',        'href' => 'index.php?page=hostel_mess',        'icon' => 'fa-utensils',          'label' => 'Mess & Meal Plans'],
         ['key' => 'hostel_gatepass',    'page' => 'hostel_gatepass',    'href' => 'index.php?page=hostel_gatepass',    'icon' => 'fa-id-badge',          'label' => 'Gate Pass & Visitors'],
         ['key' => 'hostel_attendance',  'page' => 'hostel_attendance',  'href' => 'index.php?page=hostel_attendance',  'icon' => 'fa-moon',              'label' => 'Night Roll Call'],
         ['key' => 'hostel_fees',        'page' => 'hostel_fees',        'href' => 'index.php?page=hostel_fees',        'icon' => 'fa-file-invoice-dollar','label' => 'Hostel Fees & Billing'],
+        ['key' => 'hostel_accounts',    'page' => 'hostel_accounts',    'href' => 'index.php?page=hostel_accounts',    'icon' => 'fa-scale-balanced',    'label' => 'Expenses & Accounts'],
     ];
 
     echo '<div class="hst-hero-nav no-print d-print-none">';
