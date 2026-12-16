@@ -969,84 +969,90 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                     } elseif ($page == 'payroll_salary_chart') {
                         $sv = $_GET['view'] ?? 'list';
                         echo 'Human Resource > Payroll Module > Employee Salary Chart' . ($sv === 'add' ? ' > Add Employee Salary Chart' : ($sv === 'edit' ? ' > Edit Employee Salary Chart' : ''));
+                    } elseif ($page == 'exam_master_settings') {
+                        echo 'Exam Module > Exam Settings > Exam Master Settings';
                     } elseif ($page == 'result_settings') {
-                        echo 'Result Module > Exam Settings > Master Settings';
+                        echo 'Result Module > Result Settings > Result Master Settings';
                     } elseif ($page == 'result_grade_points') {
                         $sv = $_GET['view'] ?? 'list';
-                        echo 'Result Module > Exam Settings > Grade Points' . ($sv === 'add' ? ' > Add Grade Point' : ($sv === 'edit' ? ' > Edit Grade Point' : ''));
+                        echo 'Result Module > Result Settings > Grade Points' . ($sv === 'add' ? ' > Add Grade Point' : ($sv === 'edit' ? ' > Edit Grade Point' : ''));
                     } elseif ($page == 'result_exam_terms') {
                         $sv = $_GET['view'] ?? 'list';
-                        echo 'Result Module > Exam Settings > Exam Terms' . ($sv === 'add' ? ' > Add Exam Term' : ($sv === 'edit' ? ' > Edit Exam Term' : ''));
+                        echo 'Exam Module > Exam Settings > Exam Terms' . ($sv === 'add' ? ' > Add Exam Term' : ($sv === 'edit' ? ' > Edit Exam Term' : ''));
                     } elseif ($page == 'result_term_settings') {
-                        echo 'Result Module > Exam Settings > Term Publish Settings';
+                        echo 'Result Module > Result Settings > Term Publish Settings';
                     } elseif ($page == 'result_exam_parts') {
                         $sv = $_GET['view'] ?? 'list';
-                        echo 'Result Module > Exam Settings > Exam Parts' . ($sv === 'add' ? ' > Add Exam Part' : ($sv === 'edit' ? ' > Edit Exam Part' : ''));
+                        echo 'Exam Module > Exam Settings > Exam Parts' . ($sv === 'add' ? ' > Add Exam Part' : ($sv === 'edit' ? ' > Edit Exam Part' : ''));
                     } elseif ($page == 'result_assign_exams') {
                         $sv = $_GET['view'] ?? 'list';
-                        echo 'Result Module > Exam Settings > Assign Exam' . ($sv === 'add' ? ' > Assign Exam' : '');
+                        echo 'Exam Module > Exam Settings > Assign Exam' . ($sv === 'add' ? ' > Assign Exam' : '');
                     } elseif ($page == 'result_formative_settings') {
-                        echo 'Result Module > Exam Settings > Formative / Class Test';
+                        echo 'Result Module > Result Settings > Formative / Class Test';
                     } elseif ($page == 'result_merit_tiebreaker') {
-                        echo 'Result Module > Exam Settings > Merit Tie-Breaker';
+                        echo 'Result Module > Result Settings > Merit Tie-Breaker';
                     } elseif ($page == 'result_lock_control') {
-                        echo 'Result Module > Exam Settings > Result Lock/Unlock';
+                        echo 'Result Module > Result Settings > Result Lock/Unlock';
                     } elseif ($page == 'result_assign_subject_teacher') {
-                        echo 'Result Module > Exam Settings > Assign Subject to Teacher';
+                        echo 'Exam Module > Exam Settings > Assign Subject to Teacher';
                     } elseif ($page == 'result_working_days') {
                         $sv = $_GET['view'] ?? 'list';
                         $cur_sess = $pdo->query("SELECT session_name FROM academic_sessions WHERE is_current_session=1 LIMIT 1")->fetch();
-                        echo 'Result Module > Exam Settings > ' . ($sv === 'add' ? 'Add Working Days for Session : ' . ($cur_sess['session_name'] ?? '') : 'Working Days');
+                        echo 'Exam Module > Exam Settings > ' . ($sv === 'add' ? 'Add Working Days for Session : ' . ($cur_sess['session_name'] ?? '') : 'Working Days');
                     } elseif ($page == 'result_exam_routine') {
-                        echo 'Result Module > Exam Procedure > Exam Routine';
+                        echo 'Exam Module > Exam Operations &amp; Fees > Exam Routine';
                     } elseif ($page == 'result_exam_eligibility') {
-                        echo 'Result Module > Exam Procedure > Exam Eligibility';
+                        echo 'Exam Module > Exam Operations &amp; Fees > Exam Eligibility';
                     } elseif ($page == 'result_attendance_subject') {
-                        echo 'Result Module > Exam Procedure > Attendance (Subject)';
+                        echo 'Exam Module > Exam Operations &amp; Fees > Attendance (Subject)';
                     } elseif ($page == 'result_attendance_exam') {
-                        echo 'Result Module > Exam Procedure > Attendance (Exam)';
+                        echo 'Exam Module > Exam Operations &amp; Fees > Attendance (Exam)';
                     } elseif ($page == 'result_exam_seat_plan') {
-                        echo 'Result Module > Exam Procedure > Exam Seat Plan';
+                        echo 'Exam Module > Exam Operations &amp; Fees > Exam Seat Plan';
+                    } elseif ($page == 'result_exam_fee_settings') {
+                        echo 'Exam Module > Exam Operations &amp; Fees > Exam Fee Gateway Settings';
+                    } elseif ($page == 'result_exam_fee_collection') {
+                        echo 'Exam Module > Exam Operations &amp; Fees > Exam Fee Online Payments';
                     } elseif ($page == 'result_formative_report') {
-                        echo 'Result Module > Exam Procedure > Formative / Class Test Report';
+                        echo 'Result Module > Marks Entry > Formative / Class Test Report';
                     } elseif ($page == 'result_formative_entry') {
-                        echo 'Result Module > Exam Procedure > Formative / Class Test Marks Entry';
+                        echo 'Result Module > Marks Entry > Formative / Class Test Entry';
                     } elseif ($page == 'result_marks_entry_subject') {
-                        echo 'Result Module > Exam Procedure > Marks Entry (Subject)';
+                        echo 'Result Module > Marks Entry > Marks Entry (Subject)';
                     } elseif ($page == 'result_marks_entry_exam') {
-                        echo 'Result Module > Exam Procedure > Marks Entry (Exam)';
+                        echo 'Result Module > Marks Entry > Marks Entry (Exam)';
                     } elseif ($page == 'result_admit_card_customize') {
-                        echo 'Result Module > Result Reports > Customize Admit Card';
+                        echo 'Exam Module > Exam Documents &amp; Blank Sheets > Customize Admit Card';
                     } elseif ($page == 'result_download_admit_card') {
-                        echo 'Result Module > Result Reports > Download Admit Card';
+                        echo 'Exam Module > Exam Documents &amp; Blank Sheets > Download Admit Card';
                     } elseif ($page == 'result_attendance_blank_sheet') {
-                        echo 'Result Module > Result Reports > Attendance Blank Sheet';
+                        echo 'Exam Module > Exam Documents &amp; Blank Sheets > Attendance Blank Sheet';
                     } elseif ($page == 'result_marks_entry_blank_sheet') {
-                        echo 'Result Module > Result Reports > Marks Entry Blank Sheet';
+                        echo 'Exam Module > Exam Documents &amp; Blank Sheets > Marks Entry Blank Sheet';
                     } elseif ($page == 'result_tabulation_sheet') {
-                        echo 'Result Module > Result Reports > Tabulation Sheet';
+                        echo 'Result Module > Result Sheets &amp; Print > Tabulation Sheet';
                     } elseif ($page == 'result_students_merit_list') {
-                        echo 'Result Module > Result Reports > Students Merit List';
+                        echo 'Result Module > Result Sheets &amp; Print > Students Merit List';
                     } elseif ($page == 'result_students_report_card') {
-                        echo 'Result Module > Result Reports > Students Report Card';
+                        echo 'Result Module > Result Sheets &amp; Print > Students Report Card';
                     } elseif ($page == 'result_final_aggregated_result') {
-                        echo 'Result Module > Result Reports > Final Aggregated Result';
+                        echo 'Result Module > Result Sheets &amp; Print > Final Aggregated Result';
                     } elseif ($page == 'result_summary_report') {
-                        echo 'Result Module > Result Reports > Result Summary (Class &amp; Gender)';
+                        echo 'Result Module > Result Analytics > Result Summary (Class &amp; Gender)';
                     } elseif ($page == 'result_subject_analysis') {
-                        echo 'Result Module > Result Reports > Subject-wise Performance Analysis';
+                        echo 'Result Module > Result Analytics > Subject-wise Performance Analysis';
                     } elseif ($page == 'result_student_progress') {
-                        echo 'Result Module > Result Reports > Student Progress Tracking';
+                        echo 'Result Module > Result Analytics > Student Progress Tracking';
                     } elseif ($page == 'result_section_comparison') {
-                        echo 'Result Module > Result Reports > Class/Section Comparison Report';
+                        echo 'Result Module > Result Analytics > Class/Section Comparison Report';
                     } elseif ($page == 'result_performer_alert') {
-                        echo 'Result Module > Result Reports > Top/Bottom Performer Alert';
+                        echo 'Result Module > Result Analytics > Top/Bottom Performer Alert';
                     } elseif ($page == 'result_marks_pending') {
-                        echo 'Result Module > Result Reports > Marks Entry Pending Status';
+                        echo 'Result Module > Marks Entry > Marks Entry Pending Status';
                     } elseif ($page == 'result_bulk_pdf_export') {
-                        echo 'Result Module > Result Reports > Bulk Result PDF Export';
+                        echo 'Result Module > Result Sheets &amp; Print > Bulk Result PDF Export';
                     } elseif ($page == 'result_multiyear_cgpa') {
-                        echo 'Result Module > Result Reports > Multi-Year CGPA';
+                        echo 'Result Module > Result Sheets &amp; Print > Multi-Year CGPA';
                     } elseif ($page == 'result_question_create') {
                         echo 'Question Management > Create Question';
                     } elseif ($page == 'result_question_list') {
@@ -1397,6 +1403,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'leave_entry'                 => 'leave_entry.php',
                 'leave_manage'                => 'leave_manage.php',
                 'payroll_head'                => 'payroll_head.php',
+                'exam_master_settings'        => 'exam_master_settings.php',
                 'result_settings'             => 'result_settings.php',
                 'result_grade_points'         => 'result_grade_points.php',
                 'result_exam_terms'           => 'result_exam_terms.php',

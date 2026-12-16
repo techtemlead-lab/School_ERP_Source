@@ -411,6 +411,22 @@ function render_color(string $name, string $label, string $val): void
 </style>
 
 <div class="card-custom">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-3 mb-3 border-bottom">
+        <div>
+            <h5 class="mb-1 fw-bold" style="color:#1e3a8a;">
+                <i class="fa-solid fa-award me-1"></i> Result Master Settings
+            </h5>
+            <div class="small text-muted">রেজাল্ট ক্যালকুলেশন, গ্রেড পয়েন্ট, প্রোগ্রেস রিপোর্ট ও টেমপ্লেট সেটিংস</div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <?php if (!function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'exam_master_settings')): ?>
+            <a href="index.php?page=exam_master_settings" class="btn btn-sm btn-outline-primary fw-semibold">
+                <i class="fa-solid fa-file-pen me-1"></i> Exam Master Settings &rarr;
+            </a>
+            <?php endif; ?>
+        </div>
+    </div>
+
     <?php if ($rs_msg): ?><div class="alert alert-success py-2"><?php echo rsv($rs_msg); ?></div><?php endif; ?>
     <?php if ($rs_err): ?><div class="alert alert-danger py-2"><?php echo rsv($rs_err); ?></div><?php endif; ?>
 
