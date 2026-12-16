@@ -4,7 +4,9 @@
 // প্রিন্টযোগ্য "Seat Layout" কার্ড (Color/Grayscale এবং Photo On/Off সহ) জেনারেট হয়।
 require_once __DIR__ . '/../config/exam_fee_helpers.php';
 require_once __DIR__ . '/../config/seat_card_helper.php';
+require_once __DIR__ . '/../config/exam_master_settings_helper.php';
 ef_ensure_tables($pdo);
+$ems_cfg = ems_load_settings($pdo);
 
 $sp_err = $_SESSION['sp_err'] ?? '';
 unset($_SESSION['sp_err']);
@@ -142,13 +144,15 @@ $parts = $current_session_id
 if ($parts) { $parts->execute([$current_session_id]); $parts = $parts->fetchAll(); } else { $parts = []; }
 
 $sp_opts = is_array($_SESSION['sp_opts'] ?? null) ? $_SESSION['sp_opts'] : [];
-$sp_template = sc_normalize_seat_template($_GET['template'] ?? ($sp_opts['template'] ?? 'modern_card'));
+$sp_template = sc_normalize_seat_template($_GET['template'] ?? ($sp_opts['template'] ?? ($ems_cfg['default_seat_template'] ?? 'modern_card')));
+$def_color = (($ems_cfg['default_print_color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color';
 $sp_color = isset($_GET['color_mode'])
     ? (($_GET['color_mode'] === 'grayscale') ? 'grayscale' : 'color')
-    : ((($sp_opts['color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color');
+    : ((($sp_opts['color_mode'] ?? $def_color) === 'grayscale') ? 'grayscale' : 'color');
+$def_photo = isset($ems_cfg['seat_plan_show_photo_default']) ? (!empty($ems_cfg['seat_plan_show_photo_default']) ? 1 : 0) : 0;
 $sp_photo = isset($_GET['show_photo'])
     ? (!empty($_GET['show_photo']) ? 1 : 0)
-    : (!empty($sp_opts['show_photo']) ? 1 : 0);
+    : (array_key_exists('show_photo', $sp_opts) ? (!empty($sp_opts['show_photo']) ? 1 : 0) : $def_photo);
 $_SESSION['sp_opts'] = ['template' => $sp_template, 'color_mode' => $sp_color, 'show_photo' => $sp_photo];
 $sp_templates_list = sc_seat_templates();
 

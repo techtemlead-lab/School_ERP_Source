@@ -4,6 +4,8 @@
 // Figure & Words Mark Foil, Dual-Column High Capacity) ও লাইভ প্রিভিউ/প্রিন্ট কন্ট্রোলসহ নম্বর ফর্দ।
 
 require_once __DIR__ . '/../config/exam_blank_sheet_helper.php';
+require_once __DIR__ . '/../config/exam_master_settings_helper.php';
+$ems_cfg = ems_load_settings($pdo);
 
 function mbv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -111,18 +113,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
 
 $mb_opts = is_array($_SESSION['mb_opts'] ?? null) ? $_SESSION['mb_opts'] : [];
 $date_formats = ebs_date_formats();
+$def_mb_tpl = isset($marks_templates[$ems_cfg['default_blank_sheet_template'] ?? '']) ? (string) $ems_cfg['default_blank_sheet_template'] : 'nctb_board';
+$def_mb_paper = in_array($ems_cfg['default_blank_sheet_paper'] ?? '', ['A4', 'Legal', 'Letter'], true) ? (string) $ems_cfg['default_blank_sheet_paper'] : 'A4';
+$def_mb_color = (($ems_cfg['default_print_color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color';
 $opt_tpl = isset($_GET['template']) && isset($marks_templates[$_GET['template']])
     ? (string) $_GET['template']
-    : (isset($marks_templates[$mb_opts['template'] ?? '']) ? (string) $mb_opts['template'] : 'nctb_board');
+    : (isset($marks_templates[$mb_opts['template'] ?? '']) ? (string) $mb_opts['template'] : $def_mb_tpl);
 $opt_paper = isset($_GET['paper_size']) && in_array($_GET['paper_size'], ['A4', 'Legal', 'Letter'], true)
     ? (string) $_GET['paper_size']
-    : (in_array($mb_opts['paper'] ?? '', ['A4', 'Legal', 'Letter'], true) ? (string) $mb_opts['paper'] : 'A4');
+    : (in_array($mb_opts['paper'] ?? '', ['A4', 'Legal', 'Letter'], true) ? (string) $mb_opts['paper'] : $def_mb_paper);
 $opt_ori = isset($_GET['ori']) && in_array($_GET['ori'], ['auto', 'portrait', 'landscape'], true)
     ? (string) $_GET['ori']
     : (in_array($mb_opts['ori'] ?? '', ['auto', 'portrait', 'landscape'], true) ? (string) $mb_opts['ori'] : 'auto');
 $opt_col = isset($_GET['color_mode'])
     ? (($_GET['color_mode'] === 'grayscale') ? 'grayscale' : 'color')
-    : ((($mb_opts['color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color');
+    : ((($mb_opts['color_mode'] ?? $def_mb_color) === 'grayscale') ? 'grayscale' : 'color');
 $opt_df = isset($_GET['date_format']) && isset($date_formats[$_GET['date_format']])
     ? (string) $_GET['date_format']
     : (isset($date_formats[$mb_opts['date_format'] ?? '']) ? (string) $mb_opts['date_format'] : 'd M Y');
