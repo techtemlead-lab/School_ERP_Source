@@ -97,18 +97,19 @@ $tp_brand_icon_data_uri = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d
         </li>
         <?php endif; ?>
 
-        <?php if (tp_sb_any(['result_exam_routine', 'teacher_questions'])): ?>
+        <?php if (tp_sb_any(['result_exam_routine', 'teacher_exam_duty_plan', 'teacher_questions'])): ?>
         <!-- Exam Module -->
         <li class="has-submenu">
-            <a href="#" data-bs-toggle="collapse" data-bs-target="#tExamSubmenu" aria-expanded="<?php echo in_array($tp_page, ['result_exam_routine', 'teacher_questions'], true) ? 'true' : 'false'; ?>" title="Exam Module">
+            <a href="#" data-bs-toggle="collapse" data-bs-target="#tExamSubmenu" aria-expanded="<?php echo in_array($tp_page, ['result_exam_routine', 'teacher_exam_duty_plan', 'teacher_questions'], true) ? 'true' : 'false'; ?>" title="Exam Module">
                 <span class="d-flex align-items-center gap-2">
                     <i class="fa-solid fa-file-pen menu-icon"></i>
                     <span class="menu-text">Exam Module</span>
                 </span>
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
-            <ul class="collapse submenu <?php echo in_array($tp_page, ['result_exam_routine', 'teacher_questions'], true) ? 'show' : ''; ?>" id="tExamSubmenu">
+            <ul class="collapse submenu <?php echo in_array($tp_page, ['result_exam_routine', 'teacher_exam_duty_plan', 'teacher_questions'], true) ? 'show' : ''; ?>" id="tExamSubmenu">
                 <?php if (tp_sb_ok('result_exam_routine')): ?><li><a href="index.php?page=result_exam_routine" class="<?php echo $tp_page === 'result_exam_routine' ? 'active' : ''; ?>">Exam Routine</a></li><?php endif; ?>
+                <?php if (tp_sb_ok('teacher_exam_duty_plan')): ?><li><a href="index.php?page=teacher_exam_duty_plan" class="<?php echo $tp_page === 'teacher_exam_duty_plan' ? 'active' : ''; ?>">My Exam Duty Plan</a></li><?php endif; ?>
                 <?php if (tp_sb_ok('teacher_questions')): ?><li><a href="index.php?page=teacher_questions" class="<?php echo $tp_page === 'teacher_questions' ? 'active' : ''; ?>">Question Upload</a></li><?php endif; ?>
             </ul>
         </li>

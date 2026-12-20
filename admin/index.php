@@ -971,6 +971,11 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Human Resource > Payroll Module > Employee Salary Chart' . ($sv === 'add' ? ' > Add Employee Salary Chart' : ($sv === 'edit' ? ' > Edit Employee Salary Chart' : ''));
                     } elseif ($page == 'exam_master_settings') {
                         echo 'Exam Module > Exam Settings > Exam Master Settings';
+                    } elseif ($page == 'exam_models') {
+                        $sv = $_GET['view'] ?? 'list';
+                        echo 'Exam Module > Exam Settings > Exam Models' . ($sv === 'add' ? ' > Create Model' : ($sv === 'edit' ? ' > Edit Model' : ''));
+                    } elseif ($page == 'exam_duty_plan') {
+                        echo 'Exam Module > Exam Operations &amp; Fees > Teacher Routine &amp; Duty Plan';
                     } elseif ($page == 'result_settings') {
                         echo 'Result Module > Result Settings > Result Master Settings';
                     } elseif ($page == 'result_grade_points') {
@@ -1404,6 +1409,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'leave_manage'                => 'leave_manage.php',
                 'payroll_head'                => 'payroll_head.php',
                 'exam_master_settings'        => 'exam_master_settings.php',
+                'exam_models'                 => 'exam_models.php',
+                'exam_duty_plan'              => 'exam_duty_plan.php',
                 'result_settings'             => 'result_settings.php',
                 'result_grade_points'         => 'result_grade_points.php',
                 'result_exam_terms'           => 'result_exam_terms.php',

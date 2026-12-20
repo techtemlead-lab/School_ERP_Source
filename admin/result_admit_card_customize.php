@@ -420,6 +420,9 @@ $student_toggles = [
                 </span>
             </h6>
             <div class="d-flex gap-2">
+                <a href="index.php?page=exam_master_settings" class="btn btn-outline-primary btn-sm">
+                    <i class="fa-solid fa-sliders me-1"></i> Exam Master Settings
+                </a>
                 <button type="button" class="btn btn-outline-secondary btn-sm" onclick="accToggleAll(true)">
                     <i class="fa-solid fa-angles-down me-1"></i> সব খুলুন
                 </button>

@@ -38,8 +38,29 @@ ef_ensure_columns($pdo);
 
 // Main/Sub টার্ম ও ওয়েট (শতকরা/গড় মডেলের জন্য) — Master Settings-এ যে মডেল চালু, সেই অনুযায়ী ফিল্ড দেখায়
 require_once __DIR__ . '/../config/report_card_helpers.php';
+require_once __DIR__ . '/../config/exam_models_helper.php';
 rc_pct_ensure_term_columns($pdo);
 rc_ensure_formative_weight_column($pdo);
+em_ensure_schema($pdo);
+em_ensure_term_column($pdo);
+$et_models_list = [];
+try {
+    $ems_q = $pdo->prepare(
+        "SELECT m.id, m.model_name, c.class_name
+         FROM exam_models m
+         LEFT JOIN academic_classes c ON c.id = m.class_id
+         WHERE m.session_id = ? AND m.status = 'Active'
+         ORDER BY c.rank ASC, m.model_name ASC"
+    );
+    $ems_q->execute([$current_session_id]);
+    $et_models_list = $ems_q->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {
+    $et_models_list = [];
+}
+$et_model_names = [];
+foreach ($et_models_list as $em_r) {
+    $et_model_names[(int) $em_r['id']] = $em_r['model_name'] . (!empty($em_r['class_name']) ? ' (' . $em_r['class_name'] . ')' : '');
+}
 $et_active_model = '';
 try { $et_active_model = (string) $pdo->query("SELECT aggregate_result_type FROM exam_result_settings WHERE id = 1")->fetchColumn(); } catch (Throwable $e) { $et_active_model = ''; }
 $et_model_on   = rc_pct_is_model($et_active_model);
@@ -74,6 +95,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $session_id  = $current_session_id;
         $fee_month   = (int) ($_POST['fee_month'] ?? 0);
         $fee_head_id = (int) ($_POST['exam_fee_head_id'] ?? 0);
+        $exam_model_id = (int) ($_POST['exam_model_id'] ?? 0);
+        $apply_model_now = !empty($_POST['apply_model_now']);
 
         // Main/Sub ও ওয়েট (ফর্মে ফিল্ডগুলো দেখানো হলেই আসে; মডেল চালু না থাকলে আগের আচরণই বহাল)
         $has_struct = isset($_POST['term_kind']);
@@ -121,6 +144,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $fid = $id;
                     $pdo->prepare("UPDATE exam_terms SET formative_weight_pct = ? WHERE id = ?")->execute([$fw, $fid]);
                 }
+                if (array_key_exists('exam_model_id', $_POST)) {
+                    $pdo->prepare("UPDATE exam_terms SET exam_model_id = ? WHERE id = ?")->execute([$exam_model_id > 0 ? $exam_model_id : null, $id]);
+                    if ($apply_model_now && $exam_model_id > 0) {
+                        $mr = em_apply_model_to_term($pdo, $exam_model_id, $id);
+                        $_SESSION['et_msg'] .= ' ' . $mr['msg'];
+                    }
+                }
             } else {
                 $sql = "INSERT INTO exam_terms (session_id, term_name, rank, is_final_term, is_aggregated_result, website_result_publish, status, fee_month, exam_fee_head_id" . ($has_struct ? ", parent_term_id, weight_pct" : "") . ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?" . ($has_struct ? ", ?, ?" : "") . ")";
                 $args = [$session_id, $term_name, $rank, $is_final, $is_agg, $web_pub, $status, $fee_month ?: null, $fee_head_id ?: null];
@@ -135,6 +165,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($fw !== null && $fw <= 0) { $fw = null; }
                     $fid = $new_term_id;
                     $pdo->prepare("UPDATE exam_terms SET formative_weight_pct = ? WHERE id = ?")->execute([$fw, $fid]);
+                }
+                if (array_key_exists('exam_model_id', $_POST)) {
+                    $pdo->prepare("UPDATE exam_terms SET exam_model_id = ? WHERE id = ?")->execute([$exam_model_id > 0 ? $exam_model_id : null, $new_term_id]);
+                    if ($apply_model_now && $exam_model_id > 0) {
+                        $mr = em_apply_model_to_term($pdo, $exam_model_id, $new_term_id);
+                        $_SESSION['et_msg'] .= ' ' . $mr['msg'];
+                    }
                 }
             }
         }
@@ -409,6 +446,27 @@ $view = $_GET['view'] ?? 'list';
                 </div>
             </div>
 
+            <div class="row mb-3 align-items-center">
+                <label class="col-sm-3 col-form-label fw-bold text-end">Assigned Exam Model</label>
+                <div class="col-sm-6">
+                    <select name="exam_model_id" class="form-select">
+                        <option value="0">-- কোনো মডেল অ্যাসাইন করা নেই --</option>
+                        <?php foreach ($et_models_list as $em_r): ?>
+                            <option value="<?php echo (int) $em_r['id']; ?>" <?php echo (int) ($d['exam_model_id'] ?? 0) === (int) $em_r['id'] ? 'selected' : ''; ?>>
+                                <?php echo etv($em_r['model_name'] . (!empty($em_r['class_name']) ? ' (' . $em_r['class_name'] . ')' : '')); ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                    <div class="form-check mt-2">
+                        <input class="form-check-input" type="checkbox" name="apply_model_now" id="etApplyModelNow" value="1">
+                        <label class="form-check-label small" for="etApplyModelNow">সেভ করার সাথে সাথে এই মডেলের মার্কস কাঠামো <strong>Assign Exams</strong>-এ সিঙ্ক করুন</label>
+                    </div>
+                    <?php if (!$et_models_list): ?>
+                        <div class="small text-muted mt-1">নতুন মডেল বানাতে <a href="index.php?page=exam_models">Exam Models</a> পেজে যান।</div>
+                    <?php endif; ?>
+                </div>
+            </div>
+
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
@@ -529,7 +587,12 @@ $view = $_GET['view'] ?? 'list';
                             <tr>
                                 <td><?php echo $srl++; ?></td>
                                 <td><?php echo (int) $row['rank']; ?></td>
-                                <td<?php echo !empty($row['depth']) ? ' style="padding-left:28px;"' : ''; ?>><?php echo !empty($row['depth']) ? '<span class="text-muted">↳</span> ' : ''; ?><?php echo etv($row['term_name']); ?></td>
+                                <td<?php echo !empty($row['depth']) ? ' style="padding-left:28px;"' : ''; ?>>
+                                    <?php echo !empty($row['depth']) ? '<span class="text-muted">↳</span> ' : ''; ?><?php echo etv($row['term_name']); ?>
+                                    <?php $rmid = (int) ($row['exam_model_id'] ?? 0); if ($rmid > 0 && isset($et_model_names[$rmid])): ?>
+                                        <div class="mt-1"><span class="badge bg-info-subtle text-dark border small"><i class="fa-solid fa-cubes me-1"></i><?php echo etv($et_model_names[$rmid]); ?></span></div>
+                                    <?php endif; ?>
+                                </td>
                                 <td><?php echo $row['is_final_term'] ? '<span class="badge bg-primary">Yes</span>' : '<span class="text-muted">No</span>'; ?></td>
                                 <td><?php echo $row['is_aggregated_result'] ? '<span class="badge bg-primary">Yes</span>' : '<span class="text-muted">No</span>'; ?></td>
                                 <td><?php echo rc_term_weight_cell_html($row, $et_names, $et_model_type); ?></td>

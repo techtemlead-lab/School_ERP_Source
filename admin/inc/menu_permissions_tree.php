@@ -139,6 +139,7 @@ return [
         'children' => [
             ['type'=>'group','key'=>'examSettingsSubmenu','label'=>'Exam Settings','children'=>[
                 ['key'=>'exam_master_settings','label'=>'Exam Master Settings'],
+                ['key'=>'exam_models','label'=>'Exam Models'],
                 ['key'=>'result_exam_terms','label'=>'Exam Terms'],
                 ['key'=>'result_exam_parts','label'=>'Exam Parts'],
                 ['key'=>'result_assign_exams','label'=>'Assign Exams'],
@@ -146,7 +147,8 @@ return [
                 ['key'=>'result_working_days','label'=>'Working Days'],
             ]],
             ['type'=>'group','key'=>'examProcedureSubmenu','label'=>'Exam Operations &amp; Fees','children'=>[
-                ['key'=>'result_exam_routine','label'=>'Exam Routine'],
+                ['key'=>'result_exam_routine','label'=>'Exam Routine (Student)'],
+                ['key'=>'exam_duty_plan','label'=>'Teacher Routine &amp; Duty Plan'],
                 ['key'=>'result_exam_eligibility','label'=>'Exam Eligibility'],
                 ['key'=>'result_exam_seat_plan','label'=>'Exam Seat Plan'],
                 ['key'=>'result_attendance_subject','label'=>'Attendance (Subject)'],

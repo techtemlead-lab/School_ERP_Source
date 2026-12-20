@@ -325,16 +325,21 @@ body.er-grayscale #err_result_wrap { filter: grayscale(100%) contrast(1.06); }
                         <input type="checkbox" class="form-check-input" onchange="document.body.classList.toggle('er-grayscale', this.checked)"> B&amp;W
                     </label>
                 </span>
-                <button type="button" class="btn btn-success px-4 fw-bold" id="err_print_btn" onclick="erApplyPrintLayout(); window.print()" <?php echo $all_selected ? '' : 'style="display:none;"'; ?>><i class="fa-solid fa-print"></i> Print</button>
+                <button type="button" class="btn btn-success px-4 fw-bold" id="err_print_btn" onclick="erApplyPrintLayout(); window.print()" <?php echo $all_selected ? '' : 'style="display:none;"'; ?>><i class="fa-solid fa-print"></i> Print Student Routine</button>
             </div>
         </div>
     </form>
 </div>
 
 <div class="card-custom mt-3">
-    <div class="d-flex align-items-center gap-2 mb-3 er-title-row">
-        <i class="fa-solid fa-calendar-days text-primary"></i>
-        <h6 class="mb-0">Exam Routine</h6>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 er-title-row">
+        <div class="d-flex align-items-center gap-2">
+            <i class="fa-solid fa-calendar-days text-primary"></i>
+            <h6 class="mb-0">Student Exam Routine</h6>
+        </div>
+        <a href="index.php?page=exam_duty_plan" class="btn btn-sm btn-outline-primary no-print fw-semibold">
+            <i class="fa-solid fa-user-clock me-1"></i> Teacher Routine &amp; Duty Plan &rarr;
+        </a>
     </div>
 
     <div id="err_result_wrap">
