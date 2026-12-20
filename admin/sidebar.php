@@ -307,7 +307,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
             <ul class="collapse submenu" id="examModuleSubmenu">
-                <?php if (sb_any_ok($pdo, ['exam_master_settings', 'result_exam_terms', 'result_exam_parts', 'result_assign_exams', 'result_assign_subject_teacher', 'result_working_days'])): ?>
+                <?php if (sb_any_ok($pdo, ['exam_master_settings', 'exam_models', 'result_exam_terms', 'result_exam_parts', 'result_assign_exams', 'result_assign_subject_teacher', 'result_working_days'])): ?>
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#examSettingsSubmenu" aria-expanded="false" title="Exam Settings">
                         <span>Exam Settings</span>
@@ -315,6 +315,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                     </a>
                     <ul class="collapse submenu submenu-nested" id="examSettingsSubmenu">
                         <?php if (sb_page_ok($pdo, 'exam_master_settings')): ?><li><a href="index.php?page=exam_master_settings">Exam Master Settings</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'exam_models')): ?><li><a href="index.php?page=exam_models">Exam Models</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_exam_terms')): ?><li><a href="index.php?page=result_exam_terms">Exam Terms</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_exam_parts')): ?><li><a href="index.php?page=result_exam_parts">Exam Parts</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_assign_exams')): ?><li><a href="index.php?page=result_assign_exams">Assign Exams</a></li><?php endif; ?>
@@ -323,14 +324,15 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                     </ul>
                 </li>
                 <?php endif; ?>
-                <?php if (sb_any_ok($pdo, ['result_exam_routine', 'result_exam_eligibility', 'result_exam_seat_plan', 'result_attendance_subject', 'result_attendance_exam', 'result_exam_fee_settings', 'result_exam_fee_collection'])): ?>
+                <?php if (sb_any_ok($pdo, ['result_exam_routine', 'exam_duty_plan', 'result_exam_eligibility', 'result_exam_seat_plan', 'result_attendance_subject', 'result_attendance_exam', 'result_exam_fee_settings', 'result_exam_fee_collection'])): ?>
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#examProcedureSubmenu" aria-expanded="false" title="Exam Operations &amp; Fees">
                         <span>Exam Operations &amp; Fees</span>
                         <i class="fa-solid fa-angles-down small"></i>
                     </a>
                     <ul class="collapse submenu submenu-nested" id="examProcedureSubmenu">
-                        <?php if (sb_page_ok($pdo, 'result_exam_routine')): ?><li><a href="index.php?page=result_exam_routine">Exam Routine</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_exam_routine')): ?><li><a href="index.php?page=result_exam_routine">Exam Routine (Student)</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'exam_duty_plan')): ?><li><a href="index.php?page=exam_duty_plan">Teacher Routine &amp; Duty Plan</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_exam_eligibility')): ?><li><a href="index.php?page=result_exam_eligibility">Exam Eligibility</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_exam_seat_plan')): ?><li><a href="index.php?page=result_exam_seat_plan">Exam Seat Plan</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_attendance_subject')): ?><li><a href="index.php?page=result_attendance_subject">Attendance (Subject)</a></li><?php endif; ?>

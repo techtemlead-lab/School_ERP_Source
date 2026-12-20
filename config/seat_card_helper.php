@@ -1234,6 +1234,15 @@ if (!function_exists('ac_load_instructions')) {
             // DB সমস্যা হলে নিরাপদে ডিফল্ট রিটার্ন করবে
         }
         $def = ac_default_instructions($type);
+        try {
+            $ems_row = $pdo->query("SELECT default_exam_instructions FROM exam_master_settings WHERE id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+            $ems_rules = trim((string) ($ems_row['default_exam_instructions'] ?? ''));
+            if ($ems_rules !== '') {
+                $def['rules_text'] = $ems_rules;
+            }
+        } catch (Throwable $e) {
+            // exam_master_settings table may not exist yet on fresh DBs
+        }
         $def['scope_branch_id'] = $bid;
         $def['admit_type'] = $type;
         return $def;
@@ -1520,6 +1529,25 @@ if (!function_exists('ac_load_settings')) {
             }
         } catch (Throwable $e) {
             // DB সমস্যা হলে নিরাপদ ডিফল্ট রিটার্ন করবে
+        }
+        // Fallback to Exam Master Settings when no custom admit_card_settings row is saved yet
+        try {
+            $ems_row = $pdo->query("SELECT default_admit_layout, default_print_color_mode, require_routine_for_admit, exam_left_signature, exam_middle_signature, exam_right_signature FROM exam_master_settings WHERE id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+            if (is_array($ems_row)) {
+                $ems_layout = ac_normalize_layout_key($ems_row['default_admit_layout'] ?? null);
+                $def['default_layout'] = $ems_layout;
+                $def['full_template'] = $ems_layout === '1full_classic' ? 'classic' : 'modern';
+                $def['default_color_mode'] = (($ems_row['default_print_color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color';
+                $def['show_routine'] = !empty($ems_row['require_routine_for_admit']) ? 1 : 0;
+                $ls = trim((string) ($ems_row['exam_left_signature'] ?? ''));
+                $ms = trim((string) ($ems_row['exam_middle_signature'] ?? ''));
+                $rs = trim((string) ($ems_row['exam_right_signature'] ?? ''));
+                if ($ls !== '') { $def['sig_candidate_label'] = $ls; }
+                if ($ms !== '') { $def['sig_secondary_label'] = $ms; }
+                if ($rs !== '') { $def['sig_principal_label'] = $rs; }
+            }
+        } catch (Throwable $e) {
+            // exam_master_settings table may not exist yet on fresh DBs
         }
         $def['scope_branch_id'] = $bid;
         return $def;

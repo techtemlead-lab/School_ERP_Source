@@ -299,6 +299,7 @@ if (!function_exists('sp_page_module')) {
             'result_question_list'        => 'question_management',
             'teacher_questions'           => 'question_management',
             'exam_master_settings'        => 'result',
+            'teacher_exam_duty_plan'      => 'result',
             'homework'                    => 'elearning',
             'lesson_plan'                 => 'elearning',
             'recorded_class'              => 'elearning',
