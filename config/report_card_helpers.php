@@ -1662,6 +1662,7 @@ function rc_report_card_templates(): array
         'Modern Emerald & Gold'          => 'Portrait sage/emerald & gold marksheet with pill marks, 1st+2nd paper GP merge, optional GPA note, progress checkboxes & QR',
         'Bangladesh Board Transcript'    => 'Portrait official Bangladesh Education Board double-bordered Academic Transcript with Additional Subject GP Above 2',
         'Modern Emerald Multi-Term'      => 'Landscape emerald & gold multi-term marksheet with per-term comparison, weighted final & QR',
+        'Classic Boxed Progress Report'  => 'Portrait bordered monochrome Progress Report with Full/Highest/Monthly/Formative/Exam/Total/LG/GP, Result & Attendance boxes, QR & large Teacher Comment box',
     ];
 }
 }

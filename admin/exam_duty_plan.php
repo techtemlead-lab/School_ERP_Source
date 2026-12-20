@@ -40,14 +40,20 @@ $parts = $parts_st->fetchAll(PDO::FETCH_ASSOC);
 $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll(PDO::FETCH_ASSOC);
 $subjects = $pdo->query("SELECT id, subject_name, class_id FROM academic_subjects WHERE status = 'Active' ORDER BY sort_order ASC, subject_name ASC")->fetchAll(PDO::FETCH_ASSOC);
 
-$emp_w = ["status = 'Active'"];
+$emp_w = ["emp.status = 'Active'"];
 $emp_p = [];
 try {
     if ($pdo->query("SHOW COLUMNS FROM employees LIKE 'branch_id'")->fetch()) {
-        branch_apply_filter($emp_w, $emp_p, 'branch_id');
+        branch_apply_filter($emp_w, $emp_p, 'emp.branch_id');
     }
 } catch (Throwable $e) {}
-$emp_st = $pdo->prepare("SELECT id, name, designation, type FROM employees WHERE " . implode(' AND ', $emp_w) . " ORDER BY (type='Teachers') DESC, name ASC");
+$emp_st = $pdo->prepare(
+    "SELECT emp.id, emp.name, COALESCE(des.title, '') AS designation, emp.type
+     FROM employees emp
+     LEFT JOIN designations des ON des.id = emp.designation_id
+     WHERE " . implode(' AND ', $emp_w) . "
+     ORDER BY (emp.type='Teachers') DESC, emp.name ASC"
+);
 $emp_st->execute($emp_p);
 $employees = $emp_st->fetchAll(PDO::FETCH_ASSOC);
 
@@ -155,10 +161,11 @@ $order_by = $print_mode === 'teacher_roster'
     : 'dp.exam_date ASC, dp.start_time ASC, dp.room_no ASC, dp.duty_role ASC';
 
 $duties_st = $pdo->prepare(
-    "SELECT dp.*, emp.name AS teacher_name, emp.designation,
+    "SELECT dp.*, emp.name AS teacher_name, COALESCE(des.title, '') AS designation,
             t.term_name, p.part_name, c.class_name, sub.subject_name
      FROM exam_duty_plans dp
      LEFT JOIN employees emp ON emp.id = dp.employee_id
+     LEFT JOIN designations des ON des.id = emp.designation_id
      LEFT JOIN exam_terms t ON t.id = dp.term_id
      LEFT JOIN exam_parts p ON p.id = dp.part_id
      LEFT JOIN academic_classes c ON c.id = dp.class_id

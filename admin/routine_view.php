@@ -122,7 +122,7 @@ $inst_name = (string) ($inst_row['institute_name'] ?? '');
 $rv_logo = dt_logo_src($inst_row['logo_path'] ?? '', '../');
 $rv_session = (string) ($pdo->query("SELECT session_name FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetchColumn() ?: '');
 $print_tpl = in_array($_GET['print_tpl'] ?? '', ['executive_color', 'classroom_poster_landscape', 'minimal_bw'], true) ? $_GET['print_tpl'] : 'executive_color';
-$rv_paper  = in_array(strtoupper((string) ($_GET['paper'] ?? 'A4')), ['A4', 'LETTER', 'LEGAL'], true) ? strtoupper((string) $_GET['paper']) : 'A4';
+$rv_paper  = in_array(strtoupper((string) ($_GET['paper'] ?? 'A4')), ['A4', 'LETTER', 'LEGAL'], true) ? strtoupper((string) ($_GET['paper'] ?? 'A4')) : 'A4';
 $rv_orient = isset($_GET['print_orient']) && in_array($_GET['print_orient'], ['landscape', 'portrait'], true)
     ? $_GET['print_orient']
     : ($print_tpl === 'classroom_poster_landscape' ? 'landscape' : 'landscape');

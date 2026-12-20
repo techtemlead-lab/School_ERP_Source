@@ -88,7 +88,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($f_type_p !== '') { $where[] = 'type = ?'; $params[] = $f_type_p; }
             if ($f_desig_p > 0)   { $where[] = 'designation_id = ?'; $params[] = $f_desig_p; }
             if ($f_search_p !== '') { $where[] = '(employee_id LIKE ? OR name LIKE ?)'; $params[] = "%$f_search_p%"; $params[] = "%$f_search_p%"; }
-            branch_apply_filter($where, $params);
+            branch_apply_filter($where, $params, 'employees.branch_id');
 
             $stmt = $pdo->prepare("SELECT id FROM employees WHERE " . implode(' AND ', $where) . " LIMIT 500");
             $stmt->execute($params);
@@ -158,7 +158,7 @@ $params = [];
 if ($f_type !== '')   { $where[] = 'employees.type = ?'; $params[] = $f_type; }
 if ($f_desig !== '')  { $where[] = 'employees.designation_id = ?'; $params[] = (int) $f_desig; }
 if ($f_search !== '') { $where[] = '(employees.employee_id LIKE ? OR employees.name LIKE ?)'; $params[] = "%$f_search%"; $params[] = "%$f_search%"; }
-branch_apply_filter($where, $params);
+branch_apply_filter($where, $params, 'employees.branch_id');
 
 $sql = "SELECT employees.*, designations.title AS designation_title
         FROM employees

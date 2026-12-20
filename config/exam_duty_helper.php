@@ -126,11 +126,12 @@ if (!function_exists('edp_teacher_exam_routine')) {
             $sql = "SELECT er.exam_date, er.start_time, er.end_time,
                            c.class_name, sh.shift_name, sec.section_name,
                            t.term_name, p.part_name, sub.subject_name, sub.subject_code,
-                           emp.id AS employee_id, emp.name AS teacher_name, emp.designation
+                           emp.id AS employee_id, emp.name AS teacher_name, COALESCE(des.title, '') AS designation
                     FROM exam_routines er
                     INNER JOIN teacher_subject_assignments tsa
                         ON tsa.class_id = er.class_id AND tsa.subject_id = er.subject_id
                     INNER JOIN employees emp ON emp.id = tsa.employee_id
+                    LEFT JOIN designations des ON des.id = emp.designation_id
                     LEFT JOIN academic_classes c ON c.id = er.class_id
                     LEFT JOIN academic_shifts sh ON sh.id = er.shift_id
                     LEFT JOIN academic_sections sec ON sec.id = er.section_id

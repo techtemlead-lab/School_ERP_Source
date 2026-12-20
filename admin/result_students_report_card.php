@@ -11,7 +11,9 @@ function rcv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
 
 require_once __DIR__ . '/../config/report_card_helpers.php';
 require_once __DIR__ . '/../config/class_scope_filter.php';
+require_once __DIR__ . '/../config/result_separate_groups_helper.php';
 rc_ensure_arabic_student_columns($pdo);
+rsg_ensure_schema($pdo);
 
 // exam_result_settings টেবিল এখনো তৈরি না হয়ে থাকতে পারে (Result Module > Exam Settings >
 // Master Setting পেজ কখনো ভিজিট না করা হলে) — অন্য কোনো Result পেজ থেকে সরাসরি এলেও যেন
@@ -183,7 +185,19 @@ if ($f_session_id > 0 && $f_session_id !== $current_session_id) {
     }
 }
 $f_student_id = (int) ($_GET['student_id'] ?? 0);
-$arabic_mode  = array_key_exists($_GET['arabic_mode'] ?? '', rc_arabic_modes()) ? $_GET['arabic_mode'] : 'separate';
+$rc_scope_options = rsg_picker_options($pdo, $f_session_id ?: $current_session_id, $f_class_id, true, rc_arabic_modes());
+$arabic_mode  = array_key_exists($_GET['arabic_mode'] ?? '', $rc_scope_options) ? (string) $_GET['arabic_mode'] : 'separate';
+$rc_custom_group_id = rsg_parse_group_id($arabic_mode);
+$rc_custom_group = $rc_custom_group_id > 0 ? rsg_find_group($pdo, $rc_custom_group_id) : null;
+$rc_custom_group_name = $rc_custom_group ? (string) $rc_custom_group['group_name'] : '';
+$f_arabic_dept  = trim((string) ($_GET['arabic_department'] ?? ''));
+$f_arabic_class = trim((string) ($_GET['arabic_class'] ?? ''));
+$arabic_dept_options = rc_arabic_department_options();
+$arabic_class_options = [];
+try {
+    $arabic_class_options = $pdo->query("SELECT DISTINCT TRIM(arabic_class) FROM students WHERE arabic_class IS NOT NULL AND TRIM(arabic_class) != '' ORDER BY arabic_class ASC")->fetchAll(PDO::FETCH_COLUMN);
+} catch (Throwable $e) {}
+$rc_calc_mode = ($arabic_mode === 'arabic_only' || $rc_custom_group !== null) ? 'merged' : $arabic_mode;
 $show_merit   = isset($_GET['search_result']) ? isset($_GET['show_merit']) : true;
 $searched     = isset($_GET['search_result']);
 
@@ -213,6 +227,11 @@ if ($searched && $f_class_id && $f_term_id) {
     // Part সিলেক্ট না করলে ($f_part_id = 0) এই সাবজেক্ট-ডেফিনিশনে ঐ Term-এর
     // সবগুলো Active Part একসাথে চলে আসে (Combined), Part সিলেক্ট করলে শুধু ঐ Part-ই।
     $defs = rc_get_subject_defs($pdo, $f_class_id, $f_term_id, $f_part_id);
+    if ($arabic_mode === 'arabic_only') {
+        [, $defs] = rc_split_defs($defs);
+    } elseif ($rc_custom_group !== null) {
+        $defs = rsg_filter_defs($defs, $rc_custom_group);
+    }
     $subject_ids = array_keys($defs);
 
     $grade_stmt = $pdo->prepare("SELECT grade_letter, gpa, mark_from, mark_to, remarks FROM exam_grade_points WHERE session_id = ? ORDER BY mark_from DESC");
@@ -234,6 +253,10 @@ if ($searched && $f_class_id && $f_term_id) {
             if ($f_shift_id)   { $sql .= " AND shift_id = ?";   $params[] = $f_shift_id; }
             if ($f_section_id) { $sql .= " AND section_id = ?"; $params[] = $f_section_id; }
             if ($f_group_id)   { $sql .= " AND group_id = ?";   $params[] = $f_group_id; }
+            if ($arabic_mode === 'arabic_only') {
+                if ($f_arabic_dept !== '')  { $sql .= " AND arabic_department = ?"; $params[] = $f_arabic_dept; }
+                if ($f_arabic_class !== '') { $sql .= " AND arabic_class = ?";      $params[] = $f_arabic_class; }
+            }
             $rc_bf_where = []; $rc_bf_params = [];
             branch_apply_filter($rc_bf_where, $rc_bf_params);
             if ($rc_bf_where) { $sql .= ' AND ' . implode(' AND ', $rc_bf_where); $params = array_merge($params, $rc_bf_params); }
@@ -290,8 +313,8 @@ if ($searched && $f_class_id && $f_term_id) {
                 $stu_row = $stu_info_stmt->fetch();
                 if (!$stu_row) { continue; }
 
-                // শাখা (Group) অনুযায়ী সাবজেক্ট বাদ (rc_excluded_subjects) + আরবি আলাদা ব্লকে/সহ/ছাড়া ($arabic_mode)
-                $result = rc_student_result_mode($defs, $marks_all[$sid_target] ?? [], $att_all[$sid_target] ?? [], $grade_bands, $arabic_mode, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, (int) $sid_target));
+                // শাখা (Group) অনুযায়ী সাবজেক্ট বাদ (rc_excluded_subjects) + আরবি আলাদা ব্লকে/সহ/ছাড়া/শুধু আরবি/কাস্টম গ্রুপ ($rc_calc_mode)
+                $result = rc_student_result_mode($defs, $marks_all[$sid_target] ?? [], $att_all[$sid_target] ?? [], $grade_bands, $rc_calc_mode, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, (int) $sid_target));
 
                 // "Show Working Days & Attend Absent" টগলের জন্য — অটো হিসাব, ম্যানুয়াল এন্ট্রির
                 // দরকার নেই। student_daily_attendance টেবিল থেকে Present/Absent কাউন্ট করে
@@ -314,7 +337,7 @@ if ($searched && $f_class_id && $f_term_id) {
                 $arabic_position = null;
                 $subject_highest_map = [];
                 $need_cohort = $show_merit
-                    || in_array($rc_template, ['Framed Crest & Highest Marks', 'Madrasah Bilingual Crest', 'Custom Column Breakdown', 'Modern Emerald & Gold', 'Modern Emerald Multi-Term'], true)
+                    || in_array($rc_template, ['Framed Crest & Highest Marks', 'Madrasah Bilingual Crest', 'Custom Column Breakdown', 'Modern Emerald & Gold', 'Modern Emerald Multi-Term', 'Classic Boxed Progress Report'], true)
                     || ($use_custom_col_tpl && in_array('highest_marks', $selected_cols, true));
                 if ($need_cohort) {
                     $stu_group_id = (int) ($stu_row['group_id'] ?? 0);
@@ -363,7 +386,7 @@ if ($searched && $f_class_id && $f_term_id) {
                         $totals = [];
                         foreach ($cls_stu_ids as $csid) {
                             $csid_int = (int) $csid;
-                            $cres = rc_student_result_mode($defs, $marks_cls[$csid] ?? [], $att_cls[$csid] ?? [], $grade_bands, $arabic_mode, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, $csid_int));
+                            $cres = rc_student_result_mode($defs, $marks_cls[$csid] ?? [], $att_cls[$csid] ?? [], $grade_bands, $rc_calc_mode, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, $csid_int));
                             $c_subj_marks = [];
                             foreach ($cres['subject_rows'] as $csr) {
                                 if (!empty($csr['not_taken'])) { continue; }
@@ -705,10 +728,10 @@ if ($searched) {
             </div>
             <div class="col-md-4">
                 <div class="row mb-3 align-items-center">
-                    <label class="col-sm-4 col-form-label fw-bold text-end">Arabic</label>
+                    <label class="col-sm-4 col-form-label fw-bold text-end">Scope</label>
                     <div class="col-sm-8">
-                        <select name="arabic_mode" class="form-select">
-                            <?php foreach (rc_arabic_modes() as $am_key => $am_label): ?>
+                        <select name="arabic_mode" id="rcArabicMode" class="form-select" onchange="rcToggleArabicFilters()">
+                            <?php foreach ($rc_scope_options as $am_key => $am_label): ?>
                                 <option value="<?php echo rcv($am_key); ?>" <?php echo $arabic_mode === $am_key ? 'selected' : ''; ?>><?php echo rcv($am_label); ?></option>
                             <?php endforeach; ?>
                         </select>
@@ -716,6 +739,31 @@ if ($searched) {
                 </div>
             </div>
         </div>
+        <div class="row g-2 mb-3" id="rcArabicExtraRow" style="<?php echo $arabic_mode === 'arabic_only' ? '' : 'display:none;'; ?>">
+            <div class="col-md-4 offset-md-4">
+                <select name="arabic_department" class="form-select form-select-sm">
+                    <option value="">All Arabic Depts (নুরানি/নাজেরা/হিফজ)</option>
+                    <?php foreach ($arabic_dept_options as $ad): ?>
+                        <option value="<?php echo rcv($ad); ?>" <?php echo $f_arabic_dept === $ad ? 'selected' : ''; ?>><?php echo rcv($ad); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div class="col-md-4">
+                <select name="arabic_class" class="form-select form-select-sm">
+                    <option value="">All Arabic Classes</option>
+                    <?php foreach ($arabic_class_options as $ac): ?>
+                        <option value="<?php echo rcv($ac); ?>" <?php echo $f_arabic_class === $ac ? 'selected' : ''; ?>><?php echo rcv($ac); ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+        </div>
+        <script>
+        function rcToggleArabicFilters() {
+            var s = document.getElementById('rcArabicMode');
+            var r = document.getElementById('rcArabicExtraRow');
+            if (s && r) { r.style.display = s.value === 'arabic_only' ? '' : 'none'; }
+        }
+        </script>
 
         <input type="hidden" name="cols_custom" id="rcFilterColsCustom" value="<?php echo $rc_cols_custom ? '1' : '0'; ?>">
         <div class="border rounded p-2 px-3 mb-3 bg-light">
@@ -918,6 +966,24 @@ if ($searched) {
                 $selected_cols
             );
             include __DIR__ . '/partials/report_card_custom_columns.php';
+        ?>
+        <?php elseif ($rc_template === 'Classic Boxed Progress Report'): ?>
+        <?php
+            $cc_stu_id = (int) ($student['id'] ?? 0);
+            $cc_resolved = rc_resolve_subject_component_cells(
+                $pdo,
+                (int) $f_session_id,
+                (int) ($student['class_id'] ?? $f_class_id),
+                (int) $f_term_id,
+                $defs_orig,
+                $rep['marks_orig'] ?? [],
+                $rep['att_orig'] ?? [],
+                $rc_comp_r,
+                $rc_cm,
+                $subterm_monthly_all[$cc_stu_id] ?? [],
+                ['monthly', 'formative', 'written', 'oral', 'mcq', 'practical']
+            );
+            include __DIR__ . '/partials/report_card_classic_boxed.php';
         ?>
         <?php elseif ($rc_template === 'School (Classic)'): ?>
         <?php include __DIR__ . '/partials/report_card_classic.php'; ?>
