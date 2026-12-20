@@ -572,8 +572,8 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
                     <div class="ar-alert ar-alert-info">
                         <i class="fa-solid fa-circle-info"></i>
                         <?php echo current_lang() === 'en'
-                            ? 'No exam term has been published to the website yet. Admin can publish terms from Result Module > Exam Settings > Exam Terms.'
-                            : 'এখনো কোনো পরীক্ষার ফলাফল ওয়েবসাইটে প্রকাশ (Website Result Publish) করা হয়নি। অ্যাডমিন প্যানেলের Result Module > Exam Terms থেকে প্রকাশ করুন।'; ?>
+                            ? 'No exam term has been published to the website yet. Admin can publish terms from Exam Module > Exam Settings > Exam Terms.'
+                            : 'এখনো কোনো পরীক্ষার ফলাফল ওয়েবসাইটে প্রকাশ (Website Result Publish) করা হয়নি। অ্যাডমিন প্যানেলের Exam Module > Exam Settings > Exam Terms থেকে প্রকাশ করুন।'; ?>
                     </div>
                 <?php endif; ?>
                 <?php if (!empty($errors['general'])): ?><div class="ar-alert ar-alert-danger"><?php echo arv($errors['general']); ?></div><?php endif; ?>
