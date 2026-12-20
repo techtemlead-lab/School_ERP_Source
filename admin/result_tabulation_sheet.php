@@ -9,7 +9,9 @@
 
 require_once __DIR__ . '/../config/report_card_helpers.php';
 require_once __DIR__ . '/../config/class_scope_filter.php';
+require_once __DIR__ . '/../config/result_separate_groups_helper.php';
 rc_ensure_arabic_student_columns($pdo);
+rsg_ensure_schema($pdo);
 
 // exam_attendance_subject টেবিল এখনো তৈরি না হয়ে থাকলে যেন পেজ ক্র্যাশ না করে
 $pdo->exec(
@@ -105,13 +107,16 @@ $f_section_id = (int) ($_GET['section_id'] ?? 0);
 $f_term_id    = (int) ($_GET['term_id'] ?? 0);
 $f_part_id    = (int) ($_GET['part_id'] ?? 0);
 $show_merit   = $searched ? isset($_GET['show_merit']) : true;
-$f_layout     = in_array($_GET['layout'] ?? 'detailed', ['detailed', 'compact_rotated', 'custom_columns'], true) ? (string) $_GET['layout'] : 'detailed';
-$ts_arabic_modes = [
+$f_layout     = in_array(($_GET['layout'] ?? 'detailed'), ['detailed', 'compact_rotated', 'custom_columns'], true) ? (string) ($_GET['layout'] ?? 'detailed') : 'detailed';
+$ts_arabic_modes = rsg_picker_options($pdo, $f_session_id ?: $current_session_id, $f_class_id, true, [
     'separate'    => 'মূল রেজাল্ট (আরবি আলাদা)',
     'merged'      => 'আরবি সহ (একসাথে)',
     'arabic_only' => 'শুধু আরবি রেজাল্ট (Arabic Result)',
-];
+]);
 $arabic_mode    = array_key_exists($_GET['arabic_mode'] ?? '', $ts_arabic_modes) ? (string) $_GET['arabic_mode'] : 'separate';
+$ts_custom_grp_id = rsg_parse_group_id($arabic_mode);
+$ts_custom_grp = $ts_custom_grp_id > 0 ? rsg_find_group($pdo, $ts_custom_grp_id) : null;
+$ts_custom_grp_name = $ts_custom_grp ? (string) $ts_custom_grp['group_name'] : '';
 $f_arabic_dept  = trim((string) ($_GET['arabic_department'] ?? ''));
 $f_arabic_class = trim((string) ($_GET['arabic_class'] ?? ''));
 $arabic_dept_options = rc_arabic_department_options();
@@ -199,7 +204,7 @@ if ($searched && $f_class_id && $f_term_id) {
 
     $defs_orig_all = rc_get_subject_defs($pdo, $f_class_id, $f_term_id, $f_part_id, $f_group_id);
     [$main_orig, $ar_orig] = rc_split_defs($defs_orig_all);
-    $defs_orig = ($arabic_mode === 'arabic_only') ? $ar_orig : (($arabic_mode === 'merged') ? $defs_orig_all : $main_orig);
+    $defs_orig = $ts_custom_grp !== null ? rsg_filter_defs($defs_orig_all, $ts_custom_grp) : (($arabic_mode === 'arabic_only') ? $ar_orig : (($arabic_mode === 'merged') ? $defs_orig_all : $main_orig));
     $defs = $defs_orig;
     $subject_ids = array_keys($defs_orig);
     $all_subject_ids = array_keys($defs_orig_all);
@@ -262,7 +267,7 @@ if ($searched && $f_class_id && $f_term_id) {
                 [$defs_comp_all, $marks_all, $att_all] = rc_compose_term($pdo, $rc_comp, (int) $f_class_id, $defs_orig_all, $marks_orig, $att_orig, array_map('intval', $stu_ids));
                 $comp_marks_all = $marks_all;
                 [$main_comp, $ar_comp] = rc_split_defs($defs_comp_all);
-                $defs = ($arabic_mode === 'arabic_only') ? $ar_comp : (($arabic_mode === 'merged') ? $defs_comp_all : $main_comp);
+                $defs = $ts_custom_grp !== null ? rsg_filter_defs($defs_comp_all, $ts_custom_grp) : (($arabic_mode === 'arabic_only') ? $ar_comp : (($arabic_mode === 'merged') ? $defs_comp_all : $main_comp));
                 foreach ($rc_comp['labels'] as $lk => $ll) {
                     $lk = (int) $lk;
                     $part_name_map[$lk] = ($lk === -1) ? 'Exam' : (($lk === -2) ? 'Formative' : $ll);
@@ -275,7 +280,7 @@ if ($searched && $f_class_id && $f_term_id) {
 
             foreach ($students as $stu) {
                 $sid_stu = (int) $stu['id'];
-                if ($arabic_mode === 'arabic_only') {
+                if ($arabic_mode === 'arabic_only' || $ts_custom_grp !== null) {
                     $res = rc_student_result($defs, $marks_all[$sid_stu] ?? [], $att_all[$sid_stu] ?? [], $grade_bands, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, $sid_stu));
                 } else {
                     $res = rc_student_result_mode($defs_comp_all, $marks_all[$sid_stu] ?? [], $att_all[$sid_stu] ?? [], $grade_bands, $arabic_mode, rc_excluded_subjects($pdo, $defs_comp_all, (int) $f_term_id, $sid_stu));

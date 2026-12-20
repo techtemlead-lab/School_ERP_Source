@@ -8,8 +8,10 @@
 require_once __DIR__ . '/../config/sms.php';
 require_once __DIR__ . '/../config/report_card_helpers.php';
 require_once __DIR__ . '/../config/class_scope_filter.php';
+require_once __DIR__ . '/../config/result_separate_groups_helper.php';
 sms_ensure_schema($pdo);
 rc_ensure_arabic_student_columns($pdo);
+rsg_ensure_schema($pdo);
 
 // SMS পাঠানোর লগ রাখার টেবিল (অন্য পেজে আগে ভিজিট না করা থাকলেও যেন এখানে কাজ করে)
 $pdo->exec(
@@ -148,12 +150,15 @@ if ($f_session_id > 0 && $f_session_id !== $current_session_id) {
     $parts = array_values(array_filter($all_parts, fn($p) => (int) $p['session_id'] === $f_session_id));
 }
 $f_student_id = 0;
-$ml_arabic_modes = [
+$ml_arabic_modes = rsg_picker_options($pdo, $f_session_id ?: $current_session_id, $f_class_id, true, [
     'separate'    => 'মূল রেজাল্ট (আরবি আলাদা)',
     'merged'      => 'আরবি সহ (একসাথে)',
     'arabic_only' => 'শুধু আরবি রেজাল্ট (Arabic Result)',
-];
+]);
 $arabic_mode    = array_key_exists($_GET['arabic_mode'] ?? '', $ml_arabic_modes) ? (string) $_GET['arabic_mode'] : 'separate';
+$ml_custom_grp_id = rsg_parse_group_id($arabic_mode);
+$ml_custom_grp = $ml_custom_grp_id > 0 ? rsg_find_group($pdo, $ml_custom_grp_id) : null;
+$ml_custom_grp_name = $ml_custom_grp ? (string) $ml_custom_grp['group_name'] : '';
 $f_arabic_dept  = trim((string) ($_GET['arabic_department'] ?? ''));
 $f_arabic_class = trim((string) ($_GET['arabic_class'] ?? ''));
 $arabic_dept_options = rc_arabic_department_options();
@@ -187,7 +192,7 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
     // রো-ই ম্যাচ করত না এবং "কোনো Subject Assign করা নেই" ভুল এরর দেখাত — এই ফিক্সে সেটা ঠিক হলো।
     $defs_all = rc_get_subject_defs($pdo, $f_class_id, $f_term_id, $f_part_id, $f_group_id);
     [$main_defs, $ar_defs] = rc_split_defs($defs_all);
-    $defs = ($arabic_mode === 'arabic_only') ? $ar_defs : (($arabic_mode === 'merged') ? $defs_all : $main_defs);
+    $defs = $ml_custom_grp !== null ? rsg_filter_defs($defs_all, $ml_custom_grp) : (($arabic_mode === 'arabic_only') ? $ar_defs : (($arabic_mode === 'merged') ? $defs_all : $main_defs));
     $subject_cols = [];
     foreach ($defs as $subj_id => $def) {
         $sfull = 0.0;
@@ -247,7 +252,7 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
             if ($rc_comp) {
                 [$defs_all, $marks_all, $att_all] = rc_compose_term($pdo, $rc_comp, (int) $f_class_id, $defs_all, $marks_all, $att_all, array_map('intval', $stu_ids));
                 [$main_defs, $ar_defs] = rc_split_defs($defs_all);
-                $defs = ($arabic_mode === 'arabic_only') ? $ar_defs : (($arabic_mode === 'merged') ? $defs_all : $main_defs);
+                $defs = $ml_custom_grp !== null ? rsg_filter_defs($defs_all, $ml_custom_grp) : (($arabic_mode === 'arabic_only') ? $ar_defs : (($arabic_mode === 'merged') ? $defs_all : $main_defs));
                 foreach ($subject_cols as $sc_k => $sc_c) {
                     $sc_f = 0.0;
                     foreach (($defs[$sc_c['subject_id']]['parts'] ?? []) as $sc_p) { $sc_f += (float) $sc_p['full_mark_exam']; }
@@ -259,7 +264,7 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
         foreach ($raw_students as $stu) {
             $sid = $stu['id'];
             // rc_student_result / rc_student_result_mode — Report Card/Tabulation Sheet-এর সাথে হুবহু একই শেয়ার্ড হিসাব
-            if ($arabic_mode === 'arabic_only') {
+            if ($arabic_mode === 'arabic_only' || $ml_custom_grp !== null) {
                 $res = rc_student_result($defs, $marks_all[$sid] ?? [], $att_all[$sid] ?? [], $grade_bands, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, (int) $sid));
             } else {
                 $res = rc_student_result_mode($defs_all, $marks_all[$sid] ?? [], $att_all[$sid] ?? [], $grade_bands, $arabic_mode, rc_excluded_subjects($pdo, $defs_all, (int) $f_term_id, (int) $sid));
