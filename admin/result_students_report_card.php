@@ -994,7 +994,23 @@ if ($searched) {
         <?php elseif ($rc_template === 'Modern Emerald & Gold'): ?>
         <?php include __DIR__ . '/partials/report_card_modern_emerald.php'; ?>
         <?php elseif ($rc_template === 'Bangladesh Board Transcript'): ?>
-        <?php include __DIR__ . '/partials/report_card_board_transcript.php'; ?>
+        <?php
+            $cc_stu_id = (int) ($student['id'] ?? 0);
+            $cc_resolved = rc_resolve_subject_component_cells(
+                $pdo,
+                (int) $f_session_id,
+                (int) ($student['class_id'] ?? $f_class_id),
+                (int) $f_term_id,
+                $defs_orig,
+                $rep['marks_orig'] ?? [],
+                $rep['att_orig'] ?? [],
+                $rc_comp_r,
+                $rc_cm,
+                $subterm_monthly_all[$cc_stu_id] ?? [],
+                $selected_cols
+            );
+            include __DIR__ . '/partials/report_card_board_transcript.php';
+        ?>
         <?php elseif (in_array($rc_template, ['Multi-Term Grand Final', 'Modern Emerald Multi-Term'], true)): ?>
         <?php
             $mt_data = rc_build_multiterm_sheet_data(

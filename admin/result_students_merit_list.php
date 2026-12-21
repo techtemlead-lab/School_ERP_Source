@@ -657,6 +657,7 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                         <thead class="table-light">
                             <tr>
                                 <th class="no-print" style="width:36px;"><input type="checkbox" onclick="document.querySelectorAll('.mrl-stu-chk').forEach(c=>c.checked=this.checked)"></th>
+                                <th style="width:55px;">SL. No.</th>
                                 <th style="text-align:left;">Name</th>
                                 <th style="width:70px;">Roll</th>
                                 <?php if ($arabic_mode === 'arabic_only'): ?>
@@ -675,6 +676,7 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                                 <th class="no-print"></th>
                                 <th></th>
                                 <th></th>
+                                <th></th>
                                 <?php if ($arabic_mode === 'arabic_only'): ?><th></th><th></th><?php endif; ?>
                                 <?php foreach ($subject_cols as $sc): ?>
                                     <th class="mrl-vert-th"><?php echo mlv($sc['subject_name']); ?></th>
@@ -684,9 +686,10 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($students_report as $r): ?>
+                            <?php $mrl_sl = 1; foreach ($students_report as $r): ?>
                                 <tr>
                                     <td class="no-print"><input type="checkbox" class="mrl-stu-chk" name="student_ids[]" value="<?php echo (int) $r['id']; ?>"></td>
+                                    <td><?php echo $mrl_sl++; ?></td>
                                     <td style="text-align:left;"><?php echo mlv($r['name_en']); ?></td>
                                     <td><?php echo mlv($r['roll_no']); ?></td>
                                     <?php if ($arabic_mode === 'arabic_only'): ?>
@@ -711,20 +714,28 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                     </table>
                 </div>
 
-                <div class="mrl-sign">
-                    <div>Class Teacher</div>
-                    <div>Exam Controller</div>
-                    <div>Head Master / Principal</div>
-                </div>
                 <?php
                 $ml_show_pow = true;
+                $ml_left_sig = 'Class Teacher';
+                $ml_right_sig = 'Head Master / Principal';
                 try {
                     if ($pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch()) {
                         rc_ensure_result_settings_schema($pdo);
-                        $v = $pdo->query("SELECT show_powered_by FROM exam_result_settings WHERE id = 1")->fetchColumn();
-                        if ($v !== false) { $ml_show_pow = ((int) $v === 1); }
+                        $ml_ers = $pdo->query("SELECT show_powered_by, left_signature, right_signature FROM exam_result_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
+                        if ($ml_ers) {
+                            $ml_show_pow = ((int) ($ml_ers['show_powered_by'] ?? 1) === 1);
+                            if (trim((string) ($ml_ers['left_signature'] ?? '')) !== '') { $ml_left_sig = trim((string) $ml_ers['left_signature']); }
+                            if (trim((string) ($ml_ers['right_signature'] ?? '')) !== '') { $ml_right_sig = trim((string) $ml_ers['right_signature']); }
+                        }
                     }
                 } catch (Throwable $e) {}
+                ?>
+                <div class="mrl-sign">
+                    <div><?php echo mlv($ml_left_sig); ?></div>
+                    <div>Exam Controller</div>
+                    <div><?php echo mlv($ml_right_sig); ?></div>
+                </div>
+                <?php
                 echo erp_render_powered_by_block([
                     'surface'     => 'report_card',
                     'school_pref' => $ml_show_pow,
