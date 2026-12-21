@@ -1694,6 +1694,9 @@ function rc_ensure_result_settings_schema(PDO $pdo): void
         if (!isset($by_name['report_card_columns_json'])) {
             $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN report_card_columns_json TEXT NULL AFTER report_card_template");
         }
+        if (!isset($by_name['report_card_logo_position'])) {
+            $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN report_card_logo_position VARCHAR(20) NOT NULL DEFAULT 'left' AFTER report_card_columns_json");
+        }
         if (!isset($by_name['show_powered_by'])) {
             $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN show_powered_by TINYINT(1) NOT NULL DEFAULT 1 AFTER fail_part_marks_color");
         }
