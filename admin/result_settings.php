@@ -118,6 +118,7 @@ $pct_labels = [
     'Percentage Model 2' => 'মডেল ২ — মাসিক + টার্ম মিলিয়ে একটা রেজাল্ট, তারপর টার্মের ওয়েট',
     'Percentage Model 3' => 'মডেল ৩ — প্রতি টার্ম আলাদা রেজাল্ট (মাসিক + টার্ম), অন্য টার্মের সাথে যোগ হয় না',
     'Percentage Model 4' => 'মডেল ৪ — সব পরীক্ষার (সাময়িক ও মাসিক) আলাদা শতকরা মিলিয়ে ফাইনাল ফলাফল',
+    'Custom Model'       => 'কাস্টম মডেল — ক্লাস অনুযায়ী নিজের মতো পরীক্ষা, পার্ট ও % ওয়েট সাজান (Custom Builder)',
 ];
 $avg_labels = [
     'Average Model 1' => 'গড় মডেল — মাসিক + টার্ম নম্বরের গড় করে গ্রুপের রেজাল্ট, তারপর গ্রুপগুলোর গড় = ফাইনাল',
@@ -162,6 +163,15 @@ $pct_explain = [
         ],
         'formula' => 'ফাইনাল % = Σ (প্রতিটা পরীক্ষার % × তার ওয়েট) ÷ ১০০ (সাময়িক ও মাসিক সব মিলিয়ে)',
         'example' => 'সাময়িক ৭০/৬০/৭৫% (ওয়েট ১০/১০/৬৫), মাসিক ৮০/৯০/৭০% (ওয়েট ৫/৫/৫) → ৭ + ৬ + ৪৮.৭৫ + ৪ + ৪.৫ + ৩.৫ = ৭৩.৭৫%',
+    ],
+    'Custom Model' => [
+        'how' => [
+            'Custom Model Builder পেজে গিয়ে Session ও একসাথে একাধিক Class (যেমন Play, Nursery, KG বা Class 1–5) সিলেক্ট করুন।',
+            'অন্য কোন পরীক্ষা (যেমন Monthly / Tutorial) কত শতাংশ (%) যুক্ত হবে এবং Formative Mark থাকবে কিনা ও কত শতাংশ (%) হবে তা ঠিক করুন।',
+            'প্রতিটি সাবজেক্টের Full Mark (50 / 100) ও পরীক্ষার পার্ট (Written / Oral / MCQ / Practical) বসিয়ে Save & Apply করলেই Exam Terms, Formative ও Assign Exams অটো সেট হয়ে যাবে।',
+        ],
+        'formula' => 'Main Exam % = 100% − (অন্যান্য পরীক্ষার % যোগফল) − Formative % (সকল ৫০ ও ১০০ মার্ক সাবজেক্টে অটো স্কেল)',
+        'example' => 'Monthly 10% + Formative 10% → Main Exam 80% (৫০-মার্কে ৫+৫+৪০ = ৫০; ১০০-মার্কে ১০+১০+৮০ = ১০০)',
     ],
     'Average Model 1' => [
         'how' => [
@@ -663,9 +673,9 @@ function render_color(string $name, string $label, string $val): void
             <?php foreach ($pct_preview as $mk => $html): ?>
                 <div class="pct-preview d-none" data-model="<?php echo rsv($mk); ?>"><?php echo $html; ?></div>
             <?php endforeach; ?>
-            <div class="small text-muted">
-                মাসিক/টার্ম ও ওয়েট বসাতে বা বদলাতে <a href="index.php?page=result_exam_terms" class="fw-bold"><i class="fa-solid fa-arrow-up-right-from-square"></i> Exam Terms</a> পেজে যান — টার্ম বানানোর সময়ই Main/Sub ও ওয়েট দেওয়া যায়।
-                মডেলটা চালু করতে নিচের <strong>Update</strong> বাটনে সেভ করুন।
+            <div class="small text-muted d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <span>মাসিক/টার্ম ও ওয়েট বসাতে বা বদলাতে <a href="index.php?page=result_exam_terms" class="fw-bold"><i class="fa-solid fa-arrow-up-right-from-square"></i> Exam Terms</a> পেজে যান — টার্ম বানানোর সময়ই Main/Sub ও ওয়েট দেওয়া যায়। মডেলটা চালু করতে নিচের <strong>Update</strong> বাটনে সেভ করুন।</span>
+                <a href="index.php?page=result_custom_model" class="btn btn-sm btn-success fw-semibold"><i class="fa-solid fa-wand-magic-sparkles me-1"></i> Open Custom Model Builder &rarr;</a>
             </div>
         </div>
         <div class="row mb-4 align-items-start">

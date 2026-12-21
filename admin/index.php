@@ -978,6 +978,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Exam Module > Exam Operations &amp; Fees > Teacher Routine &amp; Duty Plan';
                     } elseif ($page == 'result_settings') {
                         echo 'Result Module > Result Settings > Result Master Settings';
+                    } elseif ($page == 'result_custom_model') {
+                        echo 'Result Module > Result Settings > Custom Model Builder';
                     } elseif ($page == 'result_grade_points') {
                         $sv = $_GET['view'] ?? 'list';
                         echo 'Result Module > Result Settings > Grade Points' . ($sv === 'add' ? ' > Add Grade Point' : ($sv === 'edit' ? ' > Edit Grade Point' : ''));
@@ -1412,6 +1414,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'exam_models'                 => 'exam_models.php',
                 'exam_duty_plan'              => 'exam_duty_plan.php',
                 'result_settings'             => 'result_settings.php',
+                'result_custom_model'         => 'result_custom_model.php',
                 'result_grade_points'         => 'result_grade_points.php',
                 'result_exam_terms'           => 'result_exam_terms.php',
                 'result_term_settings'        => 'result_term_settings.php',

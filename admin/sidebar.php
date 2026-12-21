@@ -371,7 +371,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
             <ul class="collapse submenu" id="resultModuleSubmenu">
-                <?php if (sb_any_ok($pdo, ['result_settings', 'result_grade_points', 'result_formative_settings', 'result_term_settings', 'result_lock_control'])): ?>
+                <?php if (sb_any_ok($pdo, ['result_settings', 'result_custom_model', 'result_grade_points', 'result_formative_settings', 'result_term_settings', 'result_lock_control'])): ?>
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#resultSettingsSubmenu" aria-expanded="false" title="Result Settings">
                         <span>Result Settings</span>
@@ -379,6 +379,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                     </a>
                     <ul class="collapse submenu submenu-nested" id="resultSettingsSubmenu">
                         <?php if (sb_page_ok($pdo, 'result_settings')): ?><li><a href="index.php?page=result_settings">Result Master Settings</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_custom_model')): ?><li><a href="index.php?page=result_custom_model">Custom Model Builder</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_grade_points')): ?><li><a href="index.php?page=result_grade_points">Grade Points</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_formative_settings')): ?><li><a href="index.php?page=result_formative_settings">Formative / Class Test</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_term_settings')): ?><li><a href="index.php?page=result_term_settings">Term Publish Settings</a></li><?php endif; ?>

@@ -1093,6 +1093,7 @@ function rc_pct_models(): array
         'Percentage Model 3' => ['type' => 'standalone'],
         'Percentage Model 4' => ['type' => 'flat'],
         'Average Model 1'    => ['type' => 'avg_group'],
+        'Custom Model'       => ['type' => 'standalone'],
     ];
 }
 }
@@ -1103,6 +1104,7 @@ function rc_pct_model_label(string $key): string
 {
     $l = [
         'Percentage Model 1' => 'শতকরা মডেল ১ — টার্ম ওয়েট',
+        'Custom Model'       => 'কাস্টম মডেল — নিজের মতো ক্লাস ও % ওয়েট বিল্ডার',
         'Percentage Model 2' => 'শতকরা মডেল ২ — মাসিক + টার্ম মিলিত, তারপর টার্ম ওয়েট',
         'Percentage Model 3' => 'শতকরা মডেল ৩ — প্রতি টার্ম আলাদা রেজাল্ট',
         'Percentage Model 4' => 'শতকরা মডেল ৪ — সব পরীক্ষার সরাসরি ওয়েট',

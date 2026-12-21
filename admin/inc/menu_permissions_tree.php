@@ -170,6 +170,7 @@ return [
         'children' => [
             ['type'=>'group','key'=>'resultSettingsSubmenu','label'=>'Result Settings','children'=>[
                 ['key'=>'result_settings','label'=>'Result Master Settings'],
+                ['key'=>'result_custom_model','label'=>'Custom Model Builder'],
                 ['key'=>'result_grade_points','label'=>'Grade Points'],
                 ['key'=>'result_formative_settings','label'=>'Formative / Class Test'],
                 ['key'=>'result_term_settings','label'=>'Term Publish Settings'],
