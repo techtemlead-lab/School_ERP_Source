@@ -37,6 +37,7 @@ foreach ($bt_comp_rows as $cr) {
 }
 $bt_gpa_no_opt = ($bt_comp_fail || $bt_comp_cnt <= 0) ? 0.00 : min(5.00, $bt_comp_gp_sum / $bt_comp_cnt);
 $bt_pub_date = trim((string) ($published_date ?? date('j F Y')));
+$bt_use_detailed = !empty($rc_settings['report_card_columns_json']) || !empty($rc_cols_custom);
 ?>
 <style>
 .bt-sheet {
@@ -186,6 +187,24 @@ $bt_pub_date = trim((string) ($published_date ?? date('j F Y')));
     padding-top: 4px;
     color: #1e293b;
 }
+.bt-det-head { text-align: center; margin-bottom: 10px; }
+.bt-det-head h2 { margin: 0; font-size: 20px; font-weight: 800; color: #0f172a; }
+.bt-det-head .bt-det-addr { font-size: 11.5px; color: #334155; margin-top: 2px; }
+.bt-det-head img { max-height: 52px; width: auto; object-fit: contain; margin: 6px auto; display: block; }
+.bt-det-head .bt-det-sub { font-size: 13.5px; font-weight: 800; color: #1e293b; margin-top: 3px; line-height: 1.3; }
+.bt-det-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; margin-bottom: 12px; }
+.bt-det-info { width: 64%; border-collapse: collapse; font-size: 11.2px; }
+.bt-det-info th, .bt-det-info td { border: 1px solid #334155; padding: 3.5px 7px; text-align: left; }
+.bt-det-info th { width: 36%; font-weight: 700; background: #f1f5f9; }
+.bt-det-mid { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.bt-det-box { flex: 1 1 0; border-collapse: collapse; font-size: 11px; }
+.bt-det-box th, .bt-det-box td { border: 1px solid #334155; padding: 4px 7px; }
+.bt-det-box thead th { background: #f1f5f9; text-align: center; font-weight: 700; }
+.bt-det-box tbody th { text-align: left; font-weight: 600; width: 64%; }
+.bt-det-box tbody td { text-align: center; font-weight: 700; }
+.bt-det-qr { width: 110px; text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.bt-det-comment { border: 1px solid #334155; min-height: 68px; padding: 6px 9px; margin-bottom: 14px; font-size: 11px; }
+.bt-det-comment strong { display: block; margin-bottom: 3px; }
 @media print {
     .bt-sheet { margin: 0 auto !important; width: 100% !important; max-width: none !important; min-height: 276mm !important; }
     .bt-sheet.bt-page-break { page-break-after: always; break-after: page; }
@@ -194,6 +213,217 @@ $bt_pub_date = trim((string) ($published_date ?? date('j F Y')));
 
 <div class="bt-sheet<?php echo ($rc_idx < count($reports) - 1) ? ' bt-page-break' : ''; ?>">
     <div class="bt-inner">
+        <?php if ($bt_use_detailed): ?>
+            <?php
+            $bt_cols_all = is_array($selected_cols ?? null) && $selected_cols
+                ? $selected_cols
+                : ['full_mark', 'highest', 'monthly', 'formative', 'written', 'total', 'grade', 'gpa'];
+            $bt_col_labels = [
+                'full_mark' => 'Full Marks',
+                'highest'   => 'Highest Marks',
+                'monthly'   => 'Monthly Mark',
+                'formative' => 'Formative Mark',
+                'written'   => 'Exam Mark',
+                'oral'      => 'Oral',
+                'mcq'       => 'MCQ',
+                'practical' => 'Practical',
+                'total'     => 'Total',
+                'grade'     => 'Letter Grade',
+                'gpa'       => 'Grade Point',
+            ];
+            $bt_active_cols = [];
+            foreach ($bt_cols_all as $ck) {
+                $ck = (string) $ck;
+                if (isset($bt_col_labels[$ck])) { $bt_active_cols[] = $ck; }
+            }
+            if (!$bt_active_cols) {
+                $bt_active_cols = ['full_mark', 'highest', 'monthly', 'formative', 'written', 'total', 'grade', 'gpa'];
+            }
+            $bt_has_sep_oral = in_array('oral', $bt_active_cols, true);
+            $bt_has_sep_mcq  = in_array('mcq', $bt_active_cols, true);
+            $bt_has_sep_prac = in_array('practical', $bt_active_cols, true);
+            $bt_cell_val = static function (array $srow, string $key): ?float {
+                if (empty($srow['components'][$key])) { return null; }
+                $c = $srow['components'][$key];
+                if (!empty($c['absent']) || $c['val'] === null || $c['val'] === '') { return null; }
+                return is_numeric($c['val']) ? (float) $c['val'] : null;
+            };
+            $bt_fmt_opt = static function (?float $v): string {
+                if ($v === null) { return '—'; }
+                return rtrim(rtrim(number_format($v, 2, '.', ''), '0'), '.');
+            };
+            $bt_full_tot = (float) ($result['full_total'] ?? 0);
+            $bt_obt_tot  = (float) ($result['obtained_total'] ?? 0);
+            $bt_pct      = $bt_full_tot > 0 ? round(($bt_obt_tot / $bt_full_tot) * 100) : 0;
+            $bt_att_pct  = $working_days > 0 ? round(($present_days / $working_days) * 100) : 0;
+            $bt_sub_title = ($term_name ?: 'Annual Examination') . ($part_name !== '' ? ' (' . $part_name . ')' : '') . ' ' . ($sheet_session_name ?? date('Y'));
+            if (($arabic_mode ?? '') === 'arabic_only') { $bt_sub_title .= ' — Arabic Result'; }
+            elseif (!empty($rc_custom_group_name)) { $bt_sub_title .= ' — ' . $rc_custom_group_name; }
+            $bt_rows_src = !empty($result['subject_rows']) ? $result['subject_rows'] : $subject_rows;
+            $bt_tot_span = 1;
+            foreach ($bt_active_cols as $ck) {
+                if (in_array($ck, ['total', 'grade', 'gpa'], true)) { break; }
+                $bt_tot_span++;
+            }
+            $bt_logo_src = '';
+            if (!empty($inst_logo)) { $bt_logo_src = '../' . ltrim((string) $inst_logo, '/'); }
+            elseif (!empty($inst_logo_path)) { $bt_logo_src = '../' . ltrim((string) $inst_logo_path, '/'); }
+            $bt_remark_txt = trim((string) ($overall_remarks ?? ''));
+            $bt_left_sig_lbl = trim((string) ($RC_LEFT_SIG ?? '')) ?: 'Class Teacher';
+            $bt_right_sig_lbl = trim((string) ($RC_RIGHT_SIG ?? '')) ?: 'Vice Principal';
+            ?>
+            <div class="bt-det-head">
+                <h2><?php echo $bt_e($inst_display_name); ?></h2>
+                <?php if (!empty($addr_line)): ?><div class="bt-det-addr"><?php echo $bt_e($addr_line); ?></div><?php endif; ?>
+                <?php if ($bt_logo_src !== ''): ?><img src="<?php echo $bt_e($bt_logo_src); ?>" alt="Logo"><?php endif; ?>
+                <div class="bt-det-sub"><?php echo $bt_e($bt_sub_title); ?><br>Progress Report</div>
+            </div>
+
+            <div class="bt-det-top">
+                <table class="bt-det-info">
+                    <tr><th>Name of Student</th><td style="font-weight:700;"><?php echo $bt_e($student['name_en'] ?? '—'); ?></td></tr>
+                    <tr><th>Class</th><td><?php echo $bt_e($student['class_name'] ?? '—'); ?></td></tr>
+                    <tr><th>Roll</th><td><?php echo $bt_e($student['roll_no'] ?? '—'); ?></td></tr>
+                    <tr><th>Section / Shift</th><td><?php echo $bt_e(trim(($student['section_name'] ?? '') . (!empty($student['shift_name']) ? ' / ' . $student['shift_name'] : '')) ?: '—'); ?></td></tr>
+                    <?php if (($arabic_mode ?? '') === 'arabic_only' && (!empty($student['arabic_department']) || !empty($student['arabic_class']))): ?>
+                        <tr><th>Arabic Dept / Class</th><td><?php echo $bt_e(trim(($student['arabic_department'] ?? '') . (!empty($student['arabic_class']) ? ' — ' . $student['arabic_class'] : ''))); ?></td></tr>
+                    <?php endif; ?>
+                    <tr><th>Session</th><td><?php echo $bt_e($sheet_session_name ?? date('Y')); ?></td></tr>
+                </table>
+
+                <table class="bt-scale-tbl">
+                    <thead><tr><th>Range</th><th>Grade</th><th>GPA</th></tr></thead>
+                    <tbody>
+                        <?php foreach ($grade_bands as $gb): ?>
+                        <tr>
+                            <td><?php echo $bt_e($bt_fmt_clean($gb['mark_from'])); ?>-<?php echo $bt_e($bt_fmt_clean($gb['mark_to'])); ?></td>
+                            <td><strong><?php echo $bt_e($gb['grade_letter']); ?></strong></td>
+                            <td><?php echo $bt_e($bt_fmt_clean($gb['gpa'])); ?></td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+
+            <table class="bt-marks-tbl" style="font-size:11px;">
+                <thead>
+                    <tr>
+                        <th class="tl" style="min-width:130px;">Subject Title</th>
+                        <?php foreach ($bt_active_cols as $ck): ?>
+                            <th><?php echo $bt_e($bt_col_labels[$ck]); ?></th>
+                        <?php endforeach; ?>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($bt_rows_src as $sr):
+                        if (!empty($sr['not_taken'])) { continue; }
+                        $sid = (int) ($sr['subject_id'] ?? 0);
+                        $hi = $subject_highest_map[$sid] ?? null;
+                        $cc_sr = $cc_resolved[$sid] ?? [];
+                        $m_val = $bt_cell_val($cc_sr, 'monthly');
+                        $f_val = $bt_cell_val($cc_sr, 'formative');
+                        $e_val = $bt_cell_val($cc_sr, 'written');
+                        if (!$bt_has_sep_oral) { $ov = $bt_cell_val($cc_sr, 'oral'); if ($ov !== null) { $e_val = ($e_val ?? 0.0) + $ov; } }
+                        if (!$bt_has_sep_mcq)  { $mv = $bt_cell_val($cc_sr, 'mcq');  if ($mv !== null) { $e_val = ($e_val ?? 0.0) + $mv; } }
+                        if (!$bt_has_sep_prac) { $pv = $bt_cell_val($cc_sr, 'practical'); if ($pv !== null) { $e_val = ($e_val ?? 0.0) + $pv; } }
+                        $xv = $bt_cell_val($cc_sr, 'exam');
+                        if ($xv !== null) { $e_val = ($e_val ?? 0.0) + $xv; }
+                        if ($e_val === null && $m_val === null && $f_val === null && !$bt_has_sep_oral && !$bt_has_sep_mcq && !$bt_has_sep_prac) {
+                            $e_val = (float) ($sr['obtained'] ?? 0);
+                        }
+                    ?>
+                    <tr>
+                        <td class="tl" style="font-weight:600;"><?php echo $bt_e($sr['name'] ?? '—'); ?></td>
+                        <?php foreach ($bt_active_cols as $ck): ?>
+                            <?php if ($ck === 'full_mark'): ?>
+                                <td><?php echo $bt_fmt_opt((float) ($sr['full'] ?? 0)); ?></td>
+                            <?php elseif ($ck === 'highest'): ?>
+                                <td><?php echo $hi !== null ? $bt_fmt_opt((float) $hi) : '—'; ?></td>
+                            <?php elseif ($ck === 'monthly'): ?>
+                                <td><?php echo $bt_fmt_opt($m_val); ?></td>
+                            <?php elseif ($ck === 'formative'): ?>
+                                <td><?php echo $bt_fmt_opt($f_val); ?></td>
+                            <?php elseif ($ck === 'written'): ?>
+                                <td><?php echo $bt_fmt_opt($e_val); ?></td>
+                            <?php elseif ($ck === 'oral'): ?>
+                                <td><?php echo $bt_fmt_opt($bt_cell_val($cc_sr, 'oral')); ?></td>
+                            <?php elseif ($ck === 'mcq'): ?>
+                                <td><?php echo $bt_fmt_opt($bt_cell_val($cc_sr, 'mcq')); ?></td>
+                            <?php elseif ($ck === 'practical'): ?>
+                                <td><?php echo $bt_fmt_opt($bt_cell_val($cc_sr, 'practical')); ?></td>
+                            <?php elseif ($ck === 'total'): ?>
+                                <td style="font-weight:700;"><?php echo $bt_fmt_opt((float) ($sr['obtained'] ?? 0)); ?></td>
+                            <?php elseif ($ck === 'grade'): ?>
+                                <td style="font-weight:700;"><?php echo !empty($sr['fail']) ? 'F' : $bt_e($sr['gl'] ?? '—'); ?></td>
+                            <?php elseif ($ck === 'gpa'): ?>
+                                <td><?php echo !empty($sr['fail']) ? '0' : $bt_e($bt_fmt_clean($sr['gp'] ?? 0)); ?></td>
+                            <?php endif; ?>
+                        <?php endforeach; ?>
+                    </tr>
+                    <?php endforeach; ?>
+                    <tr style="background:#f1f5f9;font-weight:800;">
+                        <td colspan="<?php echo $bt_tot_span; ?>" style="text-align:right;padding-right:10px;">Total</td>
+                        <?php foreach ($bt_active_cols as $cidx => $ck): if ($cidx + 1 < $bt_tot_span) { continue; } ?>
+                            <?php if ($ck === 'total'): ?>
+                                <td><?php echo $bt_fmt_opt($bt_obt_tot); ?></td>
+                            <?php elseif ($ck === 'grade'): ?>
+                                <td><?php echo $bt_e($result['overall_gl'] ?? ($overall_fail ? 'F' : '—')); ?></td>
+                            <?php elseif ($ck === 'gpa'): ?>
+                                <td><?php echo number_format((float) ($result['overall_gpa'] ?? $overall_gpa), 2); ?></td>
+                            <?php else: ?>
+                                <td>—</td>
+                            <?php endif; ?>
+                        <?php endforeach; ?>
+                    </tr>
+                </tbody>
+            </table>
+
+            <div class="bt-det-mid">
+                <table class="bt-det-box">
+                    <thead><tr><th colspan="2">Result</th></tr></thead>
+                    <tbody>
+                        <tr><th>Result Status</th><td><?php echo !empty($result['overall_fail']) ? 'Failed' : 'Passed'; ?></td></tr>
+                        <tr><th>Section Position</th><td><?php echo $class_position !== null ? (int) $class_position : '—'; ?></td></tr>
+                        <tr><th>Failed Subject(s)</th><td><?php echo (int) ($result['failed_subjects'] ?? 0); ?></td></tr>
+                        <tr><th>Mark Percentage</th><td><?php echo (int) $bt_pct; ?>%</td></tr>
+                    </tbody>
+                </table>
+
+                <?php if (!empty($RC_ATTEND)): ?>
+                <table class="bt-det-box">
+                    <thead><tr><th colspan="2">Attendance</th></tr></thead>
+                    <tbody>
+                        <tr><th>Total Working Day</th><td><?php echo (int) $working_days; ?></td></tr>
+                        <tr><th>Total Present</th><td><?php echo (int) $present_days; ?></td></tr>
+                        <tr><th>Total Absent</th><td><?php echo (int) $absent_days; ?></td></tr>
+                        <tr><th>Attendance Percentage</th><td><?php echo (int) $bt_att_pct; ?>%</td></tr>
+                    </tbody>
+                </table>
+                <?php endif; ?>
+
+                <?php if (!empty($RC_PHOTO_QR)): ?>
+                <div class="bt-det-qr">
+                    <div id="rcQrBox_<?php echo (int) $rc_idx; ?>"></div>
+                </div>
+                <?php endif; ?>
+            </div>
+
+            <?php if (!empty($RC_REMARKS)): ?>
+            <div class="bt-det-comment">
+                <strong>Teacher Comment:</strong>
+                <?php if ($bt_remark_txt !== ''): ?><div><?php echo $bt_e($bt_remark_txt); ?></div><?php endif; ?>
+            </div>
+            <?php endif; ?>
+
+            <div class="bt-foot-sigs" style="padding:18px 24px 4px;">
+                <div class="bt-sig-col"><div class="bt-sig-line"><?php echo $bt_e($bt_left_sig_lbl); ?></div></div>
+                <div class="bt-sig-col"><div class="bt-sig-line"><?php echo $bt_e($bt_right_sig_lbl); ?></div></div>
+            </div>
+
+            <div style="margin-top:8px;">
+                <?php echo erp_render_powered_by_block(['surface' => 'report_card', 'school_pref' => !empty($RC_SHOW_POWERED), 'size' => 'full', 'align' => 'center']); ?>
+            </div>
+        <?php else: ?>
         <div class="bt-board-head">
             <h2><?php echo $bt_e($bt_board_title); ?></h2>
             <h3>BANGLADESH</h3>
@@ -308,5 +538,6 @@ $bt_pub_date = trim((string) ($published_date ?? date('j F Y')));
         <div style="margin-top:8px;">
             <?php echo erp_render_powered_by_block(['surface' => 'report_card', 'school_pref' => $rc_show_powered ?? true, 'size' => 'full', 'align' => 'center']); ?>
         </div>
+        <?php endif; ?>
     </div>
 </div>
