@@ -427,6 +427,7 @@ $bt_use_detailed = !empty($rc_settings['report_card_columns_json']) || !empty($r
                     </tr>
                 </tbody>
             </table>
+            <?php include __DIR__ . '/report_card_arabic_block.php'; ?>
 
             <div class="bt-det-mid">
                 <table class="bt-det-box">
@@ -574,6 +575,7 @@ $bt_use_detailed = !empty($rc_settings['report_card_columns_json']) || !empty($r
                 <?php endif; ?>
             </tbody>
         </table>
+        <?php include __DIR__ . '/report_card_arabic_block.php'; ?>
 
         <div class="bt-foot-sigs">
             <div style="flex:1.1;text-align:left;">

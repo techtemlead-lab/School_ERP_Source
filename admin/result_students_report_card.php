@@ -210,7 +210,8 @@ $rc_cols_custom = !$RC_STUDENT_VIEW && (($_GET['cols_custom'] ?? '') === '1');
 $selected_cols  = ($rc_cols_custom || (!$RC_STUDENT_VIEW && isset($_GET['cols']) && is_array($_GET['cols'])))
     ? rc_normalize_selected_columns($_GET['cols'] ?? [], $rc_avail_cols)
     : $rc_saved_cols;
-$use_custom_col_tpl = ($rc_template === 'Custom Column Breakdown' || $rc_cols_custom);
+$use_custom_col_tpl = ($rc_template === 'Custom Column Breakdown')
+    || ($rc_cols_custom && !in_array($rc_template, ['Bangladesh Board Transcript', 'Classic Boxed Progress Report'], true));
 $rc_is_landscape    = in_array($rc_template, ['School (Classic)', 'Multi-Term Grand Final', 'Modern Emerald Multi-Term'], true) || ($use_custom_col_tpl && count($selected_cols) > 10);
 // Class Teacher স্কোপে অন্য ক্লাসের স্টুডেন্ট আইডি দিলে ব্লক
 if ($f_student_id && function_exists('ct_scope_active') && ct_scope_active()
@@ -337,7 +338,7 @@ if ($searched && $f_class_id && $f_term_id) {
                 $arabic_position = null;
                 $subject_highest_map = [];
                 $need_cohort = $show_merit
-                    || in_array($rc_template, ['Framed Crest & Highest Marks', 'Madrasah Bilingual Crest', 'Custom Column Breakdown', 'Modern Emerald & Gold', 'Modern Emerald Multi-Term', 'Classic Boxed Progress Report'], true)
+                    || in_array($rc_template, ['Framed Crest & Highest Marks', 'Madrasah Bilingual Crest', 'Custom Column Breakdown', 'Modern Emerald & Gold', 'Modern Emerald Multi-Term', 'Classic Boxed Progress Report', 'Bangladesh Board Transcript'], true)
                     || ($use_custom_col_tpl && in_array('highest_marks', $selected_cols, true));
                 if ($need_cohort) {
                     $stu_group_id = (int) ($stu_row['group_id'] ?? 0);
@@ -765,26 +766,6 @@ if ($searched) {
         }
         </script>
 
-        <input type="hidden" name="cols_custom" id="rcFilterColsCustom" value="<?php echo $rc_cols_custom ? '1' : '0'; ?>">
-        <div class="border rounded p-2 px-3 mb-3 bg-light">
-            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
-                <span class="fw-bold small text-primary"><i class="fa-solid fa-table-columns me-1"></i> Select Report Columns (কলাম নির্বাচন)</span>
-                <div class="d-flex flex-wrap gap-1">
-                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size:11px;" onclick="rcApplyColPreset('rcFilterForm','rcFilterColsCustom',['formative','written','oral','monthly','total'])">Formative + Written + Oral + Monthly + Total</button>
-                    <button type="button" class="btn btn-outline-success btn-sm py-0 px-2" style="font-size:11px;" onclick="rcApplyColPreset('rcFilterForm','rcFilterColsCustom',['formative','written','oral','monthly','total','letter_grade','grade_point'])">+ Grade/GP</button>
-                    <button type="button" class="btn btn-outline-dark btn-sm py-0 px-2" style="font-size:11px;" onclick="rcApplyColPreset('rcFilterForm','rcFilterColsCustom',['written','mcq','practical','total','letter_grade','grade_point'])">NCTB</button>
-                </div>
-            </div>
-            <div class="d-flex flex-wrap gap-3">
-                <?php foreach ($rc_avail_cols as $ck => $cmeta): ?>
-                    <div class="form-check form-check-inline m-0">
-                        <input class="form-check-input rc-col-chk" type="checkbox" name="cols[]" id="rc_fcol_<?php echo rcv($ck); ?>" value="<?php echo rcv($ck); ?>" <?php echo in_array($ck, $selected_cols, true) ? 'checked' : ''; ?> onchange="document.getElementById('rcFilterColsCustom').value='1';">
-                        <label class="form-check-label small" for="rc_fcol_<?php echo rcv($ck); ?>"><?php echo rcv($cmeta['label']); ?></label>
-                    </div>
-                <?php endforeach; ?>
-            </div>
-        </div>
-
         <div class="text-center mt-2">
             <button type="submit" name="search_result" value="1" class="btn btn-primary fw-bold px-4" style="background-color:#1e3a8a;"><i class="fa-solid fa-magnifying-glass"></i> Search Result</button>
             <a href="index.php?page=result_students_report_card" class="btn btn-danger fw-bold px-4"><i class="fa-solid fa-xmark"></i> Cancel</a>
@@ -856,7 +837,7 @@ if ($searched) {
             </div>
         </div>
         <?php if (!$RC_STUDENT_VIEW): ?>
-        <div id="rcOutColsPanel" class="no-print border rounded p-2 px-3 mb-3 bg-light" style="<?php echo $use_custom_col_tpl ? '' : 'display:none;'; ?>">
+        <div id="rcOutColsPanel" class="no-print border rounded p-2 px-3 mb-3 bg-light" style="display:none;">
             <form method="GET" action="index.php" id="rcOutColsForm">
                 <?php foreach ($_GET as $gk => $gv): if ($gk === 'cols' || $gk === 'cols_custom' || is_array($gv)) continue; ?>
                     <input type="hidden" name="<?php echo rcv($gk); ?>" value="<?php echo rcv($gv); ?>">
