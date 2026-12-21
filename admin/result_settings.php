@@ -60,6 +60,7 @@ $pdo->exec(
         aggregate_result_type VARCHAR(50) NOT NULL DEFAULT 'Terms Wise Percentage',
         report_card_template VARCHAR(50) NOT NULL DEFAULT 'Govt. / MPO',
         report_card_columns_json TEXT NULL,
+        report_card_logo_position VARCHAR(20) NOT NULL DEFAULT 'left',
         left_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Teacher',
         middle_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Coordinator',
         right_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Headmaster',
@@ -305,6 +306,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $set_parts[] = "aggregate_result_type = ?"; $params[] = $aggregate_result_type;
         $set_parts[] = "report_card_template = ?";  $params[] = $report_card_template;
+        $logo_pos = in_array($_POST['report_card_logo_position'] ?? 'left', ['left', 'center', 'right'], true) ? $_POST['report_card_logo_position'] : 'left';
+        $set_parts[] = "report_card_logo_position = ?"; $params[] = $logo_pos;
         $set_parts[] = "body_font_style = ?";        $params[] = $body_font_style;
         $set_parts[] = "body_font_size = ?";         $params[] = $body_font_size;
 
@@ -746,6 +749,17 @@ function render_color(string $name, string $label, string $val): void
 
         <div class="rs-pane d-none" data-rs-pane="signatures">
         <h5 class="section-heading"><i class="fa-solid fa-signature"></i> Signatures Settings</h5>
+        <div class="row mb-3 align-items-center">
+            <label for="report_card_logo_position" class="col-sm-3 col-form-label text-end">Logo Position</label>
+            <div class="col-sm-6">
+                <?php $cur_logo_pos = in_array((string) ($settings['report_card_logo_position'] ?? 'left'), ['left', 'center', 'right'], true) ? (string) $settings['report_card_logo_position'] : 'left'; ?>
+                <select name="report_card_logo_position" id="report_card_logo_position" class="form-select">
+                    <option value="left" <?php echo $cur_logo_pos === 'left' ? 'selected' : ''; ?>>Left of Header — হেডার বরাবর বামে (Default)</option>
+                    <option value="center" <?php echo $cur_logo_pos === 'center' ? 'selected' : ''; ?>>Center Below Header — হেডারের নিচে মাঝখানে</option>
+                    <option value="right" <?php echo $cur_logo_pos === 'right' ? 'selected' : ''; ?>>Right of Header — হেডার বরাবর ডানে</option>
+                </select>
+            </div>
+        </div>
         <div class="row mb-3 align-items-center">
             <label class="col-sm-3 col-form-label text-end">Left Signature</label>
             <div class="col-sm-6"><input type="text" name="left_signature" class="form-control" value="<?php echo rsv($settings['left_signature']); ?>"></div>

@@ -12,12 +12,24 @@ $cb_logo = (!empty($inst_logo_path) && file_exists(__DIR__ . '/../../' . ltrim($
 $cb_has_logo = $cb_logo !== '';
 $cb_is_custom_grp = !empty($rc_custom_group_name);
 $cb_is_ar_only = ($arabic_mode === 'arabic_only');
-$cb_subtitle = $term_name . ($part_name !== '' ? ' (' . $part_name . ')' : '') . ' ' . $rc_year_label;
+$cb_term_clean = trim((string) ($term_name ?? ''));
+$cb_part_clean = trim((string) ($part_name ?? ''));
+$cb_year_clean = trim((string) ($rc_year_label ?? ''));
+$cb_subtitle = $cb_term_clean;
+if ($cb_part_clean !== '' && $cb_part_clean !== '()' && !preg_match('/^\(\s*\)$/', $cb_part_clean)) {
+    $cb_subtitle .= ' (' . trim($cb_part_clean, "() \t\n\r\0\x0B") . ')';
+}
+if ($cb_year_clean !== '' && strpos($cb_term_clean, $cb_year_clean) === false) {
+    $cb_subtitle .= ' ' . $cb_year_clean;
+}
 if ($cb_is_ar_only) {
     $cb_subtitle .= ' — Arabic Result';
 } elseif ($cb_is_custom_grp) {
     $cb_subtitle .= ' — ' . $rc_custom_group_name;
 }
+$cb_logo_pos = in_array((string) ($rc_settings['report_card_logo_position'] ?? 'left'), ['left', 'center', 'right'], true)
+    ? (string) $rc_settings['report_card_logo_position']
+    : 'left';
 
 $cb_full_total = (float) ($result['full_total'] ?? 0);
 $cb_obt_total  = (float) ($result['obtained_total'] ?? 0);
@@ -25,15 +37,24 @@ $cb_pct        = $cb_full_total > 0 ? round(($cb_obt_total / $cb_full_total) * 1
 $cb_att_pct    = $working_days > 0 ? round(($present_days / $working_days) * 100) : 0;
 $cb_remark_txt = trim((string) ($overall_remarks ?? ''));
 
+$cb_cc_cells = is_array($cc_resolved['cells'] ?? null) ? $cc_resolved['cells'] : (is_array($cc_resolved ?? null) ? $cc_resolved : []);
+$cb_highest  = $rep['subject_highest'] ?? ($subject_highest_map ?? []);
 $cb_cell_val = static function (array $srow, string $key): ?float {
-    if (empty($srow['components'][$key])) {
+    $c = $srow[$key] ?? ($srow['components'][$key] ?? null);
+    if (!is_array($c)) {
         return null;
     }
-    $c = $srow['components'][$key];
-    if (!empty($c['absent']) || $c['val'] === null || $c['val'] === '') {
+    if (array_key_exists('applicable', $c) && empty($c['applicable'])) {
         return null;
     }
-    return is_numeric($c['val']) ? (float) $c['val'] : null;
+    if (!empty($c['absent'])) {
+        return null;
+    }
+    $raw = array_key_exists('value', $c) ? $c['value'] : ($c['val'] ?? null);
+    if ($raw === null || $raw === '') {
+        return null;
+    }
+    return is_numeric($raw) ? (float) $raw : null;
 };
 $cb_fmt = static function (?float $v): string {
     if ($v === null) {
@@ -59,10 +80,15 @@ $cb_fmt = static function (?float $v): string {
     flex-direction: column;
 }
 .cb-head { text-align: center; margin-bottom: 10px; }
-.cb-head h2 { margin: 0; font-size: 21px; font-weight: 800; color: #000; letter-spacing: .2px; }
-.cb-head .cb-addr { font-size: 12px; color: #222; margin-top: 2px; }
+.cb-head-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.cb-head-logo { width: 70px; flex: 0 0 70px; text-align: center; }
+.cb-head-logo img { height: 58px; max-width: 70px; width: auto; object-fit: contain; display: block; margin: 0 auto; }
+.cb-head-spacer { width: 70px; flex: 0 0 70px; }
+.cb-head-center { flex: 1 1 auto; text-align: center; }
+.cb-head h2, .cb-head-center h2 { margin: 0; font-size: 21px; font-weight: 800; color: #000; letter-spacing: .2px; }
+.cb-head .cb-addr, .cb-head-center .cb-addr { font-size: 12px; color: #222; margin-top: 2px; }
 .cb-head .cb-logo { height: 54px; width: auto; object-fit: contain; margin: 6px auto; display: block; }
-.cb-head .cb-title { font-size: 15px; font-weight: 800; margin-top: 4px; line-height: 1.3; }
+.cb-head .cb-title, .cb-head-center .cb-title { font-size: 15px; font-weight: 800; margin-top: 4px; line-height: 1.3; }
 .cb-top-grid { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
 .cb-info-tbl { width: 64%; border-collapse: collapse; font-size: 11.2px; }
 .cb-info-tbl th, .cb-info-tbl td { border: 1px solid #222; padding: 3.5px 7px; text-align: left; }
@@ -96,6 +122,7 @@ $cb_fmt = static function (?float $v): string {
 <?php endif; ?>
 
 <div class="cb-page">
+    <?php if ($cb_logo_pos === 'center'): ?>
     <div class="cb-head">
         <h2><?php echo rcv($inst_name); ?></h2>
         <?php if (!empty($inst_address)): ?><div class="cb-addr"><?php echo rcv($inst_address); ?></div><?php endif; ?>
@@ -104,6 +131,27 @@ $cb_fmt = static function (?float $v): string {
             <?php echo rcv($cb_subtitle); ?><br>Progress Report
         </div>
     </div>
+    <?php else: ?>
+    <div class="cb-head-row">
+        <?php if ($cb_logo_pos === 'left'): ?>
+            <div class="cb-head-logo"><?php if ($cb_has_logo): ?><img src="<?php echo rcv($cb_logo); ?>" alt="Logo"><?php endif; ?></div>
+        <?php else: ?>
+            <div class="cb-head-spacer"></div>
+        <?php endif; ?>
+        <div class="cb-head-center">
+            <h2><?php echo rcv($inst_name); ?></h2>
+            <?php if (!empty($inst_address)): ?><div class="cb-addr"><?php echo rcv($inst_address); ?></div><?php endif; ?>
+            <div class="cb-title">
+                <?php echo rcv($cb_subtitle); ?><br>Progress Report
+            </div>
+        </div>
+        <?php if ($cb_logo_pos === 'right'): ?>
+            <div class="cb-head-logo"><?php if ($cb_has_logo): ?><img src="<?php echo rcv($cb_logo); ?>" alt="Logo"><?php endif; ?></div>
+        <?php else: ?>
+            <div class="cb-head-spacer"></div>
+        <?php endif; ?>
+    </div>
+    <?php endif; ?>
 
     <div class="cb-top-grid">
         <table class="cb-info-tbl">
@@ -149,8 +197,8 @@ $cb_fmt = static function (?float $v): string {
             <?php foreach ($result['subject_rows'] as $sr):
                 if (!empty($sr['not_taken'])) { continue; }
                 $cb_sid = (int) ($sr['subject_id'] ?? 0);
-                $cb_hi  = $subject_highest_map[$cb_sid] ?? null;
-                $cc_sr  = $cc_resolved[$cb_sid] ?? [];
+                $cb_hi  = $cb_highest[$cb_sid] ?? null;
+                $cc_sr  = $cb_cc_cells[$cb_sid] ?? [];
                 $m_val  = $cb_cell_val($cc_sr, 'monthly');
                 $f_val  = $cb_cell_val($cc_sr, 'formative');
                 $e_val  = null;
