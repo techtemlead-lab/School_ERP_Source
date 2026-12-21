@@ -1,8 +1,8 @@
 <?php
-// admin/result_assign_exams.php - Result Module > Exam Settings > Assign Exams
-// স্ক্রিনশট অনুযায়ী: Class + Exam Term + Exam Part সিলেক্ট করলে ঐ ক্লাসের সব Subject লিস্ট আসবে,
-// প্রতিটা Subject এর জন্য Full Mark, Mark for Term(%), Full Mark(Exam), Pass Mark(Exam),
-// Pass Individual? এবং Fail on Absent? সেট করে একসাথে সেভ করা যাবে।
+// admin/result_assign_exams.php - Exam Module > Exam Settings > Assign Exam
+// Unified (Class + Exam Term) multi-part matrix: auto-detects active Exam Parts
+// (Written, Oral, Formative, MCQ, etc.) and lets admins toggle parts & edit all
+// Full/Pass marks in a single clean table.
 $ae_err = $_SESSION['ae_err'] ?? '';
 $ae_msg = $_SESSION['ae_msg'] ?? '';
 unset($_SESSION['ae_err'], $_SESSION['ae_msg']);
@@ -35,9 +35,13 @@ $current_session = $pdo->query("SELECT * FROM academic_sessions WHERE is_current
 $current_session_id = $current_session ? (int) $current_session['id'] : 0;
 
 function aev($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+function ae_fmt_num($v): string {
+    $n = (float) $v;
+    return rtrim(rtrim(number_format($n, 2, '.', ''), '0'), '.');
+}
 
 // -----------------------------------------------------------
-// POST Handler - একসাথে সব Subject এর মার্ক সেভ (Insert বা Update)
+// POST Handler - একসাথে সব Subject ও Active Parts সেভ / Delete
 // -----------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
@@ -46,64 +50,115 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit();
     }
 
-    if (isset($_POST['save_assign'])) {
+    if (isset($_POST['save_assign_matrix'])) {
         $class_id = (int) ($_POST['class_id'] ?? 0);
         $term_id  = (int) ($_POST['term_id'] ?? 0);
-        $part_id  = (int) ($_POST['part_id'] ?? 0);
-        $subject_ids = $_POST['subject_id'] ?? [];
+        $subject_ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['subject_id'] ?? [])))));
 
-        if ($class_id <= 0 || $term_id <= 0 || $part_id <= 0 || !$subject_ids) {
-            $_SESSION['ae_err'] = 'Class, Exam Term, Exam Part সিলেক্ট করুন এবং অন্তত একটা Subject থাকতে হবে।';
-        } else {
-            // মোট নম্বর যাচাই: একই Class + Term-এর সব Part-এর Full Mark (Exam) যোগ করলে Subject-এর Full Mark ছাড়াতে পারবে না
-            // (Written + MCQ + Practical তিনটা মিলে, অথবা একটা/দুটো মিলেও হতে পারে — সমান হওয়া বাধ্যতামূলক না, বেশি হওয়া নিষেধ)
-            $oth_stmt = $pdo->prepare("SELECT COALESCE(SUM(full_mark_exam),0) FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND subject_id=? AND part_id<>? AND status='Active'");
-            $nm_stmt = $pdo->prepare("SELECT subject_name FROM academic_subjects WHERE id=?");
-            $over = [];
-            foreach ($subject_ids as $sid0) {
-                $sid0 = (int) $sid0;
-                $fms = (float) ($_POST['full_mark_subject'][$sid0] ?? 100);
-                $fme = (float) ($_POST['full_mark_exam'][$sid0] ?? 0);
-                $oth_stmt->execute([$class_id, $term_id, $sid0, $part_id]);
-                $oth = (float) $oth_stmt->fetchColumn();
-                if ($fme + $oth > $fms + 0.0001) {
-                    $nm_stmt->execute([$sid0]);
-                    $over[] = ($nm_stmt->fetchColumn() ?: "#$sid0") . ": এই Part {$fme} + অন্য Part {$oth} = " . ($fme + $oth) . " (Full Mark {$fms}-এর বেশি)";
+        $sess_part_stmt = $pdo->prepare("SELECT id FROM exam_parts WHERE session_id=? AND status='Active'");
+        $sess_part_stmt->execute([$current_session_id]);
+        $all_sess_part_ids = array_map('intval', $sess_part_stmt->fetchAll(PDO::FETCH_COLUMN));
+
+        $posted_parts = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['active_parts'] ?? [])))));
+        $active_parts = array_values(array_intersect($posted_parts, $all_sess_part_ids));
+
+        if ($class_id <= 0 || $term_id <= 0 || !$subject_ids) {
+            $_SESSION['ae_err'] = 'Class এবং Exam Term সিলেক্ট করুন এবং অন্তত একটা Subject থাকতে হবে।';
+            header('Location: index.php?page=result_assign_exams&view=add&class_id=' . $class_id . '&term_id=' . $term_id);
+            exit();
+        }
+        if (!$active_parts) {
+            $_SESSION['ae_err'] = 'অন্তত একটি Exam Part সিলেক্ট করুন।';
+            header('Location: index.php?page=result_assign_exams&view=add&class_id=' . $class_id . '&term_id=' . $term_id);
+            exit();
+        }
+
+        // Server-side total check across all checked parts
+        $nm_stmt = $pdo->prepare("SELECT subject_name FROM academic_subjects WHERE id=?");
+        $over = [];
+        foreach ($subject_ids as $sid0) {
+            $fms = round((float) ($_POST['full_mark_subject'][$sid0] ?? 100), 2);
+            $sum = 0.0;
+            foreach ($active_parts as $pid0) {
+                $val = round((float) ($_POST['part_full'][$sid0][$pid0] ?? 0), 2);
+                if ($val > 0) {
+                    $sum += $val;
                 }
             }
-            if ($over) {
-                $_SESSION['ae_err'] = 'সেভ হয়নি — Full Mark-এর চেয়ে বেশি নম্বর দেওয়া যাবে না: ' . implode(' | ', $over);
-                header('Location: index.php?page=result_assign_exams&view=add&class_id=' . $class_id . '&term_id=' . $term_id . '&part_id=' . $part_id);
-                exit();
+            if ($sum > $fms + 0.0001) {
+                $nm_stmt->execute([$sid0]);
+                $over[] = ($nm_stmt->fetchColumn() ?: "#$sid0") . ": মোট " . ae_fmt_num($sum) . " (Full Mark " . ae_fmt_num($fms) . "-এর বেশি)";
             }
-            $stmt = $pdo->prepare(
+        }
+        if ($over) {
+            $_SESSION['ae_err'] = 'সেভ হয়নি — Full Mark-এর চেয়ে বেশি নম্বর দেওয়া যাবে না: ' . implode(' | ', $over);
+            header('Location: index.php?page=result_assign_exams&view=add&class_id=' . $class_id . '&term_id=' . $term_id);
+            exit();
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $inact_part_stmt = $pdo->prepare(
+                "UPDATE exam_assign_subjects SET status='Inactive' WHERE session_id=? AND class_id=? AND term_id=? AND part_id=?"
+            );
+            foreach ($all_sess_part_ids as $pid_all) {
+                if (!in_array($pid_all, $active_parts, true)) {
+                    $inact_part_stmt->execute([$current_session_id, $class_id, $term_id, $pid_all]);
+                }
+            }
+
+            $up_stmt = $pdo->prepare(
                 "INSERT INTO exam_assign_subjects
                     (session_id, class_id, term_id, part_id, subject_id, full_mark_subject, mark_for_term_percent, full_mark_exam, pass_mark_exam, pass_individual, fail_on_absent, status)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')
                  ON DUPLICATE KEY UPDATE
-                    full_mark_subject=VALUES(full_mark_subject), mark_for_term_percent=VALUES(mark_for_term_percent),
-                    full_mark_exam=VALUES(full_mark_exam), pass_mark_exam=VALUES(pass_mark_exam),
-                    pass_individual=VALUES(pass_individual), fail_on_absent=VALUES(fail_on_absent), status='Active'"
+                    session_id=VALUES(session_id),
+                    class_id=VALUES(class_id),
+                    full_mark_subject=VALUES(full_mark_subject),
+                    mark_for_term_percent=VALUES(mark_for_term_percent),
+                    full_mark_exam=VALUES(full_mark_exam),
+                    pass_mark_exam=VALUES(pass_mark_exam),
+                    pass_individual=VALUES(pass_individual),
+                    fail_on_absent=VALUES(fail_on_absent),
+                    status='Active'"
             );
+            $inact_sub_stmt = $pdo->prepare(
+                "UPDATE exam_assign_subjects SET status='Inactive' WHERE session_id=? AND class_id=? AND term_id=? AND part_id=? AND subject_id=?"
+            );
+
+            $saved_pairs = 0;
             foreach ($subject_ids as $sid) {
-                $sid = (int) $sid;
-                $full_mark_subject = (float) ($_POST['full_mark_subject'][$sid] ?? 100);
-                $mark_for_term     = (float) ($_POST['mark_for_term_percent'][$sid] ?? 100);
-                $full_mark_exam    = (float) ($_POST['full_mark_exam'][$sid] ?? 100);
-                $pass_mark_exam    = (float) ($_POST['pass_mark_exam'][$sid] ?? 33);
+                $full_mark_subject = round((float) ($_POST['full_mark_subject'][$sid] ?? 100), 2);
+                $mark_for_term     = round((float) ($_POST['mark_for_term_percent'][$sid] ?? 100), 2);
                 $pass_individual   = (isset($_POST['pass_individual'][$sid]) && $_POST['pass_individual'][$sid] === '1') ? 1 : 0;
                 $fail_on_absent    = (isset($_POST['fail_on_absent'][$sid]) && $_POST['fail_on_absent'][$sid] === '1') ? 1 : 0;
 
-                $stmt->execute([
-                    $current_session_id, $class_id, $term_id, $part_id, $sid,
-                    $full_mark_subject, $mark_for_term, $full_mark_exam, $pass_mark_exam,
-                    $pass_individual, $fail_on_absent,
-                ]);
+                foreach ($active_parts as $pid) {
+                    $fme = round((float) ($_POST['part_full'][$sid][$pid] ?? 0), 2);
+                    $pme = round((float) ($_POST['part_pass'][$sid][$pid] ?? 0), 2);
+                    if ($fme > 0) {
+                        $up_stmt->execute([
+                            $current_session_id, $class_id, $term_id, $pid, $sid,
+                            $full_mark_subject, $mark_for_term, $fme, max(0, $pme),
+                            $pass_individual, $fail_on_absent,
+                        ]);
+                        $saved_pairs++;
+                    } else {
+                        $inact_sub_stmt->execute([$current_session_id, $class_id, $term_id, $pid, $sid]);
+                    }
+                }
             }
-            sec_log_activity($pdo, 'Result', 'Update', "ক্লাস আইডি {$class_id}, টার্ম আইডি {$term_id}, পার্ট আইডি {$part_id} এর জন্য Assign Exam সেভ করা হয়েছে");
-            $_SESSION['ae_msg'] = 'Assign Exam সফলভাবে সেভ হয়েছে।';
+
+            $pdo->commit();
+            sec_log_activity($pdo, 'Result', 'Update', "ক্লাস আইডি {$class_id}, টার্ম আইডি {$term_id} এর Assign Exam Matrix (" . count($active_parts) . " পার্ট, {$saved_pairs} এন্ট্রি) সেভ করা হয়েছে");
+            $_SESSION['ae_msg'] = 'Assign Exam সফলভাবে সেভ হয়েছে (' . count($active_parts) . ' টি Part, ' . $saved_pairs . ' টি এন্ট্রি)।';
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            $_SESSION['ae_err'] = 'সেভ করতে সমস্যা হয়েছে: ' . $e->getMessage();
         }
-        header('Location: index.php?page=result_assign_exams&view=add&class_id=' . $class_id . '&term_id=' . $term_id . '&part_id=' . $part_id);
+        header('Location: index.php?page=result_assign_exams&view=add&class_id=' . $class_id . '&term_id=' . $term_id);
         exit();
     } elseif (isset($_POST['delete_assign'])) {
         $class_id = (int) ($_POST['class_id'] ?? 0);
@@ -138,95 +193,163 @@ $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status
 $terms_stmt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id=? AND status='Active' ORDER BY rank ASC");
 $terms_stmt->execute([$current_session_id]);
 $terms = $terms_stmt->fetchAll();
-$parts_stmt = $pdo->prepare("SELECT id, part_name, main_part_id FROM exam_parts WHERE session_id=? AND status='Active' ORDER BY rank ASC");
+$parts_stmt = $pdo->prepare("SELECT id, part_name, main_part_id FROM exam_parts WHERE session_id=? AND status='Active' ORDER BY rank ASC, id ASC");
 $parts_stmt->execute([$current_session_id]);
 $parts = $parts_stmt->fetchAll();
 ?>
 
 <style>
-.yn-btn3 { border: none; border-radius: 4px; color: #fff; font-weight: 700; font-size: 12px; padding: 3px 12px; min-width: 50px; }
+.yn-btn3 { border: none; border-radius: 4px; color: #fff; font-weight: 700; font-size: 11px; padding: 3px 10px; min-width: 44px; }
 .yn-yes3 { background-color: #1e3a8a; }
 .yn-no3  { background-color: #e0533f; }
+.ae-part-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 12px; border: 1px solid #cbd5e1; border-radius: 999px;
+    background: #fff; cursor: pointer; font-size: 13px; font-weight: 600;
+    color: #334155; user-select: none; transition: all .15s ease;
+}
+.ae-part-chip input { margin: 0; cursor: pointer; }
+.ae-part-chip.active {
+    background: #eff6ff; border-color: #1e3a8a; color: #1e3a8a;
+}
+.ae-part-inputs { display: flex; gap: 4px; align-items: center; justify-content: center; }
+.ae-part-inputs input { width: 62px; text-align: center; padding: 3px 4px; }
+.ae-part-sep { color: #94a3b8; font-size: 12px; font-weight: 700; }
+.ae-matrix-tbl th, .ae-matrix-tbl td { vertical-align: middle; }
 </style>
 
 <?php if ($view === 'add'): ?>
     <?php
     $sel_class = (int) ($_GET['class_id'] ?? 0);
     $sel_term  = (int) ($_GET['term_id'] ?? 0);
-    $sel_part  = (int) ($_GET['part_id'] ?? 0);
 
     $subjects = [];
-    $existing = [];
+    $existing = []; // [$subject_id][$part_id] => row
+    $auto_active_part_ids = [];
+
     if ($sel_class > 0) {
         $sstmt = $pdo->prepare("SELECT id, subject_name, subject_code, full_marks FROM academic_subjects WHERE class_id=? AND status='Active' ORDER BY sort_order ASC, id ASC");
         $sstmt->execute([$sel_class]);
         $subjects = $sstmt->fetchAll();
     }
-    if ($sel_class > 0 && $sel_term > 0 && $sel_part > 0) {
-        $estmt = $pdo->prepare("SELECT * FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=?");
-        $estmt->execute([$sel_class, $sel_term, $sel_part]);
-        foreach ($estmt->fetchAll() as $er) { $existing[(int) $er['subject_id']] = $er; }
+
+    if ($sel_class > 0 && $sel_term > 0) {
+        $estmt = $pdo->prepare("SELECT * FROM exam_assign_subjects WHERE session_id=? AND class_id=? AND term_id=? AND status='Active'");
+        $estmt->execute([$current_session_id, $sel_class, $sel_term]);
+        foreach ($estmt->fetchAll() as $er) {
+            $esid = (int) $er['subject_id'];
+            $epid = (int) $er['part_id'];
+            $existing[$esid][$epid] = $er;
+            if ((float) $er['full_mark_exam'] > 0 && !in_array($epid, $auto_active_part_ids, true)) {
+                $auto_active_part_ids[] = $epid;
+            }
+        }
     }
-    // অন্য Part-এ (একই Class + Term) প্রতিটা Subject-এর যে Full Mark (Exam) আগে সেভ আছে — মোট নম্বর সীমা যাচাইয়ের জন্য
-    // ---- অন্য Class থেকে Assign কপি (Subject নাম/কোড মিলিয়ে) ----
+
+    // ---- অন্য Class থেকে সব Part সহ Assign কপি ----
     $copy_from = (int) ($_GET['copy_from'] ?? 0);
     $copy_src_list = []; $copy_default = 0; $copy_note = '';
-    if ($sel_class > 0 && $sel_term > 0 && $sel_part > 0) {
-        $cl = $pdo->prepare("SELECT DISTINCT eas.class_id, c.class_name, c.rank FROM exam_assign_subjects eas JOIN academic_classes c ON c.id = eas.class_id
-                             WHERE eas.session_id=? AND eas.term_id=? AND eas.part_id=? AND eas.class_id<>? ORDER BY c.rank ASC");
-        $cl->execute([$current_session_id, $sel_term, $sel_part, $sel_class]);
+    if ($sel_class > 0 && $sel_term > 0) {
+        $cl = $pdo->prepare(
+            "SELECT DISTINCT eas.class_id, c.class_name, c.rank
+             FROM exam_assign_subjects eas
+             JOIN academic_classes c ON c.id = eas.class_id
+             WHERE eas.session_id=? AND eas.term_id=? AND eas.class_id<>? AND eas.status='Active'
+             ORDER BY c.rank ASC"
+        );
+        $cl->execute([$current_session_id, $sel_term, $sel_class]);
         $copy_src_list = $cl->fetchAll();
         $rk = $pdo->prepare("SELECT rank FROM academic_classes WHERE id=?");
         $rk->execute([$sel_class]);
         $my_rank = (int) $rk->fetchColumn();
         foreach ($copy_src_list as $cs0) { if ((int) $cs0['rank'] < $my_rank) { $copy_default = (int) $cs0['class_id']; } }
         if (!$copy_default && $copy_src_list) { $copy_default = (int) $copy_src_list[0]['class_id']; }
+
         if ($copy_from > 0 && $subjects) {
-            $cs = $pdo->prepare("SELECT eas.*, s.subject_name, s.subject_code FROM exam_assign_subjects eas JOIN academic_subjects s ON s.id = eas.subject_id
-                                 WHERE eas.session_id=? AND eas.class_id=? AND eas.term_id=? AND eas.part_id=?");
-            $cs->execute([$current_session_id, $copy_from, $sel_term, $sel_part]);
+            $cs = $pdo->prepare(
+                "SELECT eas.*, s.subject_name, s.subject_code
+                 FROM exam_assign_subjects eas
+                 JOIN academic_subjects s ON s.id = eas.subject_id
+                 WHERE eas.session_id=? AND eas.class_id=? AND eas.term_id=? AND eas.status='Active'"
+            );
+            $cs->execute([$current_session_id, $copy_from, $sel_term]);
             $by_name = []; $by_code = [];
+            $src_parts = [];
             foreach ($cs->fetchAll() as $r0) {
-                $by_name[mb_strtolower(trim((string) $r0['subject_name']))] = $r0;
-                if (trim((string) $r0['subject_code']) !== '') { $by_code[mb_strtolower(trim((string) $r0['subject_code']))] = $r0; }
+                $nk = mb_strtolower(trim((string) $r0['subject_name']));
+                $ck = mb_strtolower(trim((string) $r0['subject_code']));
+                $pid0 = (int) $r0['part_id'];
+                $by_name[$nk][$pid0] = $r0;
+                if ($ck !== '') { $by_code[$ck][$pid0] = $r0; }
+                if ((float) $r0['full_mark_exam'] > 0 && !in_array($pid0, $src_parts, true)) {
+                    $src_parts[] = $pid0;
+                }
             }
             $matched = 0; $missed = [];
             foreach ($subjects as $sub0) {
                 $k1 = mb_strtolower(trim((string) $sub0['subject_name']));
                 $k2 = mb_strtolower(trim((string) $sub0['subject_code']));
-                $hit = $by_name[$k1] ?? ($k2 !== '' ? ($by_code[$k2] ?? null) : null);
-                if ($hit) { $existing[(int) $sub0['id']] = $hit; $matched++; } else { $missed[] = $sub0['subject_name']; }
+                $hit_map = $by_name[$k1] ?? ($k2 !== '' ? ($by_code[$k2] ?? null) : null);
+                if ($hit_map) {
+                    $existing[(int) $sub0['id']] = $hit_map;
+                    $matched++;
+                } else {
+                    $missed[] = $sub0['subject_name'];
+                }
             }
-            $copy_note = $matched . ' টি Subject এর Assign কপি হয়েছে।' . ($missed ? ' মিলেনি (ডিফল্ট মান বসেছে): ' . implode(', ', $missed) . '।' : '') . ' প্রয়োজনে Edit করে "Create" চাপুন।';
+            if ($src_parts) {
+                $auto_active_part_ids = $src_parts;
+            }
+            $copy_note = $matched . ' টি Subject-এর সব Part একসাথে কপি হয়েছে।' . ($missed ? ' মিলেনি (ডিফল্ট মান বসেছে): ' . implode(', ', $missed) . '।' : '') . ' প্রয়োজনে পরিবর্তন করে "Save Assign Exam" চাপুন।';
         }
     }
-    $others = []; $others_txt = [];
-    if ($sel_class > 0 && $sel_term > 0 && $sel_part > 0) {
-        $ostmt = $pdo->prepare("SELECT eas.subject_id, eas.full_mark_exam, p.part_name FROM exam_assign_subjects eas LEFT JOIN exam_parts p ON p.id = eas.part_id
-                                WHERE eas.class_id=? AND eas.term_id=? AND eas.part_id<>? AND eas.status='Active'");
-        $ostmt->execute([$sel_class, $sel_term, $sel_part]);
-        foreach ($ostmt->fetchAll() as $orow) {
-            $k = (int) $orow['subject_id'];
-            $others[$k] = ($others[$k] ?? 0) + (float) $orow['full_mark_exam'];
-            $others_txt[$k][] = ($orow['part_name'] ?: 'Part') . ' ' . (float) $orow['full_mark_exam'];
+
+    // নতুন (খালি) অ্যাসাইনমেন্ট হলে অটো ডিফল্ট পার্ট নির্ধারণ
+    if ($sel_class > 0 && $sel_term > 0 && !$auto_active_part_ids && $parts) {
+        $f_pid = 0;
+        try {
+            if ($pdo->query("SHOW TABLES LIKE 'formative_settings'")->fetch()) {
+                $fst = $pdo->prepare("SELECT part_id FROM formative_settings WHERE session_id=? AND class_id=? AND term_id=? AND status='Active' AND part_id>0 LIMIT 1");
+                $fst->execute([$current_session_id, $sel_class, $sel_term]);
+                $f_pid = (int) ($fst->fetchColumn() ?: 0);
+            }
+        } catch (Throwable $e) {
+            $f_pid = 0;
+        }
+        if ($f_pid > 0) {
+            foreach ($parts as $p) {
+                if ((int) $p['id'] !== $f_pid) {
+                    $auto_active_part_ids[] = (int) $p['id'];
+                    break;
+                }
+            }
+            $auto_active_part_ids[] = $f_pid;
+        } elseif (count($parts) <= 3) {
+            foreach ($parts as $p) { $auto_active_part_ids[] = (int) $p['id']; }
+        } else {
+            $auto_active_part_ids[] = (int) $parts[0]['id'];
         }
     }
+    $auto_active_part_ids = array_values(array_unique(array_map('intval', $auto_active_part_ids)));
     ?>
     <div class="card-custom">
         <?php if ($ae_err): ?><div class="alert alert-danger py-2"><?php echo aev($ae_err); ?></div><?php endif; ?>
         <?php if ($ae_msg): ?><div class="alert alert-success py-2"><?php echo aev($ae_msg); ?></div><?php endif; ?>
 
-        <a href="index.php?page=result_assign_exams" class="bg-warning bg-opacity-75 p-2 mb-4 d-block text-center" style="width:40px;border-radius:4px;text-decoration:none;" title="Assign List">
-            <i class="fa-solid fa-envelope text-white"></i>
-        </a>
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <a href="index.php?page=result_assign_exams" class="btn btn-sm btn-warning text-white fw-bold">
+                <i class="fa-solid fa-arrow-left me-1"></i> Assign List
+            </a>
+            <span class="text-muted small">Class ও Exam Term সিলেক্ট করুন — সব Exam Part এক টেবিলেই সেট করা যাবে।</span>
+        </div>
 
-        <form method="GET" action="index.php" class="mb-2">
+        <form method="GET" action="index.php" class="mb-3">
             <input type="hidden" name="page" value="result_assign_exams">
             <input type="hidden" name="view" value="add">
 
-            <div class="row mb-3 align-items-center">
-                <label class="col-sm-3 col-form-label fw-bold text-end">Class <span class="text-danger">*</span></label>
-                <div class="col-sm-6">
+            <div class="row g-3 justify-content-center align-items-end">
+                <div class="col-md-4 col-sm-6">
+                    <label for="ae_class" class="form-label fw-bold small mb-1">Class <span class="text-danger">*</span></label>
                     <select name="class_id" id="ae_class" class="form-select">
                         <option value="0">-- Select Class --</option>
                         <?php foreach ($classes as $c): ?>
@@ -234,27 +357,13 @@ $parts = $parts_stmt->fetchAll();
                         <?php endforeach; ?>
                     </select>
                 </div>
-            </div>
 
-            <div class="row mb-3 align-items-center">
-                <label class="col-sm-3 col-form-label fw-bold text-end">Exam Term <span class="text-danger">*</span></label>
-                <div class="col-sm-6">
+                <div class="col-md-5 col-sm-6">
+                    <label for="ae_term" class="form-label fw-bold small mb-1">Exam Term <span class="text-danger">*</span></label>
                     <select name="term_id" id="ae_term" class="form-select">
                         <option value="0">-- Select Exam Term --</option>
                         <?php foreach ($terms as $t): ?>
                             <option value="<?php echo (int) $t['id']; ?>" <?php echo $sel_term === (int) $t['id'] ? 'selected' : ''; ?>><?php echo aev($t['term_name']); ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-            </div>
-
-            <div class="row mb-4 align-items-center">
-                <label class="col-sm-3 col-form-label fw-bold text-end">Exam Part <span class="text-danger">*</span></label>
-                <div class="col-sm-6">
-                    <select name="part_id" id="ae_part" class="form-select">
-                        <option value="0">-- Select Exam Part --</option>
-                        <?php foreach ($parts as $p): ?>
-                            <option value="<?php echo (int) $p['id']; ?>" <?php echo $sel_part === (int) $p['id'] ? 'selected' : ''; ?>><?php echo aev($p['part_name']); ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -267,8 +376,7 @@ $parts = $parts_stmt->fetchAll();
             <input type="hidden" name="view" value="add">
             <input type="hidden" name="class_id" value="<?php echo $sel_class; ?>">
             <input type="hidden" name="term_id" value="<?php echo $sel_term; ?>">
-            <input type="hidden" name="part_id" value="<?php echo $sel_part; ?>">
-            <div class="col-auto fw-bold">Copy from Class</div>
+            <div class="col-auto fw-bold small">Copy from Class</div>
             <div class="col-auto">
                 <select name="copy_from" class="form-select form-select-sm">
                     <?php foreach ($copy_src_list as $cs1): $cid1 = (int) $cs1['class_id']; ?>
@@ -276,96 +384,130 @@ $parts = $parts_stmt->fetchAll();
                     <?php endforeach; ?>
                 </select>
             </div>
-            <div class="col-auto"><button type="submit" class="btn btn-warning btn-sm fw-bold"><i class="fa-solid fa-copy me-1"></i> Copy</button></div>
+            <div class="col-auto"><button type="submit" class="btn btn-warning btn-sm fw-bold"><i class="fa-solid fa-copy me-1"></i> Copy All Parts</button></div>
         </form>
-        <?php if ($copy_note): ?><div class="alert alert-info py-2"><?php echo aev($copy_note); ?></div><?php endif; ?>
+        <?php if ($copy_note): ?><div class="alert alert-info py-2 small"><?php echo aev($copy_note); ?></div><?php endif; ?>
         <?php endif; ?>
 
         <div id="ae_result_wrap">
-        <?php if ($sel_class <= 0 || $sel_term <= 0 || $sel_part <= 0): ?>
+        <?php if ($sel_class <= 0 || $sel_term <= 0): ?>
             <?php
-            $ae_quick_combos = [];
+            $ae_quick_classes = [];
             if ($sel_term > 0) {
-                $qc_sql = "SELECT DISTINCT eas.class_id, c.class_name, eas.part_id, p.part_name
-                           FROM exam_assign_subjects eas
-                           LEFT JOIN academic_classes c ON c.id = eas.class_id
-                           LEFT JOIN exam_parts p ON p.id = eas.part_id
-                           INNER JOIN academic_subjects asb ON asb.id = eas.subject_id
-                           WHERE eas.session_id = ? AND eas.term_id = ?";
-                $qc_params = [$current_session_id, $sel_term];
-                if ($sel_class > 0) { $qc_sql .= ' AND eas.class_id = ?'; $qc_params[] = $sel_class; }
-                if ($sel_part > 0)  { $qc_sql .= ' AND eas.part_id = ?';  $qc_params[] = $sel_part; }
-                $qc_sql .= ' ORDER BY c.rank ASC, c.class_name ASC, p.rank ASC, p.part_name ASC';
-                $qc_stmt = $pdo->prepare($qc_sql);
-                $qc_stmt->execute($qc_params);
-                $ae_quick_combos = $qc_stmt->fetchAll();
+                $qc_stmt = $pdo->prepare(
+                    "SELECT DISTINCT eas.class_id, c.class_name
+                     FROM exam_assign_subjects eas
+                     LEFT JOIN academic_classes c ON c.id = eas.class_id
+                     INNER JOIN academic_subjects asb ON asb.id = eas.subject_id
+                     WHERE eas.session_id = ? AND eas.term_id = ? AND eas.status = 'Active'
+                     ORDER BY c.rank ASC, c.class_name ASC"
+                );
+                $qc_stmt->execute([$current_session_id, $sel_term]);
+                $ae_quick_classes = $qc_stmt->fetchAll();
             }
             ?>
-            <?php if ($ae_quick_combos): ?>
+            <?php if ($ae_quick_classes): ?>
                 <div class="border rounded bg-light p-3 mb-3">
-                    <div class="small fw-bold text-muted mb-2"><i class="fa-solid fa-bolt text-warning me-1"></i> এই Exam Term-এর অ্যাসাইন করা Class ও Part (এক ক্লিকে এডিট করুন):</div>
+                    <div class="small fw-bold text-muted mb-2"><i class="fa-solid fa-bolt text-warning me-1"></i> এই Exam Term-এর অ্যাসাইন করা Class-গুলো (এক ক্লিকে এডিট করুন):</div>
                     <div class="d-flex flex-wrap gap-2">
-                        <?php foreach ($ae_quick_combos as $qc): ?>
-                            <a href="index.php?page=result_assign_exams&view=add&class_id=<?php echo (int) $qc['class_id']; ?>&term_id=<?php echo $sel_term; ?>&part_id=<?php echo (int) $qc['part_id']; ?>"
-                               class="btn btn-sm btn-outline-primary rounded-pill">
+                        <?php foreach ($ae_quick_classes as $qc): ?>
+                            <a href="index.php?page=result_assign_exams&view=add&term_id=<?php echo $sel_term; ?>&class_id=<?php echo (int) $qc['class_id']; ?>"
+                               class="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold">
                                 <?php echo aev($qc['class_name'] ?: ('Class #' . (int) $qc['class_id'])); ?>
-                                <span class="text-muted">•</span>
-                                <?php echo aev($qc['part_name'] ?: ('Part #' . (int) $qc['part_id'])); ?>
                             </a>
                         <?php endforeach; ?>
                     </div>
                 </div>
             <?php endif; ?>
-            <div class="text-center text-muted py-4">উপরে Class, Exam Term এবং Exam Part সিলেক্ট করুন — তাহলে ঐ ক্লাসের সব Subject লিস্ট এখানে দেখাবে।</div>
+            <div class="text-center text-muted py-4">উপরে Class এবং Exam Term সিলেক্ট করুন — তাহলে ঐ ক্লাসের সব Subject ও সক্রিয় Exam Part এক টেবিলেই দেখাবে।</div>
         <?php elseif (!$subjects): ?>
             <div class="text-center text-muted py-4">এই ক্লাসের জন্য কোনো Subject পাওয়া যায়নি। প্রথমে Academic Module &gt; Subject থেকে Subject যোগ করুন।</div>
+        <?php elseif (!$parts): ?>
+            <div class="text-center text-muted py-4">এই সেশনে কোনো Active Exam Part পাওয়া যায়নি। প্রথমে <a href="index.php?page=result_exam_parts">Exam Parts</a> থেকে পার্ট তৈরি করুন।</div>
         <?php else: ?>
-            <form method="POST" action="index.php?page=result_assign_exams">
+            <form method="POST" action="index.php?page=result_assign_exams" id="aeMatrixForm">
                 <?php echo csrf_field(); ?>
                 <input type="hidden" name="class_id" value="<?php echo $sel_class; ?>">
                 <input type="hidden" name="term_id" value="<?php echo $sel_term; ?>">
-                <input type="hidden" name="part_id" value="<?php echo $sel_part; ?>">
+
+                <div class="border rounded bg-light p-3 mb-3">
+                    <div class="small fw-bold text-dark mb-2">
+                        <i class="fa-solid fa-layer-group text-primary me-1"></i> এই পরীক্ষায় যে Exam Part-গুলো থাকবে (টিক দিন/তুলে দিন — কলাম অটো অ্যাডজাস্ট হবে):
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <?php foreach ($parts as $p):
+                            $pid = (int) $p['id'];
+                            $checked = in_array($pid, $auto_active_part_ids, true);
+                        ?>
+                            <label class="ae-part-chip <?php echo $checked ? 'active' : ''; ?>">
+                                <input type="checkbox" class="ae-part-toggle" name="active_parts[]" value="<?php echo $pid; ?>" <?php echo $checked ? 'checked' : ''; ?>>
+                                <span><?php echo aev($p['part_name']); ?></span>
+                            </label>
+                        <?php endforeach; ?>
+                    </div>
+                    <div id="aeNoPartWarn" class="text-danger small fw-bold mt-2" style="display:none;">অন্তত একটি Exam Part সিলেক্ট করুন।</div>
+                </div>
 
                 <div class="table-responsive">
-                    <table class="table table-bordered align-middle">
+                    <table class="table table-bordered table-sm align-middle ae-matrix-tbl">
                         <thead class="table-light">
                             <tr>
-                                <th>Subject</th>
-                                <th>Full Mark</th>
-                                <th>Mark for Term (%)</th>
-                                <th>Full Mark (Exam)</th>
-                                <th>Pass Mark (Exam)</th>
-                                <th class="text-center">Pass Individual ?</th>
-                                <th class="text-center">Fail on Absent ?</th>
+                                <th style="min-width:150px;">Subject</th>
+                                <th class="text-center" style="width:90px;">Full Mark</th>
+                                <?php foreach ($parts as $p):
+                                    $pid = (int) $p['id'];
+                                    $vis = in_array($pid, $auto_active_part_ids, true);
+                                ?>
+                                    <th class="text-center ae-part-col" data-part-col="<?php echo $pid; ?>" style="min-width:146px;<?php echo $vis ? '' : 'display:none;'; ?>">
+                                        <?php echo aev($p['part_name']); ?>
+                                        <div class="small fw-normal text-muted">Full / Pass</div>
+                                    </th>
+                                <?php endforeach; ?>
+                                <th class="text-center" style="width:105px;">Parts Total</th>
+                                <th class="text-center" style="width:76px;">Pass Ind.?</th>
+                                <th class="text-center" style="width:82px;">Fail Absent?</th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php foreach ($subjects as $sub):
                                 $sid = (int) $sub['id'];
-                                $ex = $existing[$sid] ?? null;
-                                $full_mark_subject     = $ex ? $ex['full_mark_subject']     : $sub['full_marks'];
-                                $mark_for_term_percent  = $ex ? $ex['mark_for_term_percent'] : 100;
-                                $oth_sum = (float) ($others[$sid] ?? 0);
-                                $full_mark_exam         = $ex ? $ex['full_mark_exam']        : max(0, (float) $sub['full_marks'] - $oth_sum); // নতুন হলে বাকি নম্বরটুকু ডিফল্ট
-                                $pass_mark_exam         = $ex ? $ex['pass_mark_exam']         : round($full_mark_exam * 0.33);
-                                $pass_individual        = $ex ? (int) $ex['pass_individual']  : 1;
-                                $fail_on_absent         = $ex ? (int) $ex['fail_on_absent']   : 1;
+                                $sub_ex_map = $existing[$sid] ?? [];
+                                $first_ex = $sub_ex_map ? reset($sub_ex_map) : null;
+                                $full_mark_subject = $first_ex ? (float) $first_ex['full_mark_subject'] : (float) $sub['full_marks'];
+                                $mark_for_term_percent = $first_ex ? (float) $first_ex['mark_for_term_percent'] : 100.0;
+                                $pass_individual = $first_ex ? (int) $first_ex['pass_individual'] : 0;
+                                $fail_on_absent  = $first_ex ? (int) $first_ex['fail_on_absent'] : 1;
                                 $pi_hid = 'pi_' . $sid; $fa_hid = 'fa_' . $sid;
                             ?>
-                                <tr>
+                                <tr data-sub-row="<?php echo $sid; ?>">
                                     <td>
                                         <input type="hidden" name="subject_id[]" value="<?php echo $sid; ?>">
-                                        <?php echo aev($sub['subject_name']); ?>
+                                        <input type="hidden" name="mark_for_term_percent[<?php echo $sid; ?>]" value="<?php echo aev(ae_fmt_num($mark_for_term_percent)); ?>">
+                                        <strong><?php echo aev($sub['subject_name']); ?></strong>
                                         <?php if ($sub['subject_code']): ?><span class="text-muted small">(<?php echo aev($sub['subject_code']); ?>)</span><?php endif; ?>
                                     </td>
-                                    <td style="max-width:90px;"><input type="number" step="0.01" min="0" name="full_mark_subject[<?php echo $sid; ?>]" class="form-control form-control-sm ae-fm" data-sid="<?php echo $sid; ?>" value="<?php echo aev($full_mark_subject); ?>"></td>
-                                    <td style="max-width:100px;"><input type="number" step="0.01" name="mark_for_term_percent[<?php echo $sid; ?>]" class="form-control form-control-sm" value="<?php echo aev($mark_for_term_percent); ?>"></td>
-                                    <td style="max-width:130px;">
-                                        <input type="number" step="0.01" min="0" name="full_mark_exam[<?php echo $sid; ?>]" class="form-control form-control-sm ae-fe" data-sid="<?php echo $sid; ?>" data-others="<?php echo aev($oth_sum); ?>" value="<?php echo aev($full_mark_exam); ?>">
-                                        <?php if ($oth_sum > 0): ?><div class="small text-muted ae-oth" title="<?php echo aev(implode(', ', $others_txt[$sid] ?? [])); ?>">অন্য Part: <?php echo aev(rtrim(rtrim(number_format($oth_sum, 2, '.', ''), '0'), '.')); ?></div><?php endif; ?>
-                                        <div class="small text-danger fw-bold ae-err" style="display:none"></div>
+                                    <td>
+                                        <input type="number" step="0.01" min="0" name="full_mark_subject[<?php echo $sid; ?>]" class="form-control form-control-sm text-center ae-fm" data-sid="<?php echo $sid; ?>" value="<?php echo aev(ae_fmt_num($full_mark_subject)); ?>">
                                     </td>
-                                    <td style="max-width:100px;"><input type="number" step="0.01" name="pass_mark_exam[<?php echo $sid; ?>]" class="form-control form-control-sm" value="<?php echo aev($pass_mark_exam); ?>"></td>
+                                    <?php foreach ($parts as $p):
+                                        $pid = (int) $p['id'];
+                                        $vis = in_array($pid, $auto_active_part_ids, true);
+                                        $pex = $sub_ex_map[$pid] ?? null;
+                                        $pf_val = $pex ? ae_fmt_num($pex['full_mark_exam']) : '';
+                                        $pp_val = $pex ? ae_fmt_num($pex['pass_mark_exam']) : '';
+                                    ?>
+                                        <td class="ae-part-col" data-part-col="<?php echo $pid; ?>" style="<?php echo $vis ? '' : 'display:none;'; ?>">
+                                            <div class="ae-part-inputs">
+                                                <input type="number" step="0.01" min="0" name="part_full[<?php echo $sid; ?>][<?php echo $pid; ?>]" class="form-control form-control-sm ae-pf" data-sid="<?php echo $sid; ?>" data-pid="<?php echo $pid; ?>" placeholder="Full" value="<?php echo aev($pf_val); ?>" title="Full Mark">
+                                                <span class="ae-part-sep">/</span>
+                                                <input type="number" step="0.01" min="0" name="part_pass[<?php echo $sid; ?>][<?php echo $pid; ?>]" class="form-control form-control-sm ae-pp" data-sid="<?php echo $sid; ?>" data-pid="<?php echo $pid; ?>" placeholder="Pass" value="<?php echo aev($pp_val); ?>" title="Pass Mark">
+                                            </div>
+                                        </td>
+                                    <?php endforeach; ?>
+                                    <td class="text-center">
+                                        <span class="badge bg-success-subtle text-success ae-row-sum">0 / <?php echo aev(ae_fmt_num($full_mark_subject)); ?></span>
+                                        <div class="small text-danger fw-bold ae-err" style="display:none;font-size:10.5px;"></div>
+                                    </td>
                                     <td class="text-center">
                                         <input type="hidden" name="pass_individual[<?php echo $sid; ?>]" id="<?php echo $pi_hid; ?>" value="<?php echo $pass_individual ? '1' : '0'; ?>">
                                         <button type="button" class="yn-btn3 <?php echo $pass_individual ? 'yn-yes3' : 'yn-no3'; ?>" data-target="<?php echo $pi_hid; ?>" onclick="ynToggle3(this)"><?php echo $pass_individual ? 'Yes' : 'No'; ?></button>
@@ -380,13 +522,17 @@ $parts = $parts_stmt->fetchAll();
                     </table>
                 </div>
 
+                <div class="small text-muted mb-3">
+                    <i class="fa-solid fa-circle-info text-primary me-1"></i> যেকোনো সাবজেক্টের কোনো পার্ট না থাকলে তার ঘর ফাঁকা বা <code>0</code> রাখুন। সেভ করলে ওই পার্টের পুরোনো মার্কস মুছে না গিয়ে শুধু <code>Inactive</code> হবে।
+                </div>
+
                 <hr>
-                <div class="row">
-                    <div class="col-sm-6 offset-sm-3">
-                        <div id="aeTotalWarn" class="alert alert-danger py-2 mb-3" style="display:none"></div>
-                        <button type="submit" id="aeSaveBtn" name="save_assign" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;border-color:#1e3a8a;">Create</button>
-                        <a href="index.php?page=result_assign_exams" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
-                    </div>
+                <div class="text-center">
+                    <div id="aeTotalWarn" class="alert alert-danger py-2 mb-3 text-start" style="display:none"></div>
+                    <button type="submit" id="aeSaveBtn" name="save_assign_matrix" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;border-color:#1e3a8a;">
+                        <i class="fa-solid fa-floppy-disk me-1"></i> Save Assign Exam
+                    </button>
+                    <a href="index.php?page=result_assign_exams" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </form>
         <?php endif; ?>
@@ -411,7 +557,7 @@ $parts = $parts_stmt->fetchAll();
             LEFT JOIN exam_terms t ON t.id = eas.term_id
             LEFT JOIN exam_parts p ON p.id = eas.part_id
             INNER JOIN academic_subjects asb ON asb.id = eas.subject_id
-            WHERE eas.session_id = ?" . $f_sql . "
+            WHERE eas.session_id = ? AND eas.status = 'Active'" . $f_sql . "
             ORDER BY t.rank ASC, t.id ASC, c.rank ASC, c.class_name ASC, p.rank ASC, p.part_name ASC";
     $stmt = $pdo->prepare($sql);
     $stmt->execute(array_merge([$current_session_id], $f_params));
@@ -501,9 +647,7 @@ $parts = $parts_stmt->fetchAll();
                 <tbody>
                     <?php if ($grouped_rows): $srl = 1; foreach ($grouped_rows as $g):
                         $edit_url = 'index.php?page=result_assign_exams&view=add&term_id=' . (int) $g['term_id']
-                            . ($f_class > 0 ? '&class_id=' . $f_class : '')
-                            . ($f_part > 0 ? '&part_id=' . $f_part : '');
-                        $single_part_id = $f_part > 0 ? $f_part : (count($g['parts']) === 1 ? (int) array_key_first($g['parts']) : 0);
+                            . ($f_class > 0 ? '&class_id=' . $f_class : '');
                         $cls_json = [];
                         foreach ($g['classes'] as $cid0 => $cname0) { $cls_json[] = ['id' => (int) $cid0, 'name' => $cname0]; }
                         $prt_json = [];
@@ -519,7 +663,7 @@ $parts = $parts_stmt->fetchAll();
                                 $sub_links = [];
                                 foreach ($g['class_subject_counts'] as $cid1 => $info) {
                                     $cnt1 = count($info['sub_ids']);
-                                    $href = 'index.php?page=result_assign_exams&view=add&term_id=' . (int) $g['term_id'] . '&class_id=' . (int) $cid1 . ($single_part_id > 0 ? '&part_id=' . $single_part_id : '');
+                                    $href = 'index.php?page=result_assign_exams&view=add&term_id=' . (int) $g['term_id'] . '&class_id=' . (int) $cid1;
                                     $sub_links[] = '<a href="' . aev($href) . '" class="text-decoration-none fw-semibold" title="Edit ' . aev($info['name']) . '">' . aev($info['name']) . '-' . $cnt1 . '</a>';
                                 }
                                 echo implode(', ', $sub_links);
@@ -658,69 +802,123 @@ function ynToggle3(btn) {
 (function () {
     var elClass = document.getElementById('ae_class');
     var elTerm  = document.getElementById('ae_term');
-    var elPart  = document.getElementById('ae_part');
-    var elWrap  = document.getElementById('ae_result_wrap');
+    if (!elClass || !elTerm) return;
 
-    if (!elClass || !elTerm || !elPart || !elWrap) return; // view=add না হলে (List view) এগুলো থাকে না
-
-    function aeAjaxUrl(action, extra) {
-        var p = new URLSearchParams(extra || {});
-        return 'ajax/result_assign_exams_ajax.php?action=' + action + '&' + p.toString();
-    }
-
-    function clearTable() {
-        elWrap.innerHTML = '<div class="text-center text-muted py-4">উপরে Class, Exam Term এবং Exam Part সিলেক্ট করুন — তাহলে ঐ ক্লাসের সব Subject লিস্ট এখানে দেখাবে।</div>';
-    }
-
-    // তিনটা ফিল্ডই সিলেক্ট হলে Subject টেবিল AJAX দিয়ে লোড হবে (পেজ রিলোড ছাড়াই)
     function loadTable() {
-        var classId = elClass.value, termId = elTerm.value, partId = elPart.value;
-        if (classId == '0' || termId == '0' || partId == '0') {
-            clearTable();
+        var classId = elClass.value, termId = elTerm.value;
+        if (classId === '0' && termId === '0') {
+            window.location.href = 'index.php?page=result_assign_exams&view=add';
             return;
         }
-
-        // পেজ রিলোড করে নেওয়া হয়, যাতে "Copy from Class" অপশন ঠিকভাবে আসে
-        window.location.href = 'index.php?page=result_assign_exams&view=add&class_id=' + encodeURIComponent(classId) + '&term_id=' + encodeURIComponent(termId) + '&part_id=' + encodeURIComponent(partId);
+        var url = 'index.php?page=result_assign_exams&view=add';
+        if (classId !== '0') url += '&class_id=' + encodeURIComponent(classId);
+        if (termId !== '0')  url += '&term_id=' + encodeURIComponent(termId);
+        window.location.href = url;
     }
 
     elClass.addEventListener('change', loadTable);
     elTerm.addEventListener('change', loadTable);
-    elPart.addEventListener('change', loadTable);
 })();
 
-// ---- মোট নম্বর যাচাই (লাইভ): এই Part + অন্য Part-এর যোগফল Subject-এর Full Mark-এর বেশি হলে লাল দেখাবে ও Create বন্ধ থাকবে ----
 (function () {
+    var form = document.getElementById('aeMatrixForm');
+    if (!form) return;
+
     function num(v) { var n = parseFloat(v); return isNaN(n) ? 0 : n; }
     function fmt(n) { return (Math.round(n * 100) / 100).toString(); }
-    function checkAll(root) {
-        var wrap = document.getElementById('ae_result_wrap') || document;
-        var bad = [];
-        wrap.querySelectorAll('input.ae-fe').forEach(function (fe) {
-            var sid = fe.getAttribute('data-sid'), tr = fe.closest('tr');
-            var fm = tr.querySelector('input.ae-fm'), err = tr.querySelector('.ae-err');
-            var oth = num(fe.getAttribute('data-others')), mine = num(fe.value), full = num(fm.value);
-            var total = mine + oth, over = total > full + 0.0001;
-            fe.classList.toggle('is-invalid', over);
-            fm.classList.toggle('is-invalid', over);
-            if (err) {
-                err.style.display = over ? 'block' : 'none';
-                err.textContent = over ? ('মোট ' + fmt(total) + ' > Full Mark ' + fmt(full) + (oth > 0 ? ' (অন্য Part ' + fmt(oth) + ' + এই Part ' + fmt(mine) + ')' : '')) : '';
-            }
-            if (over) { bad.push((tr.cells[0].textContent || '').trim().replace(/\s+/g, ' ') + ' — ' + fmt(total) + ' / ' + fmt(full)); }
+
+    function getActivePartIds() {
+        var ids = {};
+        form.querySelectorAll('input.ae-part-toggle').forEach(function (cb) {
+            var pid = cb.value;
+            var chip = cb.closest('.ae-part-chip');
+            if (chip) chip.classList.toggle('active', cb.checked);
+            if (cb.checked) ids[pid] = true;
         });
-        var w = document.getElementById('aeTotalWarn'), btn = document.getElementById('aeSaveBtn');
-        if (w) { w.style.display = bad.length ? 'block' : 'none'; w.innerHTML = bad.length ? '<b>Full Mark-এর চেয়ে বেশি নম্বর দেওয়া যাবে না:</b><br>' + bad.map(function (x) { return '• ' + x.replace(/</g, '&lt;'); }).join('<br>') : ''; }
-        if (btn) { btn.disabled = bad.length > 0; }
-        return bad.length === 0;
+        return ids;
     }
-    document.addEventListener('input', function (e) { if (e.target.matches && e.target.matches('input.ae-fe, input.ae-fm')) { checkAll(); } });
-    document.addEventListener('submit', function (e) { if (e.target.querySelector && e.target.querySelector('input.ae-fe') && !checkAll()) { e.preventDefault(); } });
-    // AJAX দিয়ে টেবিল বসলে/পেজ লোডে একবার চেক
-    new MutationObserver(function (ms) {
-        // শুধু নতুন Subject টেবিল বসলে (নিজের বানানো টেক্সট বদলে নয়) — নইলে অসীম লুপ হয়
-        for (var i = 0; i < ms.length; i++) { for (var j = 0; j < ms[i].addedNodes.length; j++) { var n = ms[i].addedNodes[j]; if (n.nodeType === 1 && (n.matches('input.ae-fe') || n.querySelector('input.ae-fe'))) { checkAll(); return; } } }
-    }).observe(document.body, {childList: true, subtree: true});
-    checkAll();
+
+    function syncColumnsAndValidate() {
+        var active = getActivePartIds();
+        var activeCount = Object.keys(active).length;
+
+        form.querySelectorAll('.ae-part-col').forEach(function (el) {
+            var pid = el.getAttribute('data-part-col');
+            el.style.display = active[pid] ? '' : 'none';
+        });
+
+        var noPartWarn = document.getElementById('aeNoPartWarn');
+        if (noPartWarn) noPartWarn.style.display = activeCount === 0 ? 'block' : 'none';
+
+        var bad = [];
+        form.querySelectorAll('tr[data-sub-row]').forEach(function (tr) {
+            var fmInp = tr.querySelector('input.ae-fm');
+            var sumEl = tr.querySelector('.ae-row-sum');
+            var errEl = tr.querySelector('.ae-err');
+            var full = fmInp ? num(fmInp.value) : 0;
+            var total = 0;
+
+            tr.querySelectorAll('input.ae-pf').forEach(function (pf) {
+                var pid = pf.getAttribute('data-pid');
+                if (active[pid]) {
+                    var val = num(pf.value);
+                    if (val > 0) total += val;
+                }
+            });
+
+            var over = total > full + 0.0001;
+            if (fmInp) fmInp.classList.toggle('is-invalid', over);
+            tr.querySelectorAll('input.ae-pf').forEach(function (pf) {
+                var pid = pf.getAttribute('data-pid');
+                pf.classList.toggle('is-invalid', Boolean(active[pid] && over));
+            });
+
+            if (sumEl) {
+                sumEl.textContent = fmt(total) + ' / ' + fmt(full);
+                sumEl.classList.toggle('bg-danger', over);
+                sumEl.classList.toggle('text-white', over);
+                sumEl.classList.toggle('bg-success-subtle', !over);
+                sumEl.classList.toggle('text-success', !over);
+            }
+            if (errEl) {
+                errEl.style.display = over ? 'block' : 'none';
+                errEl.textContent = over ? ('+' + fmt(total - full) + ' বেশি') : '';
+            }
+            if (over) {
+                var sname = (tr.cells[0] ? tr.cells[0].textContent : '').trim().replace(/\s+/g, ' ');
+                bad.push(sname + ' — ' + fmt(total) + ' / ' + fmt(full));
+            }
+        });
+
+        var w = document.getElementById('aeTotalWarn');
+        var btn = document.getElementById('aeSaveBtn');
+        if (w) {
+            w.style.display = bad.length ? 'block' : 'none';
+            w.innerHTML = bad.length
+                ? '<b>Full Mark-এর চেয়ে বেশি নম্বর দেওয়া যাবে না:</b><br>' + bad.map(function (x) { return '• ' + x.replace(/</g, '&lt;'); }).join('<br>')
+                : '';
+        }
+        if (btn) {
+            btn.disabled = (bad.length > 0 || activeCount === 0);
+        }
+        return bad.length === 0 && activeCount > 0;
+    }
+
+    form.addEventListener('change', function (e) {
+        if (e.target.matches && e.target.matches('input.ae-part-toggle')) {
+            syncColumnsAndValidate();
+        }
+    });
+    form.addEventListener('input', function (e) {
+        if (e.target.matches && e.target.matches('input.ae-pf, input.ae-fm')) {
+            syncColumnsAndValidate();
+        }
+    });
+    form.addEventListener('submit', function (e) {
+        if (!syncColumnsAndValidate()) {
+            e.preventDefault();
+        }
+    });
+    syncColumnsAndValidate();
 })();
 </script>
