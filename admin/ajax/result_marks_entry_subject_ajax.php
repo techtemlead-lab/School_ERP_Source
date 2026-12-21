@@ -266,6 +266,7 @@ if ($action === 'table') {
     $mp_assigned_parts = [];
     $mp_marks_map = [];
     $mp_att_map = [];
+    $mp_subterm_cols = [];
 
     if ($all_selected) {
         $mes_where = ['s.class_id=?', 's.shift_id=?', 's.section_id=?', "s.status='Active'", 's.is_current=1'];
@@ -307,6 +308,7 @@ if ($action === 'table') {
                     foreach ($as->fetchAll(PDO::FETCH_ASSOC) as $ar) {
                         $mp_att_map[(int) $ar['student_id']][(int) $ar['part_id']] = (string) $ar['status'];
                     }
+                    $mp_subterm_cols = mes_load_subterm_columns($pdo, $sel_class, $sel_term, $sel_subject, $sids);
                 }
             }
         } else {
@@ -345,7 +347,7 @@ if ($action === 'table') {
     <?php elseif (!$students): ?>
         <div class="text-center text-muted py-4">এই Class/Shift/Section এ কোনো Active Student পাওয়া যায়নি।</div>
     <?php elseif ($sel_part === 0): ?>
-        <?php mes_render_multipart_subject_form($pdo, $sel_class, $sel_shift, $sel_section, $sel_term, $sel_subject, $sel_group, $mp_assigned_parts, $students, $mp_marks_map, $mp_att_map, !$is_teacher_ctx); ?>
+        <?php mes_render_multipart_subject_form($pdo, $sel_class, $sel_shift, $sel_section, $sel_term, $sel_subject, $sel_group, $mp_assigned_parts, $students, $mp_marks_map, $mp_att_map, !$is_teacher_ctx, $mp_subterm_cols); ?>
     <?php else: ?>
         <?php mes_render_subject_form($pdo, $sel_class, $sel_shift, $sel_section, $sel_term, $sel_part, $sel_subject, $sel_group, (float) $full_mark_exam, $students); ?>
     <?php endif; ?>

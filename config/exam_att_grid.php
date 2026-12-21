@@ -464,10 +464,163 @@ function mes_render_subject_form(PDO $pdo, int $sel_class, int $sel_shift, int $
 }
 }
 
+if (!function_exists('mes_load_subterm_columns')) {
+/**
+ * Load dynamic Monthly / Sub-Term columns configured for a main Exam Term via
+ * rc_term_composition(). Returns one descriptor per sub-term with weight > 0:
+ *   - part_count === 0: editable blank input (max = scaled_full); saving auto-creates 1 assign row.
+ *   - part_count === 1: editable input mapped to that single assigned part (max = raw_full, scaled in Total).
+ *   - part_count > 1:  read-only Auto column displaying scaled sum from the source sub-term exam.
+ */
+function mes_load_subterm_columns(PDO $pdo, int $class_id, int $term_id, int $subject_id, array $student_ids): array
+{
+    if ($class_id <= 0 || $term_id <= 0 || $subject_id <= 0) {
+        return [];
+    }
+    require_once __DIR__ . '/report_card_helpers.php';
+    $comp = rc_term_composition($pdo, $term_id, $class_id);
+    if (!$comp || empty($comp['subs'])) {
+        return [];
+    }
+
+    // Subject full mark (prefer rc_subject_full_marks_map, else MAX full_mark_subject on main term, else 100)
+    $fm_map = rc_subject_full_marks_map($pdo, [$subject_id]);
+    $sub_full_marks = isset($fm_map[$subject_id]) && (float) $fm_map[$subject_id] > 0 ? (float) $fm_map[$subject_id] : 0.0;
+    try {
+        $fms_st = $pdo->prepare("SELECT MAX(full_mark_subject) FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND subject_id=? AND status='Active' AND full_mark_subject > 0");
+        $fms_st->execute([$class_id, $term_id, $subject_id]);
+        $fms_val = (float) ($fms_st->fetchColumn() ?: 0);
+        if ($fms_val > 0 && $sub_full_marks <= 0) {
+            $sub_full_marks = $fms_val;
+        } elseif ($fms_val > 0 && $sub_full_marks > 0) {
+            // Match explicit academic_subjects.full_marks when set (same rule as rc_compose_term)
+        }
+    } catch (Throwable $e) {
+    }
+    if ($sub_full_marks <= 0) {
+        // Fallback inference consistent with rc_compose_subject_scale
+        try {
+            $mp_st = $pdo->prepare("SELECT part_id, full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND subject_id=? AND status='Active' AND full_mark_exam > 0");
+            $mp_st->execute([$class_id, $term_id, $subject_id]);
+            $fpid = (int) ($comp['fpart'][$subject_id] ?? ($comp['fpart'][0] ?? 0));
+            $t_parts = []; $f_parts = [];
+            foreach ($mp_st->fetchAll(PDO::FETCH_ASSOC) as $mr) {
+                if ((float) $comp['formative_w'] > 0 && $fpid > 0 && (int) $mr['part_id'] === $fpid) {
+                    $f_parts[] = $mr;
+                } else {
+                    $t_parts[] = $mr;
+                }
+            }
+            $inferred_scale = rc_compose_subject_scale(null, $t_parts, $f_parts, (float) $comp['own_w'], (float) $comp['formative_w']);
+            $sub_full_marks = round($inferred_scale * 100.0, 2);
+        } catch (Throwable $e) {
+            $sub_full_marks = 100.0;
+        }
+    }
+    if ($sub_full_marks <= 0) {
+        $sub_full_marks = 100.0;
+    }
+
+    $student_ids = array_values(array_unique(array_filter(array_map('intval', $student_ids))));
+    $out = [];
+    foreach ($comp['subs'] as $sub) {
+        $sub_tid = (int) ($sub['id'] ?? 0);
+        $weight = (float) ($sub['weight'] ?? 0);
+        if ($sub_tid <= 0 || $weight <= 0) {
+            continue;
+        }
+        $scaled_full = round($sub_full_marks * ($weight / 100.0), 2);
+        if ($scaled_full <= 0) {
+            continue;
+        }
+
+        $rows = [];
+        try {
+            $st = $pdo->prepare(
+                "SELECT eas.part_id, eas.full_mark_exam
+                 FROM exam_assign_subjects eas
+                 INNER JOIN exam_parts p ON p.id = eas.part_id AND p.status = 'Active'
+                 WHERE eas.class_id=? AND eas.term_id=? AND eas.subject_id=? AND eas.status='Active' AND eas.full_mark_exam > 0
+                 ORDER BY p.rank ASC, p.id ASC"
+            );
+            $st->execute([$class_id, $sub_tid, $subject_id]);
+            $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+            $rows = [];
+        }
+
+        $part_count = count($rows);
+        $values = [];
+        if ($part_count === 0) {
+            $editable = true;
+            $raw_full = $scaled_full;
+            $target_part_id = 0;
+            $scale = 1.0;
+        } elseif ($part_count === 1) {
+            $editable = true;
+            $target_part_id = (int) $rows[0]['part_id'];
+            $raw_full = (float) $rows[0]['full_mark_exam'];
+            $scale = ($raw_full > 0) ? ($scaled_full / $raw_full) : 1.0;
+            if ($student_ids) {
+                $in_s = implode(',', array_fill(0, count($student_ids), '?'));
+                $ms = $pdo->prepare("SELECT student_id, marks_obtained FROM exam_marks WHERE term_id=? AND part_id=? AND subject_id=? AND student_id IN ($in_s)");
+                $ms->execute(array_merge([$sub_tid, $target_part_id, $subject_id], $student_ids));
+                foreach ($ms->fetchAll(PDO::FETCH_ASSOC) as $mr) {
+                    $values[(int) $mr['student_id']] = $mr['marks_obtained'] !== null ? (float) $mr['marks_obtained'] : null;
+                }
+            }
+        } else {
+            $editable = false;
+            $target_part_id = 0;
+            $part_ids = [];
+            $raw_full = 0.0;
+            foreach ($rows as $r) {
+                $part_ids[] = (int) $r['part_id'];
+                $raw_full += (float) $r['full_mark_exam'];
+            }
+            $scale = 1.0;
+            if ($student_ids && $part_ids) {
+                $in_s = implode(',', array_fill(0, count($student_ids), '?'));
+                $in_p = implode(',', array_fill(0, count($part_ids), '?'));
+                $ms = $pdo->prepare(
+                    "SELECT student_id, SUM(marks_obtained) AS total_obt, COUNT(marks_obtained) AS cnt
+                     FROM exam_marks
+                     WHERE term_id=? AND subject_id=? AND part_id IN ($in_p) AND student_id IN ($in_s)
+                     GROUP BY student_id"
+                );
+                $ms->execute(array_merge([$sub_tid, $subject_id], $part_ids, $student_ids));
+                foreach ($ms->fetchAll(PDO::FETCH_ASSOC) as $mr) {
+                    if ((int) $mr['cnt'] > 0 && $mr['total_obt'] !== null) {
+                        $values[(int) $mr['student_id']] = ($raw_full > 0) ? round(((float) $mr['total_obt'] / $raw_full) * $scaled_full, 2) : 0.0;
+                    }
+                }
+            }
+        }
+
+        $out[] = [
+            'term_id'        => $sub_tid,
+            'name'           => (string) ($sub['name'] ?? ('Sub-Term #' . $sub_tid)),
+            'weight'         => $weight,
+            'sub_full_marks' => $sub_full_marks,
+            'scaled_full'    => $scaled_full,
+            'raw_full'       => $raw_full,
+            'max'            => $editable ? $raw_full : $scaled_full,
+            'scale'          => $scale,
+            'part_count'     => $part_count,
+            'target_part_id' => $target_part_id,
+            'editable'       => $editable,
+            'values'         => $values,
+        ];
+    }
+    return $out;
+}
+}
+
 if (!function_exists('mes_render_multipart_subject_form')) {
 /**
  * Dynamic multi-part Marks Entry form: renders one column per active assigned exam_part
- * (e.g., Written, Oral, Formative, MCQ, Practical, or any custom part) + live row Total.
+ * (e.g., Written, Oral, Formative, MCQ, Practical, or any custom part) + optional dynamic
+ * Monthly / Sub-Term columns (from rc_term_composition) + live row Total.
  * Admin ($is_admin = true) always has full edit access; Teachers obey ea_mark_states per part.
  */
 function mes_render_multipart_subject_form(
@@ -482,22 +635,41 @@ function mes_render_multipart_subject_form(
     array $students,
     array $marks_map,
     array $att_map,
-    bool $is_admin = false
+    bool $is_admin = false,
+    array $subterm_cols = []
 ): void {
     $h = static function ($v): string { return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8'); };
     $fmt = static function ($v): string { return rtrim(rtrim(number_format((float) $v, 2, '.', ''), '0'), '.'); };
 
     $stids = array_map(static function ($r) { return (int) $r['id']; }, $students);
     $gates = [];
+    $sub_gates = [];
     if (!$is_admin) {
         foreach ($assigned_parts as $ap) {
             $pid = (int) $ap['part_id'];
             $gates[$pid] = ea_mark_states($pdo, $sel_class, $sel_shift, $sel_section, $sel_term, $pid, $stids, [$sel_subject]);
         }
+        foreach ($subterm_cols as $sc) {
+            if (!empty($sc['editable']) && (int) $sc['part_count'] === 1 && (int) $sc['target_part_id'] > 0) {
+                $sub_gates[(int) $sc['term_id']] = ea_mark_states(
+                    $pdo,
+                    $sel_class,
+                    $sel_shift,
+                    $sel_section,
+                    (int) $sc['term_id'],
+                    (int) $sc['target_part_id'],
+                    $stids,
+                    [$sel_subject]
+                );
+            }
+        }
     }
     $total_full = 0.0;
     foreach ($assigned_parts as $ap) {
         $total_full += (float) $ap['full_mark_exam'];
+    }
+    foreach ($subterm_cols as $sc) {
+        $total_full += (float) $sc['scaled_full'];
     }
     $any_open = $is_admin;
     if (!$is_admin) {
@@ -507,6 +679,19 @@ function mes_render_multipart_subject_form(
                 if (($gates[$pid]['state'][$stid][$sel_subject] ?? '') === 'open') {
                     $any_open = true;
                     break 2;
+                }
+            }
+        }
+        if (!$any_open) {
+            foreach ($subterm_cols as $sc) {
+                $sg = $sub_gates[(int) $sc['term_id']] ?? null;
+                if ($sg && !empty($sg['has_att'])) {
+                    foreach ($stids as $stid) {
+                        if (($sg['state'][$stid][$sel_subject] ?? '') === 'open') {
+                            $any_open = true;
+                            break 2;
+                        }
+                    }
                 }
             }
         }
@@ -546,6 +731,19 @@ function mes_render_multipart_subject_form(
                                 <span class="text-warning fw-bold small">(Full: <?php echo $h($fmt($ap['full_mark_exam'])); ?>)</span>
                             </th>
                         <?php endforeach; ?>
+                        <?php foreach ($subterm_cols as $sc):
+                            $show_conv = !empty($sc['editable']) && abs((float) $sc['raw_full'] - (float) $sc['scaled_full']) > 0.001;
+                        ?>
+                            <th style="min-width:135px;" class="text-center bg-info-subtle">
+                                <?php echo $h($sc['name']); ?>
+                                <?php if (empty($sc['editable'])): ?>
+                                    <span class="badge bg-secondary ms-1" style="font-size:9px;" title="Auto-calculated from <?php echo $h($sc['name']); ?> (<?php echo (int) $sc['part_count']; ?> parts)">Auto</span>
+                                <?php endif; ?><br>
+                                <span class="text-warning fw-bold small">
+                                    (Full: <?php echo $h($fmt($sc['max'])); ?><?php if ($show_conv): ?> &rarr; <?php echo $h($fmt($sc['scaled_full'])); ?><?php endif; ?>)
+                                </span>
+                            </th>
+                        <?php endforeach; ?>
                         <th style="width:90px;" class="text-center">Total<br><span class="text-muted fw-normal small">(<?php echo $h($fmt($total_full)); ?>)</span></th>
                     </tr>
                 </thead>
@@ -555,13 +753,25 @@ function mes_render_multipart_subject_form(
                         $row_sum = 0.0;
                         $has_any = false;
                         $is_abs_any = false;
+                        $stu_open_any = false;
                         foreach ($assigned_parts as $ap) {
                             $pid = (int) $ap['part_id'];
                             if (($att_map[$stid][$pid] ?? '') === 'Absent') {
                                 $is_abs_any = true;
                             }
+                            if (!$is_admin && ($gates[$pid]['state'][$stid][$sel_subject] ?? '') === 'open') {
+                                $stu_open_any = true;
+                            }
                             if (isset($marks_map[$stid][$pid]) && $marks_map[$stid][$pid] !== null) {
                                 $row_sum += (float) $marks_map[$stid][$pid];
+                                $has_any = true;
+                            }
+                        }
+                        foreach ($subterm_cols as $sc) {
+                            $sv = $sc['values'][$stid] ?? null;
+                            if ($sv !== null) {
+                                $sc_factor = !empty($sc['editable']) ? (float) $sc['scale'] : 1.0;
+                                $row_sum += ((float) $sv) * $sc_factor;
                                 $has_any = true;
                             }
                         }
@@ -591,6 +801,7 @@ function mes_render_multipart_subject_form(
                                                    name="marks_multi[<?php echo $stid; ?>][<?php echo $pid; ?>]"
                                                    class="form-control form-control-sm text-end mp-mark-inp"
                                                    data-row="<?php echo $stid; ?>"
+                                                   data-scale="1"
                                                    value="<?php echo $val !== null ? $h($fmt($val)) : ''; ?>"
                                                    placeholder="—">
                                             <?php if ($is_admin && $att === 'Absent'): ?>
@@ -599,6 +810,43 @@ function mes_render_multipart_subject_form(
                                         </div>
                                     <?php else: ?>
                                         <div class="bg-light text-center text-muted small rounded py-1" title="<?php echo $h(ea_mark_state_label($st)); ?>">—</div>
+                                    <?php endif; ?>
+                                </td>
+                            <?php endforeach; ?>
+                            <?php foreach ($subterm_cols as $sc):
+                                $sub_tid = (int) $sc['term_id'];
+                                $sv = $sc['values'][$stid] ?? null;
+                                $is_ed = !empty($sc['editable']);
+                                if ($is_ed) {
+                                    if ($is_admin) {
+                                        $sub_st = 'open';
+                                    } elseif ((int) $sc['part_count'] === 1 && !empty($sub_gates[$sub_tid]['has_att'])) {
+                                        $sub_st = $sub_gates[$sub_tid]['state'][$stid][$sel_subject] ?? 'noelig';
+                                    } else {
+                                        $sub_st = $stu_open_any ? 'open' : 'noelig';
+                                    }
+                                }
+                            ?>
+                                <td class="<?php echo $is_ed ? '' : 'bg-light'; ?>">
+                                    <?php if (!$is_ed): ?>
+                                        <input type="number" step="0.01"
+                                               class="form-control form-control-sm text-end mp-mark-inp bg-light text-muted"
+                                               data-row="<?php echo $stid; ?>"
+                                               data-scale="1"
+                                               value="<?php echo $sv !== null ? $h($fmt($sv)) : ''; ?>"
+                                               placeholder="—"
+                                               disabled
+                                               title="Auto from <?php echo $h($sc['name']); ?>">
+                                    <?php elseif ($sub_st === 'open'): ?>
+                                        <input type="number" step="0.01" min="0" max="<?php echo $h($sc['max']); ?>"
+                                               name="marks_subterm[<?php echo $stid; ?>][<?php echo $sub_tid; ?>]"
+                                               class="form-control form-control-sm text-end mp-mark-inp"
+                                               data-row="<?php echo $stid; ?>"
+                                               data-scale="<?php echo $h(number_format((float) $sc['scale'], 6, '.', '')); ?>"
+                                               value="<?php echo $sv !== null ? $h($fmt($sv)) : ''; ?>"
+                                               placeholder="—">
+                                    <?php else: ?>
+                                        <div class="bg-light text-center text-muted small rounded py-1" title="<?php echo $h(ea_mark_state_label($sub_st)); ?>">—</div>
                                     <?php endif; ?>
                                 </td>
                             <?php endforeach; ?>
