@@ -109,9 +109,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $class_id = (int) ($_POST['class_id'] ?? 0);
         $term_id  = (int) ($_POST['term_id'] ?? 0);
         $part_id  = (int) ($_POST['part_id'] ?? 0);
-        $pdo->prepare("DELETE FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=?")->execute([$class_id, $term_id, $part_id]);
-        sec_log_activity($pdo, 'Result', 'Delete', "ক্লাস আইডি {$class_id}, টার্ম আইডি {$term_id}, পার্ট আইডি {$part_id} এর Assign Exam মুছে ফেলা হয়েছে");
-        $_SESSION['ae_msg'] = 'Assign Exam মুছে ফেলা হয়েছে।';
+        if ($term_id <= 0) {
+            $_SESSION['ae_err'] = 'মুছে ফেলার জন্য সঠিক Exam Term সিলেক্ট করুন।';
+        } else {
+            $del_sql = 'DELETE FROM exam_assign_subjects WHERE session_id=? AND term_id=?';
+            $del_params = [$current_session_id, $term_id];
+            if ($class_id > 0) { $del_sql .= ' AND class_id=?'; $del_params[] = $class_id; }
+            if ($part_id > 0)  { $del_sql .= ' AND part_id=?';  $del_params[] = $part_id; }
+            $del_stmt = $pdo->prepare($del_sql);
+            $del_stmt->execute($del_params);
+            $del_cnt = (int) $del_stmt->rowCount();
+            $scope_txt = "টার্ম আইডি {$term_id}"
+                . ($class_id > 0 ? ", ক্লাস আইডি {$class_id}" : ', সব ক্লাস')
+                . ($part_id > 0 ? ", পার্ট আইডি {$part_id}" : ', সব পার্ট');
+            sec_log_activity($pdo, 'Result', 'Delete', "{$scope_txt} এর Assign Exam ({$del_cnt} টি সাবজেক্ট রো) মুছে ফেলা হয়েছে");
+            $_SESSION['ae_msg'] = $del_cnt > 0
+                ? "Assign Exam মুছে ফেলা হয়েছে ({$del_cnt} টি সাবজেক্ট এন্ট্রি)।"
+                : 'নির্বাচিত কম্বিনেশনে কোনো Assign Exam পাওয়া যায়নি।';
+        }
         header('Location: index.php?page=result_assign_exams');
         exit();
     }
@@ -268,6 +283,39 @@ $parts = $parts_stmt->fetchAll();
 
         <div id="ae_result_wrap">
         <?php if ($sel_class <= 0 || $sel_term <= 0 || $sel_part <= 0): ?>
+            <?php
+            $ae_quick_combos = [];
+            if ($sel_term > 0) {
+                $qc_sql = "SELECT DISTINCT eas.class_id, c.class_name, eas.part_id, p.part_name
+                           FROM exam_assign_subjects eas
+                           LEFT JOIN academic_classes c ON c.id = eas.class_id
+                           LEFT JOIN exam_parts p ON p.id = eas.part_id
+                           INNER JOIN academic_subjects asb ON asb.id = eas.subject_id
+                           WHERE eas.session_id = ? AND eas.term_id = ?";
+                $qc_params = [$current_session_id, $sel_term];
+                if ($sel_class > 0) { $qc_sql .= ' AND eas.class_id = ?'; $qc_params[] = $sel_class; }
+                if ($sel_part > 0)  { $qc_sql .= ' AND eas.part_id = ?';  $qc_params[] = $sel_part; }
+                $qc_sql .= ' ORDER BY c.rank ASC, c.class_name ASC, p.rank ASC, p.part_name ASC';
+                $qc_stmt = $pdo->prepare($qc_sql);
+                $qc_stmt->execute($qc_params);
+                $ae_quick_combos = $qc_stmt->fetchAll();
+            }
+            ?>
+            <?php if ($ae_quick_combos): ?>
+                <div class="border rounded bg-light p-3 mb-3">
+                    <div class="small fw-bold text-muted mb-2"><i class="fa-solid fa-bolt text-warning me-1"></i> এই Exam Term-এর অ্যাসাইন করা Class ও Part (এক ক্লিকে এডিট করুন):</div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <?php foreach ($ae_quick_combos as $qc): ?>
+                            <a href="index.php?page=result_assign_exams&view=add&class_id=<?php echo (int) $qc['class_id']; ?>&term_id=<?php echo $sel_term; ?>&part_id=<?php echo (int) $qc['part_id']; ?>"
+                               class="btn btn-sm btn-outline-primary rounded-pill">
+                                <?php echo aev($qc['class_name'] ?: ('Class #' . (int) $qc['class_id'])); ?>
+                                <span class="text-muted">•</span>
+                                <?php echo aev($qc['part_name'] ?: ('Part #' . (int) $qc['part_id'])); ?>
+                            </a>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            <?php endif; ?>
             <div class="text-center text-muted py-4">উপরে Class, Exam Term এবং Exam Part সিলেক্ট করুন — তাহলে ঐ ক্লাসের সব Subject লিস্ট এখানে দেখাবে।</div>
         <?php elseif (!$subjects): ?>
             <div class="text-center text-muted py-4">এই ক্লাসের জন্য কোনো Subject পাওয়া যায়নি। প্রথমে Academic Module &gt; Subject থেকে Subject যোগ করুন।</div>
@@ -347,7 +395,7 @@ $parts = $parts_stmt->fetchAll();
 
 <?php else: ?>
     <?php
-    // ------------------- LIST VIEW: distinct Class + Term + Part combos -------------------
+    // ------------------- LIST VIEW: grouped by Exam Term -------------------
     $f_class = (int) ($_GET['f_class'] ?? 0);
     $f_term  = (int) ($_GET['f_term'] ?? 0);
     $f_part  = (int) ($_GET['f_part'] ?? 0);
@@ -356,20 +404,43 @@ $parts = $parts_stmt->fetchAll();
     if ($f_class > 0) { $f_sql .= ' AND eas.class_id = ?'; $f_params[] = $f_class; }
     if ($f_term > 0)  { $f_sql .= ' AND eas.term_id = ?';  $f_params[] = $f_term; }
     if ($f_part > 0)  { $f_sql .= ' AND eas.part_id = ?';  $f_params[] = $f_part; }
-    $sql = "SELECT eas.class_id, eas.term_id, eas.part_id,
-                   c.class_name, t.term_name, p.part_name,
-                   COUNT(*) AS subject_count
+    $sql = "SELECT DISTINCT eas.term_id, eas.class_id, eas.part_id, eas.subject_id,
+                   c.class_name, t.term_name, p.part_name
             FROM exam_assign_subjects eas
             LEFT JOIN academic_classes c ON c.id = eas.class_id
             LEFT JOIN exam_terms t ON t.id = eas.term_id
             LEFT JOIN exam_parts p ON p.id = eas.part_id
             INNER JOIN academic_subjects asb ON asb.id = eas.subject_id
             WHERE eas.session_id = ?" . $f_sql . "
-            GROUP BY eas.class_id, eas.term_id, eas.part_id
-            ORDER BY c.rank ASC, t.rank ASC, p.rank ASC";
+            ORDER BY t.rank ASC, t.id ASC, c.rank ASC, c.class_name ASC, p.rank ASC, p.part_name ASC";
     $stmt = $pdo->prepare($sql);
     $stmt->execute(array_merge([$current_session_id], $f_params));
-    $rows = $stmt->fetchAll();
+    $raw_rows = $stmt->fetchAll();
+
+    $grouped_rows = [];
+    foreach ($raw_rows as $r) {
+        $tid = (int) $r['term_id'];
+        $cid = (int) $r['class_id'];
+        $pid = (int) $r['part_id'];
+        $sid = (int) $r['subject_id'];
+        if (!isset($grouped_rows[$tid])) {
+            $grouped_rows[$tid] = [
+                'term_id' => $tid,
+                'term_name' => (string) ($r['term_name'] ?: ('Term #' . $tid)),
+                'classes' => [],
+                'parts' => [],
+                'class_subject_counts' => [],
+            ];
+        }
+        $cname = (string) ($r['class_name'] ?: ('Class #' . $cid));
+        $pname = (string) ($r['part_name'] ?: ('Part #' . $pid));
+        $grouped_rows[$tid]['classes'][$cid] = $cname;
+        $grouped_rows[$tid]['parts'][$pid] = $pname;
+        if (!isset($grouped_rows[$tid]['class_subject_counts'][$cid])) {
+            $grouped_rows[$tid]['class_subject_counts'][$cid] = ['name' => $cname, 'sub_ids' => []];
+        }
+        $grouped_rows[$tid]['class_subject_counts'][$cid]['sub_ids'][$sid] = true;
+    }
     ?>
     <div class="card-custom">
         <?php if ($ae_msg): ?><div class="alert alert-success py-2"><?php echo aev($ae_msg); ?></div><?php endif; ?>
@@ -377,7 +448,7 @@ $parts = $parts_stmt->fetchAll();
 
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
             <a href="index.php?page=result_assign_exams&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
-            <span class="text-muted small">Showing <?php echo $rows ? 1 : 0; ?>-<?php echo count($rows); ?> of <?php echo count($rows); ?> item.</span>
+            <span class="text-muted small">Showing <?php echo $grouped_rows ? 1 : 0; ?>-<?php echo count($grouped_rows); ?> of <?php echo count($grouped_rows); ?> item.</span>
         </div>
 
         <form method="GET" action="index.php" class="row g-2 align-items-end mb-3">
@@ -419,31 +490,53 @@ $parts = $parts_stmt->fetchAll();
             <table class="table table-bordered align-middle">
                 <thead class="table-light">
                     <tr>
-                        <th>Srl.</th>
-                        <th>Class</th>
+                        <th style="width:60px;">Srl.</th>
                         <th>Exam Term</th>
-                        <th>Exam Part</th>
+                        <th>Classes</th>
+                        <th>Exam Parts</th>
                         <th>Subjects Assigned</th>
-                        <th>Actions</th>
+                        <th style="width:110px;">Actions</th>
                     </tr>
                 </thead>
                 <tbody>
-                    <?php if ($rows): $srl = 1; foreach ($rows as $row): $csrf = htmlspecialchars(csrf_token()); ?>
+                    <?php if ($grouped_rows): $srl = 1; foreach ($grouped_rows as $g):
+                        $edit_url = 'index.php?page=result_assign_exams&view=add&term_id=' . (int) $g['term_id']
+                            . ($f_class > 0 ? '&class_id=' . $f_class : '')
+                            . ($f_part > 0 ? '&part_id=' . $f_part : '');
+                        $single_part_id = $f_part > 0 ? $f_part : (count($g['parts']) === 1 ? (int) array_key_first($g['parts']) : 0);
+                        $cls_json = [];
+                        foreach ($g['classes'] as $cid0 => $cname0) { $cls_json[] = ['id' => (int) $cid0, 'name' => $cname0]; }
+                        $prt_json = [];
+                        foreach ($g['parts'] as $pid0 => $pname0) { $prt_json[] = ['id' => (int) $pid0, 'name' => $pname0]; }
+                    ?>
                         <tr>
                             <td><?php echo $srl++; ?></td>
-                            <td><?php echo aev($row['class_name']); ?></td>
-                            <td><?php echo aev($row['term_name']); ?></td>
-                            <td><?php echo aev($row['part_name']); ?></td>
-                            <td><span class="badge bg-primary"><?php echo (int) $row['subject_count']; ?></span></td>
+                            <td class="fw-bold"><?php echo aev($g['term_name']); ?></td>
+                            <td><?php echo aev(implode(', ', $g['classes'])); ?></td>
+                            <td><?php echo aev(implode(', ', $g['parts'])); ?></td>
+                            <td>
+                                <?php
+                                $sub_links = [];
+                                foreach ($g['class_subject_counts'] as $cid1 => $info) {
+                                    $cnt1 = count($info['sub_ids']);
+                                    $href = 'index.php?page=result_assign_exams&view=add&term_id=' . (int) $g['term_id'] . '&class_id=' . (int) $cid1 . ($single_part_id > 0 ? '&part_id=' . $single_part_id : '');
+                                    $sub_links[] = '<a href="' . aev($href) . '" class="text-decoration-none fw-semibold" title="Edit ' . aev($info['name']) . '">' . aev($info['name']) . '-' . $cnt1 . '</a>';
+                                }
+                                echo implode(', ', $sub_links);
+                                ?>
+                            </td>
                             <td class="text-nowrap">
-                                <a href="index.php?page=result_assign_exams&view=add&class_id=<?php echo (int) $row['class_id']; ?>&term_id=<?php echo (int) $row['term_id']; ?>&part_id=<?php echo (int) $row['part_id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
-                                <form method="POST" action="index.php?page=result_assign_exams" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
-                                    <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
-                                    <input type="hidden" name="class_id" value="<?php echo (int) $row['class_id']; ?>">
-                                    <input type="hidden" name="term_id" value="<?php echo (int) $row['term_id']; ?>">
-                                    <input type="hidden" name="part_id" value="<?php echo (int) $row['part_id']; ?>">
-                                    <button type="submit" name="delete_assign" class="btn btn-sm btn-outline-danger" title="Delete"><i class="fa-solid fa-trash"></i></button>
-                                </form>
+                                <a href="<?php echo aev($edit_url); ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                <button type="button" class="btn btn-sm btn-outline-danger ae-del-btn"
+                                    title="Delete"
+                                    data-bs-toggle="modal"
+                                    data-bs-target="#aeDeleteModal"
+                                    data-term-id="<?php echo (int) $g['term_id']; ?>"
+                                    data-term-name="<?php echo aev($g['term_name']); ?>"
+                                    data-classes="<?php echo aev(json_encode($cls_json, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT)); ?>"
+                                    data-parts="<?php echo aev(json_encode($prt_json, JSON_UNESCAPED_UNICODE | JSON_HEX_APOS | JSON_HEX_QUOT)); ?>">
+                                    <i class="fa-solid fa-trash"></i>
+                                </button>
                             </td>
                         </tr>
                     <?php endforeach; else: ?>
@@ -453,6 +546,103 @@ $parts = $parts_stmt->fetchAll();
             </table>
         </div>
     </div>
+
+    <div class="modal fade" id="aeDeleteModal" tabindex="-1" aria-labelledby="aeDeleteModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <form method="POST" action="index.php?page=result_assign_exams" class="modal-content" id="aeDeleteForm">
+                <?php echo csrf_field(); ?>
+                <input type="hidden" name="term_id" id="aeDelTermId" value="0">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold" id="aeDeleteModalLabel">Assign Exam মুছুন</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="mb-3">Exam Term: <strong id="aeDelTermName"></strong></p>
+                    <div class="mb-3">
+                        <label for="aeDelClassId" class="form-label fw-bold small">Class</label>
+                        <select name="class_id" id="aeDelClassId" class="form-select form-select-sm"></select>
+                    </div>
+                    <div class="mb-3">
+                        <label for="aeDelPartId" class="form-label fw-bold small">Exam Part</label>
+                        <select name="part_id" id="aeDelPartId" class="form-select form-select-sm"></select>
+                    </div>
+                    <div id="aeDelWarn" class="alert alert-warning py-2 small mb-0" style="display:none;"></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" name="delete_assign" class="btn btn-danger btn-sm fw-bold">
+                        <i class="fa-solid fa-trash me-1"></i> Delete
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+    <script>
+    (function () {
+        var modalEl = document.getElementById('aeDeleteModal');
+        var termIdEl = document.getElementById('aeDelTermId');
+        var termNameEl = document.getElementById('aeDelTermName');
+        var clsSel = document.getElementById('aeDelClassId');
+        var prtSel = document.getElementById('aeDelPartId');
+        var warnEl = document.getElementById('aeDelWarn');
+        var formEl = document.getElementById('aeDeleteForm');
+        if (!modalEl || !clsSel || !prtSel || !formEl) return;
+
+        function updateWarn() {
+            var allCls = clsSel.value === '0';
+            var allPrt = prtSel.value === '0';
+            if (allCls && allPrt) {
+                warnEl.style.display = 'block';
+                warnEl.textContent = 'সতর্কতা: এই Exam Term-এর সব Class ও সব Exam Part-এর Assign Exam মুছে যাবে।';
+            } else if (allCls) {
+                warnEl.style.display = 'block';
+                warnEl.textContent = 'সতর্কতা: নির্বাচিত Exam Part-এর সব Class-এর Assign Exam মুছে যাবে।';
+            } else if (allPrt) {
+                warnEl.style.display = 'block';
+                warnEl.textContent = 'সতর্কতা: নির্বাচিত Class-এর সব Exam Part-এর Assign Exam মুছে যাবে।';
+            } else {
+                warnEl.style.display = 'none';
+                warnEl.textContent = '';
+            }
+        }
+
+        function fillSelect(sel, items, allLabel) {
+            sel.innerHTML = '';
+            items.forEach(function (it, idx) {
+                var opt = document.createElement('option');
+                opt.value = String(it.id);
+                opt.textContent = it.name;
+                if (idx === 0) opt.selected = true;
+                sel.appendChild(opt);
+            });
+            var allOpt = document.createElement('option');
+            allOpt.value = '0';
+            allOpt.textContent = allLabel;
+            sel.appendChild(allOpt);
+        }
+
+        modalEl.addEventListener('show.bs.modal', function (ev) {
+            var btn = ev.relatedTarget;
+            if (!btn) return;
+            termIdEl.value = btn.getAttribute('data-term-id') || '0';
+            termNameEl.textContent = btn.getAttribute('data-term-name') || '';
+            var clsList = [], prtList = [];
+            try { clsList = JSON.parse(btn.getAttribute('data-classes') || '[]'); } catch (e) {}
+            try { prtList = JSON.parse(btn.getAttribute('data-parts') || '[]'); } catch (e) {}
+            fillSelect(clsSel, clsList, 'All Classes (সব ক্লাস)');
+            fillSelect(prtSel, prtList, 'All Parts (সব পার্ট)');
+            updateWarn();
+        });
+        clsSel.addEventListener('change', updateWarn);
+        prtSel.addEventListener('change', updateWarn);
+        formEl.addEventListener('submit', function (e) {
+            var cText = clsSel.options[clsSel.selectedIndex] ? clsSel.options[clsSel.selectedIndex].text : '';
+            var pText = prtSel.options[prtSel.selectedIndex] ? prtSel.options[prtSel.selectedIndex].text : '';
+            var msg = termNameEl.textContent + ' — ' + cText + ' / ' + pText + '\nনিশ্চিতভাবে মুছে ফেলবেন?';
+            if (!confirm(msg)) { e.preventDefault(); }
+        });
+    })();
+    </script>
 <?php endif; ?>
 
 <script>
