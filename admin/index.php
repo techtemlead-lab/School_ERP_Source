@@ -1056,6 +1056,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Result Module > Result Analytics > Top/Bottom Performer Alert';
                     } elseif ($page == 'result_marks_pending') {
                         echo 'Result Module > Marks Entry > Marks Entry Pending Status';
+                    } elseif ($page == 'result_view_marks') {
+                        echo 'Result Module > Marks Entry > View Marks';
                     } elseif ($page == 'result_bulk_pdf_export') {
                         echo 'Result Module > Result Sheets &amp; Print > Bulk Result PDF Export';
                     } elseif ($page == 'result_multiyear_cgpa') {
@@ -1448,6 +1450,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'result_section_comparison'   => 'result_section_comparison.php',
                 'result_performer_alert'      => 'result_performer_alert.php',
                 'result_marks_pending'        => 'result_marks_pending.php',
+                'result_view_marks'           => 'result_view_marks.php',
                 'result_bulk_pdf_export'      => 'result_bulk_pdf_export.php',
                 'result_multiyear_cgpa'       => 'result_multiyear_cgpa.php',
                 'result_lock_control'         => 'result_lock_control.php',
