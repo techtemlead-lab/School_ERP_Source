@@ -463,3 +463,158 @@ function mes_render_subject_form(PDO $pdo, int $sel_class, int $sel_shift, int $
     <?php
 }
 }
+
+if (!function_exists('mes_render_multipart_subject_form')) {
+/**
+ * Dynamic multi-part Marks Entry form: renders one column per active assigned exam_part
+ * (e.g., Written, Oral, Formative, MCQ, Practical, or any custom part) + live row Total.
+ * Admin ($is_admin = true) always has full edit access; Teachers obey ea_mark_states per part.
+ */
+function mes_render_multipart_subject_form(
+    PDO $pdo,
+    int $sel_class,
+    int $sel_shift,
+    int $sel_section,
+    int $sel_term,
+    int $sel_subject,
+    int $sel_group,
+    array $assigned_parts,
+    array $students,
+    array $marks_map,
+    array $att_map,
+    bool $is_admin = false
+): void {
+    $h = static function ($v): string { return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8'); };
+    $fmt = static function ($v): string { return rtrim(rtrim(number_format((float) $v, 2, '.', ''), '0'), '.'); };
+
+    $stids = array_map(static function ($r) { return (int) $r['id']; }, $students);
+    $gates = [];
+    if (!$is_admin) {
+        foreach ($assigned_parts as $ap) {
+            $pid = (int) $ap['part_id'];
+            $gates[$pid] = ea_mark_states($pdo, $sel_class, $sel_shift, $sel_section, $sel_term, $pid, $stids, [$sel_subject]);
+        }
+    }
+    $total_full = 0.0;
+    foreach ($assigned_parts as $ap) {
+        $total_full += (float) $ap['full_mark_exam'];
+    }
+    $any_open = $is_admin;
+    if (!$is_admin) {
+        foreach ($assigned_parts as $ap) {
+            $pid = (int) $ap['part_id'];
+            foreach ($stids as $stid) {
+                if (($gates[$pid]['state'][$stid][$sel_subject] ?? '') === 'open') {
+                    $any_open = true;
+                    break 2;
+                }
+            }
+        }
+    }
+    ?>
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+        <div class="small text-muted">
+            <?php if ($is_admin): ?>
+                <span class="badge bg-success-subtle text-success me-1">Admin Full Access</span> সব অ্যাসাইন করা Exam Part একসাথে এন্ট্রি/এডিট করতে পারবেন (Enter চাপলে নিচের ঘরে যাবে)।
+            <?php else: ?>
+                ধূসর ঘর = Eligible নয় / Attendance নেওয়া হয়নি / Absent — এসব ঘরে মার্ক দেওয়া যাবে না।
+            <?php endif; ?>
+        </div>
+        <span class="badge bg-primary-subtle text-primary">Total Full Mark: <?php echo $h($fmt($total_full)); ?></span>
+    </div>
+    <form method="POST" action="index.php?page=result_marks_entry_subject" id="marksForm">
+        <?php echo csrf_field(); ?>
+        <input type="hidden" name="class_id" value="<?php echo $sel_class; ?>">
+        <input type="hidden" name="shift_id" value="<?php echo $sel_shift; ?>">
+        <input type="hidden" name="section_id" value="<?php echo $sel_section; ?>">
+        <input type="hidden" name="term_id" value="<?php echo $sel_term; ?>">
+        <input type="hidden" name="part_id" value="0">
+        <input type="hidden" name="subject_id" value="<?php echo $sel_subject; ?>">
+        <input type="hidden" name="group_id" value="<?php echo (int) $sel_group; ?>">
+
+        <div class="table-responsive">
+            <table class="table table-bordered table-sm align-middle m-0">
+                <thead class="table-light">
+                    <tr>
+                        <th style="width:48px;" class="text-center">Sl.</th>
+                        <th style="width:100px;">Student ID</th>
+                        <th style="min-width:165px;">Name</th>
+                        <th style="width:65px;" class="text-center">Roll</th>
+                        <?php foreach ($assigned_parts as $ap): ?>
+                            <th style="min-width:125px;" class="text-center">
+                                <?php echo $h($ap['part_name']); ?><br>
+                                <span class="text-warning fw-bold small">(Full: <?php echo $h($fmt($ap['full_mark_exam'])); ?>)</span>
+                            </th>
+                        <?php endforeach; ?>
+                        <th style="width:90px;" class="text-center">Total<br><span class="text-muted fw-normal small">(<?php echo $h($fmt($total_full)); ?>)</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php $srl = 1; foreach ($students as $stu):
+                        $stid = (int) $stu['id'];
+                        $row_sum = 0.0;
+                        $has_any = false;
+                        $is_abs_any = false;
+                        foreach ($assigned_parts as $ap) {
+                            $pid = (int) $ap['part_id'];
+                            if (($att_map[$stid][$pid] ?? '') === 'Absent') {
+                                $is_abs_any = true;
+                            }
+                            if (isset($marks_map[$stid][$pid]) && $marks_map[$stid][$pid] !== null) {
+                                $row_sum += (float) $marks_map[$stid][$pid];
+                                $has_any = true;
+                            }
+                        }
+                    ?>
+                        <tr data-mp-row="<?php echo $stid; ?>">
+                            <td class="text-center"><?php echo $srl++; ?></td>
+                            <td class="text-primary fw-bold small"><?php echo $h($stu['student_id']); ?></td>
+                            <td>
+                                <?php if (!empty($stu['photo_path'])): ?>
+                                    <img src="../<?php echo $h($stu['photo_path']); ?>" style="width:24px;height:24px;object-fit:cover;border-radius:50%;margin-right:6px;">
+                                <?php endif; ?>
+                                <?php echo $h($stu['name_en']); ?>
+                                <?php if ($is_abs_any): ?><span class="badge bg-danger ms-1" style="font-size:10px;">Ab</span><?php endif; ?>
+                            </td>
+                            <td class="text-center fw-bold"><?php echo $h($stu['roll_no']); ?></td>
+                            <?php foreach ($assigned_parts as $ap):
+                                $pid = (int) $ap['part_id'];
+                                $fm_p = (float) $ap['full_mark_exam'];
+                                $val = $marks_map[$stid][$pid] ?? null;
+                                $att = $att_map[$stid][$pid] ?? '';
+                                $st = $is_admin ? 'open' : ($gates[$pid]['state'][$stid][$sel_subject] ?? 'noelig');
+                            ?>
+                                <td>
+                                    <?php if ($st === 'open'): ?>
+                                        <div class="d-flex align-items-center gap-1">
+                                            <input type="number" step="0.01" min="0" max="<?php echo $h($fm_p); ?>"
+                                                   name="marks_multi[<?php echo $stid; ?>][<?php echo $pid; ?>]"
+                                                   class="form-control form-control-sm text-end mp-mark-inp"
+                                                   data-row="<?php echo $stid; ?>"
+                                                   value="<?php echo $val !== null ? $h($fmt($val)) : ''; ?>"
+                                                   placeholder="—">
+                                            <?php if ($is_admin && $att === 'Absent'): ?>
+                                                <span class="badge bg-danger-subtle text-danger" style="font-size:9px;" title="মার্ক সেভ করলে Present হবে">Ab</span>
+                                            <?php endif; ?>
+                                        </div>
+                                    <?php else: ?>
+                                        <div class="bg-light text-center text-muted small rounded py-1" title="<?php echo $h(ea_mark_state_label($st)); ?>">—</div>
+                                    <?php endif; ?>
+                                </td>
+                            <?php endforeach; ?>
+                            <td class="text-center fw-bold mp-row-total" data-row-total="<?php echo $stid; ?>"><?php echo $has_any ? $h($fmt($row_sum)) : '—'; ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="d-flex justify-content-center mt-4">
+            <button type="submit" name="save_marks_multi" class="btn btn-primary px-5 fw-bold" style="background-color:#1e3a8a;border-color:#1e3a8a;" <?php echo $any_open ? '' : 'disabled'; ?>>
+                <i class="fa-solid fa-floppy-disk me-1"></i> Save All Parts Marks
+            </button>
+        </div>
+    </form>
+    <?php
+}
+}
