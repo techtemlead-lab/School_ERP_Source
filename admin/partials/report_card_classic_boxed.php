@@ -232,6 +232,7 @@ $cb_fmt = static function (?float $v): string {
             </tr>
         </tbody>
     </table>
+    <?php include __DIR__ . '/report_card_arabic_block.php'; ?>
 
     <div class="cb-mid-grid">
         <table class="cb-box-tbl">
