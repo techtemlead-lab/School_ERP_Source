@@ -805,6 +805,51 @@ class CommunicationController
         }
 
         $msg = self::insertMessage($pdo, $threadId, $actor, $msgType, $text, $meetingUrl);
+
+        try {
+            require_once __DIR__ . '/../../../config/fcm_helper.php';
+            $notifTitle = $actor['name'] . ($thread['subject'] ? ' — ' . $thread['subject'] : '');
+            $notifBody = $msgType === 'google_meet'
+                ? 'Google Meet মিটিং লিংক শেয়ার করা হয়েছে'
+                : ($msgType === 'call_invite' ? 'অডিও / ভিডিও কল শুরু করা হয়েছে' : mb_substr($text, 0, 120));
+            $notifData = ['route' => 'comm', 'thread_id' => (string) $threadId];
+
+            if ((string) $thread['channel_type'] === 'student_support') {
+                if ($actor['portal'] !== 'student' && !empty($thread['student_id'])) {
+                    erp_fcm_notify_users($pdo, 'student', [(int) $thread['student_id']], $notifTitle, $notifBody, $notifData);
+                } elseif ($actor['portal'] === 'student') {
+                    $tpl = self::getRoutingTemplate($pdo);
+                    $targetTeachers = [];
+                    if ($tpl === 'all_teachers') {
+                        $targetTeachers = array_map('intval', $pdo->query("SELECT id FROM employees WHERE type = 'Teachers' AND status = 'Active' LIMIT 100")->fetchAll(PDO::FETCH_COLUMN));
+                    } elseif ($tpl === 'class_teacher' && !empty($thread['class_id'])) {
+                        $ctSt = $pdo->prepare('SELECT employee_id FROM comm_class_teachers WHERE class_id = ?');
+                        $ctSt->execute([(int) $thread['class_id']]);
+                        $targetTeachers = array_map('intval', $ctSt->fetchAll(PDO::FETCH_COLUMN));
+                    } else {
+                        $dtSt = $pdo->prepare('SELECT employee_id FROM comm_dedicated_teachers WHERE thread_id = ?');
+                        $dtSt->execute([$threadId]);
+                        $targetTeachers = array_map('intval', $dtSt->fetchAll(PDO::FETCH_COLUMN));
+                    }
+                    if ($targetTeachers) {
+                        erp_fcm_notify_users($pdo, 'teacher', $targetTeachers, $notifTitle, $notifBody, $notifData);
+                    }
+                    $adminIds = array_map('intval', $pdo->query("SELECT DISTINCT user_id FROM api_device_tokens WHERE portal = 'admin'")->fetchAll(PDO::FETCH_COLUMN));
+                    if ($adminIds) {
+                        erp_fcm_notify_users($pdo, 'admin', $adminIds, $notifTitle, $notifBody, $notifData);
+                    }
+                }
+            } elseif ((string) $thread['channel_type'] === 'staff_internal') {
+                if ($actor['portal'] !== 'teacher' && !empty($thread['teacher_id'])) {
+                    erp_fcm_notify_users($pdo, 'teacher', [(int) $thread['teacher_id']], $notifTitle, $notifBody, $notifData);
+                } elseif ($actor['portal'] === 'teacher') {
+                    $targetAdmin = (int) ($thread['admin_user_id'] ?? 0);
+                    erp_fcm_notify_users($pdo, 'admin', [$targetAdmin], $notifTitle, $notifBody, $notifData);
+                }
+            }
+        } catch (Throwable $e) {
+        }
+
         api_ok(['message' => $msg], 'মেসেজ পাঠানো হয়েছে', 201);
     }
 

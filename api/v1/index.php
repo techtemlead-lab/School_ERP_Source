@@ -59,6 +59,8 @@ switch ($key) {
         AuthController::changePassword($pdo);
     case 'POST device/fcm-token':
         AuthController::registerFcmToken($pdo);
+    case 'GET notifications/feed':
+        AuthController::notificationFeed($pdo);
     case 'GET bootstrap':
         AuthController::bootstrap($pdo);
 
@@ -160,9 +162,30 @@ switch ($key) {
     case 'GET teacher/marks/formative-report':
         TeacherController::formativeReport($pdo);
 
-    // Admin portal (Mobile App)
+    // Admin portal (Mobile & Desktop Standalone App)
     case 'GET admin/dashboard':
         AdminController::dashboard($pdo);
+    case 'GET admin/students':
+        AdminController::students($pdo);
+    case 'GET admin/employees':
+        AdminController::employees($pdo);
+    case 'GET admin/attendance':
+        AdminController::attendance($pdo);
+    case 'GET admin/leaves':
+    case 'POST admin/leaves':
+        AdminController::leaves($pdo);
+    case 'GET admin/finance':
+        AdminController::finance($pdo);
+    case 'GET admin/notices':
+    case 'POST admin/notices':
+        AdminController::notices($pdo);
+    case 'GET admin/exams':
+        AdminController::exams($pdo);
+    case 'GET admin/users':
+    case 'POST admin/users':
+        AdminController::users($pdo);
+    case 'GET admin/settings':
+        AdminController::settings($pdo);
     case 'GET admin/web-ticket':
         AdminController::webTicket($pdo);
 
