@@ -383,17 +383,10 @@ $fail_pct = $total_students > 0 ? round(($total_fail / $total_students) * 100) :
                     $mt_stu_q->execute([(int) $mr['id']]);
                     $student = $mt_stu_q->fetch(PDO::FETCH_ASSOC);
                     if (!$student) { continue; }
-                    $present_days = 0; $absent_days = 0; $working_days = 0;
-                    try {
-                        $att_s = $pdo->prepare("SELECT status, COUNT(*) AS cnt FROM student_daily_attendance WHERE student_id = ? GROUP BY status");
-                        $att_s->execute([(int) $mr['id']]);
-                        foreach ($att_s->fetchAll(PDO::FETCH_ASSOC) as $ar) {
-                            if ($ar['status'] === 'Present') { $present_days = (int) $ar['cnt']; }
-                            if ($ar['status'] === 'Absent') { $absent_days = (int) $ar['cnt']; }
-                        }
-                        $working_days = $present_days + $absent_days;
-                    } catch (Throwable $e) {}
                     $mt_data = rc_build_multiterm_sheet_data($pdo, $f_session_id, $f_class_id, $student, $f_term_ids, $grade_bands, $aggregate_type);
+                    $working_days = (int) ($mt_data['attendance']['working_days'] ?? 0);
+                    $present_days = (int) ($mt_data['attendance']['present_days'] ?? 0);
+                    $absent_days  = (int) ($mt_data['attendance']['absent_days'] ?? 0);
                     $mt_grand_position = $mr['merit'] !== '-' ? $mr['merit'] : null;
                     include __DIR__ . ($mt_tpl_sel === 'modern_emerald' ? '/partials/report_card_modern_multiterm.php' : '/partials/report_card_multiterm_landscape.php');
                     ?>

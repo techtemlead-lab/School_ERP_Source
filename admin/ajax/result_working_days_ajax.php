@@ -21,6 +21,7 @@ erp_portal_require_role($pdo, 'admin', 'result_working_days');
 sec_enforce_session($pdo, 'admin');
 require_once __DIR__ . '/../../config/permissions.php';
 require_once __DIR__ . '/../../config/academic_calendar_helpers.php';
+require_once __DIR__ . '/../../config/report_card_helpers.php';
 
 if (!perm_page_allowed($pdo, 'result_working_days')) {
     http_response_code(403);
@@ -28,6 +29,7 @@ if (!perm_page_allowed($pdo, 'result_working_days')) {
     exit();
 }
 perm_write_guard($pdo, 'result_working_days'); // Read-only ইউজারের সেভ আটকায়
+rc_ensure_working_days_table($pdo);
 
 $action = $_GET['action'] ?? '';
 if ($action !== 'preview') {
@@ -65,9 +67,9 @@ function calculate_working_days(PDO $pdo, string $start, string $end, array $wee
 }
 
 $term_id    = (int) ($_GET['term_id'] ?? 0);
-$class_ids  = array_map('intval', (array) ($_GET['class_id'] ?? []));
-$start_date = trim($_GET['start_date'] ?? '');
-$end_date   = trim($_GET['end_date'] ?? '');
+$class_ids  = array_values(array_filter(array_map('intval', (array) ($_GET['class_id'] ?? [])), static fn(int $v): bool => $v > 0));
+$start_date = trim((string) ($_GET['start_date'] ?? ''));
+$end_date   = trim((string) ($_GET['end_date'] ?? ''));
 
 $s_ts = preg_match('/^\d{4}-\d{2}-\d{2}$/', $start_date) ? strtotime($start_date) : false;
 $e_ts = preg_match('/^\d{4}-\d{2}-\d{2}$/', $end_date) ? strtotime($end_date) : false;

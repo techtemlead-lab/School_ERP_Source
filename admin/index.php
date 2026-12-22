@@ -1024,6 +1024,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Result Module > Marks Entry > Formative / Class Test Report';
                     } elseif ($page == 'result_formative_entry') {
                         echo 'Result Module > Marks Entry > Formative / Class Test Entry';
+                    } elseif ($page == 'result_term_attendance_summary') {
+                        echo 'Result Module > Marks Entry > Term Attendance Summary';
                     } elseif ($page == 'result_marks_entry_subject') {
                         echo 'Result Module > Marks Entry > Marks Entry (Subject)';
                     } elseif ($page == 'result_marks_entry_exam') {
@@ -1435,6 +1437,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'result_exam_fee_collection'  => 'result_exam_fee_collection.php',
                 'result_marks_entry_subject'  => 'result_marks_entry_subject.php',
                 'result_formative_entry'      => 'result_formative_entry.php',
+                'result_term_attendance_summary' => 'result_term_attendance_summary.php',
                 'result_formative_report'     => 'result_formative_report.php',
                 'result_marks_entry_exam'     => 'result_marks_entry_exam.php',
                 'result_admit_card_customize' => 'result_admit_card_customize.php',

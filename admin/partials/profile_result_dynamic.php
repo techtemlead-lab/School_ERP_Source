@@ -3,6 +3,17 @@
 // Student Profile > Result ট্যাব থেকে Search করলে এটা দেখায় — শুধু on-screen ভিউয়ের জন্য
 // (প্রিন্টের জন্য Result Module > Result Reports > Student Report Card পেজ ব্যবহার হয়,
 // যেটা Master Setting-এর Report Card Template অনুযায়ী Govt./MPO বা School Classic এ প্রিন্ট করে)।
+if (!function_exists('rc_resolve_student_attendance')) {
+    require_once __DIR__ . '/../../config/report_card_helpers.php';
+}
+if (!isset($rc_working_days) || !isset($rc_present_days) || !isset($rc_absent_days)) {
+    $rc_att_resolved = (isset($pdo) && $pdo instanceof PDO && !empty($vw['id']))
+        ? rc_resolve_student_attendance($pdo, (int) $vw['id'], (int) ($rc_term_id ?? 0), (int) ($vw['class_id'] ?? 0))
+        : ['working_days' => 0, 'present_days' => 0, 'absent_days' => 0, 'percentage' => 0.0, 'source' => 'none'];
+    $rc_working_days = isset($rc_working_days) ? (int) $rc_working_days : (int) ($rc_att_resolved['working_days'] ?? 0);
+    $rc_present_days = isset($rc_present_days) ? (int) $rc_present_days : (int) ($rc_att_resolved['present_days'] ?? 0);
+    $rc_absent_days  = isset($rc_absent_days)  ? (int) $rc_absent_days  : (int) ($rc_att_resolved['absent_days'] ?? 0);
+}
 ?>
 <style>
     .pr-card { border-radius: 14px; overflow: hidden; box-shadow: 0 6px 20px rgba(109,40,217,.12); margin-bottom: 10px; }
@@ -55,7 +66,7 @@
     <div class="pr-tiles">
         <div class="pr-tile t1"><span>GPA</span><b><?php echo $rc_result['overall_fail'] ? '0.00' : number_format($rc_result['overall_gpa'], 2); ?></b></div>
         <div class="pr-tile t2"><span>Class Position</span><b><?php echo $rc_class_position !== null ? (int) $rc_class_position : '—'; ?></b></div>
-        <div class="pr-tile t3"><span>Attendance</span><b><?php echo $rc_working_days > 0 ? round($rc_present_days / $rc_working_days * 100) . '%' : '—'; ?></b></div>
+        <div class="pr-tile t3"><span>Attendance</span><b><?php echo $rc_working_days > 0 ? round($rc_present_days / $rc_working_days * 100) . '%' : '—'; ?></b><?php if ($rc_working_days > 0 || $rc_present_days > 0): ?><small style="display:block;font-size:11px;opacity:.9;margin-top:2px;"><?php echo (int) $rc_present_days; ?> / <?php echo (int) $rc_working_days; ?></small><?php endif; ?></div>
         <div class="pr-tile t4"><span>Total Marks</span><b><?php echo rtrim(rtrim(number_format($rc_result['obtained_total'], 2), '0'), '.'); ?>/<?php echo rtrim(rtrim(number_format($rc_result['full_total'], 2), '0'), '.'); ?></b></div>
     </div>
     <div class="pr-body">

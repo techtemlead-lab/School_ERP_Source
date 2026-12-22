@@ -29,6 +29,334 @@ function rc_ensure_result_block_column(PDO $pdo): void
 }
 }
 
+if (!function_exists('rc_ensure_working_days_table')) {
+function rc_ensure_working_days_table(PDO $pdo): void
+{
+    static $seen = null;
+    if (function_exists('erp_once_per_pdo')) {
+        if (!erp_once_per_pdo($pdo, 'rc_working_days_table')) {
+            return;
+        }
+    } else {
+        if ($seen === null) { $seen = new SplObjectStorage(); }
+        if (isset($seen[$pdo])) { return; }
+        $seen[$pdo] = true;
+    }
+
+    $driver = '';
+    try {
+        $driver = strtolower((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+    } catch (Throwable $e) {
+        $driver = 'mysql';
+    }
+
+    if ($driver === 'sqlite') {
+        $createPrefix = 'CREATE ' . 'TABLE IF NOT EXISTS ';
+        $pdo->exec(
+            $createPrefix . "exam_working_days (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL,
+                term_id INTEGER NOT NULL,
+                class_id INTEGER NOT NULL,
+                start_date TEXT NULL DEFAULT NULL,
+                end_date TEXT NULL DEFAULT NULL,
+                total_working_days INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'Active',
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (term_id, class_id)
+            )"
+        );
+        return;
+    }
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS exam_working_days (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            session_id INT NOT NULL,
+            term_id INT NOT NULL,
+            class_id INT NOT NULL,
+            start_date DATE NULL DEFAULT NULL,
+            end_date DATE NULL DEFAULT NULL,
+            total_working_days INT NOT NULL DEFAULT 0,
+            status VARCHAR(20) NOT NULL DEFAULT 'Active',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_wd (term_id, class_id),
+            KEY idx_session (session_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    try {
+        $cols = $pdo->query("SHOW COLUMNS FROM exam_working_days")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($cols as $col) {
+            $field = (string) ($col['Field'] ?? '');
+            $isNull = strtoupper((string) ($col['Null'] ?? ''));
+            if ($field === 'start_date' && $isNull === 'NO') {
+                $pdo->exec("ALTER TABLE exam_working_days MODIFY COLUMN start_date DATE NULL DEFAULT NULL");
+            } elseif ($field === 'end_date' && $isNull === 'NO') {
+                $pdo->exec("ALTER TABLE exam_working_days MODIFY COLUMN end_date DATE NULL DEFAULT NULL");
+            }
+        }
+    } catch (Throwable $e) {
+        // Ignore on mock PDOs that do not expose SHOW COLUMNS metadata
+    }
+}
+}
+
+if (!function_exists('rc_ensure_term_attendance_summary_table')) {
+function rc_ensure_term_attendance_summary_table(PDO $pdo): void
+{
+    static $seen = null;
+    if (function_exists('erp_once_per_pdo')) {
+        if (!erp_once_per_pdo($pdo, 'rc_term_attendance_summary_table')) {
+            return;
+        }
+    } else {
+        if ($seen === null) { $seen = new SplObjectStorage(); }
+        if (isset($seen[$pdo])) { return; }
+        $seen[$pdo] = true;
+    }
+
+    $driver = '';
+    try {
+        $driver = strtolower((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+    } catch (Throwable $e) {
+        $driver = 'mysql';
+    }
+
+    if ($driver === 'sqlite') {
+        $createPrefix = 'CREATE ' . 'TABLE IF NOT EXISTS ';
+        $pdo->exec(
+            $createPrefix . "exam_term_attendance_summary (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL,
+                term_id INTEGER NOT NULL,
+                class_id INTEGER NOT NULL,
+                shift_id INTEGER NOT NULL DEFAULT 0,
+                section_id INTEGER NOT NULL DEFAULT 0,
+                student_id INTEGER NOT NULL,
+                working_days INTEGER NOT NULL DEFAULT 0,
+                present_days INTEGER NOT NULL DEFAULT 0,
+                absent_days INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (term_id, student_id)
+            )"
+        );
+        $pdo->exec("CREATE INDEX IF NOT EXISTS idx_etas_lookup ON exam_term_attendance_summary (session_id, term_id, class_id, shift_id, section_id)");
+        return;
+    }
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS exam_term_attendance_summary (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            session_id INT NOT NULL,
+            term_id INT NOT NULL,
+            class_id INT NOT NULL,
+            shift_id INT NOT NULL DEFAULT 0,
+            section_id INT NOT NULL DEFAULT 0,
+            student_id INT NOT NULL,
+            working_days INT NOT NULL DEFAULT 0,
+            present_days INT NOT NULL DEFAULT 0,
+            absent_days INT NOT NULL DEFAULT 0,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_term_stu (term_id, student_id),
+            KEY idx_lookup (session_id, term_id, class_id, shift_id, section_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+}
+}
+
+if (!function_exists('rc_get_working_days_for_class_term')) {
+function rc_get_working_days_for_class_term(PDO $pdo, int $term_id, int $class_id): ?int
+{
+    rc_ensure_working_days_table($pdo);
+    if ($term_id <= 0 || $class_id <= 0) {
+        return null;
+    }
+    try {
+        $stmt = $pdo->prepare(
+            "SELECT total_working_days
+             FROM exam_working_days
+             WHERE term_id = ? AND class_id = ? AND status = 'Active'
+             LIMIT 1"
+        );
+        $stmt->execute([$term_id, $class_id]);
+        $val = $stmt->fetchColumn();
+        if ($val === false || $val === null) {
+            return null;
+        }
+        return (int) $val;
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+}
+
+if (!function_exists('rc_resolve_students_attendance_map')) {
+function rc_resolve_students_attendance_map(PDO $pdo, array $student_ids, int $term_id = 0, int $class_id = 0): array
+{
+    $student_ids = array_values(array_unique(array_filter(
+        array_map('intval', $student_ids),
+        static fn(int $id): bool => $id > 0
+    )));
+    if (!$student_ids) {
+        return [];
+    }
+
+    rc_ensure_working_days_table($pdo);
+    rc_ensure_term_attendance_summary_table($pdo);
+
+    $stu_class_map = [];
+    if ($class_id <= 0) {
+        try {
+            $in_s = implode(',', array_fill(0, count($student_ids), '?'));
+            $st = $pdo->prepare("SELECT id, class_id FROM students WHERE id IN ($in_s)");
+            $st->execute($student_ids);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $stu_class_map[(int) $r['id']] = (int) ($r['class_id'] ?? 0);
+            }
+        } catch (Throwable $e) {
+            $stu_class_map = [];
+        }
+    }
+
+    $ewd_map = [];
+    if ($term_id > 0) {
+        try {
+            $st = $pdo->prepare(
+                "SELECT class_id, total_working_days
+                 FROM exam_working_days
+                 WHERE term_id = ? AND status = 'Active'"
+            );
+            $st->execute([$term_id]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $ewd_map[(int) $r['class_id']] = max(0, (int) ($r['total_working_days'] ?? 0));
+            }
+        } catch (Throwable $e) {
+            $ewd_map = [];
+        }
+    }
+
+    $summary_rows = [];
+    if ($term_id > 0) {
+        try {
+            $in_s = implode(',', array_fill(0, count($student_ids), '?'));
+            $st = $pdo->prepare(
+                "SELECT student_id, class_id, working_days, present_days, absent_days
+                 FROM exam_term_attendance_summary
+                 WHERE term_id = ? AND student_id IN ($in_s)"
+            );
+            $st->execute(array_merge([$term_id], $student_ids));
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $summary_rows[(int) $r['student_id']] = $r;
+            }
+        } catch (Throwable $e) {
+            $summary_rows = [];
+        }
+    }
+
+    $missing_ids = [];
+    foreach ($student_ids as $stu_id) {
+        if (!isset($summary_rows[$stu_id])) {
+            $missing_ids[] = $stu_id;
+        }
+    }
+
+    $daily_present_map = [];
+    $daily_absent_map = [];
+    if ($missing_ids) {
+        try {
+            $in_m = implode(',', array_fill(0, count($missing_ids), '?'));
+            $st = $pdo->prepare(
+                "SELECT student_id, status, COUNT(*) AS cnt
+                 FROM student_daily_attendance
+                 WHERE student_id IN ($in_m)
+                 GROUP BY student_id, status"
+            );
+            $st->execute($missing_ids);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $sid = (int) ($r['student_id'] ?? 0);
+                $status = (string) ($r['status'] ?? '');
+                $cnt = max(0, (int) ($r['cnt'] ?? 0));
+                if ($status === 'Present' || $status === 'Late') {
+                    $daily_present_map[$sid] = ($daily_present_map[$sid] ?? 0) + $cnt;
+                } elseif ($status === 'Absent') {
+                    $daily_absent_map[$sid] = ($daily_absent_map[$sid] ?? 0) + $cnt;
+                }
+            }
+        } catch (Throwable $e) {
+            $daily_present_map = [];
+            $daily_absent_map = [];
+        }
+    }
+
+    $out = [];
+    foreach ($student_ids as $stu_id) {
+        $stu_class_id = $class_id > 0 ? $class_id : ($stu_class_map[$stu_id] ?? 0);
+
+        if (isset($summary_rows[$stu_id])) {
+            $row = $summary_rows[$stu_id];
+            $present_days = max(0, (int) ($row['present_days'] ?? 0));
+            $sum_wd = max(0, (int) ($row['working_days'] ?? 0));
+            $ewd = $ewd_map[$stu_class_id] ?? ($ewd_map[(int) ($row['class_id'] ?? 0)] ?? 0);
+            $working_days = $sum_wd > 0 ? $sum_wd : max(0, (int) $ewd);
+            $raw_absent = (int) ($row['absent_days'] ?? 0);
+            if ($sum_wd > 0) {
+                $absent_days = max(0, $raw_absent);
+            } elseif ($raw_absent > 0) {
+                $absent_days = $raw_absent;
+            } else {
+                $absent_days = $working_days > 0 ? max(0, $working_days - $present_days) : 0;
+            }
+            $source = 'summary';
+        } else {
+            $daily_present = (int) ($daily_present_map[$stu_id] ?? 0);
+            $daily_absent = (int) ($daily_absent_map[$stu_id] ?? 0);
+            $ewd = ($term_id > 0 && isset($ewd_map[$stu_class_id])) ? max(0, (int) $ewd_map[$stu_class_id]) : 0;
+            if ($daily_present > 0 || $daily_absent > 0) {
+                $present_days = $daily_present;
+                $working_days = $ewd > 0 ? $ewd : ($daily_present + $daily_absent);
+                $absent_days = $daily_absent > 0 ? $daily_absent : max(0, $working_days - $present_days);
+                $source = 'daily';
+            } else {
+                $present_days = 0;
+                $absent_days = 0;
+                $working_days = $ewd;
+                $source = 'none';
+            }
+        }
+
+        $percentage = $working_days > 0 ? round(($present_days / $working_days) * 100, 1) : 0.0;
+        $out[$stu_id] = [
+            'working_days' => $working_days,
+            'present_days' => $present_days,
+            'absent_days'  => $absent_days,
+            'percentage'   => $percentage,
+            'source'       => $source,
+        ];
+    }
+
+    return $out;
+}
+}
+
+if (!function_exists('rc_resolve_student_attendance')) {
+function rc_resolve_student_attendance(PDO $pdo, int $student_id, int $term_id = 0, int $class_id = 0): array
+{
+    $default = [
+        'working_days' => 0,
+        'present_days' => 0,
+        'absent_days'  => 0,
+        'percentage'   => 0.0,
+        'source'       => 'none',
+    ];
+    if ($student_id <= 0) {
+        return $default;
+    }
+    $map = rc_resolve_students_attendance_map($pdo, [$student_id], $term_id, $class_id);
+    return $map[$student_id] ?? $default;
+}
+}
+
 if (!function_exists('rc_table_column_names')) {
 function rc_table_column_names(PDO $pdo, string $table): array
 {
@@ -2990,6 +3318,8 @@ function rc_build_multiterm_sheet_data(PDO $pdo, int $session_id, int $class_id,
         }
         uksort($t_part_ids, static fn(int $a, int $b): int => ($part_order[$a] ?? 999) <=> ($part_order[$b] ?? 999));
 
+        $term_att = rc_resolve_student_attendance($pdo, $student_id, $tid, $class_id);
+
         $terms_meta[$tid] = [
             'id'      => $tid,
             'name'    => $term_names[$tid] ?? ('Term #' . $tid),
@@ -3003,6 +3333,7 @@ function rc_build_multiterm_sheet_data(PDO $pdo, int $session_id, int $class_id,
                 'fail'           => $res['overall_fail'],
                 'fail_count'     => $res['fail_subject_count'],
                 'position'       => null,
+                'attendance'     => $term_att,
             ],
         ];
 
@@ -3054,10 +3385,36 @@ function rc_build_multiterm_sheet_data(PDO $pdo, int $session_id, int $class_id,
         ];
     }
 
+    $sum_wd = 0;
+    $sum_p = 0;
+    $sum_a = 0;
+    $has_summary_att = false;
+    foreach ($terms_meta as $tm) {
+        $ta = $tm['summary']['attendance'] ?? null;
+        if (is_array($ta) && ($ta['source'] ?? '') === 'summary') {
+            $has_summary_att = true;
+            $sum_wd += (int) ($ta['working_days'] ?? 0);
+            $sum_p  += (int) ($ta['present_days'] ?? 0);
+            $sum_a  += (int) ($ta['absent_days'] ?? 0);
+        }
+    }
+    if ($has_summary_att) {
+        $top_attendance = [
+            'working_days' => $sum_wd,
+            'present_days' => $sum_p,
+            'absent_days'  => $sum_a,
+            'percentage'   => $sum_wd > 0 ? round(($sum_p / $sum_wd) * 100, 1) : 0.0,
+            'source'       => 'summary',
+        ];
+    } else {
+        $last_tid = $term_ids ? (int) end($term_ids) : 0;
+        $top_attendance = rc_resolve_student_attendance($pdo, $student_id, $last_tid, $class_id);
+    }
+
     return [
-        'terms'    => $terms_meta,
-        'subjects' => array_values($subjects_union),
-        'grand'    => [
+        'terms'      => $terms_meta,
+        'subjects'   => array_values($subjects_union),
+        'grand'      => [
             'obtained_total' => (float) ($agg['final_obtained'] ?? 0),
             'full_total'     => (float) ($agg['final_full'] ?? 0),
             'percentage'     => (float) ($agg['final_percentage'] ?? 0),
@@ -3065,6 +3422,7 @@ function rc_build_multiterm_sheet_data(PDO $pdo, int $session_id, int $class_id,
             'gpa'            => !empty($agg['final_fail']) ? 0.00 : (float) ($agg['final_gpa'] ?? 0),
             'fail'           => !empty($agg['final_fail']),
         ],
+        'attendance' => $top_attendance,
     ];
 }
 }

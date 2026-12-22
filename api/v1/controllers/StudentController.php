@@ -145,6 +145,7 @@ class StudentController
                             'grade' => (string) ($res['overall_gl'] ?? 'F'),
                             'percentage' => (float) ($res['percentage'] ?? 0.0),
                             'passed' => empty($res['overall_fail']),
+                            'attendance' => rc_resolve_student_attendance($pdo, $stuPk, (int) $termRow['id'], $classId),
                         ];
                     }
                 }
@@ -964,6 +965,7 @@ class StudentController
         $selPart = (int) ($_GET['part_id'] ?? 0);
         $subjectRows = [];
         $summary = null;
+        $termAttendance = ['working_days' => 0, 'present_days' => 0, 'absent_days' => 0, 'percentage' => 0.0, 'source' => 'none'];
         $eligibility = ['eligible' => true, 'amount' => 0.0];
 
         try {
@@ -997,6 +999,7 @@ class StudentController
                     $bands = $gSt->fetchAll(PDO::FETCH_ASSOC);
 
                     $computed = pr_compute_student_transcript($pdo, $stu, $sessionId, $selTerm, $selPart, $bands);
+                    $termAttendance = $computed['attendance'] ?? ['working_days' => 0, 'present_days' => 0, 'absent_days' => 0, 'percentage' => 0.0, 'source' => 'none'];
                     foreach ($computed['subject_rows'] ?? [] as $sr) {
                         $subjectRows[] = [
                             'subject_name' => (string) ($sr['name'] ?? $sr['subject_name'] ?? ''),
@@ -1014,6 +1017,7 @@ class StudentController
                         'obtained_total' => (float) ($computed['obtained_total'] ?? 0.0),
                         'full_total' => (float) ($computed['full_total'] ?? 0.0),
                         'percentage' => (float) ($computed['percentage'] ?? 0.0),
+                        'attendance' => $termAttendance,
                     ];
                 }
             }
@@ -1027,6 +1031,7 @@ class StudentController
             'selected_part_id' => $selPart,
             'eligibility' => $eligibility,
             'summary' => $summary,
+            'attendance' => $termAttendance,
             'subjects' => $subjectRows,
         ]);
     }

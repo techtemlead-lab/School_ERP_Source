@@ -197,10 +197,14 @@ $mm_gl_pill = static function (string $gl, bool $fail): string {
 
     <table class="mpk-table mm-tbl" style="margin-bottom:6px;">
         <tr>
-            <td style="width:120px;font-weight:700;background:#f8fafc;">Attendance &amp; Merit</td>
+            <td style="width:120px;font-weight:700;background:#f8fafc;"><?php echo (!isset($RC_ATTEND) || $RC_ATTEND) ? 'Attendance &amp; Merit' : 'Merit &amp; Progress'; ?></td>
+            <?php if (!isset($RC_ATTEND) || $RC_ATTEND): ?>
             <td>Academic Day: <strong><?php echo (int) ($working_days ?? 0); ?></strong></td>
             <td>Present: <span class="mpk-pill-green"><?php echo (int) ($present_days ?? 0); ?></span></td>
+            <?php if (!isset($RC_SHOW_ABSENT) || $RC_SHOW_ABSENT): ?>
             <td>Absent: <span class="mpk-pill-red"><?php echo (int) ($absent_days ?? 0); ?></span></td>
+            <?php endif; ?>
+            <?php endif; ?>
             <td>Merit: <strong><?php echo isset($mt_grand_position) && $mt_grand_position !== null ? mpk_e($mt_grand_position) : (($show_merit && isset($class_position) && $class_position !== null) ? (int) $class_position : '—'); ?></strong></td>
             <td>Progress: &#9744; Good &nbsp; &#9744; Need Improvement &nbsp; &#9744; Bad</td>
         </tr>
