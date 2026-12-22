@@ -300,6 +300,55 @@ class StudentController
         api_ok($summary, ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' ? 'প্রোফাইল আপডেট হয়েছে' : 'OK');
     }
 
+    public static function profilePhoto(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, 'student');
+        if (erp_is_demo()) {
+            api_err('পাবলিক ডেমোতে প্রোফাইল ছবি পরিবর্তন বন্ধ রাখা হয়েছে।', 403, 'DEMO_READ_ONLY');
+        }
+        $stu = $auth['student'];
+        $field = null;
+        foreach (['photo', 'file', 'avatar'] as $cand) {
+            if (isset($_FILES[$cand]) && ($_FILES[$cand]['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                $field = $cand;
+                break;
+            }
+        }
+        if ($field === null) {
+            api_err('আপলোড করার জন্য একটি ছবি (jpg/png/webp, সর্বোচ্চ 3MB) নির্বাচন করুন।', 422, 'MISSING_FILE');
+        }
+        $file = $_FILES[$field];
+        if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+            api_err('ছবি আপলোডে সমস্যা হয়েছে।', 400, 'UPLOAD_FAILED');
+        }
+        if ((int) ($file['size'] ?? 0) > 3 * 1024 * 1024) {
+            api_err('ছবির সাইজ ৩ MB-এর বেশি হতে পারবে না।', 422, 'FILE_TOO_LARGE');
+        }
+        $mimeToExt = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+        $fi = finfo_open(FILEINFO_MIME_TYPE);
+        $mime = $fi ? (string) finfo_file($fi, (string) $file['tmp_name']) : '';
+        if ($fi) {
+            finfo_close($fi);
+        }
+        if (!isset($mimeToExt[$mime])) {
+            api_err('শুধুমাত্র JPG, PNG অথবা WEBP ছবি অনুমোদিত।', 422, 'INVALID_FILE_TYPE');
+        }
+        $dir = tenant_upload_abs(__DIR__ . '/../../..', 'students');
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+            api_err('আপলোড ফোল্ডার তৈরি করা যায়নি।', 500, 'UPLOAD_DIR_ERROR');
+        }
+        $fname = bin2hex(random_bytes(16)) . '.' . $mimeToExt[$mime];
+        if (!move_uploaded_file((string) $file['tmp_name'], $dir . $fname)) {
+            api_err('ছবি সংরক্ষণ করা যায়নি।', 500, 'UPLOAD_MOVE_ERROR');
+        }
+        $relPath = tenant_upload_rel('students') . '/' . $fname;
+        $pdo->prepare('UPDATE students SET photo_path = ? WHERE id = ?')->execute([$relPath, (int) $stu['id']]);
+        api_ok([
+            'photo_path' => $relPath,
+            'photo_url' => api_abs_url($relPath),
+        ], 'প্রোফাইল ছবি সফলভাবে আপডেট হয়েছে');
+    }
+
     public static function attendance(PDO $pdo): never
     {
         self::requireModule('attendance');

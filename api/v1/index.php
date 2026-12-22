@@ -17,6 +17,10 @@ require_once __DIR__ . '/controllers/AuthController.php';
 require_once __DIR__ . '/controllers/StudentController.php';
 require_once __DIR__ . '/controllers/TeacherController.php';
 require_once __DIR__ . '/controllers/AdminController.php';
+require_once __DIR__ . '/controllers/AdminAcademicOpsController.php';
+require_once __DIR__ . '/controllers/AdminFinanceAccountsController.php';
+require_once __DIR__ . '/controllers/AdminCampusModulesController.php';
+require_once __DIR__ . '/controllers/AdminCmsSecurityController.php';
 require_once __DIR__ . '/controllers/CommunicationController.php';
 
 set_exception_handler(static function (Throwable $e): never {
@@ -72,6 +76,8 @@ switch ($key) {
     case 'GET student/profile':
     case 'POST student/profile':
         StudentController::profile($pdo);
+    case 'POST student/profile/photo':
+        StudentController::profilePhoto($pdo);
     case 'GET student/attendance':
         StudentController::attendance($pdo);
     case 'GET student/routine':
@@ -154,13 +160,17 @@ switch ($key) {
     case 'POST teacher/questions':
         TeacherController::questions($pdo);
     case 'GET teacher/live-classes':
+    case 'POST teacher/live-classes':
         TeacherController::liveClasses($pdo);
     case 'GET teacher/recorded-classes':
+    case 'POST teacher/recorded-classes':
         TeacherController::recordedClasses($pdo);
     case 'GET teacher/exam-duty-plan':
         TeacherController::examDutyPlan($pdo);
     case 'GET teacher/marks/formative-report':
         TeacherController::formativeReport($pdo);
+    case 'GET teacher/marks/blank-sheet':
+        TeacherController::blankSheet($pdo);
 
     // Admin portal (Mobile & Desktop Standalone App)
     case 'GET admin/dashboard':
@@ -188,6 +198,90 @@ switch ($key) {
         AdminController::settings($pdo);
     case 'GET admin/web-ticket':
         AdminController::webTicket($pdo);
+
+    // Admin Full Parity — Academic & Operations
+    case 'POST admin/students':
+        AdminAcademicOpsController::studentsSave($pdo);
+    case 'GET admin/admissions':
+    case 'POST admin/admissions':
+        AdminAcademicOpsController::admissions($pdo);
+    case 'POST admin/employees':
+        AdminAcademicOpsController::employeesSave($pdo);
+    case 'GET admin/attendance/mark':
+    case 'POST admin/attendance/mark':
+        AdminAcademicOpsController::attendanceMark($pdo);
+    case 'GET admin/attendance/absent':
+        AdminAcademicOpsController::attendanceAbsent($pdo);
+    case 'GET admin/employee-attendance':
+    case 'POST admin/employee-attendance':
+        AdminAcademicOpsController::employeeAttendance($pdo);
+    case 'GET admin/results/view-marks':
+        AdminAcademicOpsController::resultsViewMarks($pdo);
+    case 'GET admin/results/report-card':
+        AdminAcademicOpsController::resultsReportCard($pdo);
+    case 'GET admin/results/merit-list':
+        AdminAcademicOpsController::resultsMeritList($pdo);
+    case 'GET admin/exam-duty-plan':
+    case 'POST admin/exam-duty-plan':
+        AdminAcademicOpsController::examDutyPlan($pdo);
+    case 'POST admin/exam-terms/publish':
+        AdminAcademicOpsController::examTermPublish($pdo);
+    case 'GET admin/academic':
+    case 'POST admin/academic':
+        AdminAcademicOpsController::academic($pdo);
+    case 'GET admin/routine':
+        AdminAcademicOpsController::routine($pdo);
+
+    // Admin Full Parity — Finance, Payroll, Accounts & Scholarships
+    case 'POST admin/finance/collect':
+        AdminFinanceAccountsController::financeCollect($pdo);
+    case 'GET admin/finance/dues':
+        AdminFinanceAccountsController::financeDues($pdo);
+    case 'GET admin/finance/online-payments':
+    case 'POST admin/finance/online-payments':
+        AdminFinanceAccountsController::financeOnlinePayments($pdo);
+    case 'GET admin/payroll':
+    case 'POST admin/payroll':
+        AdminFinanceAccountsController::payroll($pdo);
+    case 'GET admin/accounts':
+    case 'POST admin/accounts':
+        AdminFinanceAccountsController::accounts($pdo);
+    case 'GET admin/scholarships':
+    case 'POST admin/scholarships':
+        AdminFinanceAccountsController::scholarships($pdo);
+
+    // Admin Full Parity — Campus Modules
+    case 'GET admin/hostel':
+    case 'POST admin/hostel':
+        AdminCampusModulesController::hostel($pdo);
+    case 'GET admin/transport':
+    case 'POST admin/transport':
+        AdminCampusModulesController::transport($pdo);
+    case 'GET admin/library':
+    case 'POST admin/library':
+        AdminCampusModulesController::library($pdo);
+    case 'GET admin/inventory':
+    case 'POST admin/inventory':
+        AdminCampusModulesController::inventory($pdo);
+    case 'GET admin/canteen':
+    case 'POST admin/canteen':
+        AdminCampusModulesController::canteen($pdo);
+    case 'GET admin/assets':
+    case 'POST admin/assets':
+        AdminCampusModulesController::assets($pdo);
+
+    // Admin Full Parity — CMS, Print Studio, SMS & Security
+    case 'GET admin/sms':
+    case 'POST admin/sms':
+        AdminCmsSecurityController::sms($pdo);
+    case 'GET admin/print-studio':
+        AdminCmsSecurityController::printStudio($pdo);
+    case 'GET admin/website':
+    case 'POST admin/website':
+        AdminCmsSecurityController::website($pdo);
+    case 'GET admin/security':
+    case 'POST admin/security':
+        AdminCmsSecurityController::security($pdo);
 
     // App-only Communication module (Android + PC Desktop apps)
     case 'GET comm/settings':
