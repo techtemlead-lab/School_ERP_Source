@@ -104,6 +104,18 @@ switch ($key) {
         StudentController::transport($pdo);
     case 'GET student/notices':
         StudentController::notices($pdo);
+    case 'GET student/admit-card':
+        StudentController::admitCard($pdo);
+    case 'GET student/seat-plan':
+        StudentController::seatPlan($pdo);
+    case 'GET student/receipt':
+        StudentController::receipt($pdo);
+    case 'GET student/hostel':
+    case 'POST student/hostel':
+        StudentController::hostel($pdo);
+    case 'GET student/scholarships':
+    case 'POST student/scholarships':
+        StudentController::scholarships($pdo);
 
     // Teacher portal
     case 'GET teacher/dashboard':
@@ -143,6 +155,10 @@ switch ($key) {
         TeacherController::liveClasses($pdo);
     case 'GET teacher/recorded-classes':
         TeacherController::recordedClasses($pdo);
+    case 'GET teacher/exam-duty-plan':
+        TeacherController::examDutyPlan($pdo);
+    case 'GET teacher/marks/formative-report':
+        TeacherController::formativeReport($pdo);
 
     // Admin portal (Mobile App)
     case 'GET admin/dashboard':
