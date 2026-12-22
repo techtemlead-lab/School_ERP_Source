@@ -157,6 +157,9 @@ function api_ensure_tables(PDO $pdo): void
         'attachment_url' => 'VARCHAR(500) NULL AFTER meeting_url',
         'attachment_name' => 'VARCHAR(255) NULL AFTER attachment_url',
         'attachment_mime' => 'VARCHAR(120) NULL AFTER attachment_name',
+        'attachment_size' => 'INT NULL AFTER attachment_mime',
+        'reply_to_message_id' => 'BIGINT NULL AFTER attachment_size',
+        'is_deleted' => 'TINYINT(1) NOT NULL DEFAULT 0 AFTER reply_to_message_id',
     ] as $cmCol => $cmDef) {
         try {
             $chkCm = $pdo->prepare(
@@ -170,6 +173,43 @@ function api_ensure_tables(PDO $pdo): void
         } catch (Throwable $e) {
         }
     }
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS comm_group_members (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            thread_id BIGINT NOT NULL,
+            member_portal VARCHAR(20) NOT NULL,
+            member_id INT NOT NULL,
+            member_name VARCHAR(150) NOT NULL DEFAULT '',
+            added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_thread_member (thread_id, member_portal, member_id),
+            KEY idx_member_lookup (member_portal, member_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS comm_message_reactions (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            message_id BIGINT NOT NULL,
+            actor_portal VARCHAR(20) NOT NULL,
+            actor_id INT NOT NULL,
+            emoji VARCHAR(16) NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_msg_actor_emoji (message_id, actor_portal, actor_id, emoji),
+            KEY idx_msg_id (message_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS comm_thread_reads (
+            thread_id BIGINT NOT NULL,
+            actor_portal VARCHAR(20) NOT NULL,
+            actor_id INT NOT NULL,
+            last_read_message_id BIGINT NOT NULL DEFAULT 0,
+            read_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (thread_id, actor_portal, actor_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
 }
 
 function api_check_rate_limit(PDO $pdo, string $scope, ?string $account = null): void
