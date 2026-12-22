@@ -293,6 +293,9 @@ function mx_render_exam_form(PDO $pdo, int $sel_class, int $sel_shift, int $sel_
         return;
     }
 
+    // যে সাবজেক্টগুলো এই Term/Part-এ অ্যাসাইন করা নেই (বা Full Mark ০) সেগুলোর কলাম লুকানো থাকবে
+    $subjects_list = array_values(array_filter($subjects_list, static fn($s) => !empty($s['is_assigned'])));
+
     $stids = array_map(function ($r) { return (int) $r['id']; }, $students);
     $sids  = array_map(function ($r) { return (int) $r['id']; }, $subjects_list);
     $gate  = ea_mark_states($pdo, $sel_class, $sel_shift, $sel_section, $sel_term, $sel_part, $stids, $sids);

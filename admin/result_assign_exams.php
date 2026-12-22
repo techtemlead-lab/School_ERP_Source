@@ -234,7 +234,7 @@ $parts = $parts_stmt->fetchAll();
     }
 
     if ($sel_class > 0 && $sel_term > 0) {
-        $estmt = $pdo->prepare("SELECT * FROM exam_assign_subjects WHERE session_id=? AND class_id=? AND term_id=? AND status='Active'");
+        $estmt = $pdo->prepare("SELECT * FROM exam_assign_subjects WHERE session_id=? AND class_id=? AND term_id=? AND status='Active' AND full_mark_exam > 0");
         $estmt->execute([$current_session_id, $sel_class, $sel_term]);
         foreach ($estmt->fetchAll() as $er) {
             $esid = (int) $er['subject_id'];
@@ -254,7 +254,7 @@ $parts = $parts_stmt->fetchAll();
             "SELECT DISTINCT eas.class_id, c.class_name, c.rank
              FROM exam_assign_subjects eas
              JOIN academic_classes c ON c.id = eas.class_id
-             WHERE eas.session_id=? AND eas.term_id=? AND eas.class_id<>? AND eas.status='Active'
+             WHERE eas.session_id=? AND eas.term_id=? AND eas.class_id<>? AND eas.status='Active' AND eas.full_mark_exam > 0
              ORDER BY c.rank ASC"
         );
         $cl->execute([$current_session_id, $sel_term, $sel_class]);
@@ -270,7 +270,7 @@ $parts = $parts_stmt->fetchAll();
                 "SELECT eas.*, s.subject_name, s.subject_code
                  FROM exam_assign_subjects eas
                  JOIN academic_subjects s ON s.id = eas.subject_id
-                 WHERE eas.session_id=? AND eas.class_id=? AND eas.term_id=? AND eas.status='Active'"
+                 WHERE eas.session_id=? AND eas.class_id=? AND eas.term_id=? AND eas.status='Active' AND eas.full_mark_exam > 0"
             );
             $cs->execute([$current_session_id, $copy_from, $sel_term]);
             $by_name = []; $by_code = [];
@@ -399,7 +399,7 @@ $parts = $parts_stmt->fetchAll();
                      FROM exam_assign_subjects eas
                      LEFT JOIN academic_classes c ON c.id = eas.class_id
                      INNER JOIN academic_subjects asb ON asb.id = eas.subject_id
-                     WHERE eas.session_id = ? AND eas.term_id = ? AND eas.status = 'Active'
+                     WHERE eas.session_id = ? AND eas.term_id = ? AND eas.status = 'Active' AND eas.full_mark_exam > 0
                      ORDER BY c.rank ASC, c.class_name ASC"
                 );
                 $qc_stmt->execute([$current_session_id, $sel_term]);
@@ -557,7 +557,7 @@ $parts = $parts_stmt->fetchAll();
             LEFT JOIN exam_terms t ON t.id = eas.term_id
             LEFT JOIN exam_parts p ON p.id = eas.part_id
             INNER JOIN academic_subjects asb ON asb.id = eas.subject_id
-            WHERE eas.session_id = ? AND eas.status = 'Active'" . $f_sql . "
+            WHERE eas.session_id = ? AND eas.status = 'Active' AND eas.full_mark_exam > 0" . $f_sql . "
             ORDER BY t.rank ASC, t.id ASC, c.rank ASC, c.class_name ASC, p.rank ASC, p.part_name ASC";
     $stmt = $pdo->prepare($sql);
     $stmt->execute(array_merge([$current_session_id], $f_params));

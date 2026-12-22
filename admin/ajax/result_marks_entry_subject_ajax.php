@@ -312,7 +312,7 @@ if ($action === 'table') {
                 }
             }
         } else {
-            $assign_stmt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' ORDER BY id DESC LIMIT 1");
+            $assign_stmt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' AND full_mark_exam > 0 ORDER BY id DESC LIMIT 1");
             $assign_stmt->execute([$sel_class, $sel_term, $sel_part, $sel_subject]);
             $assign_row = $assign_stmt->fetch();
             if ($assign_row) {

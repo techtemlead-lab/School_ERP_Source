@@ -135,7 +135,7 @@ if ($action === 'table') {
         $subjects_list = $subj_stmt->fetchAll();
         if ($mg_groups) { $GS = $sel_group; $subjects_list = array_values(array_filter($subjects_list, function ($r) use ($GS) { $g = (int) ($r['group_id'] ?? 0); return $g === 0 || $g === $GS; })); }
 
-        $assign_stmt = $pdo->prepare("SELECT subject_id, full_mark_exam FROM exam_assign_subjects WHERE term_id=? AND part_id=? AND class_id=?");
+        $assign_stmt = $pdo->prepare("SELECT subject_id, full_mark_exam FROM exam_assign_subjects WHERE term_id=? AND part_id=? AND class_id=? AND status='Active' AND full_mark_exam > 0");
         $assign_stmt->execute([$sel_term, $sel_part, $sel_class]);
         $assigned_full = [];
         foreach ($assign_stmt->fetchAll() as $row) {
