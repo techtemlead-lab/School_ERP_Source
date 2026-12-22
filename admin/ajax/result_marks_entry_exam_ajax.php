@@ -89,6 +89,11 @@ if ($action === 'parts') {
     foreach ($filtered as $p) {
         $out[] = ['id' => (int) $p['id'], 'name' => (string) $p['part_name']];
     }
+    if ($class_id > 0 && $term_id > 0) {
+        foreach (mxe_virtual_monthly_parts($pdo, $class_id, $term_id) as $vp) {
+            $out[] = ['id' => (int) $vp['id'], 'name' => (string) $vp['part_name']];
+        }
+    }
     echo json_encode(['success' => true, 'parts' => $out], JSON_UNESCAPED_UNICODE);
     exit();
 }
@@ -149,30 +154,26 @@ if ($action === 'table') {
     $mg_groups   = $sel_class > 0 ? ee_groups_of_class($pdo, $sel_class) : [];
     if ($mg_groups && !isset($mg_groups[$sel_group])) $sel_group = 0;
 
-    $all_selected = ($sel_class > 0 && $sel_shift > 0 && $sel_section > 0 && $sel_term > 0 && $sel_part > 0);
+    $all_selected = ($sel_class > 0 && $sel_shift > 0 && $sel_section > 0 && $sel_term > 0 && $sel_part !== 0);
     $need_group = ($all_selected && $mg_groups && $sel_group <= 0);
     if ($need_group) $all_selected = false;
     $subjects_list = [];
     $students = [];
     $marks_map = []; // marks_map[subject_id][student_id] = mark
+    $vpart = null;
 
     if ($all_selected) {
+        if ($sel_part < 0) {
+            $vpart = mxe_resolve_virtual_monthly_term($pdo, $sel_class, $sel_term, $sel_part);
+            if ($vpart === null) {
+                echo '<div class="text-center text-muted py-4">উপরে Class, Shift, Section, Exam Term এবং Exam Part সিলেক্ট করুন — তাহলে স্টুডেন্ট লিস্ট এখানে দেখাবে।</div>';
+                exit();
+            }
+        }
         $subj_stmt = $pdo->prepare("SELECT id, subject_name, full_marks, group_id FROM academic_subjects WHERE class_id=? AND status='Active' ORDER BY sort_order ASC, id ASC");
         $subj_stmt->execute([$sel_class]);
         $subjects_list = $subj_stmt->fetchAll();
         if ($mg_groups) { $GS = $sel_group; $subjects_list = array_values(array_filter($subjects_list, function ($r) use ($GS) { $g = (int) ($r['group_id'] ?? 0); return $g === 0 || $g === $GS; })); }
-
-        $assign_stmt = $pdo->prepare("SELECT subject_id, full_mark_exam FROM exam_assign_subjects WHERE term_id=? AND part_id=? AND class_id=? AND status='Active' AND full_mark_exam > 0");
-        $assign_stmt->execute([$sel_term, $sel_part, $sel_class]);
-        $assigned_full = [];
-        foreach ($assign_stmt->fetchAll() as $row) {
-            $assigned_full[(int) $row['subject_id']] = (float) $row['full_mark_exam'];
-        }
-        foreach ($subjects_list as &$sub) {
-            $sub['is_assigned'] = isset($assigned_full[(int) $sub['id']]);
-            $sub['full_mark']   = $sub['is_assigned'] ? $assigned_full[(int) $sub['id']] : (float) $sub['full_marks'];
-        }
-        unset($sub);
 
         $me_where = ['class_id=?', 'shift_id=?', 'section_id=?', "status='Active'", 'is_current=1'];
         $me_params = [$sel_class, $sel_shift, $sel_section];
@@ -182,16 +183,30 @@ if ($action === 'table') {
         $stu_stmt->execute($me_params);
         $students = $stu_stmt->fetchAll();
 
-        if ($subjects_list && $students) {
-            $subject_ids = array_column($subjects_list, 'id');
-            $in_place = implode(',', array_fill(0, count($subject_ids), '?'));
-            $mk_stmt = $pdo->prepare(
-                "SELECT subject_id, student_id, marks_obtained FROM exam_marks
-                 WHERE term_id = ? AND part_id = ? AND subject_id IN ($in_place)"
-            );
-            $mk_stmt->execute(array_merge([$sel_term, $sel_part], $subject_ids));
-            foreach ($mk_stmt->fetchAll() as $row) {
-                $marks_map[(int) $row['subject_id']][(int) $row['student_id']] = $row['marks_obtained'];
+        if ($sel_part > 0) {
+            $assign_stmt = $pdo->prepare("SELECT subject_id, full_mark_exam FROM exam_assign_subjects WHERE term_id=? AND part_id=? AND class_id=? AND status='Active' AND full_mark_exam > 0");
+            $assign_stmt->execute([$sel_term, $sel_part, $sel_class]);
+            $assigned_full = [];
+            foreach ($assign_stmt->fetchAll() as $row) {
+                $assigned_full[(int) $row['subject_id']] = (float) $row['full_mark_exam'];
+            }
+            foreach ($subjects_list as &$sub) {
+                $sub['is_assigned'] = isset($assigned_full[(int) $sub['id']]);
+                $sub['full_mark']   = $sub['is_assigned'] ? $assigned_full[(int) $sub['id']] : (float) $sub['full_marks'];
+            }
+            unset($sub);
+
+            if ($subjects_list && $students) {
+                $subject_ids = array_column($subjects_list, 'id');
+                $in_place = implode(',', array_fill(0, count($subject_ids), '?'));
+                $mk_stmt = $pdo->prepare(
+                    "SELECT subject_id, student_id, marks_obtained FROM exam_marks
+                     WHERE term_id = ? AND part_id = ? AND subject_id IN ($in_place)"
+                );
+                $mk_stmt->execute(array_merge([$sel_term, $sel_part], $subject_ids));
+                foreach ($mk_stmt->fetchAll() as $row) {
+                    $marks_map[(int) $row['subject_id']][(int) $row['student_id']] = $row['marks_obtained'];
+                }
             }
         }
     }
@@ -204,6 +219,8 @@ if ($action === 'table') {
         <div class="text-center text-muted py-4">এই Class-এর জন্য কোনো Subject পাওয়া যায়নি। আগে <a href="index.php?page=academic_subject">Subject</a> যোগ করুন।</div>
     <?php elseif (!$students): ?>
         <div class="text-center text-muted py-4">এই Class/Shift/Section এ কোনো Active Student পাওয়া যায়নি।</div>
+    <?php elseif ($sel_part < 0 && !empty($vpart)): ?>
+        <?php mx_render_exam_monthly_form($pdo, $sel_class, $sel_shift, $sel_section, $sel_term, $sel_part, $sel_group, $subjects_list, $students, $vpart); ?>
     <?php else: ?>
         <?php mx_render_exam_form($pdo, $sel_class, $sel_shift, $sel_section, $sel_term, $sel_part, $sel_group, $subjects_list, $students, $marks_map); ?>
     <?php endif; ?>
