@@ -31,8 +31,8 @@ $cb_logo_pos = in_array((string) ($rc_settings['report_card_logo_position'] ?? '
     ? (string) $rc_settings['report_card_logo_position']
     : 'left';
 
-$cb_full_total = (float) ($result['full_total'] ?? 0);
-$cb_obt_total  = (float) ($result['obtained_total'] ?? 0);
+$cb_full_total = (float) ($rep['full_total'] ?? ($full_total ?? ($result['full_total'] ?? 0)));
+$cb_obt_total  = (float) ($rep['obtained_total'] ?? ($obtained_total ?? ($result['obtained_total'] ?? 0)));
 $cb_pct        = $cb_full_total > 0 ? round(($cb_obt_total / $cb_full_total) * 100) : 0;
 $cb_att_pct    = $working_days > 0 ? round(($present_days / $working_days) * 100) : 0;
 $cb_remark_txt = trim((string) ($overall_remarks ?? ''));
@@ -194,7 +194,9 @@ $cb_fmt = static function (?float $v): string {
             </tr>
         </thead>
         <tbody>
-            <?php foreach ($result['subject_rows'] as $sr):
+            <?php
+            $cb_rows_src = !empty($rep['subject_rows']) ? $rep['subject_rows'] : (!empty($subject_rows) ? $subject_rows : ($result['subject_rows'] ?? []));
+            foreach ($cb_rows_src as $sr):
                 if (!empty($sr['not_taken'])) { continue; }
                 $cb_sid = (int) ($sr['subject_id'] ?? 0);
                 $cb_hi  = $cb_highest[$cb_sid] ?? null;
@@ -227,8 +229,8 @@ $cb_fmt = static function (?float $v): string {
             <tr class="cb-total">
                 <td colspan="6" style="text-align:right;padding-right:10px;">Total</td>
                 <td><?php echo $cb_fmt($cb_obt_total); ?></td>
-                <td><?php echo rcv($result['overall_gl'] ?? '—'); ?></td>
-                <td><?php echo rcv(number_format((float) ($result['overall_gpa'] ?? 0), 2)); ?></td>
+                <td><?php echo rcv($rep['overall_gl'] ?? ($overall_gl ?? ($result['overall_gl'] ?? '—'))); ?></td>
+                <td><?php echo rcv(number_format((float) ($rep['overall_gpa'] ?? ($overall_gpa ?? ($result['overall_gpa'] ?? 0))), 2)); ?></td>
             </tr>
         </tbody>
     </table>
@@ -238,9 +240,9 @@ $cb_fmt = static function (?float $v): string {
         <table class="cb-box-tbl">
             <thead><tr><th colspan="2">Result</th></tr></thead>
             <tbody>
-                <tr><th>Result Status</th><td><?php echo !empty($result['overall_fail']) ? 'Failed' : 'Passed'; ?></td></tr>
+                <tr><th>Result Status</th><td><?php echo !empty($rep['overall_fail'] ?? ($overall_fail ?? ($result['overall_fail'] ?? false))) ? 'Failed' : 'Passed'; ?></td></tr>
                 <tr><th>Section Position</th><td><?php echo $class_position !== null ? (int) $class_position : '—'; ?></td></tr>
-                <tr><th>Failed Subject(s)</th><td><?php echo (int) ($result['failed_subjects'] ?? 0); ?></td></tr>
+                <tr><th>Failed Subject(s)</th><td><?php echo (int) ($rep['fail_subject_count'] ?? ($fail_subject_count ?? ($result['fail_subject_count'] ?? ($result['failed_subjects'] ?? 0)))); ?></td></tr>
                 <tr><th>Mark Percentage</th><td><?php echo (int) $cb_pct; ?>%</td></tr>
             </tbody>
         </table>

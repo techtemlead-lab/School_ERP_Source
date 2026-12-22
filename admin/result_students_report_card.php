@@ -910,6 +910,7 @@ if ($searched) {
 
         <?php foreach ($reports as $rc_idx => $rep): ?>
         <?php
+            $result = $rep;
             $student = $rep['student'];
             $subject_rows = $rep['subject_rows'];
             $rc_comp_r = $rep['comp'] ?? null; $rc_cm = $rep['comp_marks'] ?? [];
