@@ -1254,6 +1254,81 @@ class TeacherController
         self::requireEnabled('live_class');
         $auth = api_require_auth($pdo, 'teacher');
         $t = $auth['teacher'];
+        $tid = (int) $t['id'];
+
+        try {
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS elearning_live_classes (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    class_id INT NOT NULL,
+                    section_id INT NULL,
+                    subject_id INT NOT NULL,
+                    teacher_id INT NULL,
+                    title VARCHAR(200) NOT NULL,
+                    description TEXT NULL,
+                    scheduled_at DATETIME NOT NULL,
+                    duration_minutes INT NOT NULL DEFAULT 40,
+                    room_id VARCHAR(255) NULL,
+                    room_error VARCHAR(500) NULL,
+                    status ENUM('Scheduled','Live','Ended','Cancelled') NOT NULL DEFAULT 'Scheduled',
+                    branch_id INT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    KEY idx_class_section (class_id, section_id),
+                    KEY idx_subject (subject_id),
+                    KEY idx_teacher (teacher_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+            require_once __DIR__ . '/../../../config/branch_scope.php';
+            branch_ensure_column($pdo, 'elearning_live_classes');
+        } catch (Throwable $e) {
+        }
+
+        if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
+            $body = api_read_json_body();
+            $classId = (int) ($body['class_id'] ?? 0);
+            $sectionId = (int) ($body['section_id'] ?? 0) ?: null;
+            $subjectId = (int) ($body['subject_id'] ?? 0);
+            $title = mb_substr(trim((string) ($body['title'] ?? '')), 0, 200);
+            $desc = trim((string) ($body['description'] ?? ''));
+            $schedRaw = trim((string) ($body['scheduled_at'] ?? ''));
+            $schedTs = $schedRaw !== '' ? strtotime($schedRaw) : false;
+            $duration = max(10, min(240, (int) ($body['duration_minutes'] ?? 40)));
+
+            $allowed = self::teacherAllowedMap($pdo, $tid);
+            if ($classId <= 0 || $subjectId <= 0 || $title === '' || $schedTs === false) {
+                api_err('Class, Subject, শিরোনাম ও সঠিক সময় (scheduled_at) আবশ্যক।', 422, 'VALIDATION_ERROR');
+            }
+            if (!isset($allowed[$classId][$subjectId])) {
+                api_err('এই Class/Subject আপনাকে অ্যাসাইন করা হয়নি।', 403, 'NOT_ASSIGNED');
+            }
+            $scheduledAt = date('Y-m-d H:i:s', $schedTs);
+            $branchId = !empty($t['branch_id']) ? (int) $t['branch_id'] : null;
+
+            $pdo->prepare(
+                "INSERT INTO elearning_live_classes (branch_id, class_id, section_id, subject_id, teacher_id, title, description, scheduled_at, duration_minutes, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Scheduled')"
+            )->execute([$branchId, $classId, $sectionId, $subjectId, $tid, $title, $desc !== '' ? $desc : null, $scheduledAt, $duration]);
+            $id = (int) $pdo->lastInsertId();
+            $ticket = api_issue_signed_ticket([
+                'portal' => 'teacher',
+                'uid' => $tid,
+                'target' => 'live_class_host',
+                'params' => ['id' => $id],
+            ], 600);
+            api_ok([
+                'id' => $id,
+                'title' => $title,
+                'class_id' => $classId,
+                'section_id' => $sectionId,
+                'subject_id' => $subjectId,
+                'scheduled_at' => $scheduledAt,
+                'duration_minutes' => $duration,
+                'status' => 'Scheduled',
+                'host_url' => api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($ticket),
+            ], 'লাইভ ক্লাস নির্ধারণ করা হয়েছে', 201);
+        }
+
         $items = [];
         try {
             $st = $pdo->prepare(
@@ -1265,11 +1340,11 @@ class TeacherController
                  WHERE lc.teacher_id = ? AND lc.status IN ('Scheduled','Live')
                  ORDER BY FIELD(lc.status, 'Live', 'Scheduled'), lc.scheduled_at ASC LIMIT 50"
             );
-            $st->execute([(int) $t['id']]);
+            $st->execute([$tid]);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $ticket = api_issue_signed_ticket([
                     'portal' => 'teacher',
-                    'uid' => (int) $t['id'],
+                    'uid' => $tid,
                     'target' => 'live_class_host',
                     'params' => ['id' => (int) $r['id']],
                 ], 600);
@@ -1295,6 +1370,74 @@ class TeacherController
         self::requireEnabled('recorded_class');
         $auth = api_require_auth($pdo, 'teacher');
         $t = $auth['teacher'];
+        $tid = (int) $t['id'];
+
+        try {
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS elearning_recorded_classes (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    class_id INT NOT NULL,
+                    section_id INT NULL,
+                    subject_id INT NOT NULL,
+                    teacher_id INT NULL,
+                    title VARCHAR(200) NOT NULL,
+                    description TEXT NULL,
+                    video_type ENUM('youtube','vimeo') NOT NULL DEFAULT 'youtube',
+                    video_url VARCHAR(500) NOT NULL,
+                    status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
+                    branch_id INT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    KEY idx_class_section (class_id, section_id),
+                    KEY idx_subject (subject_id),
+                    KEY idx_teacher (teacher_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+            require_once __DIR__ . '/../../../config/branch_scope.php';
+            branch_ensure_column($pdo, 'elearning_recorded_classes');
+        } catch (Throwable $e) {
+        }
+
+        if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
+            $body = api_read_json_body();
+            $classId = (int) ($body['class_id'] ?? 0);
+            $sectionId = (int) ($body['section_id'] ?? 0) ?: null;
+            $subjectId = (int) ($body['subject_id'] ?? 0);
+            $title = mb_substr(trim((string) ($body['title'] ?? '')), 0, 200);
+            $desc = trim((string) ($body['description'] ?? ''));
+            $videoUrl = trim((string) ($body['video_url'] ?? ''));
+            $videoType = strtolower(trim((string) ($body['video_type'] ?? 'youtube')));
+            if (!in_array($videoType, ['youtube', 'vimeo'], true)) {
+                $videoType = str_contains(strtolower($videoUrl), 'vimeo.com') ? 'vimeo' : 'youtube';
+            }
+
+            $allowed = self::teacherAllowedMap($pdo, $tid);
+            if ($classId <= 0 || $subjectId <= 0 || $title === '' || $videoUrl === '') {
+                api_err('Class, Subject, শিরোনাম ও ভিডিও লিংক আবশ্যক।', 422, 'VALIDATION_ERROR');
+            }
+            if (!isset($allowed[$classId][$subjectId])) {
+                api_err('এই Class/Subject আপনাকে অ্যাসাইন করা হয়নি।', 403, 'NOT_ASSIGNED');
+            }
+            $parsed = parse_url($videoUrl);
+            $scheme = strtolower((string) ($parsed['scheme'] ?? ''));
+            if (!in_array($scheme, ['https', 'http'], true)) {
+                api_err('সঠিক YouTube বা Vimeo লিংক দিন।', 422, 'INVALID_VIDEO_URL');
+            }
+            $branchId = !empty($t['branch_id']) ? (int) $t['branch_id'] : null;
+
+            $pdo->prepare(
+                "INSERT INTO elearning_recorded_classes (branch_id, class_id, section_id, subject_id, teacher_id, title, description, video_type, video_url, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')"
+            )->execute([$branchId, $classId, $sectionId, $subjectId, $tid, $title, $desc !== '' ? $desc : null, $videoType, mb_substr($videoUrl, 0, 500)]);
+            api_ok([
+                'id' => (int) $pdo->lastInsertId(),
+                'title' => $title,
+                'video_type' => $videoType,
+                'video_url' => $videoUrl,
+                'status' => 'Active',
+            ], 'রেকর্ডেড ক্লাস যুক্ত হয়েছে', 201);
+        }
+
         $items = [];
         try {
             $st = $pdo->prepare(
@@ -1305,7 +1448,7 @@ class TeacherController
                  WHERE r.teacher_id = ?
                  ORDER BY r.created_at DESC LIMIT 50"
             );
-            $st->execute([(int) $t['id']]);
+            $st->execute([$tid]);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $items[] = [
                     'id' => (int) $r['id'],
@@ -1320,6 +1463,137 @@ class TeacherController
         } catch (Throwable $e) {
         }
         api_ok(['items' => $items]);
+    }
+
+    public static function blankSheet(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, 'teacher');
+        $t = $auth['teacher'];
+        $tid = (int) $t['id'];
+        $allowed = self::teacherAllowedMap($pdo, $tid);
+
+        $classId = (int) ($_GET['class_id'] ?? 0);
+        $shiftId = (int) ($_GET['shift_id'] ?? 0);
+        $sectionId = (int) ($_GET['section_id'] ?? 0);
+        $termId = (int) ($_GET['term_id'] ?? 0);
+        $partId = (int) ($_GET['part_id'] ?? 0);
+        $subjectId = (int) ($_GET['subject_id'] ?? 0);
+
+        if ($classId <= 0 || $subjectId <= 0) {
+            api_err('class_id ও subject_id আবশ্যক।', 422, 'VALIDATION_ERROR');
+        }
+        if (!isset($allowed[$classId][$subjectId])) {
+            api_err('এই Class/Subject আপনাকে অ্যাসাইন করা হয়নি।', 403, 'NOT_ASSIGNED');
+        }
+
+        $instName = (string) ($GLOBALS['tenant']['school_name'] ?? 'School ERP');
+        $className = '';
+        $shiftName = '';
+        $sectionName = '';
+        $termName = '';
+        $partName = '';
+        $subjectName = '';
+        $fullMark = 100.0;
+        $passMark = 33.0;
+        $students = [];
+
+        try {
+            $n = $pdo->query('SELECT institute_name FROM institute_settings WHERE id = 1 LIMIT 1')->fetchColumn();
+            if (is_string($n) && trim($n) !== '') {
+                $instName = trim($n);
+            }
+        } catch (Throwable $e) {
+        }
+        try {
+            $c = $pdo->prepare('SELECT class_name FROM academic_classes WHERE id = ? LIMIT 1');
+            $c->execute([$classId]);
+            $className = (string) ($c->fetchColumn() ?: '');
+            if ($shiftId > 0) {
+                $sh = $pdo->prepare('SELECT shift_name FROM academic_shifts WHERE id = ? LIMIT 1');
+                $sh->execute([$shiftId]);
+                $shiftName = (string) ($sh->fetchColumn() ?: '');
+            }
+            if ($sectionId > 0) {
+                $sec = $pdo->prepare('SELECT section_name FROM academic_sections WHERE id = ? LIMIT 1');
+                $sec->execute([$sectionId]);
+                $sectionName = (string) ($sec->fetchColumn() ?: '');
+            }
+            if ($termId > 0) {
+                $tm = $pdo->prepare('SELECT term_name FROM exam_terms WHERE id = ? LIMIT 1');
+                $tm->execute([$termId]);
+                $termName = (string) ($tm->fetchColumn() ?: '');
+            }
+            if ($partId > 0) {
+                $pt = $pdo->prepare('SELECT part_name FROM exam_parts WHERE id = ? LIMIT 1');
+                $pt->execute([$partId]);
+                $partName = (string) ($pt->fetchColumn() ?: '');
+            }
+            $sb = $pdo->prepare('SELECT subject_name, full_marks FROM academic_subjects WHERE id = ? LIMIT 1');
+            $sb->execute([$subjectId]);
+            $sbRow = $sb->fetch(PDO::FETCH_ASSOC);
+            if ($sbRow) {
+                $subjectName = (string) ($sbRow['subject_name'] ?? '');
+                $fullMark = (float) ($sbRow['full_marks'] ?? 100);
+            }
+            if ($termId > 0 && $partId > 0) {
+                $fm = $pdo->prepare("SELECT full_mark_exam, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND part_id = ? AND subject_id = ? AND status = 'Active' ORDER BY id DESC LIMIT 1");
+                $fm->execute([$classId, $termId, $partId, $subjectId]);
+                $fmRow = $fm->fetch(PDO::FETCH_ASSOC);
+                if ($fmRow) {
+                    $fullMark = (float) ($fmRow['full_mark_exam'] ?? $fullMark);
+                    $passMark = (float) ($fmRow['pass_mark_exam'] ?? $passMark);
+                }
+            }
+
+            $sw = ['class_id = ?', "status = 'Active'", 'COALESCE(is_current, 1) = 1'];
+            $sp = [$classId];
+            if ($shiftId > 0) {
+                $sw[] = 'shift_id = ?';
+                $sp[] = $shiftId;
+            }
+            if ($sectionId > 0) {
+                $sw[] = 'section_id = ?';
+                $sp[] = $sectionId;
+            }
+            if (!empty($t['branch_id'])) {
+                $sw[] = '(branch_id IS NULL OR branch_id = ?)';
+                $sp[] = (int) $t['branch_id'];
+            }
+            $sSt = $pdo->prepare(
+                'SELECT id, student_id, roll_no, name_en, name_bn FROM students WHERE ' . implode(' AND ', $sw) . ' ORDER BY CAST(roll_no AS UNSIGNED) ASC, id ASC'
+            );
+            $sSt->execute($sp);
+            foreach ($sSt->fetchAll(PDO::FETCH_ASSOC) as $sr) {
+                $students[] = [
+                    'id' => (int) $sr['id'],
+                    'student_id' => (string) ($sr['student_id'] ?? ''),
+                    'roll_no' => (string) ($sr['roll_no'] ?? ''),
+                    'name_en' => (string) ($sr['name_en'] ?? ''),
+                    'name_bn' => (string) ($sr['name_bn'] ?? ''),
+                    'marks_obtained' => null,
+                    'remarks' => '',
+                ];
+            }
+        } catch (Throwable $e) {
+        }
+
+        api_ok([
+            'header' => [
+                'institute_name' => $instName,
+                'class_id' => $classId,
+                'class_name' => $className,
+                'shift_name' => $shiftName,
+                'section_name' => $sectionName,
+                'term_name' => $termName,
+                'part_name' => $partName,
+                'subject_name' => $subjectName,
+                'teacher_name' => (string) ($t['name'] ?? ''),
+                'full_mark' => $fullMark,
+                'pass_mark' => $passMark,
+                'generated_at' => date('Y-m-d H:i:s'),
+            ],
+            'students' => $students,
+        ]);
     }
 
     public static function examDutyPlan(PDO $pdo): never

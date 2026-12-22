@@ -146,10 +146,30 @@ function api_ensure_tables(PDO $pdo): void
             message_type VARCHAR(20) NOT NULL DEFAULT 'text',
             body TEXT NOT NULL,
             meeting_url VARCHAR(500) NULL,
+            attachment_url VARCHAR(500) NULL,
+            attachment_name VARCHAR(255) NULL,
+            attachment_mime VARCHAR(120) NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             KEY idx_thread_created (thread_id, created_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
+    foreach ([
+        'attachment_url' => 'VARCHAR(500) NULL AFTER meeting_url',
+        'attachment_name' => 'VARCHAR(255) NULL AFTER attachment_url',
+        'attachment_mime' => 'VARCHAR(120) NULL AFTER attachment_name',
+    ] as $cmCol => $cmDef) {
+        try {
+            $chkCm = $pdo->prepare(
+                "SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'comm_messages' AND COLUMN_NAME = ?"
+            );
+            $chkCm->execute([$cmCol]);
+            if (!$chkCm->fetch()) {
+                $pdo->exec("ALTER TABLE comm_messages ADD COLUMN `$cmCol` $cmDef");
+            }
+        } catch (Throwable $e) {
+        }
+    }
 }
 
 function api_check_rate_limit(PDO $pdo, string $scope, ?string $account = null): void

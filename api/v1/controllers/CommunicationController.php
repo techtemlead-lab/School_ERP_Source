@@ -4,7 +4,7 @@ declare(strict_types=1);
 class CommunicationController
 {
     private const VALID_TEMPLATES = ['dedicated_only', 'class_teacher', 'all_teachers'];
-    private const VALID_MSG_TYPES = ['text', 'call_invite', 'google_meet'];
+    private const VALID_MSG_TYPES = ['text', 'call_invite', 'google_meet', 'image', 'file', 'audio'];
 
     private static function getRoutingTemplate(PDO $pdo): string
     {
@@ -698,6 +698,9 @@ class CommunicationController
                 'message_type' => (string) $m['message_type'],
                 'body' => (string) $m['body'],
                 'meeting_url' => api_str_or_null($m['meeting_url'] ?? null),
+                'attachment_url' => api_abs_url($m['attachment_url'] ?? null),
+                'attachment_name' => api_str_or_null($m['attachment_name'] ?? null),
+                'attachment_mime' => api_str_or_null($m['attachment_mime'] ?? null),
                 'created_at' => (string) $m['created_at'],
             ];
         }
@@ -731,11 +734,81 @@ class CommunicationController
         return 'https://meet.jit.si/SchoolERP-' . $hostHash . '-T' . $threadId . '-' . $rand;
     }
 
-    private static function insertMessage(PDO $pdo, int $threadId, array $actor, string $msgType, string $bodyText, ?string $meetingUrl): array
+    private static function handleAttachmentUpload(): ?array
     {
+        $file = null;
+        foreach (['attachment', 'file', 'media'] as $cand) {
+            if (isset($_FILES[$cand]) && ($_FILES[$cand]['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                $file = $_FILES[$cand];
+                break;
+            }
+        }
+        if ($file === null) {
+            return null;
+        }
+        if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+            api_err('ফাইল আপলোডে সমস্যা হয়েছে।', 400, 'UPLOAD_FAILED');
+        }
+        if ((int) ($file['size'] ?? 0) > 8 * 1024 * 1024) {
+            api_err('ফাইলের সাইজ ৮ MB-এর বেশি হতে পারবে না।', 422, 'FILE_TOO_LARGE');
+        }
+
+        $allowed = [
+            'image/jpeg' => ['ext' => 'jpg', 'type' => 'image'],
+            'image/png' => ['ext' => 'png', 'type' => 'image'],
+            'image/webp' => ['ext' => 'webp', 'type' => 'image'],
+            'image/gif' => ['ext' => 'gif', 'type' => 'image'],
+            'application/pdf' => ['ext' => 'pdf', 'type' => 'file'],
+            'audio/mpeg' => ['ext' => 'mp3', 'type' => 'audio'],
+            'audio/mp3' => ['ext' => 'mp3', 'type' => 'audio'],
+            'audio/mp4' => ['ext' => 'm4a', 'type' => 'audio'],
+            'audio/x-m4a' => ['ext' => 'm4a', 'type' => 'audio'],
+            'audio/m4a' => ['ext' => 'm4a', 'type' => 'audio'],
+            'audio/aac' => ['ext' => 'aac', 'type' => 'audio'],
+            'audio/ogg' => ['ext' => 'ogg', 'type' => 'audio'],
+            'audio/wav' => ['ext' => 'wav', 'type' => 'audio'],
+            'audio/x-wav' => ['ext' => 'wav', 'type' => 'audio'],
+            'audio/webm' => ['ext' => 'webm', 'type' => 'audio'],
+            'video/webm' => ['ext' => 'webm', 'type' => 'audio'],
+        ];
+        $fi = finfo_open(FILEINFO_MIME_TYPE);
+        $mime = $fi ? strtolower((string) finfo_file($fi, (string) $file['tmp_name'])) : '';
+        if ($fi) {
+            finfo_close($fi);
+        }
+        if (!isset($allowed[$mime])) {
+            api_err('অনুমোদিত ফাইল নয়। শুধুমাত্র ছবি, PDF অথবা ভয়েস নোট অডিও (সর্বোচ্চ 8MB) আপলোড করা যাবে।', 422, 'INVALID_FILE_TYPE');
+        }
+        $meta = $allowed[$mime];
+        $dir = tenant_upload_abs(__DIR__ . '/../../..', 'comm');
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+            api_err('আপলোড ফোল্ডার তৈরি করা যায়নি।', 500, 'UPLOAD_DIR_ERROR');
+        }
+        $fname = bin2hex(random_bytes(16)) . '.' . $meta['ext'];
+        if (!move_uploaded_file((string) $file['tmp_name'], $dir . $fname)) {
+            api_err('ফাইল সংরক্ষণ করা যায়নি।', 500, 'UPLOAD_MOVE_ERROR');
+        }
+        $relPath = tenant_upload_rel('comm') . '/' . $fname;
+        return [
+            'url' => $relPath,
+            'name' => mb_substr(basename((string) ($file['name'] ?? $fname)), 0, 255),
+            'mime' => $mime,
+            'msg_type' => $meta['type'],
+        ];
+    }
+
+    private static function insertMessage(
+        PDO $pdo,
+        int $threadId,
+        array $actor,
+        string $msgType,
+        string $bodyText,
+        ?string $meetingUrl,
+        ?array $attachment = null
+    ): array {
         $ins = $pdo->prepare(
-            'INSERT INTO comm_messages (thread_id, sender_portal, sender_id, sender_name, sender_role_title, message_type, body, meeting_url)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT INTO comm_messages (thread_id, sender_portal, sender_id, sender_name, sender_role_title, message_type, body, meeting_url, attachment_url, attachment_name, attachment_mime)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $ins->execute([
             $threadId,
@@ -746,6 +819,9 @@ class CommunicationController
             $msgType,
             $bodyText,
             $meetingUrl,
+            $attachment['url'] ?? null,
+            $attachment['name'] ?? null,
+            $attachment['mime'] ?? null,
         ]);
         $msgId = (int) $pdo->lastInsertId();
         $pdo->prepare('UPDATE comm_threads SET last_message_at = NOW() WHERE id = ?')->execute([$threadId]);
@@ -763,6 +839,9 @@ class CommunicationController
             'message_type' => (string) $m['message_type'],
             'body' => (string) $m['body'],
             'meeting_url' => api_str_or_null($m['meeting_url'] ?? null),
+            'attachment_url' => api_abs_url($m['attachment_url'] ?? null),
+            'attachment_name' => api_str_or_null($m['attachment_name'] ?? null),
+            'attachment_mime' => api_str_or_null($m['attachment_mime'] ?? null),
             'created_at' => (string) $m['created_at'],
         ];
     }
@@ -773,7 +852,7 @@ class CommunicationController
         $actor = self::actorIdentity($pdo, $auth);
         $body = api_read_json_body();
 
-        $threadId = (int) ($body['thread_id'] ?? 0);
+        $threadId = (int) ($_POST['thread_id'] ?? $body['thread_id'] ?? 0);
         if ($threadId <= 0) {
             api_err('thread_id আবশ্যক।', 422, 'VALIDATION_ERROR');
         }
@@ -787,24 +866,30 @@ class CommunicationController
 
         self::assertCanAccessThread($pdo, $auth, $thread);
 
-        $msgType = trim((string) ($body['message_type'] ?? 'text'));
+        $attachment = self::handleAttachmentUpload();
+        $msgType = trim((string) ($_POST['message_type'] ?? $body['message_type'] ?? ($attachment['msg_type'] ?? 'text')));
+        if ($attachment !== null && $msgType === 'text') {
+            $msgType = $attachment['msg_type'];
+        }
         if (!in_array($msgType, self::VALID_MSG_TYPES, true)) {
             api_err('অবৈধ মেসেজ টাইপ।', 422, 'INVALID_MESSAGE_TYPE');
         }
 
-        $meetingUrl = self::sanitizeMeetingUrl($body['meeting_url'] ?? null, $msgType, $threadId);
-        $text = trim((string) ($body['body'] ?? $body['message'] ?? ''));
+        $meetingUrl = self::sanitizeMeetingUrl($_POST['meeting_url'] ?? $body['meeting_url'] ?? null, $msgType, $threadId);
+        $text = trim((string) ($_POST['body'] ?? $_POST['message'] ?? $body['body'] ?? $body['message'] ?? ''));
         if ($text === '') {
             if ($msgType === 'google_meet') {
                 $text = 'Google Meet মিটিং লিংক শেয়ার করা হয়েছে';
             } elseif ($msgType === 'call_invite') {
                 $text = 'অডিও / ভিডিও কল শুরু করা হয়েছে';
+            } elseif ($attachment !== null) {
+                $text = $msgType === 'image' ? 'ছবি পাঠানো হয়েছে' : ($msgType === 'audio' ? 'ভয়েস নোট পাঠানো হয়েছে' : 'ফাইল সংযুক্ত করা হয়েছে');
             } else {
-                api_err('মেসেজ লিখুন।', 422, 'VALIDATION_ERROR');
+                api_err('মেসেজ লিখুন অথবা ফাইল সংযুক্ত করুন।', 422, 'VALIDATION_ERROR');
             }
         }
 
-        $msg = self::insertMessage($pdo, $threadId, $actor, $msgType, $text, $meetingUrl);
+        $msg = self::insertMessage($pdo, $threadId, $actor, $msgType, $text, $meetingUrl, $attachment);
 
         try {
             require_once __DIR__ . '/../../../config/fcm_helper.php';
