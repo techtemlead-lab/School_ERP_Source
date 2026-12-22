@@ -80,7 +80,7 @@ $inst_addr = $branch ? trim(($branch['address'] ?? '') . ', ' . ($branch['city']
 // পুরোপুরি কাস্টমাইজড (ওয়াটারমার্ক/QR/স্বাক্ষর ইত্যাদি) না, কিন্তু দরকারি সবকিছু (নাম,
 // রোল, ক্লাস, সাবজেক্ট-ভিত্তিক মার্ক/GPA, ফলাফল, Remarks) স্পষ্টভাবে দেখায়।
 // -----------------------------------------------------------------
-function bpe_build_html(array $student, array $result, string $inst_name, string $inst_addr, string $term_name, string $session_name, string $class_name, ?array $custom_col_ctx = null, array $sig_labels = []): string
+function bpe_build_html(array $student, array $result, string $inst_name, string $inst_addr, string $term_name, string $session_name, string $class_name, ?array $custom_col_ctx = null, array $sig_labels = [], ?array $attendance = null): string
 {
     $fmt_num = static function ($n): string {
         $v = (float) $n;
@@ -198,6 +198,24 @@ function bpe_build_html(array $student, array $result, string $inst_name, string
         else { $remark_text = 'সন্তোষজনক'; }
     }
 
+    $attendance_html = '';
+    if ($attendance !== null && (!isset($attendance['show_attend']) || !empty($attendance['show_attend']))) {
+        $att_wd = (int) ($attendance['working_days'] ?? 0);
+        $att_pr = (int) ($attendance['present_days'] ?? 0);
+        $att_ab = (int) ($attendance['absent_days'] ?? 0);
+        $att_pct = isset($attendance['percentage'])
+            ? (float) $attendance['percentage']
+            : ($att_wd > 0 ? round(($att_pr / $att_wd) * 100, 1) : 0.0);
+        $att_pct_str = $att_wd > 0 ? (rtrim(rtrim(number_format($att_pct, 1), '0'), '.') . '%') : '0%';
+        $att_show_abs = !isset($attendance['show_absent']) || !empty($attendance['show_absent']);
+        $attendance_html = '<table class="att-summary" width="100%"><tr>'
+            . '<td><b>Total Working Day:</b> ' . $att_wd . '</td>'
+            . '<td><b>Total Present:</b> ' . $att_pr . '</td>'
+            . ($att_show_abs ? '<td><b>Total Absent:</b> ' . $att_ab . '</td>' : '')
+            . '<td><b>Attendance Percentage:</b> ' . bpev($att_pct_str) . '</td>'
+            . '</tr></table>';
+    }
+
     return '<html><head><meta charset="utf-8"><style>
         body { font-family: freeserif; font-size: 11pt; color: #222; }
         .header { text-align: center; border-bottom: 2px solid #1e3a8a; padding-bottom: 6px; margin-bottom: 10px; }
@@ -210,6 +228,8 @@ function bpe_build_html(array $student, array $result, string $inst_name, string
         table.marks th { background: #eef2ff; }
         .summary { margin-top: 10px; font-size: 10.5pt; }
         .summary td { padding: 3px 6px; }
+        table.att-summary { border-collapse: collapse; margin-top: 6px; font-size: 10pt; border: 1px solid #cbd5e1; background: #f8fafc; }
+        table.att-summary td { padding: 4px 8px; border: 1px solid #cbd5e1; }
         .remarks-box { margin-top: 12px; border: 1px dashed #888; padding: 6px 10px; font-size: 10pt; }
         .footer { margin-top: 48px; }
         .sign-td { width: 33.3%; text-align: center; vertical-align: bottom; }
@@ -243,6 +263,7 @@ function bpe_build_html(array $student, array $result, string $inst_name, string
                 <td><b>Result:</b> <span style="color:' . $overall_color . ';font-weight:bold;">' . $overall_text . '</span></td>
             </tr>
         </table>
+        ' . $attendance_html . '
         <div class="remarks-box"><b>মন্তব্য / Remarks:</b> ' . bpev($remark_text) . '</div>
         <div class="footer">
             <table width="100%"><tr>
@@ -333,6 +354,8 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
             $rc_settings = [];
         }
         $rc_template     = $rc_settings['report_card_template'] ?? 'Govt. / MPO';
+        $RC_ATTEND       = !isset($rc_settings['show_working_days_attend_absent']) || (int) $rc_settings['show_working_days_attend_absent'] === 1;
+        $RC_SHOW_ABSENT  = !isset($rc_settings['show_absent_count']) || (int) $rc_settings['show_absent_count'] === 1;
         $rc_show_powered = erp_branding_resolve_show('report_card', !isset($rc_settings['show_powered_by']) || (int) $rc_settings['show_powered_by'] === 1);
         $sig_labels      = [
             'left'   => trim((string) ($rc_settings['left_signature'] ?? '')) ?: 'Class Teacher',
@@ -397,6 +420,10 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
             }
         }
 
+        $bpe_att_map = ($RC_ATTEND && $stu_ids)
+            ? rc_resolve_students_attendance_map($pdo, $stu_ids, (int) $f_term_id, (int) $f_class_id)
+            : [];
+
         $mpdf_footer = erp_mpdf_powered_footer_html('Official Academic Transcript', 'report_card', $rc_show_powered);
         foreach ($students as $student) {
             $sid = (int) $student['id'];
@@ -424,7 +451,16 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
                     'highest'  => $subject_highest_map,
                 ];
             }
-            $html = bpe_build_html($student, $result, $inst_name, $inst_addr, $term_name, $session_name, $class_name, $custom_col_ctx, $sig_labels);
+            $stu_att = $bpe_att_map[$sid] ?? ['working_days' => 0, 'present_days' => 0, 'absent_days' => 0, 'percentage' => 0.0];
+            $bpe_attendance = [
+                'working_days' => (int) ($stu_att['working_days'] ?? 0),
+                'present_days' => (int) ($stu_att['present_days'] ?? 0),
+                'absent_days'  => (int) ($stu_att['absent_days'] ?? 0),
+                'percentage'   => (float) ($stu_att['percentage'] ?? 0.0),
+                'show_attend'  => $RC_ATTEND,
+                'show_absent'  => $RC_SHOW_ABSENT,
+            ];
+            $html = bpe_build_html($student, $result, $inst_name, $inst_addr, $term_name, $session_name, $class_name, $custom_col_ctx, $sig_labels, $bpe_attendance);
 
             $mpdf = new \Mpdf\Mpdf([
                 'mode' => 'utf-8',

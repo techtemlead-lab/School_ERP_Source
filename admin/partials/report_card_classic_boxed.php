@@ -245,15 +245,19 @@ $cb_fmt = static function (?float $v): string {
             </tbody>
         </table>
 
+        <?php if (!isset($RC_ATTEND) || $RC_ATTEND): ?>
         <table class="cb-box-tbl">
             <thead><tr><th colspan="2">Attendance</th></tr></thead>
             <tbody>
                 <tr><th>Total Working Day</th><td><?php echo (int) $working_days; ?></td></tr>
                 <tr><th>Total Present</th><td><?php echo (int) $present_days; ?></td></tr>
+                <?php if (!isset($RC_SHOW_ABSENT) || $RC_SHOW_ABSENT): ?>
                 <tr><th>Total Absent</th><td><?php echo (int) $absent_days; ?></td></tr>
+                <?php endif; ?>
                 <tr><th>Attendance Percentage</th><td><?php echo (int) $cb_att_pct; ?>%</td></tr>
             </tbody>
         </table>
+        <?php endif; ?>
 
         <div class="cb-qr-wrap">
             <div id="rcQrBox_<?php echo (int) $rc_idx; ?>"></div>

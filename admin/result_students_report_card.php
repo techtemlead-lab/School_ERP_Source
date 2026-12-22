@@ -322,6 +322,10 @@ if ($searched && $f_class_id && $f_term_id) {
                  WHERE s.id = ? LIMIT 1"
             );
 
+            $rc_att_map = ($RC_ATTEND && $target_student_ids)
+                ? rc_resolve_students_attendance_map($pdo, array_map('intval', $target_student_ids), (int) $f_term_id, (int) $f_class_id)
+                : [];
+
             foreach ($target_student_ids as $sid_target) {
                 $stu_info_stmt->execute([$sid_target]);
                 $stu_row = $stu_info_stmt->fetch();
@@ -330,20 +334,15 @@ if ($searched && $f_class_id && $f_term_id) {
                 // শাখা (Group) অনুযায়ী সাবজেক্ট বাদ (rc_excluded_subjects) + আরবি আলাদা ব্লকে/সহ/ছাড়া/শুধু আরবি/কাস্টম গ্রুপ ($rc_calc_mode)
                 $result = rc_student_result_mode($defs, $marks_all[$sid_target] ?? [], $att_all[$sid_target] ?? [], $grade_bands, $rc_calc_mode, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, (int) $sid_target));
 
-                // "Show Working Days & Attend Absent" টগলের জন্য — অটো হিসাব, ম্যানুয়াল এন্ট্রির
-                // দরকার নেই। student_daily_attendance টেবিল থেকে Present/Absent কাউন্ট করে
-                // Working Days = Present + Absent হিসেবে যোগ হয়।
+                // হাইব্রিড অ্যাটেনডেন্স রেজোলিউশন: exam_term_attendance_summary -> student_daily_attendance + exam_working_days
                 $present_days = 0; $absent_days = 0; $working_days = 0;
                 if ($RC_ATTEND) {
-                    try {
-                        $att_sum = $pdo->prepare("SELECT status, COUNT(*) AS cnt FROM student_daily_attendance WHERE student_id = ? GROUP BY status");
-                        $att_sum->execute([$sid_target]);
-                        foreach ($att_sum->fetchAll() as $r) {
-                            if ($r['status'] === 'Present') { $present_days = (int) $r['cnt']; }
-                            if ($r['status'] === 'Absent') { $absent_days = (int) $r['cnt']; }
-                        }
-                        $working_days = $present_days + $absent_days;
-                    } catch (PDOException $e) { /* টেবিল না থাকলে ০ দেখাবে */ }
+                    $stu_att = $rc_att_map[(int) $sid_target] ?? null;
+                    if ($stu_att) {
+                        $present_days = (int) ($stu_att['present_days'] ?? 0);
+                        $absent_days  = (int) ($stu_att['absent_days'] ?? 0);
+                        $working_days = (int) ($stu_att['working_days'] ?? 0);
+                    }
                 }
 
                 // Class Position (Show Merit চেক করা থাকলে) + Subject Highest Marks (Framed Crest টেমপ্লেটের জন্য)
@@ -1028,6 +1027,15 @@ if ($searched) {
                 (string) ($rc_settings['aggregate_result_type'] ?? 'Terms Wise Percentage'),
                 $arabic_mode
             );
+            if ($RC_ATTEND && !empty($mt_data['attendance'])) {
+                $working_days = (int) ($mt_data['attendance']['working_days'] ?? 0);
+                $present_days = (int) ($mt_data['attendance']['present_days'] ?? 0);
+                $absent_days  = (int) ($mt_data['attendance']['absent_days'] ?? 0);
+            } elseif (!$RC_ATTEND) {
+                $working_days = 0;
+                $present_days = 0;
+                $absent_days  = 0;
+            }
             if ($f_term_id && isset($mt_data['terms'][$f_term_id]) && $class_position !== null) {
                 $mt_data['terms'][$f_term_id]['summary']['position'] = $class_position;
             }

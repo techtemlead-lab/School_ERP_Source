@@ -446,7 +446,9 @@ $bt_use_detailed = !empty($rc_settings['report_card_columns_json']) || !empty($r
                     <tbody>
                         <tr><th>Total Working Day</th><td><?php echo (int) $working_days; ?></td></tr>
                         <tr><th>Total Present</th><td><?php echo (int) $present_days; ?></td></tr>
+                        <?php if (!isset($RC_SHOW_ABSENT) || $RC_SHOW_ABSENT): ?>
                         <tr><th>Total Absent</th><td><?php echo (int) $absent_days; ?></td></tr>
+                        <?php endif; ?>
                         <tr><th>Attendance Percentage</th><td><?php echo (int) $bt_att_pct; ?>%</td></tr>
                     </tbody>
                 </table>

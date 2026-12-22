@@ -29,23 +29,10 @@ $pdo->exec(
 );
 
 // ---------------------------------------------------------------
-// টেবিল না থাকলে অটো তৈরি
+// টেবিল না থাকলে অটো তৈরি / self-heal (start_date, end_date nullable)
 // ---------------------------------------------------------------
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS exam_working_days (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        session_id INT NOT NULL,
-        term_id INT NOT NULL,
-        class_id INT NOT NULL,
-        start_date DATE NOT NULL,
-        end_date DATE NOT NULL,
-        total_working_days INT NOT NULL DEFAULT 0,
-        status VARCHAR(20) NOT NULL DEFAULT 'Active',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE KEY uniq_wd (term_id, class_id),
-        KEY idx_session (session_id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
+require_once __DIR__ . '/../config/report_card_helpers.php';
+rc_ensure_working_days_table($pdo);
 
 // Academic Module > Academic Calendar এ ম্যানেজ করা হয় (academic_calendar.php)।
 // এখানে শুধু READ করা হয় - ক্যালকুলেশনের জন্য।
@@ -116,21 +103,70 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (isset($_POST['save_working_days'])) {
         $term_id     = (int) ($_POST['term_id'] ?? 0);
-        $class_ids   = $_POST['class_id'] ?? [];
-        $start_date  = trim($_POST['start_date'] ?? '');
-        $end_date    = trim($_POST['end_date'] ?? '');
+        $class_ids   = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['class_id'] ?? [])), static fn(int $v): bool => $v > 0)));
+        $start_date  = trim((string) ($_POST['start_date'] ?? ''));
+        $end_date    = trim((string) ($_POST['end_date'] ?? ''));
+        $raw_total   = trim((string) ($_POST['total_working_days'] ?? ''));
 
-        if ($term_id <= 0 || !$class_ids || $start_date === '' || $end_date === '' || strtotime($end_date) < strtotime($start_date)) {
-            $_SESSION['wd_err'] = 'Exam Term, Classes, Start Date, End Date সঠিকভাবে দিন (End Date অবশ্যই Start Date এর পরে হতে হবে)।';
+        $err_msg = '';
+        $term_session_id = 0;
+        if ($term_id <= 0 || !$class_ids) {
+            $err_msg = 'অনুগ্রহ করে Exam Term এবং অন্তত একটি Class নির্বাচন করুন।';
         } else {
-            $total = calculate_working_days($pdo, $start_date, $end_date, $weekly_holidays);
+            $term_stmt = $pdo->prepare("SELECT id, session_id FROM exam_terms WHERE id = ? AND status = 'Active' LIMIT 1");
+            $term_stmt->execute([$term_id]);
+            $term_row = $term_stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$term_row) {
+                $err_msg = 'নির্বাচিত Exam Term সক্রিয় নয় বা পাওয়া যায়নি।';
+            } else {
+                $term_session_id = (int) $term_row['session_id'];
+            }
+        }
+
+        $db_start = null;
+        $db_end   = null;
+        if ($err_msg === '' && ($start_date !== '' || $end_date !== '')) {
+            if ($start_date === '' || $end_date === '') {
+                $err_msg = 'Start Date এবং End Date উভয়ই দিন অথবা দুটোই ফাঁকা রাখুন।';
+            } elseif (
+                !preg_match('/^\d{4}-\d{2}-\d{2}$/', $start_date)
+                || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $end_date)
+                || strtotime($start_date) === false
+                || strtotime($end_date) === false
+                || strtotime($end_date) < strtotime($start_date)
+            ) {
+                $err_msg = 'সঠিক Start Date এবং End Date দিন (End Date অবশ্যই Start Date এর পরে বা সমান হতে হবে)।';
+            } else {
+                $db_start = $start_date;
+                $db_end   = $end_date;
+            }
+        }
+
+        $total = 0;
+        if ($err_msg === '') {
+            if ($raw_total !== '') {
+                if (!preg_match('/^\d+$/', $raw_total)) {
+                    $err_msg = 'Total Working Days অবশ্যই একটি অ-ঋণাত্মক পূর্ণসংখ্যা হতে হবে।';
+                } else {
+                    $total = (int) $raw_total;
+                }
+            } elseif ($db_start !== null && $db_end !== null) {
+                $total = calculate_working_days($pdo, $db_start, $db_end, $weekly_holidays);
+            } else {
+                $err_msg = 'Total Working Days লিখুন অথবা Start Date ও End Date নির্বাচন করুন।';
+            }
+        }
+
+        if ($err_msg !== '') {
+            $_SESSION['wd_err'] = $err_msg;
+        } else {
             $stmt = $pdo->prepare(
                 "INSERT INTO exam_working_days (session_id, term_id, class_id, start_date, end_date, total_working_days, status)
                  VALUES (?, ?, ?, ?, ?, ?, 'Active')
-                 ON DUPLICATE KEY UPDATE start_date=VALUES(start_date), end_date=VALUES(end_date), total_working_days=VALUES(total_working_days), status='Active'"
+                 ON DUPLICATE KEY UPDATE session_id = VALUES(session_id), start_date = VALUES(start_date), end_date = VALUES(end_date), total_working_days = VALUES(total_working_days), status = 'Active'"
             );
             foreach ($class_ids as $cid) {
-                $stmt->execute([$current_session_id, $term_id, (int) $cid, $start_date, $end_date, $total]);
+                $stmt->execute([$term_session_id, $term_id, $cid, $db_start, $db_end, $total]);
             }
             sec_log_activity($pdo, 'Result', 'Update', "টার্ম আইডি {$term_id} এর Working Days সেভ করা হয়েছে ({$total} দিন)");
             $_SESSION['wd_msg'] = "Working Days সেভ হয়েছে। মোট Working Days : $total দিন।";
@@ -155,13 +191,49 @@ $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status
 
 <?php if ($view === 'add'): ?>
     <?php
-    $sel_term  = (int) ($_GET['term_id'] ?? 0);
-    $sel_class = array_map('intval', (array) ($_GET['class_id'] ?? []));
-    $start_date = trim($_GET['start_date'] ?? '');
-    $end_date   = trim($_GET['end_date'] ?? '');
-    $preview_total = null;
-    if ($start_date !== '' && $end_date !== '' && strtotime($end_date) >= strtotime($start_date)) {
-        $preview_total = calculate_working_days($pdo, $start_date, $end_date, $weekly_holidays);
+    $sel_term   = (int) ($_GET['term_id'] ?? 0);
+    $sel_class  = array_values(array_unique(array_filter(array_map('intval', (array) ($_GET['class_id'] ?? [])), static fn(int $v): bool => $v > 0)));
+    $start_date = trim((string) ($_GET['start_date'] ?? ''));
+    $end_date   = trim((string) ($_GET['end_date'] ?? ''));
+
+    $auto_total = null;
+    if (
+        $start_date !== '' && $end_date !== ''
+        && preg_match('/^\d{4}-\d{2}-\d{2}$/', $start_date)
+        && preg_match('/^\d{4}-\d{2}-\d{2}$/', $end_date)
+        && strtotime($start_date) !== false
+        && strtotime($end_date) !== false
+        && strtotime($end_date) >= strtotime($start_date)
+    ) {
+        $auto_total = calculate_working_days($pdo, $start_date, $end_date, $weekly_holidays);
+    }
+
+    $prefill_total = null;
+    $prefill_is_manual = false;
+    if ($sel_term > 0 && count($sel_class) === 1) {
+        $ewd_q = $pdo->prepare(
+            "SELECT start_date, end_date, total_working_days
+             FROM exam_working_days
+             WHERE term_id = ? AND class_id = ? AND status = 'Active'
+             LIMIT 1"
+        );
+        $ewd_q->execute([$sel_term, $sel_class[0]]);
+        $ewd_row = $ewd_q->fetch(PDO::FETCH_ASSOC);
+        if ($ewd_row) {
+            if ($start_date === '' && $end_date === '' && !empty($ewd_row['start_date']) && !empty($ewd_row['end_date'])) {
+                $start_date = (string) $ewd_row['start_date'];
+                $end_date = (string) $ewd_row['end_date'];
+                if (strtotime($end_date) >= strtotime($start_date)) {
+                    $auto_total = calculate_working_days($pdo, $start_date, $end_date, $weekly_holidays);
+                }
+            }
+            $prefill_total = (int) $ewd_row['total_working_days'];
+            $prefill_is_manual = ($auto_total === null || $prefill_total !== $auto_total);
+        }
+    }
+    if ($prefill_total === null && $auto_total !== null) {
+        $prefill_total = $auto_total;
+        $prefill_is_manual = false;
     }
     ?>
     <div class="card-custom">
@@ -176,6 +248,7 @@ $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status
             <i class="fa-solid fa-circle-info"></i>
             Total Working Days অটো ক্যালকুলেট হয় — Branch এর Weekly Holiday (<?php echo wdv(implode(', ', $weekly_holidays) ?: 'সেট করা নেই'); ?>)
             এবং <a href="index.php?page=academic_calendar" class="fw-bold">Academic Module &gt; Academic Calendar</a> এ যোগ করা ছুটির দিনগুলো বাদ দিয়ে।
+            চাইলে Start/End Date ছাড়াই সরাসরি <strong>Total Working Days</strong> ম্যানুয়ালি লিখে বা এডিট করেও সেভ করা যাবে।
         </div>
 
         <!-- এই ফর্মটা GET - শুধু প্রথমবার পেজ ওপেন/এডিট লিংক থেকে prefill করার জন্য।
@@ -220,21 +293,23 @@ $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status
             </div>
 
             <div class="row mb-3 align-items-center">
-                <label class="col-sm-3 col-form-label fw-bold text-end">Class Start Date <span class="text-danger">*</span></label>
-                <div class="col-sm-6"><input type="date" name="start_date" id="wd_start_date" class="form-control" value="<?php echo wdv($start_date); ?>" required></div>
+                <label class="col-sm-3 col-form-label fw-bold text-end" for="wd_start_date">Class Start Date <small class="text-muted fw-normal">(Optional)</small></label>
+                <div class="col-sm-6"><input type="date" name="start_date" id="wd_start_date" class="form-control" value="<?php echo wdv($start_date); ?>"></div>
             </div>
 
             <div class="row mb-3 align-items-center">
-                <label class="col-sm-3 col-form-label fw-bold text-end">Class End Date <span class="text-danger">*</span></label>
-                <div class="col-sm-6"><input type="date" name="end_date" id="wd_end_date" class="form-control" value="<?php echo wdv($end_date); ?>" required></div>
+                <label class="col-sm-3 col-form-label fw-bold text-end" for="wd_end_date">Class End Date <small class="text-muted fw-normal">(Optional)</small></label>
+                <div class="col-sm-6"><input type="date" name="end_date" id="wd_end_date" class="form-control" value="<?php echo wdv($end_date); ?>"></div>
             </div>
 
             <div class="row mb-4 align-items-center">
-                <label class="col-sm-3 col-form-label fw-bold text-end">Total Working Days <span class="text-danger">*</span></label>
+                <label class="col-sm-3 col-form-label fw-bold text-end" for="wd_total_input">Total Working Days <span class="text-danger">*</span></label>
                 <div class="col-sm-6">
-                    <input type="text" id="wd_total_display" class="form-control fw-bold" value="<?php echo $preview_total === null ? '—' : $preview_total . ' Days'; ?>" readonly style="background:#eef2ff;">
+                    <input type="number" name="total_working_days" id="wd_total_input" class="form-control fw-bold" min="0" step="1" placeholder="যেমন: 97 (অটো বা ম্যানুয়াল)" value="<?php echo $prefill_total !== null ? (int) $prefill_total : ''; ?>" style="background:#eef2ff;">
                 </div>
-                <div class="col-sm-3"><span class="text-muted small">Auto Calculated</span></div>
+                <div class="col-sm-3">
+                    <span id="wd_mode_badge" class="badge <?php echo $prefill_is_manual ? 'bg-warning text-dark' : 'bg-info text-dark'; ?>"><?php echo $prefill_is_manual ? 'Manual Override' : 'Auto Calculated'; ?></span>
+                </div>
             </div>
         </form>
 
@@ -245,11 +320,12 @@ $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status
             <span id="wd_hidden_classes"><?php foreach ($sel_class as $cid): ?><input type="hidden" name="class_id[]" value="<?php echo $cid; ?>"><?php endforeach; ?></span>
             <input type="hidden" name="start_date" id="wd_hidden_start" value="<?php echo wdv($start_date); ?>">
             <input type="hidden" name="end_date" id="wd_hidden_end" value="<?php echo wdv($end_date); ?>">
+            <input type="hidden" name="total_working_days" id="wd_hidden_total" value="<?php echo $prefill_total !== null ? (int) $prefill_total : ''; ?>">
 
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
-                    <button type="submit" name="save_working_days" id="wd_save_btn" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;border-color:#1e3a8a;" <?php echo (!$sel_term || !$sel_class || $preview_total === null) ? 'disabled' : ''; ?>>Create</button>
+                    <button type="submit" name="save_working_days" id="wd_save_btn" class="btn btn-primary px-4 fw-bold" style="background-color:#1e3a8a;border-color:#1e3a8a;" <?php echo (!$sel_term || !$sel_class || $prefill_total === null) ? 'disabled' : ''; ?>>Save</button>
                     <a href="index.php?page=result_working_days" class="btn btn-danger px-4 fw-bold ms-2">Cancel</a>
                 </div>
             </div>
@@ -323,11 +399,17 @@ $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status
                             <td><?php echo $srl++; ?></td>
                             <td><?php echo wdv($row['term_name']); ?></td>
                             <td><?php echo wdv($row['class_name']); ?></td>
-                            <td><?php echo wdv($row['start_date']); ?></td>
-                            <td><?php echo wdv($row['end_date']); ?></td>
+                            <td><?php echo !empty($row['start_date']) ? wdv($row['start_date']) : '—'; ?></td>
+                            <td><?php echo !empty($row['end_date']) ? wdv($row['end_date']) : '—'; ?></td>
                             <td><span class="badge bg-primary"><?php echo (int) $row['total_working_days']; ?> Days</span></td>
                             <td class="text-nowrap">
-                                <a href="index.php?page=result_working_days&view=add&term_id=<?php echo (int) $row['term_id']; ?>&class_id[]=<?php echo (int) $row['class_id']; ?>&start_date=<?php echo wdv($row['start_date']); ?>&end_date=<?php echo wdv($row['end_date']); ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
+                                <?php
+                                $edit_url = 'index.php?page=result_working_days&view=add&term_id=' . (int) $row['term_id'] . '&class_id[]=' . (int) $row['class_id'];
+                                if (!empty($row['start_date']) && !empty($row['end_date'])) {
+                                    $edit_url .= '&start_date=' . urlencode((string) $row['start_date']) . '&end_date=' . urlencode((string) $row['end_date']);
+                                }
+                                ?>
+                                <a href="<?php echo wdv($edit_url); ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
                                 <form method="POST" action="index.php?page=result_working_days" class="d-inline" onsubmit="return confirm('মুছে ফেলবেন?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo $csrf; ?>">
                                     <input type="hidden" name="id" value="<?php echo (int) $row['id']; ?>">
@@ -350,36 +432,55 @@ $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status
 </style>
 
 <script>
-// "সব ক্লাস সিলেক্ট করুন" চেকবক্স চাপলে সব ক্লাস চেকবক্স টিক/আনটিক হবে এবং AJAX দিয়ে Total Working Days রিক্যালকুলেট হবে (পেজ রিলোড ছাড়াই)
+// "সব ক্লাস সিলেক্ট করুন" চেকবক্স চাপলে সব ক্লাস চেকবক্স টিক/আনটিক হবে এবং সিঙ্ক/প্রিভিউ আপডেট হবে
 function wdToggleAllClasses(master) {
     document.querySelectorAll('.wd-class-chk').forEach(function (chk) { chk.checked = master.checked; });
-    wdLoadPreview();
+    wdLoadPreview('selection');
 }
 
 (function () {
-    var elTerm  = document.getElementById('wd_term');
-    var elStart = document.getElementById('wd_start_date');
-    var elEnd   = document.getElementById('wd_end_date');
-    var elTotal = document.getElementById('wd_total_display');
+    var elTerm    = document.getElementById('wd_term');
+    var elStart   = document.getElementById('wd_start_date');
+    var elEnd     = document.getElementById('wd_end_date');
+    var elTotal   = document.getElementById('wd_total_input');
+    var elBadge   = document.getElementById('wd_mode_badge');
     var elSaveBtn = document.getElementById('wd_save_btn');
+    var elSaveForm = document.getElementById('wdSaveForm');
 
     var hTerm    = document.getElementById('wd_hidden_term');
     var hClasses = document.getElementById('wd_hidden_classes');
     var hStart   = document.getElementById('wd_hidden_start');
     var hEnd     = document.getElementById('wd_hidden_end');
+    var hTotal   = document.getElementById('wd_hidden_total');
 
     if (!elTerm) return; // "list" view এ এই ফর্ম নেই
 
-    window.wdLoadPreview = function () {
+    var isManualOverride = <?php echo $prefill_is_manual ? 'true' : 'false'; ?>;
+
+    function setModeBadge(isManual) {
+        if (!elBadge) return;
+        if (isManual) {
+            elBadge.textContent = 'Manual Override';
+            elBadge.className = 'badge bg-warning text-dark';
+        } else {
+            elBadge.textContent = 'Auto Calculated';
+            elBadge.className = 'badge bg-info text-dark';
+        }
+    }
+
+    function syncHiddenAndSaveState() {
         var termId   = elTerm.value;
         var classIds = Array.prototype.map.call(document.querySelectorAll('.wd-class-chk:checked'), function (c) { return c.value; });
         var start    = elStart.value;
         var end      = elEnd.value;
+        var rawTotal = elTotal ? elTotal.value.trim() : '';
 
-        // POST ফর্মের hidden field গুলো সবসময় বর্তমান সিলেকশনের সাথে সিঙ্ক রাখা হচ্ছে
         hTerm.value = termId;
         hStart.value = start;
         hEnd.value = end;
+        if (hTotal) {
+            hTotal.value = rawTotal;
+        }
         hClasses.innerHTML = '';
         classIds.forEach(function (cid) {
             var inp = document.createElement('input');
@@ -387,9 +488,44 @@ function wdToggleAllClasses(master) {
             hClasses.appendChild(inp);
         });
 
-        if (termId == '0' || !classIds.length || !start || !end) {
-            elTotal.value = '—';
-            elSaveBtn.disabled = true;
+        var hasValidTotal = /^\d+$/.test(rawTotal);
+        var hasSingleDate = ((start !== '' && end === '') || (start === '' && end !== ''));
+        var hasInvalidDateRange = (start !== '' && end !== '' && end < start);
+        elSaveBtn.disabled = (termId === '0' || !classIds.length || !hasValidTotal || hasSingleDate || hasInvalidDateRange);
+    }
+
+    window.wdLoadPreview = function (trigger) {
+        var termId   = elTerm.value;
+        var classIds = Array.prototype.map.call(document.querySelectorAll('.wd-class-chk:checked'), function (c) { return c.value; });
+        var start    = elStart.value;
+        var end      = elEnd.value;
+        var isDateTrigger = (trigger === 'date');
+
+        if (isDateTrigger && start !== '' && end !== '' && end >= start) {
+            isManualOverride = false;
+        }
+
+        syncHiddenAndSaveState();
+
+        // Start/End তারিখ ফাঁকা থাকলে অথবা Manual Override চালু থাকলে টার্ম/ক্লাস বদলালেও ম্যানুয়াল মান অক্ষুণ্ণ রাখা হয়
+        if (!start || !end) {
+            if (isDateTrigger && isManualOverride) {
+                setModeBadge(true);
+            }
+            return;
+        }
+        if (end < start) {
+            if (!isManualOverride && elTotal) {
+                elTotal.value = '';
+                syncHiddenAndSaveState();
+            }
+            return;
+        }
+        if (!isDateTrigger && isManualOverride) {
+            setModeBadge(true);
+            return;
+        }
+        if (termId === '0' || !classIds.length) {
             return;
         }
 
@@ -404,24 +540,47 @@ function wdToggleAllClasses(master) {
             .then(function (r) { return r.json(); })
             .then(function (data) {
                 if (!data.success || !data.valid) {
-                    elTotal.value = '—';
-                    elSaveBtn.disabled = true;
+                    if (!isManualOverride && elTotal) {
+                        elTotal.value = '';
+                    }
+                    syncHiddenAndSaveState();
                     return;
                 }
-                elTotal.value = data.total + ' Days';
-                elSaveBtn.disabled = false;
+                if (elTotal) {
+                    elTotal.value = String(data.total);
+                }
+                isManualOverride = false;
+                setModeBadge(false);
+                syncHiddenAndSaveState();
             })
             .catch(function () {
-                elTotal.value = '—';
-                elSaveBtn.disabled = true;
+                syncHiddenAndSaveState();
             });
     };
 
-    elTerm.addEventListener('change', wdLoadPreview);
-    elStart.addEventListener('change', wdLoadPreview);
-    elEnd.addEventListener('change', wdLoadPreview);
+    elTerm.addEventListener('change', function () { wdLoadPreview('selection'); });
+    elStart.addEventListener('change', function () { wdLoadPreview('date'); });
+    elEnd.addEventListener('change', function () { wdLoadPreview('date'); });
     document.querySelectorAll('.wd-class-chk').forEach(function (chk) {
-        chk.addEventListener('change', wdLoadPreview);
+        chk.addEventListener('change', function () { wdLoadPreview('selection'); });
     });
+    if (elTotal) {
+        elTotal.addEventListener('input', function () {
+            isManualOverride = true;
+            setModeBadge(true);
+            syncHiddenAndSaveState();
+        });
+        elTotal.addEventListener('change', function () {
+            isManualOverride = true;
+            setModeBadge(true);
+            syncHiddenAndSaveState();
+        });
+    }
+    if (elSaveForm) {
+        elSaveForm.addEventListener('submit', syncHiddenAndSaveState);
+    }
+
+    setModeBadge(isManualOverride);
+    syncHiddenAndSaveState();
 })();
 </script>

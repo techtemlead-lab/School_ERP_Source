@@ -387,7 +387,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                     </ul>
                 </li>
                 <?php endif; ?>
-                <?php if (sb_any_ok($pdo, ['result_marks_entry_subject', 'result_marks_entry_exam', 'result_view_marks', 'result_formative_entry', 'result_formative_report', 'result_marks_pending'])): ?>
+                <?php if (sb_any_ok($pdo, ['result_marks_entry_subject', 'result_marks_entry_exam', 'result_view_marks', 'result_formative_entry', 'result_term_attendance_summary', 'result_formative_report', 'result_marks_pending'])): ?>
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#resultMarksEntrySubmenu" aria-expanded="false" title="Marks Entry">
                         <span>Marks Entry</span>
@@ -398,6 +398,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                         <?php if (sb_page_ok($pdo, 'result_marks_entry_exam')): ?><li><a href="index.php?page=result_marks_entry_exam">Marks Entry (Exam)</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_view_marks')): ?><li><a href="index.php?page=result_view_marks">View Marks</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_formative_entry')): ?><li><a href="index.php?page=result_formative_entry">Formative / Class Test Entry</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_term_attendance_summary')): ?><li><a href="index.php?page=result_term_attendance_summary">Term Attendance Summary</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_formative_report')): ?><li><a href="index.php?page=result_formative_report">Formative / Class Test Report</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_marks_pending')): ?><li><a href="index.php?page=result_marks_pending">Marks Entry Pending Status</a></li><?php endif; ?>
                     </ul>

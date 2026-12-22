@@ -143,13 +143,14 @@ function pr_compute_student_transcript(PDO $pdo, array $student, int $session_id
     $class_id   = (int) ($student['class_id'] ?? 0);
     $student_id = (int) ($student['id'] ?? 0);
     $group_id   = (int) ($student['group_id'] ?? 0);
+    $att        = rc_resolve_student_attendance($pdo, $student_id, $term_id, $class_id);
 
     $defs_orig = rc_get_subject_defs($pdo, $class_id, $term_id, $part_id, $group_id);
     if (!$defs_orig) {
         return [
             'gpa' => 0.00, 'gl' => 'F', 'fail' => true, 'obtained_total' => 0.0, 'full_total' => 0.0,
             'percentage' => 0.0, 'subject_rows' => [], 'grade_bands' => $grade_bands,
-            'has_subjects' => false, 'arabic' => null,
+            'has_subjects' => false, 'arabic' => null, 'attendance' => $att,
         ];
     }
 
@@ -207,6 +208,7 @@ function pr_compute_student_transcript(PDO $pdo, array $student, int $session_id
         'grade_bands'    => $grade_bands,
         'has_subjects'   => !empty($computed['subject_rows']),
         'arabic'         => $computed['arabic'] ?? null,
+        'attendance'     => $att,
     ];
 }
 

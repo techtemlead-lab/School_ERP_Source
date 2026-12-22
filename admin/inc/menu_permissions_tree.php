@@ -181,6 +181,7 @@ return [
                 ['key'=>'result_marks_entry_exam','label'=>'Marks Entry (Exam)'],
                 ['key'=>'result_view_marks','label'=>'View Marks'],
                 ['key'=>'result_formative_entry','label'=>'Formative / Class Test Entry'],
+                ['key'=>'result_term_attendance_summary','label'=>'Term Attendance Summary'],
                 ['key'=>'result_formative_report','label'=>'Formative / Class Test Report'],
                 ['key'=>'result_marks_pending','label'=>'Marks Entry Pending Status'],
             ]],

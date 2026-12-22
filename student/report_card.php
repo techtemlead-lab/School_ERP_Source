@@ -64,6 +64,7 @@ $overall_gl = 'F';
 $any_fail = false;
 $total_obtained = 0.0;
 $total_full = 0.0;
+$computed = [];
 
 if ($table_ready && $sel_term > 0 && !empty($eligibility['eligible'])) {
     try {
@@ -175,6 +176,35 @@ $official_view = !empty($_GET['official']) && (string) $_GET['official'] === '1'
             $student = $sp_saved_student;
             ?>
         <?php else: ?>
+            <?php
+            $sp_rc_show_pow = true;
+            $sp_rc_show_attend = true;
+            $sp_rc_show_absent = true;
+            try {
+                $sp_rc_has_settings = false;
+                $sp_driver = strtolower((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+                if ($sp_driver === 'sqlite') {
+                    $sp_rc_has_settings = (bool) $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='exam_result_settings'")->fetchColumn();
+                } else {
+                    $sp_rc_has_settings = (bool) $pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch();
+                }
+                if ($sp_rc_has_settings) {
+                    rc_ensure_result_settings_schema($pdo);
+                    $sp_rc_set = $pdo->query("SELECT show_powered_by, show_working_days_attend_absent, show_absent_count FROM exam_result_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
+                    if ($sp_rc_set) {
+                        if (isset($sp_rc_set['show_powered_by'])) { $sp_rc_show_pow = ((int) $sp_rc_set['show_powered_by'] === 1); }
+                        if (isset($sp_rc_set['show_working_days_attend_absent'])) { $sp_rc_show_attend = ((int) $sp_rc_set['show_working_days_attend_absent'] === 1); }
+                        if (isset($sp_rc_set['show_absent_count'])) { $sp_rc_show_absent = ((int) $sp_rc_set['show_absent_count'] === 1); }
+                    }
+                }
+            } catch (Throwable $e) {}
+            $att = $computed['attendance'] ?? ['working_days' => 0, 'present_days' => 0, 'absent_days' => 0, 'percentage' => 0.0];
+            $att_wd = (int) ($att['working_days'] ?? 0);
+            $att_pr = (int) ($att['present_days'] ?? 0);
+            $att_ab = (int) ($att['absent_days'] ?? 0);
+            $att_pct = isset($att['percentage']) ? (float) $att['percentage'] : ($att_wd > 0 ? round(($att_pr / $att_wd) * 100, 1) : 0.0);
+            $att_pct_str = $att_wd > 0 ? (rtrim(rtrim(number_format($att_pct, 1), '0'), '.') . '%') : '0%';
+            ?>
             <div class="alert alert-light border d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 px-3 mb-3 no-print">
                 <div class="small text-muted">
                     <i class="fa-solid fa-certificate text-success me-1"></i>
@@ -190,6 +220,16 @@ $official_view = !empty($_GET['official']) && (string) $_GET['official'] === '1'
                 <div class="col-md-3"><div class="p-2 border rounded bg-light"><small class="text-muted d-block">Grade</small><span class="badge bg-<?php echo $any_fail ? 'danger' : 'success'; ?>"><?php echo src_rc_e($overall_gl); ?></span></div></div>
                 <div class="col-md-3"><div class="p-2 border rounded bg-light"><small class="text-muted d-block">Status</small><span class="badge bg-<?php echo $any_fail ? 'danger' : 'success'; ?>"><?php echo $any_fail ? 'Failed' : 'Passed'; ?></span></div></div>
             </div>
+            <?php if ($sp_rc_show_attend): ?>
+            <div class="row g-2 mb-3">
+                <div class="col-6 col-md-<?php echo $sp_rc_show_absent ? '3' : '4'; ?>"><div class="p-2 border rounded bg-white"><small class="text-muted d-block">Total Working Day</small><strong><?php echo $att_wd; ?></strong></div></div>
+                <div class="col-6 col-md-<?php echo $sp_rc_show_absent ? '3' : '4'; ?>"><div class="p-2 border rounded bg-white"><small class="text-muted d-block">Total Present</small><strong class="text-success"><?php echo $att_pr; ?></strong></div></div>
+                <?php if ($sp_rc_show_absent): ?>
+                <div class="col-6 col-md-3"><div class="p-2 border rounded bg-white"><small class="text-muted d-block">Total Absent</small><strong class="text-danger"><?php echo $att_ab; ?></strong></div></div>
+                <?php endif; ?>
+                <div class="col-6 col-md-<?php echo $sp_rc_show_absent ? '3' : '4'; ?>"><div class="p-2 border rounded bg-white"><small class="text-muted d-block">Attendance Percentage</small><strong><?php echo src_rc_e($att_pct_str); ?></strong></div></div>
+            </div>
+            <?php endif; ?>
             <div class="table-responsive">
                 <table class="table table-sm table-bordered align-middle">
                     <thead class="table-light">
@@ -213,14 +253,6 @@ $official_view = !empty($_GET['official']) && (string) $_GET['official'] === '1'
                 </table>
             </div>
             <?php
-            $sp_rc_show_pow = true;
-            try {
-                if ($pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch()) {
-                    rc_ensure_result_settings_schema($pdo);
-                    $sp_pow_val = $pdo->query("SELECT show_powered_by FROM exam_result_settings WHERE id = 1")->fetchColumn();
-                    if ($sp_pow_val !== false) { $sp_rc_show_pow = ((int) $sp_pow_val === 1); }
-                }
-            } catch (Throwable $e) {}
             echo erp_render_powered_by_block([
                 'surface'     => 'report_card',
                 'school_pref' => $sp_rc_show_pow,

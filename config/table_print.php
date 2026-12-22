@@ -380,6 +380,7 @@ if (!function_exists('tprint_auto_pages')) {
             'result_assign_exams'           => ['title' => 'Assigned Exams',                  'orient' => 'landscape'],
             'result_assign_subject_teacher' => ['title' => 'Subject Teacher Assignments',     'orient' => 'landscape'],
             'result_working_days'           => ['title' => 'Working Days',                    'orient' => 'portrait'],
+            'result_term_attendance_summary'=> ['title' => 'Term Attendance Summary',         'orient' => 'portrait'],
             'result_exam_fee_collection'    => ['title' => 'Exam Fee Online Payments',        'orient' => 'landscape'],
             'result_subject_analysis'       => ['title' => 'Subject-wise Performance Analysis','orient' => 'landscape'],
             'result_student_progress'       => ['title' => 'Student Progress Tracking',       'orient' => 'landscape'],
