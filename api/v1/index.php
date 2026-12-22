@@ -300,6 +300,14 @@ switch ($key) {
         CommunicationController::sendMessage($pdo);
     case 'POST comm/assign-teacher':
         CommunicationController::assignTeacher($pdo);
+    case 'POST comm/groups':
+        CommunicationController::createGroup($pdo);
+    case 'POST comm/react':
+        CommunicationController::toggleReaction($pdo);
+    case 'POST comm/delete-message':
+        CommunicationController::deleteMessage($pdo);
+    case 'POST comm/read':
+        CommunicationController::markRead($pdo);
 
     default:
         api_err('API endpoint খুঁজে পাওয়া যায়নি।', 404, 'ENDPOINT_NOT_FOUND');
