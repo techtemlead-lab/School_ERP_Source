@@ -336,24 +336,61 @@ function mbApplyColPreset(containerId, keys, autoSubmit) {
         }
     }
 
-    // exam_assign_subjects থেকে Full Marks এবং Pass Marks লোড
+    // exam_assign_subjects থেকে Full Marks এবং Pass Marks লোড (part_id না থাকলে Subject-level Full/Pass Mark)
     $full_marks = $subject_full_marks;
     $pass_marks = null;
+    $mb_hide_oral = false;
+    if (!empty($g['term_id']) && !empty($g['class_id'])) {
+        require_once __DIR__ . '/../config/report_card_helpers.php';
+        rc_ensure_assign_pass_mark_column($pdo);
+        try {
+            $or_sql = "SELECT eas.part_id, p.part_name, COALESCE(p.part_short_name, '') AS part_short_name
+                       FROM exam_assign_subjects eas
+                       INNER JOIN exam_parts p ON p.id = eas.part_id AND p.status = 'Active'
+                       WHERE eas.class_id = ? AND eas.term_id = ? AND eas.status = 'Active' AND eas.full_mark_exam > 0";
+            $or_params = [(int) $g['class_id'], (int) $g['term_id']];
+            if (!empty($g['subject_id'])) {
+                $or_sql .= ' AND eas.subject_id = ?';
+                $or_params[] = (int) $g['subject_id'];
+            }
+            $or_st = $pdo->prepare($or_sql);
+            $or_st->execute($or_params);
+            $has_oral_bs = false;
+            foreach ($or_st->fetchAll(PDO::FETCH_ASSOC) as $or_r) {
+                if (rc_match_component_key((string) ($or_r['part_name'] ?? ''), (string) ($or_r['part_short_name'] ?? '')) === 'oral') {
+                    $has_oral_bs = true;
+                    break;
+                }
+            }
+            $mb_hide_oral = !$has_oral_bs;
+        } catch (Throwable $e) {}
+    }
     if (!empty($g['term_id']) && !empty($g['subject_id'])) {
         try {
-            $fm_stmt = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND part_id = ? AND subject_id = ? AND status = 'Active' AND full_mark_exam > 0 LIMIT 1");
-            $fm_stmt->execute([$g['class_id'], $g['term_id'], (int) ($g['part_id'] ?? 0), $g['subject_id']]);
-            $fm_row = $fm_stmt->fetch(PDO::FETCH_ASSOC);
-            if (!$fm_row && empty($g['part_id'])) {
-                $fm_stmt2 = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND subject_id = ? AND status = 'Active' AND full_mark_exam > 0 LIMIT 1");
+            $sel_pid_bs = (int) ($g['part_id'] ?? 0);
+            if ($sel_pid_bs > 0) {
+                $fm_stmt = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND part_id = ? AND subject_id = ? AND status = 'Active' AND full_mark_exam > 0 LIMIT 1");
+                $fm_stmt->execute([$g['class_id'], $g['term_id'], $sel_pid_bs, $g['subject_id']]);
+                $fm_row = $fm_stmt->fetch(PDO::FETCH_ASSOC);
+                if ($fm_row) {
+                    $cand_fm = ($fm_row['full_mark_exam'] ?? null) ?: ($fm_row['full_mark_subject'] ?? null);
+                    if ($cand_fm !== null) { $full_marks = (float) $cand_fm; }
+                    if (isset($fm_row['pass_mark_exam']) && $fm_row['pass_mark_exam'] !== null && (float) $fm_row['pass_mark_exam'] > 0) {
+                        $pass_marks = (float) $fm_row['pass_mark_exam'];
+                    } elseif (isset($fm_row['pass_mark_subject']) && $fm_row['pass_mark_subject'] !== null) {
+                        $pass_marks = (float) $fm_row['pass_mark_subject'];
+                    }
+                }
+            } else {
+                $fm_stmt2 = $pdo->prepare("SELECT MAX(full_mark_subject) AS full_mark_subject, MAX(pass_mark_subject) AS pass_mark_subject, SUM(full_mark_exam) AS sum_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND subject_id = ? AND status = 'Active' AND full_mark_exam > 0");
                 $fm_stmt2->execute([$g['class_id'], $g['term_id'], $g['subject_id']]);
                 $fm_row = $fm_stmt2->fetch(PDO::FETCH_ASSOC);
-            }
-            if ($fm_row) {
-                $cand_fm = ($fm_row['full_mark_exam'] ?? null) ?: ($fm_row['full_mark_subject'] ?? null);
-                if ($cand_fm !== null) { $full_marks = (float) $cand_fm; }
-                if (isset($fm_row['pass_mark_exam']) && $fm_row['pass_mark_exam'] !== null) {
-                    $pass_marks = (float) $fm_row['pass_mark_exam'];
+                if ($fm_row && ((float) ($fm_row['full_mark_subject'] ?? 0) > 0 || (float) ($fm_row['sum_exam'] ?? 0) > 0)) {
+                    $cand_fm = ((float) ($fm_row['full_mark_subject'] ?? 0) > 0) ? (float) $fm_row['full_mark_subject'] : (float) $fm_row['sum_exam'];
+                    $full_marks = $cand_fm;
+                    if ($fm_row['pass_mark_subject'] !== null && $fm_row['pass_mark_subject'] !== '') {
+                        $pass_marks = (float) $fm_row['pass_mark_subject'];
+                    }
                 }
             }
         } catch (Throwable $e) {
@@ -475,6 +512,7 @@ function mbApplyColPreset(containerId, keys, autoSubmit) {
         'show_powered_by' => ($opt_pow === 1),
         'custom_columns'  => $opt_cols,
         'custom_catalog'  => $mb_out_catalog,
+        'hide_oral'       => $mb_hide_oral,
     ]); ?>
 
 <?php else: ?>

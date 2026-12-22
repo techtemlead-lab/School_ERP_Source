@@ -23,6 +23,7 @@ erp_portal_require_role($pdo, $result_ajax_role, 'result_marks_entry_subject');
 require_once __DIR__ . '/../../config/subject_rank.php'; subject_rank_ensure($pdo);
 require_once __DIR__ . '/../../config/branch_scope.php';
 require_once __DIR__ . '/../../config/permissions.php';
+require_once __DIR__ . '/../../config/report_card_helpers.php';
 require_once __DIR__ . '/../../config/exam_att_grid.php';
 
 
@@ -134,6 +135,34 @@ if ($action === 'subjects') {
         $result[] = ['id' => (int) $s['id'], 'name' => $s['subject_name']];
     }
     echo json_encode(['success' => true, 'subjects' => $result], JSON_UNESCAPED_UNICODE);
+    exit();
+}
+
+// -----------------------------------------------------------
+// action=parts - Class + Term (+ Subject) অনুযায়ী শুধুমাত্র অ্যাসাইন করা Exam Part লিস্ট
+// (Oral অ্যাসাইন না থাকলে হাইড, ম্যানুয়াল Monthly হাইড)
+// -----------------------------------------------------------
+if ($action === 'parts') {
+    header('Content-Type: application/json; charset=utf-8');
+    $class_id   = (int) ($_GET['class_id'] ?? 0);
+    $term_id    = (int) ($_GET['term_id'] ?? 0);
+    $subject_id = (int) ($_GET['subject_id'] ?? 0);
+
+    $cur_sess = $pdo->query("SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetchColumn();
+    $sess_id = $cur_sess ? (int) $cur_sess : 0;
+
+    $parts_raw = [];
+    if ($sess_id > 0) {
+        $pst = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name FROM exam_parts WHERE session_id=? AND status='Active' ORDER BY rank ASC, id ASC");
+        $pst->execute([$sess_id]);
+        $parts_raw = $pst->fetchAll(PDO::FETCH_ASSOC);
+    }
+    $filtered = rc_filter_assignable_parts($pdo, $parts_raw, $term_id, $class_id, $subject_id, ($class_id > 0 && $term_id > 0));
+    $out = [];
+    foreach ($filtered as $p) {
+        $out[] = ['id' => (int) $p['id'], 'name' => (string) $p['part_name']];
+    }
+    echo json_encode(['success' => true, 'parts' => $out], JSON_UNESCAPED_UNICODE);
     exit();
 }
 
@@ -276,14 +305,18 @@ if ($action === 'table') {
 
         if ($sel_part === 0) {
             $ap_stmt = $pdo->prepare(
-                "SELECT eas.part_id, p.part_name, eas.full_mark_exam
+                "SELECT eas.part_id, p.part_name, COALESCE(p.part_short_name, '') AS part_short_name, eas.full_mark_exam
                  FROM exam_assign_subjects eas
                  INNER JOIN exam_parts p ON p.id = eas.part_id AND p.status = 'Active'
                  WHERE eas.class_id=? AND eas.term_id=? AND eas.subject_id=? AND eas.status='Active' AND eas.full_mark_exam > 0
                  ORDER BY p.rank ASC, p.id ASC"
             );
             $ap_stmt->execute([$sel_class, $sel_term, $sel_subject]);
-            $mp_assigned_parts = $ap_stmt->fetchAll(PDO::FETCH_ASSOC);
+            $is_monthly_sel = rc_term_is_monthly($pdo, $sel_term);
+            $mp_assigned_parts = array_values(array_filter(
+                $ap_stmt->fetchAll(PDO::FETCH_ASSOC),
+                static fn($r) => $is_monthly_sel || rc_match_component_key((string) ($r['part_name'] ?? ''), (string) ($r['part_short_name'] ?? '')) !== 'monthly'
+            ));
             if (!$mp_assigned_parts) {
                 $assign_missing = true;
             } else {

@@ -3,6 +3,8 @@
 // Unified (Class + Exam Term) multi-part matrix: auto-detects active Exam Parts
 // (Written, Oral, Formative, MCQ, etc.) and lets admins toggle parts & edit all
 // Full/Pass marks in a single clean table.
+require_once __DIR__ . '/../config/report_card_helpers.php';
+
 $ae_err = $_SESSION['ae_err'] ?? '';
 $ae_msg = $_SESSION['ae_msg'] ?? '';
 unset($_SESSION['ae_err'], $_SESSION['ae_msg']);
@@ -19,6 +21,7 @@ $pdo->exec(
         part_id INT NOT NULL,
         subject_id INT NOT NULL,
         full_mark_subject DECIMAL(6,2) NOT NULL DEFAULT 100,
+        pass_mark_subject DECIMAL(6,2) NULL DEFAULT NULL,
         mark_for_term_percent DECIMAL(6,2) NOT NULL DEFAULT 100,
         full_mark_exam DECIMAL(6,2) NOT NULL DEFAULT 100,
         pass_mark_exam DECIMAL(6,2) NOT NULL DEFAULT 33,
@@ -30,14 +33,19 @@ $pdo->exec(
         KEY idx_class (class_id), KEY idx_session (session_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
+rc_ensure_assign_pass_mark_column($pdo);
 
 $current_session = $pdo->query("SELECT * FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
 $current_session_id = $current_session ? (int) $current_session['id'] : 0;
 
-function aev($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
-function ae_fmt_num($v): string {
-    $n = (float) $v;
-    return rtrim(rtrim(number_format($n, 2, '.', ''), '0'), '.');
+if (!function_exists('aev')) {
+    function aev($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+}
+if (!function_exists('ae_fmt_num')) {
+    function ae_fmt_num($v): string {
+        $n = (float) $v;
+        return rtrim(rtrim(number_format($n, 2, '.', ''), '0'), '.');
+    }
 }
 
 // -----------------------------------------------------------
@@ -55,12 +63,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $term_id  = (int) ($_POST['term_id'] ?? 0);
         $subject_ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['subject_id'] ?? [])))));
 
-        $sess_part_stmt = $pdo->prepare("SELECT id FROM exam_parts WHERE session_id=? AND status='Active'");
+        $sess_part_stmt = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name FROM exam_parts WHERE session_id=? AND status='Active'");
         $sess_part_stmt->execute([$current_session_id]);
-        $all_sess_part_ids = array_map('intval', $sess_part_stmt->fetchAll(PDO::FETCH_COLUMN));
+        $all_sess_parts = $sess_part_stmt->fetchAll(PDO::FETCH_ASSOC);
+        $all_sess_part_ids = array_map(static fn($r) => (int) $r['id'], $all_sess_parts);
+        $part_key_map = [];
+        foreach ($all_sess_parts as $sp) {
+            $part_key_map[(int) $sp['id']] = rc_match_component_key((string) ($sp['part_name'] ?? ''), (string) ($sp['part_short_name'] ?? ''));
+        }
+        $assignable_parts = rc_filter_assignable_parts($pdo, $all_sess_parts, $term_id);
+        $assignable_part_ids = array_map(static fn($r) => (int) $r['id'], $assignable_parts);
 
         $posted_parts = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['active_parts'] ?? [])))));
-        $active_parts = array_values(array_intersect($posted_parts, $all_sess_part_ids));
+        $active_parts = array_values(array_intersect($posted_parts, $assignable_part_ids));
 
         if ($class_id <= 0 || $term_id <= 0 || !$subject_ids) {
             $_SESSION['ae_err'] = 'Class এবং Exam Term সিলেক্ট করুন এবং অন্তত একটা Subject থাকতে হবে।';
@@ -73,11 +88,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             exit();
         }
 
-        // Server-side total check across all checked parts
+        // Server-side total & Pass Mark check across all checked parts
         $nm_stmt = $pdo->prepare("SELECT subject_name FROM academic_subjects WHERE id=?");
         $over = [];
+        $bad_pass = [];
         foreach ($subject_ids as $sid0) {
             $fms = round((float) ($_POST['full_mark_subject'][$sid0] ?? 100), 2);
+            $pms_raw = trim((string) ($_POST['pass_mark_subject'][$sid0] ?? ''));
+            $pms = ($pms_raw !== '' && is_numeric($pms_raw)) ? round((float) $pms_raw, 2) : 0.0;
+            if ($pms < 0 || $pms > $fms + 0.0001) {
+                $nm_stmt->execute([$sid0]);
+                $bad_pass[] = ($nm_stmt->fetchColumn() ?: "#$sid0") . ": Pass Mark " . ae_fmt_num($pms) . " (0 থেকে Full Mark " . ae_fmt_num($fms) . "-এর মধ্যে হতে হবে)";
+            }
             $sum = 0.0;
             foreach ($active_parts as $pid0) {
                 $val = round((float) ($_POST['part_full'][$sid0][$pid0] ?? 0), 2);
@@ -89,6 +111,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $nm_stmt->execute([$sid0]);
                 $over[] = ($nm_stmt->fetchColumn() ?: "#$sid0") . ": মোট " . ae_fmt_num($sum) . " (Full Mark " . ae_fmt_num($fms) . "-এর বেশি)";
             }
+        }
+        if ($bad_pass) {
+            $_SESSION['ae_err'] = 'সেভ হয়নি — সঠিক Pass Mark দিন: ' . implode(' | ', $bad_pass);
+            header('Location: index.php?page=result_assign_exams&view=add&class_id=' . $class_id . '&term_id=' . $term_id);
+            exit();
         }
         if ($over) {
             $_SESSION['ae_err'] = 'সেভ হয়নি — Full Mark-এর চেয়ে বেশি নম্বর দেওয়া যাবে না: ' . implode(' | ', $over);
@@ -109,12 +136,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $up_stmt = $pdo->prepare(
                 "INSERT INTO exam_assign_subjects
-                    (session_id, class_id, term_id, part_id, subject_id, full_mark_subject, mark_for_term_percent, full_mark_exam, pass_mark_exam, pass_individual, fail_on_absent, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')
+                    (session_id, class_id, term_id, part_id, subject_id, full_mark_subject, pass_mark_subject, mark_for_term_percent, full_mark_exam, pass_mark_exam, pass_individual, fail_on_absent, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')
                  ON DUPLICATE KEY UPDATE
                     session_id=VALUES(session_id),
                     class_id=VALUES(class_id),
                     full_mark_subject=VALUES(full_mark_subject),
+                    pass_mark_subject=VALUES(pass_mark_subject),
                     mark_for_term_percent=VALUES(mark_for_term_percent),
                     full_mark_exam=VALUES(full_mark_exam),
                     pass_mark_exam=VALUES(pass_mark_exam),
@@ -129,17 +157,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $saved_pairs = 0;
             foreach ($subject_ids as $sid) {
                 $full_mark_subject = round((float) ($_POST['full_mark_subject'][$sid] ?? 100), 2);
+                $pms_raw           = trim((string) ($_POST['pass_mark_subject'][$sid] ?? ''));
+                $pass_mark_subject = ($pms_raw !== '' && is_numeric($pms_raw))
+                    ? max(0.0, min($full_mark_subject, round((float) $pms_raw, 2)))
+                    : round($full_mark_subject * 0.33, 2);
                 $mark_for_term     = round((float) ($_POST['mark_for_term_percent'][$sid] ?? 100), 2);
-                $pass_individual   = (isset($_POST['pass_individual'][$sid]) && $_POST['pass_individual'][$sid] === '1') ? 1 : 0;
+                $pass_individual   = 0;
                 $fail_on_absent    = (isset($_POST['fail_on_absent'][$sid]) && $_POST['fail_on_absent'][$sid] === '1') ? 1 : 0;
 
                 foreach ($active_parts as $pid) {
                     $fme = round((float) ($_POST['part_full'][$sid][$pid] ?? 0), 2);
-                    $pme = round((float) ($_POST['part_pass'][$sid][$pid] ?? 0), 2);
                     if ($fme > 0) {
                         $up_stmt->execute([
                             $current_session_id, $class_id, $term_id, $pid, $sid,
-                            $full_mark_subject, $mark_for_term, $fme, max(0, $pme),
+                            $full_mark_subject, $pass_mark_subject, $mark_for_term, $fme, 0.0,
                             $pass_individual, $fail_on_absent,
                         ]);
                         $saved_pairs++;
@@ -193,9 +224,10 @@ $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status
 $terms_stmt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id=? AND status='Active' ORDER BY rank ASC");
 $terms_stmt->execute([$current_session_id]);
 $terms = $terms_stmt->fetchAll();
-$parts_stmt = $pdo->prepare("SELECT id, part_name, main_part_id FROM exam_parts WHERE session_id=? AND status='Active' ORDER BY rank ASC, id ASC");
+$parts_stmt = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name, main_part_id FROM exam_parts WHERE session_id=? AND status='Active' ORDER BY rank ASC, id ASC");
 $parts_stmt->execute([$current_session_id]);
-$parts = $parts_stmt->fetchAll();
+$all_parts_raw = $parts_stmt->fetchAll();
+$parts = rc_filter_assignable_parts($pdo, $all_parts_raw, (int) ($_GET['term_id'] ?? 0));
 ?>
 
 <style>
@@ -222,6 +254,8 @@ $parts = $parts_stmt->fetchAll();
     <?php
     $sel_class = (int) ($_GET['class_id'] ?? 0);
     $sel_term  = (int) ($_GET['term_id'] ?? 0);
+    $is_monthly_term = $sel_term > 0 ? rc_term_is_monthly($pdo, $sel_term) : false;
+    $assignable_pid_map = array_flip(array_map(static fn($r) => (int) $r['id'], $parts));
 
     $subjects = [];
     $existing = []; // [$subject_id][$part_id] => row
@@ -239,6 +273,9 @@ $parts = $parts_stmt->fetchAll();
         foreach ($estmt->fetchAll() as $er) {
             $esid = (int) $er['subject_id'];
             $epid = (int) $er['part_id'];
+            if (!isset($assignable_pid_map[$epid])) {
+                continue;
+            }
             $existing[$esid][$epid] = $er;
             if ((float) $er['full_mark_exam'] > 0 && !in_array($epid, $auto_active_part_ids, true)) {
                 $auto_active_part_ids[] = $epid;
@@ -304,7 +341,7 @@ $parts = $parts_stmt->fetchAll();
         }
     }
 
-    // নতুন (খালি) অ্যাসাইনমেন্ট হলে অটো ডিফল্ট পার্ট নির্ধারণ
+    // নতুন (খালি) অ্যাসাইনমেন্ট হলে অটো ডিফল্ট পার্ট নির্ধারণ (Oral আনচেক থাকবে যতক্ষণ না অ্যাডমিন সেট করেন)
     if ($sel_class > 0 && $sel_term > 0 && !$auto_active_part_ids && $parts) {
         $f_pid = 0;
         try {
@@ -316,21 +353,23 @@ $parts = $parts_stmt->fetchAll();
         } catch (Throwable $e) {
             $f_pid = 0;
         }
-        if ($f_pid > 0) {
-            foreach ($parts as $p) {
-                if ((int) $p['id'] !== $f_pid) {
-                    $auto_active_part_ids[] = (int) $p['id'];
-                    break;
-                }
+        $written_pid = 0;
+        foreach ($parts as $p) {
+            if (rc_match_component_key((string) ($p['part_name'] ?? ''), (string) ($p['part_short_name'] ?? '')) === 'written') {
+                $written_pid = (int) $p['id'];
+                break;
             }
-            $auto_active_part_ids[] = $f_pid;
-        } elseif (count($parts) <= 3) {
-            foreach ($parts as $p) { $auto_active_part_ids[] = (int) $p['id']; }
+        }
+        if ($written_pid > 0) {
+            $auto_active_part_ids[] = $written_pid;
         } else {
             $auto_active_part_ids[] = (int) $parts[0]['id'];
         }
+        if ($f_pid > 0 && isset($assignable_pid_map[$f_pid]) && !in_array($f_pid, $auto_active_part_ids, true)) {
+            $auto_active_part_ids[] = $f_pid;
+        }
     }
-    $auto_active_part_ids = array_values(array_unique(array_map('intval', $auto_active_part_ids)));
+    $auto_active_part_ids = array_values(array_intersect(array_unique(array_map('intval', $auto_active_part_ids)), array_keys($assignable_pid_map)));
     ?>
     <div class="card-custom">
         <?php if ($ae_err): ?><div class="alert alert-danger py-2"><?php echo aev($ae_err); ?></div><?php endif; ?>
@@ -446,25 +485,31 @@ $parts = $parts_stmt->fetchAll();
                         <?php endforeach; ?>
                     </div>
                     <div id="aeNoPartWarn" class="text-danger small fw-bold mt-2" style="display:none;">অন্তত একটি Exam Part সিলেক্ট করুন।</div>
+                    <?php if (!$is_monthly_term): ?>
+                        <div class="small text-muted mt-2">
+                            <i class="fa-solid fa-wand-magic-sparkles text-info me-1"></i>
+                            <strong>Monthly Exam:</strong> এখানে আলাদা কোনো ম্যানুয়াল Monthly ঘর যোগ করার প্রয়োজন নেই — <strong>Monthly Exam</strong> মডিউল/টার্ম থেকে মার্কস Marks Entry ও Result-এ স্বয়ংক্রিয়ভাবে যুক্ত হবে (যেমন Full Mark <code>50</code>, Written <code>40</code> হলে বাকি <code>10</code> Monthly Exam থেকে আসবে)।
+                        </div>
+                    <?php endif; ?>
                 </div>
 
                 <div class="table-responsive">
-                    <table class="table table-bordered table-sm align-middle ae-matrix-tbl">
+                    <table class="table table-bordered table-sm align-middle ae-matrix-tbl" data-is-monthly-term="<?php echo $is_monthly_term ? '1' : '0'; ?>">
                         <thead class="table-light">
                             <tr>
                                 <th style="min-width:150px;">Subject</th>
-                                <th class="text-center" style="width:90px;">Full Mark</th>
+                                <th class="text-center" style="width:92px;">Full Mark</th>
+                                <th class="text-center" style="width:92px;">Pass Mark<div class="small fw-normal text-muted" style="font-size:10px;">Overall</div></th>
                                 <?php foreach ($parts as $p):
                                     $pid = (int) $p['id'];
                                     $vis = in_array($pid, $auto_active_part_ids, true);
                                 ?>
-                                    <th class="text-center ae-part-col" data-part-col="<?php echo $pid; ?>" style="min-width:146px;<?php echo $vis ? '' : 'display:none;'; ?>">
+                                    <th class="text-center ae-part-col" data-part-col="<?php echo $pid; ?>" style="min-width:105px;<?php echo $vis ? '' : 'display:none;'; ?>">
                                         <?php echo aev($p['part_name']); ?>
-                                        <div class="small fw-normal text-muted">Full / Pass</div>
+                                        <div class="small fw-normal text-muted">Max Mark</div>
                                     </th>
                                 <?php endforeach; ?>
-                                <th class="text-center" style="width:105px;">Parts Total</th>
-                                <th class="text-center" style="width:76px;">Pass Ind.?</th>
+                                <th class="text-center" style="width:118px;">Parts Total</th>
                                 <th class="text-center" style="width:82px;">Fail Absent?</th>
                             </tr>
                         </thead>
@@ -473,44 +518,46 @@ $parts = $parts_stmt->fetchAll();
                                 $sid = (int) $sub['id'];
                                 $sub_ex_map = $existing[$sid] ?? [];
                                 $first_ex = $sub_ex_map ? reset($sub_ex_map) : null;
-                                $full_mark_subject = $first_ex ? (float) $first_ex['full_mark_subject'] : (float) $sub['full_marks'];
-                                $mark_for_term_percent = $first_ex ? (float) $first_ex['mark_for_term_percent'] : 100.0;
-                                $pass_individual = $first_ex ? (int) $first_ex['pass_individual'] : 0;
-                                $fail_on_absent  = $first_ex ? (int) $first_ex['fail_on_absent'] : 1;
-                                $pi_hid = 'pi_' . $sid; $fa_hid = 'fa_' . $sid;
+                                $full_mark_subject = ($first_ex && isset($first_ex['full_mark_subject'])) ? (float) $first_ex['full_mark_subject'] : (float) $sub['full_marks'];
+                                if ($first_ex && array_key_exists('pass_mark_subject', $first_ex) && $first_ex['pass_mark_subject'] !== null && $first_ex['pass_mark_subject'] !== '') {
+                                    $pass_mark_subject = (float) $first_ex['pass_mark_subject'];
+                                } else {
+                                    $pass_mark_subject = round($full_mark_subject * 0.33, 2);
+                                }
+                                $mark_for_term_percent = ($first_ex && isset($first_ex['mark_for_term_percent'])) ? (float) $first_ex['mark_for_term_percent'] : 100.0;
+                                $fail_on_absent  = ($first_ex && isset($first_ex['fail_on_absent'])) ? (int) $first_ex['fail_on_absent'] : 0;
+                                $fa_hid = 'fa_' . $sid;
                             ?>
                                 <tr data-sub-row="<?php echo $sid; ?>">
                                     <td>
                                         <input type="hidden" name="subject_id[]" value="<?php echo $sid; ?>">
                                         <input type="hidden" name="mark_for_term_percent[<?php echo $sid; ?>]" value="<?php echo aev(ae_fmt_num($mark_for_term_percent)); ?>">
+                                        <input type="hidden" name="pass_individual[<?php echo $sid; ?>]" value="0">
                                         <strong><?php echo aev($sub['subject_name']); ?></strong>
                                         <?php if ($sub['subject_code']): ?><span class="text-muted small">(<?php echo aev($sub['subject_code']); ?>)</span><?php endif; ?>
                                     </td>
                                     <td>
-                                        <input type="number" step="0.01" min="0" name="full_mark_subject[<?php echo $sid; ?>]" class="form-control form-control-sm text-center ae-fm" data-sid="<?php echo $sid; ?>" value="<?php echo aev(ae_fmt_num($full_mark_subject)); ?>">
+                                        <input type="number" step="0.01" min="0" name="full_mark_subject[<?php echo $sid; ?>]" class="form-control form-control-sm text-center ae-fm" data-sid="<?php echo $sid; ?>" value="<?php echo aev(ae_fmt_num($full_mark_subject)); ?>" title="Overall Subject Full Marks">
+                                    </td>
+                                    <td>
+                                        <input type="number" step="0.01" min="0" name="pass_mark_subject[<?php echo $sid; ?>]" class="form-control form-control-sm text-center ae-pm" data-sid="<?php echo $sid; ?>" value="<?php echo aev(ae_fmt_num($pass_mark_subject)); ?>" title="Overall Subject Pass Marks">
                                     </td>
                                     <?php foreach ($parts as $p):
                                         $pid = (int) $p['id'];
                                         $vis = in_array($pid, $auto_active_part_ids, true);
                                         $pex = $sub_ex_map[$pid] ?? null;
                                         $pf_val = $pex ? ae_fmt_num($pex['full_mark_exam']) : '';
-                                        $pp_val = $pex ? ae_fmt_num($pex['pass_mark_exam']) : '';
                                     ?>
                                         <td class="ae-part-col" data-part-col="<?php echo $pid; ?>" style="<?php echo $vis ? '' : 'display:none;'; ?>">
                                             <div class="ae-part-inputs">
-                                                <input type="number" step="0.01" min="0" name="part_full[<?php echo $sid; ?>][<?php echo $pid; ?>]" class="form-control form-control-sm ae-pf" data-sid="<?php echo $sid; ?>" data-pid="<?php echo $pid; ?>" placeholder="Full" value="<?php echo aev($pf_val); ?>" title="Full Mark">
-                                                <span class="ae-part-sep">/</span>
-                                                <input type="number" step="0.01" min="0" name="part_pass[<?php echo $sid; ?>][<?php echo $pid; ?>]" class="form-control form-control-sm ae-pp" data-sid="<?php echo $sid; ?>" data-pid="<?php echo $pid; ?>" placeholder="Pass" value="<?php echo aev($pp_val); ?>" title="Pass Mark">
+                                                <input type="number" step="0.01" min="0" name="part_full[<?php echo $sid; ?>][<?php echo $pid; ?>]" class="form-control form-control-sm ae-pf" data-sid="<?php echo $sid; ?>" data-pid="<?php echo $pid; ?>" placeholder="Max" value="<?php echo aev($pf_val); ?>" title="<?php echo aev($p['part_name']); ?> Max Mark" style="width:78px;">
                                             </div>
                                         </td>
                                     <?php endforeach; ?>
                                     <td class="text-center">
                                         <span class="badge bg-success-subtle text-success ae-row-sum">0 / <?php echo aev(ae_fmt_num($full_mark_subject)); ?></span>
+                                        <div class="small text-info fw-semibold ae-monthly-hint" style="display:none;font-size:10px;"></div>
                                         <div class="small text-danger fw-bold ae-err" style="display:none;font-size:10.5px;"></div>
-                                    </td>
-                                    <td class="text-center">
-                                        <input type="hidden" name="pass_individual[<?php echo $sid; ?>]" id="<?php echo $pi_hid; ?>" value="<?php echo $pass_individual ? '1' : '0'; ?>">
-                                        <button type="button" class="yn-btn3 <?php echo $pass_individual ? 'yn-yes3' : 'yn-no3'; ?>" data-target="<?php echo $pi_hid; ?>" onclick="ynToggle3(this)"><?php echo $pass_individual ? 'Yes' : 'No'; ?></button>
                                     </td>
                                     <td class="text-center">
                                         <input type="hidden" name="fail_on_absent[<?php echo $sid; ?>]" id="<?php echo $fa_hid; ?>" value="<?php echo $fail_on_absent ? '1' : '0'; ?>">
@@ -851,11 +898,16 @@ function ynToggle3(btn) {
         if (noPartWarn) noPartWarn.style.display = activeCount === 0 ? 'block' : 'none';
 
         var bad = [];
+        var tbl = form.querySelector('.ae-matrix-tbl');
+        var isMonthlyTerm = tbl && tbl.getAttribute('data-is-monthly-term') === '1';
         form.querySelectorAll('tr[data-sub-row]').forEach(function (tr) {
             var fmInp = tr.querySelector('input.ae-fm');
+            var pmInp = tr.querySelector('input.ae-pm');
             var sumEl = tr.querySelector('.ae-row-sum');
+            var mHintEl = tr.querySelector('.ae-monthly-hint');
             var errEl = tr.querySelector('.ae-err');
             var full = fmInp ? num(fmInp.value) : 0;
+            var passM = pmInp ? num(pmInp.value) : 0;
             var total = 0;
 
             tr.querySelectorAll('input.ae-pf').forEach(function (pf) {
@@ -867,7 +919,11 @@ function ynToggle3(btn) {
             });
 
             var over = total > full + 0.0001;
+            var passBad = pmInp && (passM < 0 || passM > full + 0.0001);
+            var gap = (!isMonthlyTerm && total > 0 && full > total + 0.009) ? (full - total) : 0;
+
             if (fmInp) fmInp.classList.toggle('is-invalid', over);
+            if (pmInp) pmInp.classList.toggle('is-invalid', Boolean(passBad));
             tr.querySelectorAll('input.ae-pf').forEach(function (pf) {
                 var pid = pf.getAttribute('data-pid');
                 pf.classList.toggle('is-invalid', Boolean(active[pid] && over));
@@ -880,13 +936,18 @@ function ynToggle3(btn) {
                 sumEl.classList.toggle('bg-success-subtle', !over);
                 sumEl.classList.toggle('text-success', !over);
             }
-            if (errEl) {
-                errEl.style.display = over ? 'block' : 'none';
-                errEl.textContent = over ? ('+' + fmt(total - full) + ' বেশি') : '';
+            if (mHintEl) {
+                mHintEl.style.display = gap > 0 ? 'block' : 'none';
+                mHintEl.textContent = gap > 0 ? ('+ ' + fmt(gap) + ' Monthly (Auto)') : '';
             }
-            if (over) {
+            if (errEl) {
+                var showErr = over || passBad;
+                errEl.style.display = showErr ? 'block' : 'none';
+                errEl.textContent = over ? ('+' + fmt(total - full) + ' বেশি') : (passBad ? 'Pass > Full!' : '');
+            }
+            if (over || passBad) {
                 var sname = (tr.cells[0] ? tr.cells[0].textContent : '').trim().replace(/\s+/g, ' ');
-                bad.push(sname + ' — ' + fmt(total) + ' / ' + fmt(full));
+                bad.push(sname + (over ? (' — Parts ' + fmt(total) + ' > Full ' + fmt(full)) : (' — Pass ' + fmt(passM) + ' > Full ' + fmt(full))));
             }
         });
 
@@ -895,7 +956,7 @@ function ynToggle3(btn) {
         if (w) {
             w.style.display = bad.length ? 'block' : 'none';
             w.innerHTML = bad.length
-                ? '<b>Full Mark-এর চেয়ে বেশি নম্বর দেওয়া যাবে না:</b><br>' + bad.map(function (x) { return '• ' + x.replace(/</g, '&lt;'); }).join('<br>')
+                ? '<b>Full Mark / Pass Mark সীমা যাচাই করুন:</b><br>' + bad.map(function (x) { return '• ' + x.replace(/</g, '&lt;'); }).join('<br>')
                 : '';
         }
         if (btn) {
@@ -910,7 +971,7 @@ function ynToggle3(btn) {
         }
     });
     form.addEventListener('input', function (e) {
-        if (e.target.matches && e.target.matches('input.ae-pf, input.ae-fm')) {
+        if (e.target.matches && e.target.matches('input.ae-pf, input.ae-fm, input.ae-pm')) {
             syncColumnsAndValidate();
         }
     });

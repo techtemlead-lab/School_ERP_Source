@@ -247,17 +247,26 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
             $at = $pdo->prepare($at_sql); $at->execute($at_params);
             foreach ($at->fetchAll() as $row) { $att_all[$row['student_id']][$row['subject_id']][$row['part_id']] = $row['status']; }
 
-            // Monthly + Term + Formative ভাগ (Exam Terms-এ ওয়েট দেওয়া থাকলে) — Report Card-এর সাথে একই হিসাব
-            $rc_comp = ($f_part_id === 0) ? rc_term_composition($pdo, (int) $f_term_id, (int) $f_class_id) : null;
-            if ($rc_comp) {
-                [$defs_all, $marks_all, $att_all] = rc_compose_term($pdo, $rc_comp, (int) $f_class_id, $defs_all, $marks_all, $att_all, array_map('intval', $stu_ids));
-                [$main_defs, $ar_defs] = rc_split_defs($defs_all);
-                $defs = $ml_custom_grp !== null ? rsg_filter_defs($defs_all, $ml_custom_grp) : (($arabic_mode === 'arabic_only') ? $ar_defs : (($arabic_mode === 'merged') ? $defs_all : $main_defs));
-                foreach ($subject_cols as $sc_k => $sc_c) {
-                    $sc_f = 0.0;
-                    foreach (($defs[$sc_c['subject_id']]['parts'] ?? []) as $sc_p) { $sc_f += (float) $sc_p['full_mark_exam']; }
-                    $subject_cols[$sc_k]['full_mark_exam'] = $sc_f;
-                }
+            // Monthly + Term + Formative ভাগ (Direct Additive Monthly অথবা Sub-Term Weight Composition)
+            $ml_prep = rc_apply_term_monthly_and_composition(
+                $pdo,
+                (int) $f_class_id,
+                (int) $f_term_id,
+                (int) $f_part_id,
+                $defs_all,
+                $marks_all,
+                $att_all,
+                array_map('intval', $stu_ids)
+            );
+            $defs_all  = $ml_prep['defs'];
+            $marks_all = $ml_prep['marks'];
+            $att_all   = $ml_prep['att'];
+            [$main_defs, $ar_defs] = rc_split_defs($defs_all);
+            $defs = $ml_custom_grp !== null ? rsg_filter_defs($defs_all, $ml_custom_grp) : (($arabic_mode === 'arabic_only') ? $ar_defs : (($arabic_mode === 'merged') ? $defs_all : $main_defs));
+            foreach ($subject_cols as $sc_k => $sc_c) {
+                $sc_f = 0.0;
+                foreach (($defs[$sc_c['subject_id']]['parts'] ?? []) as $sc_p) { $sc_f += (float) $sc_p['full_mark_exam']; }
+                $subject_cols[$sc_k]['full_mark_exam'] = $sc_f;
             }
         }
 

@@ -110,6 +110,11 @@ try {
             $r_att_map = [];
             foreach ($r_at->fetchAll() as $row) { $r_att_map[$row['subject_id']][$row['part_id']] = $row['status']; }
 
+            $r_prep = rc_apply_term_monthly_and_composition($pdo, (int) $student['class_id'], (int) $rterm['id'], 0, $r_defs, [(int) $student['id'] => $r_marks_map], [(int) $student['id'] => $r_att_map], [(int) $student['id']]);
+            $r_defs = $r_prep['defs'];
+            $r_marks_map = $r_prep['marks'][(int) $student['id']] ?? [];
+            $r_att_map = $r_prep['att'][(int) $student['id']] ?? [];
+
             $r_result = rc_student_result($r_defs, $r_marks_map, $r_att_map, $r_grade_bands, rc_excluded_subjects($pdo, $r_defs, (int) $rterm['id'], (int) $student['id']));
             $result_gpa = $r_result['overall_fail'] ? 0.0 : $r_result['overall_gpa'];
             $result_percentage = $r_result['percentage'];

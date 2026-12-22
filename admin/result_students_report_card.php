@@ -288,12 +288,25 @@ if ($searched && $f_class_id && $f_term_id) {
             $att_all = [];
             foreach ($at->fetchAll() as $row) { $att_all[$row['student_id']][$row['subject_id']][$row['part_id']] = $row['status']; }
 
-            // Monthly + Term + Formative আলাদা ভাগ (Exam Terms-এ Sub টার্ম ওয়েট / Formative ওয়েট দেওয়া থাকলে; Part ফিল্টার না থাকলে)
+            // Monthly + Term + Formative সমন্বয় (Direct Additive Monthly অথবা Sub-Term Weight Composition)
             $defs_orig  = $defs;
             $marks_orig = $marks_all;
             $att_orig   = $att_all;
-            $rc_comp = ($f_part_id === 0) ? rc_term_composition($pdo, (int) $f_term_id, (int) $f_class_id) : null;
-            if ($rc_comp) { [$defs, $marks_all, $att_all] = rc_compose_term($pdo, $rc_comp, (int) $f_class_id, $defs_orig, $marks_orig, $att_orig, $target_student_ids); }
+            $selected_cols = rc_filter_visible_result_columns($pdo, (int) $f_class_id, (int) $f_term_id, $defs_orig, $selected_cols);
+            $rc_prep = rc_apply_term_monthly_and_composition(
+                $pdo,
+                (int) $f_class_id,
+                (int) $f_term_id,
+                (int) $f_part_id,
+                $defs_orig,
+                $marks_orig,
+                $att_orig,
+                array_map('intval', $target_student_ids)
+            );
+            $defs      = $rc_prep['defs'];
+            $marks_all = $rc_prep['marks'];
+            $att_all   = $rc_prep['att'];
+            $rc_comp   = $rc_prep['comp'];
             $subterm_monthly_all = ($f_part_id === 0)
                 ? rc_load_subterm_monthly_marks($pdo, (int) $f_term_id, (int) $f_class_id, array_map('intval', $target_student_ids))
                 : [];
@@ -382,7 +395,18 @@ if ($searched && $f_class_id && $f_term_id) {
                         $att_cls = [];
                         foreach ($at_cls->fetchAll() as $row) { $att_cls[$row['student_id']][$row['subject_id']][$row['part_id']] = $row['status']; }
 
-                        if ($rc_comp) { [, $marks_cls, $att_cls] = rc_compose_term($pdo, $rc_comp, (int) $f_class_id, $defs_orig, $marks_cls, $att_cls, $cls_stu_ids); }
+                        $cls_prep = rc_apply_term_monthly_and_composition(
+                            $pdo,
+                            (int) $f_class_id,
+                            (int) $f_term_id,
+                            (int) $f_part_id,
+                            $defs_orig,
+                            $marks_cls,
+                            $att_cls,
+                            array_map('intval', $cls_stu_ids)
+                        );
+                        $marks_cls = $cls_prep['marks'];
+                        $att_cls   = $cls_prep['att'];
 
                         $totals = [];
                         foreach ($cls_stu_ids as $csid) {

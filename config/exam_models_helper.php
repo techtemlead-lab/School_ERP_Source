@@ -53,6 +53,7 @@ if (!function_exists('em_ensure_schema')) {
                 part_id INT NOT NULL,
                 subject_id INT NOT NULL,
                 full_mark_subject DECIMAL(6,2) NOT NULL DEFAULT 100,
+                pass_mark_subject DECIMAL(6,2) NULL DEFAULT NULL,
                 mark_for_term_percent DECIMAL(6,2) NOT NULL DEFAULT 100,
                 full_mark_exam DECIMAL(6,2) NOT NULL DEFAULT 100,
                 pass_mark_exam DECIMAL(6,2) NOT NULL DEFAULT 33,
@@ -122,11 +123,11 @@ if (!function_exists('em_validate_subject_parts')) {
         if ($positive_count === 0) {
             return ['ok' => false, 'sum' => 0.0, 'error' => 'কমপক্ষে ১টি Exam Part-এ ০-এর বেশি নম্বর দিতে হবে।'];
         }
-        if (abs($sum - $fm) > 0.001) {
+        if ($sum > $fm + 0.001) {
             return [
                 'ok'    => false,
                 'sum'   => $sum,
-                'error' => sprintf('মিলেনি! পার্টগুলোর যোগফল %.2f কিন্তু Full Mark %.2f — সমান হতেই হবে।', $sum, $fm),
+                'error' => sprintf('পার্টগুলোর যোগফল %.2f কিন্তু Full Mark %.2f — বেশি হতে পারবে না।', $sum, $fm),
             ];
         }
         return ['ok' => true, 'sum' => $sum, 'error' => ''];
@@ -140,7 +141,9 @@ if (!function_exists('em_apply_model_to_term')) {
      */
     function em_apply_model_to_term(PDO $pdo, int $model_id, int $term_id): array
     {
+        require_once __DIR__ . '/report_card_helpers.php';
         em_ensure_schema($pdo);
+        rc_ensure_assign_pass_mark_column($pdo);
         $m_st = $pdo->prepare("SELECT * FROM exam_models WHERE id = ? LIMIT 1");
         $m_st->execute([$model_id]);
         $model = $m_st->fetch(PDO::FETCH_ASSOC);
@@ -167,15 +170,16 @@ if (!function_exists('em_apply_model_to_term')) {
 
         $up_st = $pdo->prepare(
             "INSERT INTO exam_assign_subjects
-                (session_id, class_id, term_id, part_id, subject_id, full_mark_subject, mark_for_term_percent, full_mark_exam, pass_mark_exam, pass_individual, fail_on_absent, status)
-             VALUES (?, ?, ?, ?, ?, ?, 100.00, ?, ?, ?, ?, 'Active')
+                (session_id, class_id, term_id, part_id, subject_id, full_mark_subject, pass_mark_subject, mark_for_term_percent, full_mark_exam, pass_mark_exam, pass_individual, fail_on_absent, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 100.00, ?, 0.00, 0, ?, 'Active')
              ON DUPLICATE KEY UPDATE
                 session_id = VALUES(session_id),
                 class_id = VALUES(class_id),
                 full_mark_subject = VALUES(full_mark_subject),
+                pass_mark_subject = VALUES(pass_mark_subject),
                 full_mark_exam = VALUES(full_mark_exam),
-                pass_mark_exam = VALUES(pass_mark_exam),
-                pass_individual = VALUES(pass_individual),
+                pass_mark_exam = 0.00,
+                pass_individual = 0,
                 fail_on_absent = VALUES(fail_on_absent),
                 status = 'Active'"
         );
@@ -192,7 +196,6 @@ if (!function_exists('em_apply_model_to_term')) {
                 $subject_id = (int) $row['subject_id'];
                 $full_mark  = round((float) $row['full_mark'], 2);
                 $pass_total = round((float) $row['pass_mark'], 2);
-                $pass_ind   = !empty($row['pass_individual']) ? 1 : 0;
                 $fail_abs   = !empty($row['fail_on_absent']) ? 1 : 0;
                 $parts_raw  = json_decode((string) ($row['parts_json'] ?? '{}'), true);
                 if (!is_array($parts_raw)) {
@@ -210,8 +213,7 @@ if (!function_exists('em_apply_model_to_term')) {
                     if ($pid <= 0 || $pm <= 0) {
                         continue;
                     }
-                    $part_pass = $full_mark > 0 ? round(($pm / $full_mark) * $pass_total, 2) : 0.0;
-                    $up_st->execute([$session_id, $class_id, $term_id, $pid, $subject_id, $full_mark, $pm, $part_pass, $pass_ind, $fail_abs]);
+                    $up_st->execute([$session_id, $class_id, $term_id, $pid, $subject_id, $full_mark, $pass_total, $pm, $fail_abs]);
                     $active_part_ids[] = $pid;
                     $part_cnt++;
                 }

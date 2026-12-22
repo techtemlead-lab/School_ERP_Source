@@ -260,18 +260,29 @@ if ($searched && $f_class_id && $f_term_id) {
 
             $marks_orig = $marks_all;
             $att_orig   = $att_all;
-            $rc_comp = ($f_part_id === 0) ? rc_term_composition($pdo, (int) $f_term_id, (int) $f_class_id) : null;
-            $comp_marks_all = [];
-            $defs_comp_all = $defs_orig_all;
-            if ($rc_comp) {
-                [$defs_comp_all, $marks_all, $att_all] = rc_compose_term($pdo, $rc_comp, (int) $f_class_id, $defs_orig_all, $marks_orig, $att_orig, array_map('intval', $stu_ids));
-                $comp_marks_all = $marks_all;
-                [$main_comp, $ar_comp] = rc_split_defs($defs_comp_all);
-                $defs = $ts_custom_grp !== null ? rsg_filter_defs($defs_comp_all, $ts_custom_grp) : (($arabic_mode === 'arabic_only') ? $ar_comp : (($arabic_mode === 'merged') ? $defs_comp_all : $main_comp));
-                foreach ($rc_comp['labels'] as $lk => $ll) {
-                    $lk = (int) $lk;
-                    $part_name_map[$lk] = ($lk === -1) ? 'Exam' : (($lk === -2) ? 'Formative' : $ll);
-                }
+            if ($f_layout === 'custom_columns') {
+                $ts_subj_cols = rc_filter_visible_result_columns($pdo, (int) $f_class_id, (int) $f_term_id, $defs_orig, $ts_subj_cols);
+                $ts_comp_keys = array_values(array_filter($ts_subj_cols, static fn($k) => !in_array($k, ['subj_total', 'subj_gp', 'subj_grade'], true)));
+            }
+            $ts_prep = rc_apply_term_monthly_and_composition(
+                $pdo,
+                (int) $f_class_id,
+                (int) $f_term_id,
+                (int) $f_part_id,
+                $defs_orig_all,
+                $marks_orig,
+                $att_orig,
+                array_map('intval', $stu_ids)
+            );
+            $defs_comp_all  = $ts_prep['defs'];
+            $marks_all      = $ts_prep['marks'];
+            $att_all        = $ts_prep['att'];
+            $rc_comp        = $ts_prep['comp'];
+            $comp_marks_all = $rc_comp ? $marks_all : [];
+            [$main_comp, $ar_comp] = rc_split_defs($defs_comp_all);
+            $defs = $ts_custom_grp !== null ? rsg_filter_defs($defs_comp_all, $ts_custom_grp) : (($arabic_mode === 'arabic_only') ? $ar_comp : (($arabic_mode === 'merged') ? $defs_comp_all : $main_comp));
+            foreach (($ts_prep['part_labels'] ?? []) as $lk => $ll) {
+                $part_name_map[(int) $lk] = (string) $ll;
             }
             $subterm_monthly_all = ($f_layout === 'custom_columns' && $f_part_id === 0)
                 ? rc_load_subterm_monthly_marks($pdo, (int) $f_term_id, (int) $f_class_id, array_map('intval', $stu_ids))

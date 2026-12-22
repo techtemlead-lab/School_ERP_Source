@@ -6,6 +6,7 @@
  * Session -> Multi-Class -> Target Exam Term -> Source Exams (%) + Formative (%) -> Subjects & Parts.
  */
 
+require_once __DIR__ . '/../config/report_card_helpers.php';
 require_once __DIR__ . '/../config/custom_exam_model_helper.php';
 
 function cemv($v): string
@@ -48,9 +49,9 @@ foreach ($terms as $t) {
     $term_names[(int) $t['id']] = $t['term_name'];
 }
 
-$parts_st = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' AND LOWER(part_name) <> 'formative' ORDER BY rank ASC, id ASC");
+$parts_st = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name FROM exam_parts WHERE session_id = ? AND status = 'Active' AND LOWER(part_name) <> 'formative' ORDER BY rank ASC, id ASC");
 $parts_st->execute([$sel_session_id]);
-$exam_parts = $parts_st->fetchAll(PDO::FETCH_ASSOC);
+$exam_parts = rc_filter_assignable_parts($pdo, $parts_st->fetchAll(PDO::FETCH_ASSOC), 0);
 
 $all_subjects = $pdo->query("SELECT id, class_id, subject_name, COALESCE(full_marks, 100) AS full_marks FROM academic_subjects WHERE status = 'Active' ORDER BY class_id ASC, sort_order ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
 

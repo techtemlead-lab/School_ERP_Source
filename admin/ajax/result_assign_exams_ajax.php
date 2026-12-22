@@ -50,6 +50,7 @@ if ($action === 'table') {
             part_id INT NOT NULL,
             subject_id INT NOT NULL,
             full_mark_subject DECIMAL(6,2) NOT NULL DEFAULT 100,
+            pass_mark_subject DECIMAL(6,2) NULL DEFAULT NULL,
             mark_for_term_percent DECIMAL(6,2) NOT NULL DEFAULT 100,
             full_mark_exam DECIMAL(6,2) NOT NULL DEFAULT 100,
             pass_mark_exam DECIMAL(6,2) NOT NULL DEFAULT 33,

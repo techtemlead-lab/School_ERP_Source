@@ -167,6 +167,7 @@ if (!function_exists('cem_apply_custom_model')) {
                 part_id INT NOT NULL,
                 subject_id INT NOT NULL,
                 full_mark_subject DECIMAL(6,2) NOT NULL DEFAULT 100,
+                pass_mark_subject DECIMAL(6,2) NULL DEFAULT NULL,
                 mark_for_term_percent DECIMAL(6,2) NOT NULL DEFAULT 100,
                 full_mark_exam DECIMAL(6,2) NOT NULL DEFAULT 100,
                 pass_mark_exam DECIMAL(6,2) NOT NULL DEFAULT 33,
@@ -220,18 +221,22 @@ if (!function_exists('cem_apply_custom_model')) {
                 }
             }
 
+            require_once __DIR__ . '/report_card_helpers.php';
+            rc_ensure_assign_pass_mark_column($pdo);
+
             // 4. Upsert subject full_marks + exam_assign_subjects
             $up_eas = $pdo->prepare(
                 "INSERT INTO exam_assign_subjects
-                    (session_id, class_id, term_id, part_id, subject_id, full_mark_subject, mark_for_term_percent, full_mark_exam, pass_mark_exam, pass_individual, fail_on_absent, status)
-                 VALUES (?, ?, ?, ?, ?, ?, 100.00, ?, ?, ?, ?, 'Active')
+                    (session_id, class_id, term_id, part_id, subject_id, full_mark_subject, pass_mark_subject, mark_for_term_percent, full_mark_exam, pass_mark_exam, pass_individual, fail_on_absent, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 100.00, ?, 0.00, 0, ?, 'Active')
                  ON DUPLICATE KEY UPDATE
                     session_id = VALUES(session_id),
                     class_id = VALUES(class_id),
                     full_mark_subject = VALUES(full_mark_subject),
+                    pass_mark_subject = VALUES(pass_mark_subject),
                     full_mark_exam = VALUES(full_mark_exam),
-                    pass_mark_exam = VALUES(pass_mark_exam),
-                    pass_individual = VALUES(pass_individual),
+                    pass_mark_exam = 0.00,
+                    pass_individual = 0,
                     fail_on_absent = VALUES(fail_on_absent),
                     status = 'Active'"
             );
@@ -246,8 +251,7 @@ if (!function_exists('cem_apply_custom_model')) {
                 $fm  = round((float) ($sc['full_mark'] ?? 0), 2);
                 $pm  = round((float) ($sc['pass_mark'] ?? ($fm * 0.33)), 2);
                 $parts = is_array($sc['parts'] ?? null) ? $sc['parts'] : [];
-                $pi = !empty($sc['pass_individual']) ? 1 : 0;
-                $fa = isset($sc['fail_on_absent']) ? (!empty($sc['fail_on_absent']) ? 1 : 0) : 1;
+                $fa = isset($sc['fail_on_absent']) ? (!empty($sc['fail_on_absent']) ? 1 : 0) : 0;
 
                 if ($sid <= 0 || $cid <= 0 || $fm <= 0) {
                     continue;
@@ -256,20 +260,18 @@ if (!function_exists('cem_apply_custom_model')) {
                     $upd_fm->execute([$fm, $sid]);
                 }
 
-                $target_exam_mark = round($fm * ($exam_pct / 100.0), 2);
                 foreach ($parts as $pid_raw => $pval_raw) {
                     $pid = (int) $pid_raw;
                     $pval = round((float) $pval_raw, 2);
                     if ($pid <= 0 || $pval <= 0 || $pid === $formative_part_id) {
                         continue;
                     }
-                    $part_pass = $target_exam_mark > 0 ? round(($pval / $target_exam_mark) * ($pm * ($exam_pct / 100.0)), 2) : 0.0;
-                    $up_eas->execute([$session_id, $cid, $target_term_id, $pid, $sid, $fm, $pval, $part_pass, $pi, $fa]);
+                    $up_eas->execute([$session_id, $cid, $target_term_id, $pid, $sid, $fm, $pm, $pval, $fa]);
                 }
 
                 if ($has_formative && $formative_pct > 0 && $formative_part_id > 0) {
                     $form_fm = round($fm * ($formative_pct / 100.0), 2);
-                    $up_eas->execute([$session_id, $cid, $target_term_id, $formative_part_id, $sid, $fm, $form_fm, 0.0, 0, 0]);
+                    $up_eas->execute([$session_id, $cid, $target_term_id, $formative_part_id, $sid, $fm, $pm, $form_fm, 0]);
                 }
                 $sub_cnt++;
             }

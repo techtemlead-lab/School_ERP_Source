@@ -182,9 +182,13 @@ $terms_stmt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_
 $terms_stmt->execute([$current_session_id]);
 $terms = $terms_stmt->fetchAll();
 
-$parts_stmt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id=? AND status='Active' ORDER BY rank ASC");
+$parts_stmt = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name FROM exam_parts WHERE session_id=? AND status='Active' ORDER BY rank ASC");
 $parts_stmt->execute([$current_session_id]);
-$parts = $parts_stmt->fetchAll();
+$parts_raw = $parts_stmt->fetchAll();
+$parts = rc_filter_assignable_parts($pdo, $parts_raw, $sel_term, $sel_class, 0, ($sel_class > 0 && $sel_term > 0));
+if ($sel_part > 0 && !in_array($sel_part, array_map(static fn($r) => (int) $r['id'], $parts), true)) {
+    $sel_part = 0;
+}
 
 // -----------------------------------------------------------
 // সিলেক্টেড কম্বিনেশনের জন্য: এই Class-এর সব Subject (কলাম) + Student লিস্ট (রো) + বিদ্যমান মার্ক
@@ -431,10 +435,36 @@ if ($all_selected) {
             });
     }
 
-    elClass.addEventListener('change', function () { loadSections(); });
+    // Class / Term বদলালে শুধুমাত্র অ্যাসাইন করা Exam Part দেখানো হবে (Oral সেট না থাকলে হাইড, ম্যানুয়াল Monthly হাইড)
+    function loadParts() {
+        var classId = elClass.value, termId = elTerm.value;
+        var prevVal = elPart.value;
+        fetch(mxeAjaxUrl('parts', { class_id: classId, term_id: termId }))
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                if (!data.success) return;
+                elPart.innerHTML = '<option value="0">-- Select --</option>';
+                var kept = false;
+                (data.parts || []).forEach(function (p) {
+                    var opt = document.createElement('option');
+                    opt.value = p.id;
+                    opt.textContent = p.name;
+                    if (String(p.id) === String(prevVal)) {
+                        opt.selected = true;
+                        kept = true;
+                    }
+                    elPart.appendChild(opt);
+                });
+                if (!kept) { elPart.value = '0'; clearTable(); }
+                try { elPart.dispatchEvent(new CustomEvent('ss:refresh', { bubbles: true })); } catch (e) {}
+            })
+            .catch(function () {});
+    }
+
+    elClass.addEventListener('change', function () { loadSections(); loadParts(); });
     elShift.addEventListener('change', function () { loadSections(); });
     elSection.addEventListener('change', loadTable);
-    elTerm.addEventListener('change', loadTable);
+    elTerm.addEventListener('change', function () { loadParts(); loadTable(); });
     elPart.addEventListener('change', loadTable);
     elGroup.addEventListener('change', loadTable);
     // Full Mark-এর বেশি মার্ক টাইপ করলে সাথে সাথে লাল হবে, এবং Save আটকে যাবে

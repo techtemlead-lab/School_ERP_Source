@@ -132,6 +132,11 @@ class StudentController
                         } catch (Throwable $e) {
                         }
 
+                        $dPrep = rc_apply_term_monthly_and_composition($pdo, $classId, (int) $termRow['id'], 0, $defs, [$stuPk => $marksMap], [$stuPk => $attMap], [$stuPk]);
+                        $defs = $dPrep['defs'];
+                        $marksMap = $dPrep['marks'][$stuPk] ?? [];
+                        $attMap = $dPrep['att'][$stuPk] ?? [];
+
                         $res = rc_student_result($defs, $marksMap, $attMap, $bands, rc_excluded_subjects($pdo, $defs, (int) $termRow['id'], $stuPk));
                         $latestResult = [
                             'term_id' => (int) $termRow['id'],
@@ -923,9 +928,10 @@ class StudentController
             $tSt->execute([$sessionId]);
             $terms = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name']], $tSt->fetchAll(PDO::FETCH_ASSOC));
 
-            $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
+            $pSt = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
             $pSt->execute([$sessionId]);
-            $parts = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['part_name']], $pSt->fetchAll(PDO::FETCH_ASSOC));
+            $filteredParts = rc_filter_assignable_parts($pdo, $pSt->fetchAll(PDO::FETCH_ASSOC), $selTerm ?: ($terms[0]['id'] ?? 0), $classId, 0, true);
+            $parts = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['part_name']], $filteredParts);
 
             if ($selTerm <= 0 && $terms) {
                 $selTerm = $terms[0]['id'];
@@ -937,54 +943,25 @@ class StudentController
                 $eligibility = ['eligible' => !empty($el['eligible']), 'amount' => (float) ($el['amount'] ?? 0)];
 
                 if ($eligibility['eligible']) {
-                    $defs = rc_get_subject_defs($pdo, $classId, $selTerm, $selPart, (int) ($stu['group_id'] ?? 0));
-                    $srMap = sr_subject_map($pdo, array_unique(array_map(fn($d) => (int) $d['subject_id'], $defs)));
-                    $defs = array_values(array_filter($defs, fn($d) => sr_applicable($srMap[(int) $d['subject_id']] ?? '', $stu['religion'] ?? '')));
-
-                    $gSt = $pdo->prepare('SELECT grade_letter, gpa, mark_from, mark_to FROM exam_grade_points WHERE session_id = ? ORDER BY mark_from DESC');
+                    $gSt = $pdo->prepare('SELECT grade_letter, gpa, mark_from, mark_to, remarks FROM exam_grade_points WHERE session_id = ? ORDER BY mark_from DESC');
                     $gSt->execute([$sessionId]);
                     $bands = $gSt->fetchAll(PDO::FETCH_ASSOC);
 
-                    $mkSql = 'SELECT subject_id, part_id, marks_obtained FROM exam_marks WHERE term_id = ? AND student_id = ?';
-                    $mkP = [$selTerm, $stuPk];
-                    if ($selPart > 0) {
-                        $mkSql .= ' AND part_id = ?';
-                        $mkP[] = $selPart;
-                    }
-                    $mkSt = $pdo->prepare($mkSql);
-                    $mkSt->execute($mkP);
-                    $marksMap = [];
-                    foreach ($mkSt->fetchAll(PDO::FETCH_ASSOC) as $mr) {
-                        $marksMap[(int) $mr['subject_id']][(int) $mr['part_id']] = $mr['marks_obtained'];
-                    }
-
-                    $attMap = [];
-                    try {
-                        $atSql = 'SELECT subject_id, part_id, status FROM exam_attendance_subject WHERE term_id = ? AND student_id = ?' . ($selPart > 0 ? ' AND part_id = ?' : '');
-                        $atSt = $pdo->prepare($atSql);
-                        $atSt->execute($mkP);
-                        foreach ($atSt->fetchAll(PDO::FETCH_ASSOC) as $ar) {
-                            $attMap[(int) $ar['subject_id']][(int) $ar['part_id']] = $ar['status'];
-                        }
-                    } catch (Throwable $e) {
-                    }
-
-                    $excl = rc_excluded_subjects($pdo, $defs, $selTerm, $stuPk);
-                    $computed = rc_student_result($defs, $marksMap, $attMap, $bands, $excl);
+                    $computed = pr_compute_student_transcript($pdo, $stu, $sessionId, $selTerm, $selPart, $bands);
                     foreach ($computed['subject_rows'] ?? [] as $sr) {
                         $subjectRows[] = [
-                            'subject_name' => (string) ($sr['subject_name'] ?? ''),
+                            'subject_name' => (string) ($sr['name'] ?? $sr['subject_name'] ?? ''),
                             'full_marks' => (float) ($sr['full'] ?? $sr['full_marks'] ?? 0),
                             'obtained_marks' => (float) ($sr['obtained'] ?? $sr['marks_obtained'] ?? 0),
-                            'grade' => (string) ($sr['grade_letter'] ?? $sr['gl'] ?? ''),
-                            'gpa' => (float) ($sr['gpa'] ?? 0.0),
+                            'grade' => (string) ($sr['gl'] ?? $sr['grade_letter'] ?? ''),
+                            'gpa' => (float) ($sr['gp'] ?? $sr['gpa'] ?? 0.0),
                             'passed' => empty($sr['fail']),
                         ];
                     }
                     $summary = [
-                        'overall_gpa' => (float) ($computed['overall_gpa'] ?? 0.0),
-                        'overall_grade' => (string) ($computed['overall_gl'] ?? 'F'),
-                        'passed' => empty($computed['overall_fail']),
+                        'overall_gpa' => (float) ($computed['gpa'] ?? 0.0),
+                        'overall_grade' => (string) ($computed['gl'] ?? 'F'),
+                        'passed' => empty($computed['fail']),
                         'obtained_total' => (float) ($computed['obtained_total'] ?? 0.0),
                         'full_total' => (float) ($computed['full_total'] ?? 0.0),
                         'percentage' => (float) ($computed['percentage'] ?? 0.0),

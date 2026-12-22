@@ -42,13 +42,14 @@ if ($f_term_id && $f_class_id) {
     // কোন Part অ্যাসাইন করা আছে সেটা exam_assign_subjects থেকে DISTINCT করে বের করতে হয়
     // (result_marks_entry_exam.php-এর মতো একই প্যাটার্ন)
     $p = $pdo->prepare(
-        "SELECT DISTINCT ep.id, ep.part_name FROM exam_assign_subjects eas
+        "SELECT DISTINCT ep.id, ep.part_name, COALESCE(ep.part_short_name, '') AS part_short_name
+         FROM exam_assign_subjects eas
          JOIN exam_parts ep ON ep.id = eas.part_id
-         WHERE eas.class_id = ? AND eas.term_id = ? AND eas.status = 'Active'
+         WHERE eas.class_id = ? AND eas.term_id = ? AND eas.status = 'Active' AND eas.full_mark_exam > 0
          ORDER BY ep.rank ASC, ep.id ASC"
     );
     $p->execute([$f_class_id, $f_term_id]);
-    $parts = $p->fetchAll();
+    $parts = rc_filter_assignable_parts($pdo, $p->fetchAll(), $f_term_id);
 }
 if ($f_part_id && !in_array($f_part_id, array_map(fn($r) => (int) $r['id'], $parts), true)) {
     $f_part_id = 0;
@@ -350,12 +351,21 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
         $defs_orig  = $defs;
         $marks_orig = $marks_all;
         $att_orig   = $att_all;
-        $rc_comp_b = ($f_part_id === 0) ? rc_term_composition($pdo, (int) $f_term_id, (int) $f_class_id) : null;
-        $composed_all = null;
-        if ($rc_comp_b) {
-            [$defs_comp_b, $cm_b, $ca_b] = rc_compose_term($pdo, $rc_comp_b, (int) $f_class_id, $defs_orig, $marks_orig, $att_orig, $stu_ids);
-            $composed_all = [$defs_comp_b, $cm_b, $ca_b];
+        if ($use_custom_cols) {
+            $bpe_sel_cols = rc_filter_visible_result_columns($pdo, (int) $f_class_id, (int) $f_term_id, $defs_orig, $bpe_sel_cols);
         }
+        $bpe_prep = rc_apply_term_monthly_and_composition(
+            $pdo,
+            (int) $f_class_id,
+            (int) $f_term_id,
+            (int) $f_part_id,
+            $defs_orig,
+            $marks_orig,
+            $att_orig,
+            $stu_ids
+        );
+        $rc_comp_b    = $bpe_prep['comp'];
+        $composed_all = [$bpe_prep['defs'], $bpe_prep['marks'], $bpe_prep['att']];
         $subterm_monthly_all = ($use_custom_cols && $f_part_id === 0)
             ? rc_load_subterm_monthly_marks($pdo, (int) $f_term_id, (int) $f_class_id, $stu_ids)
             : [];

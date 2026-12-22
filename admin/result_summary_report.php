@@ -235,6 +235,24 @@ if ($searched && $f_session_id > 0 && $f_term_id > 0) {
             foreach ($at->fetchAll() as $r) {
                 $att_all[(int) $r['student_id']][(int) $r['subject_id']][(int) $r['part_id']] = $r['status'];
             }
+
+            if ((int) $f_part_id === 0 && !empty($defs_by_group[0])) {
+                $rsr_prep = rc_apply_term_monthly_and_composition(
+                    $pdo,
+                    (int) $cid,
+                    (int) $f_term_id,
+                    0,
+                    $defs_by_group[0],
+                    $marks_all,
+                    $att_all,
+                    array_map('intval', $stu_ids)
+                );
+                $marks_all = $rsr_prep['marks'];
+                $att_all   = $rsr_prep['att'];
+                foreach ($group_ids as $gid_p) {
+                    $defs_by_group[$gid_p] = rc_filter_defs_by_group($rsr_prep['defs'], (int) $gid_p);
+                }
+            }
         }
 
         $bucket = rsr_empty_bucket();
@@ -262,10 +280,11 @@ if ($searched && $f_session_id > 0 && $f_term_id > 0) {
             $stu_marks = $marks_all[$sid_stu] ?? [];
             $stu_att   = $att_all[$sid_stu] ?? [];
 
-            // Determine Present vs Absent: Present if at least 1 mark recorded or at least 1 Present attendance
+            // Determine Present vs Absent: Present if at least 1 main mark recorded or at least 1 main Present attendance
             $has_mark = false;
             foreach ($stu_marks as $by_part) {
-                foreach ($by_part as $val) {
+                foreach ($by_part as $mp_id => $val) {
+                    if ((int) $mp_id <= -1000) { continue; }
                     if ($val !== null && $val !== '') {
                         $has_mark = true;
                         break 2;
@@ -274,7 +293,8 @@ if ($searched && $f_session_id > 0 && $f_term_id > 0) {
             }
             $has_present_att = false;
             foreach ($stu_att as $by_part) {
-                foreach ($by_part as $st_val) {
+                foreach ($by_part as $mp_id => $st_val) {
+                    if ((int) $mp_id <= -1000) { continue; }
                     if ($st_val === 'Present') {
                         $has_present_att = true;
                         break 2;

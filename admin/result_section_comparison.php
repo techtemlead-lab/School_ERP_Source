@@ -112,9 +112,14 @@ if ($searched && $f_class_id && $f_term_id) {
             $att_all = [];
             foreach ($at->fetchAll() as $r) { $att_all[$r['student_id']][$r['subject_id']][$r['part_id']] = $r['status']; }
 
+            $sec_prep = rc_apply_term_monthly_and_composition($pdo, (int) $f_class_id, (int) $f_term_id, (int) $f_part_id, $defs, $marks_all, $att_all, array_map('intval', $stu_ids));
+            $sec_defs = $sec_prep['defs'];
+            $marks_all = $sec_prep['marks'];
+            $att_all = $sec_prep['att'];
+
             foreach ($students as $stu) {
                 $sid_stu = (int) $stu['id'];
-                $res = rc_student_result($defs, $marks_all[$sid_stu] ?? [], $att_all[$sid_stu] ?? [], $grade_bands, rc_excluded_subjects($pdo, $defs, (int) $f_term_id, $sid_stu));
+                $res = rc_student_result($sec_defs, $marks_all[$sid_stu] ?? [], $att_all[$sid_stu] ?? [], $grade_bands, rc_excluded_subjects($pdo, $sec_defs, (int) $f_term_id, $sid_stu));
 
                 $section_stats[$sec_id]['total']++;
                 $section_stats[$sec_id]['sum_pct'] += $res['percentage'];

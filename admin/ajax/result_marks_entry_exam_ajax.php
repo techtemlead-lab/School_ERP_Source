@@ -21,6 +21,7 @@ erp_portal_require_role($pdo, 'admin', 'result_marks_entry_exam');
 require_once __DIR__ . '/../../config/subject_rank.php'; subject_rank_ensure($pdo);
 require_once __DIR__ . '/../../config/branch_scope.php';
 require_once __DIR__ . '/../../config/permissions.php';
+require_once __DIR__ . '/../../config/report_card_helpers.php';
 require_once __DIR__ . '/../../config/exam_att_grid.php';
 
 
@@ -63,6 +64,32 @@ if ($action === 'sections') {
     $groups = [];
     foreach (($class_id > 0 ? ee_groups_of_class($pdo, $class_id) : []) as $gid => $gn) { $groups[] = ['id' => (int) $gid, 'name' => $gn]; }
     echo json_encode(['success' => true, 'sections' => $result, 'groups' => $groups], JSON_UNESCAPED_UNICODE);
+    exit();
+}
+
+// -----------------------------------------------------------
+// action=parts - Class + Term অনুযায়ী শুধুমাত্র অ্যাসাইন করা Exam Part লিস্ট
+// -----------------------------------------------------------
+if ($action === 'parts') {
+    header('Content-Type: application/json; charset=utf-8');
+    $class_id = (int) ($_GET['class_id'] ?? 0);
+    $term_id  = (int) ($_GET['term_id'] ?? 0);
+
+    $cur_sess = $pdo->query("SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetchColumn();
+    $sess_id = $cur_sess ? (int) $cur_sess : 0;
+
+    $parts_raw = [];
+    if ($sess_id > 0) {
+        $pst = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name FROM exam_parts WHERE session_id=? AND status='Active' ORDER BY rank ASC, id ASC");
+        $pst->execute([$sess_id]);
+        $parts_raw = $pst->fetchAll(PDO::FETCH_ASSOC);
+    }
+    $filtered = rc_filter_assignable_parts($pdo, $parts_raw, $term_id, $class_id, 0, ($class_id > 0 && $term_id > 0));
+    $out = [];
+    foreach ($filtered as $p) {
+        $out[] = ['id' => (int) $p['id'], 'name' => (string) $p['part_name']];
+    }
+    echo json_encode(['success' => true, 'parts' => $out], JSON_UNESCAPED_UNICODE);
     exit();
 }
 

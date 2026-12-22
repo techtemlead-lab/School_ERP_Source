@@ -103,6 +103,11 @@ if ($searched) {
                 continue;
             }
 
+            $sp_prep = rc_apply_term_monthly_and_composition($pdo, $stu_class_id, $term_id, 0, $defs, [(int) $f_student_id => $marks_map], [(int) $f_student_id => $att_map], [(int) $f_student_id]);
+            $defs = $sp_prep['defs'];
+            $marks_map = $sp_prep['marks'][(int) $f_student_id] ?? [];
+            $att_map = $sp_prep['att'][(int) $f_student_id] ?? [];
+
             $res = rc_student_result($defs, $marks_map, $att_map, $grade_bands, rc_excluded_subjects($pdo, $defs, $term_id, (int) $f_student_id));
             $term_results[] = [
                 'term_id' => $term_id, 'term_name' => $trm['term_name'], 'no_data' => false,

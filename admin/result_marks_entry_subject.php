@@ -279,13 +279,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_marks_multi'])) 
         $_SESSION['me_err'] = 'এই Class-এর এই Term-এর রেজাল্ট Lock করা আছে, তাই মার্ক এন্ট্রি/এডিট করা যাবে না।';
     } else {
         $ap_stmt = $pdo->prepare(
-            "SELECT part_id, full_mark_exam
-             FROM exam_assign_subjects
-             WHERE class_id=? AND term_id=? AND subject_id=? AND status='Active' AND full_mark_exam > 0"
+            "SELECT eas.part_id, eas.full_mark_exam, p.part_name, COALESCE(p.part_short_name, '') AS part_short_name
+             FROM exam_assign_subjects eas
+             INNER JOIN exam_parts p ON p.id = eas.part_id AND p.status = 'Active'
+             WHERE eas.class_id=? AND eas.term_id=? AND eas.subject_id=? AND eas.status='Active' AND eas.full_mark_exam > 0"
         );
         $ap_stmt->execute([$class_id, $term_id, $subject_id]);
+        $is_monthly_post = rc_term_is_monthly($pdo, $term_id);
         $part_max_map = [];
         foreach ($ap_stmt->fetchAll(PDO::FETCH_ASSOC) as $ar) {
+            if (!$is_monthly_post && rc_match_component_key((string) ($ar['part_name'] ?? ''), (string) ($ar['part_short_name'] ?? '')) === 'monthly') {
+                continue;
+            }
             $part_max_map[(int) $ar['part_id']] = (float) $ar['full_mark_exam'];
         }
         if (!$part_max_map) {
@@ -532,9 +537,13 @@ $terms_stmt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_
 $terms_stmt->execute([$current_session_id]);
 $terms = $terms_stmt->fetchAll();
 
-$parts_stmt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id=? AND status='Active' ORDER BY rank ASC");
+$parts_stmt = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name FROM exam_parts WHERE session_id=? AND status='Active' ORDER BY rank ASC");
 $parts_stmt->execute([$current_session_id]);
-$parts = $parts_stmt->fetchAll();
+$parts_raw = $parts_stmt->fetchAll();
+$parts = rc_filter_assignable_parts($pdo, $parts_raw, $sel_term, $sel_class, $sel_subject, ($sel_class > 0 && $sel_term > 0));
+if ($sel_part > 0 && !in_array($sel_part, array_map(static fn($r) => (int) $r['id'], $parts), true)) {
+    $sel_part = 0;
+}
 
 $subjects_list = [];
 if ($sel_class > 0) {
@@ -583,14 +592,18 @@ if ($all_selected && !$just_saved) {
 
     if ($sel_part === 0) {
         $ap_stmt = $pdo->prepare(
-            "SELECT eas.part_id, p.part_name, eas.full_mark_exam
+            "SELECT eas.part_id, p.part_name, COALESCE(p.part_short_name, '') AS part_short_name, eas.full_mark_exam
              FROM exam_assign_subjects eas
              INNER JOIN exam_parts p ON p.id = eas.part_id AND p.status = 'Active'
              WHERE eas.class_id=? AND eas.term_id=? AND eas.subject_id=? AND eas.status='Active' AND eas.full_mark_exam > 0
              ORDER BY p.rank ASC, p.id ASC"
         );
         $ap_stmt->execute([$sel_class, $sel_term, $sel_subject]);
-        $mp_assigned_parts = $ap_stmt->fetchAll(PDO::FETCH_ASSOC);
+        $is_monthly_sel = rc_term_is_monthly($pdo, $sel_term);
+        $mp_assigned_parts = array_values(array_filter(
+            $ap_stmt->fetchAll(PDO::FETCH_ASSOC),
+            static fn($r) => $is_monthly_sel || rc_match_component_key((string) ($r['part_name'] ?? ''), (string) ($r['part_short_name'] ?? '')) !== 'monthly'
+        ));
         if (!$mp_assigned_parts) {
             $assign_missing = true;
         } else {
@@ -874,6 +887,32 @@ if ($all_selected && !$just_saved) {
             .catch(function () { /* নেটওয়ার্ক সমস্যা হলে চুপচাপ থেমে যাওয়া, ইউজার আবার সিলেক্ট করলে রিট্রাই হবে */ });
     }
 
+    // Class / Term / Subject বদলালে শুধুমাত্র অ্যাসাইন করা Exam Part দেখানো হবে (Oral সেট না থাকলে হাইড, ম্যানুয়াল Monthly হাইড)
+    function loadParts() {
+        var classId = elClass.value, termId = elTerm.value, subjectId = elSubject.value;
+        var prevVal = elPart.value;
+        fetch(mesAjaxUrl('parts', { class_id: classId, term_id: termId, subject_id: subjectId }))
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                if (!data.success) return;
+                elPart.innerHTML = '<option value="0">All Assigned Parts (সব পার্ট একসাথে)</option>';
+                var kept = false;
+                (data.parts || []).forEach(function (p) {
+                    var opt = document.createElement('option');
+                    opt.value = p.id;
+                    opt.textContent = p.name;
+                    if (String(p.id) === String(prevVal)) {
+                        opt.selected = true;
+                        kept = true;
+                    }
+                    elPart.appendChild(opt);
+                });
+                if (!kept) { elPart.value = '0'; }
+                try { elPart.dispatchEvent(new CustomEvent('ss:refresh', { bubbles: true })); } catch (e) {}
+            })
+            .catch(function () {});
+    }
+
     // ছয়টা ফিল্ডই সিলেক্ট হলে টেবিল AJAX দিয়ে লোড হবে (পেজ রিলোড ছাড়াই)
     function loadTable() {
         var classId = elClass.value, shiftId = elShift.value, sectionId = elSection.value,
@@ -893,12 +932,12 @@ if ($all_selected && !$just_saved) {
             });
     }
 
-    elClass.addEventListener('change', function () { loadSections(); loadSubjects(); });
+    elClass.addEventListener('change', function () { loadSections(); loadSubjects(); loadParts(); });
     elShift.addEventListener('change', function () { loadSections(); });
     elSection.addEventListener('change', loadTable);
-    elTerm.addEventListener('change', loadTable);
+    elTerm.addEventListener('change', function () { loadParts(); loadTable(); });
     elPart.addEventListener('change', loadTable);
-    elSubject.addEventListener('change', loadTable);
+    elSubject.addEventListener('change', function () { loadParts(); loadTable(); });
     elGroup.addEventListener('change', function () { loadSubjects(); });
     // Full Mark-এর বেশি মার্ক টাইপ করলে সাথে সাথে লাল হবে, এবং Save আটকে যাবে
     function markGuardCheck(inp) {
@@ -940,11 +979,28 @@ if ($all_selected && !$just_saved) {
                     if (tv !== '' && !isNaN(parseFloat(tv))) {
                         var sc = parseFloat(x.getAttribute('data-scale') || '1') || 1;
                         sum += parseFloat(tv) * sc;
-                        any = true;
+                        if (x.getAttribute('data-editable') === '1' || x.getAttribute('data-pending') !== '1') {
+                            any = true;
+                        }
                     }
                 });
+                var rounded = Math.round(sum * 100) / 100;
                 var totEl = elWrap.querySelector('.mp-row-total[data-row-total="' + rid + '"]');
-                if (totEl) { totEl.textContent = any ? (Math.round(sum * 100) / 100).toString() : '—'; }
+                if (totEl) { totEl.textContent = any ? rounded.toString() : '—'; }
+                var stEl = elWrap.querySelector('.mp-row-status[data-row-status="' + rid + '"]');
+                var formEl = elWrap.querySelector('#marksForm');
+                var pmAttr = formEl ? formEl.getAttribute('data-pass-mark') : '';
+                if (stEl && pmAttr !== '' && pmAttr !== null) {
+                    var pmVal = parseFloat(pmAttr);
+                    if (!any || isNaN(pmVal)) {
+                        stEl.classList.add('d-none');
+                    } else {
+                        var passed = (rounded + 0.0001) >= pmVal;
+                        stEl.classList.remove('d-none', 'bg-success-subtle', 'text-success', 'bg-danger-subtle', 'text-danger');
+                        stEl.classList.add(passed ? 'bg-success-subtle' : 'bg-danger-subtle', passed ? 'text-success' : 'text-danger');
+                        stEl.textContent = passed ? 'Pass' : 'Fail';
+                    }
+                }
             }
         }
     });

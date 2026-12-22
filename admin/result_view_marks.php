@@ -91,9 +91,12 @@ if ($f_term_id > 0 && !in_array($f_term_id, array_map(static fn($r) => (int) $r[
     $f_term_id = 0;
 }
 
-$parts_stmt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id=? AND status='Active' ORDER BY rank ASC, id ASC");
+require_once __DIR__ . '/../config/report_card_helpers.php';
+
+$parts_stmt = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name FROM exam_parts WHERE session_id=? AND status='Active' ORDER BY rank ASC, id ASC");
 $parts_stmt->execute([$f_session_id]);
-$parts = $parts_stmt->fetchAll(PDO::FETCH_ASSOC);
+$parts_raw = $parts_stmt->fetchAll(PDO::FETCH_ASSOC);
+$parts = rc_filter_assignable_parts($pdo, $parts_raw, $f_term_id, $f_class_id, $f_subject_id, ($f_class_id > 0 && $f_term_id > 0));
 if ($f_part_id > 0 && !in_array($f_part_id, array_map(static fn($r) => (int) $r['id'], $parts), true)) {
     $f_part_id = 0;
 }
@@ -130,7 +133,7 @@ $kpi = ['students' => 0, 'slots' => 0, 'entered' => 0, 'missing' => 0, 'absent' 
 
 if ($ready) {
     // Active assigned subjects & parts for (class, term)
-    $as_sql = "SELECT eas.subject_id, s.subject_name, eas.part_id, p.part_name, eas.full_mark_exam
+    $as_sql = "SELECT eas.subject_id, s.subject_name, eas.part_id, p.part_name, COALESCE(p.part_short_name, '') AS part_short_name, eas.full_mark_exam
                FROM exam_assign_subjects eas
                INNER JOIN academic_subjects s ON s.id = eas.subject_id AND s.status = 'Active'
                INNER JOIN exam_parts p ON p.id = eas.part_id AND p.status = 'Active'
@@ -148,7 +151,11 @@ if ($ready) {
     $as_sql .= ' ORDER BY s.sort_order ASC, s.id ASC, p.rank ASC, p.id ASC';
     $as_stmt = $pdo->prepare($as_sql);
     $as_stmt->execute($as_params);
+    $is_monthly_vm = rc_term_is_monthly($pdo, $f_term_id);
     foreach ($as_stmt->fetchAll(PDO::FETCH_ASSOC) as $ar) {
+        if (!$is_monthly_vm && rc_match_component_key((string) ($ar['part_name'] ?? ''), (string) ($ar['part_short_name'] ?? '')) === 'monthly') {
+            continue;
+        }
         $sid = (int) $ar['subject_id'];
         $pid = (int) $ar['part_id'];
         if (!isset($matrix_subjects[$sid])) {

@@ -93,6 +93,11 @@ if ($searched && $f_class_id && $current_session_id) {
                 $att_map = [];
                 foreach ($at->fetchAll() as $r) { $att_map[$r['subject_id']][$r['part_id']] = $r['status']; }
 
+                $pa_prep = rc_apply_term_monthly_and_composition($pdo, (int) $f_class_id, $term_id, 0, $defs, [$stu_id => $marks_map], [$stu_id => $att_map], [$stu_id]);
+                $defs = $pa_prep['defs'];
+                $marks_map = $pa_prep['marks'][$stu_id] ?? [];
+                $att_map = $pa_prep['att'][$stu_id] ?? [];
+
                 $res = rc_student_result($defs, $marks_map, $att_map, $grade_bands, rc_excluded_subjects($pdo, $defs, $term_id, $stu_id));
                 $per_term[] = [
                     'term_name' => $trm['term_name'], 'pct' => $res['percentage'],

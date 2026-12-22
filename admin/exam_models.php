@@ -6,6 +6,7 @@
  * (sum of active Exam Part marks === Subject Full Mark) and 1-click Apply to Exam Term.
  */
 
+require_once __DIR__ . '/../config/report_card_helpers.php';
 require_once __DIR__ . '/../config/exam_models_helper.php';
 
 function emv($v): string
@@ -29,9 +30,9 @@ $current_session_id = $current_session ? (int) $current_session['id'] : 0;
 $current_session_name = $current_session['session_name'] ?? '—';
 
 $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll(PDO::FETCH_ASSOC);
-$parts_stmt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
+$parts_stmt = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
 $parts_stmt->execute([$current_session_id]);
-$exam_parts = $parts_stmt->fetchAll(PDO::FETCH_ASSOC);
+$exam_parts = rc_filter_assignable_parts($pdo, $parts_stmt->fetchAll(PDO::FETCH_ASSOC), 0);
 
 $terms_stmt = $pdo->prepare("SELECT id, term_name, status, exam_model_id FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
 $terms_stmt->execute([$current_session_id]);
@@ -116,7 +117,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'subject_id'      => $sid,
                 'full_mark'       => $fm,
                 'pass_mark'       => $pm,
-                'pass_individual' => !empty($pass_ind_arr[$sid]) ? 1 : 0,
+                'pass_individual' => 0,
                 'fail_on_absent'  => !empty($fail_abs_arr[$sid]) ? 1 : 0,
                 'parts_json'      => json_encode($clean_parts, JSON_UNESCAPED_UNICODE),
             ];
@@ -353,22 +354,20 @@ $view = $_GET['view'] ?? 'list';
                             <?php foreach ($exam_parts as $ep): ?>
                                 <th style="width:92px;" class="text-center"><?php echo emv($ep['part_name']); ?></th>
                             <?php endforeach; ?>
-                            <th style="width:125px;" class="text-center">Sum Check</th>
-                            <th style="width:72px;" class="text-center">Pass Ind.</th>
+                            <th style="width:135px;" class="text-center">Parts Sum</th>
                             <th style="width:72px;" class="text-center">Fail Abs.</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php if (!$subjects): ?>
-                            <tr><td colspan="<?php echo 7 + count($exam_parts); ?>" class="text-center text-muted py-4">এই ক্লাসে কোনো Active Subject পাওয়া যায়নি।</td></tr>
+                            <tr><td colspan="<?php echo 6 + count($exam_parts); ?>" class="text-center text-muted py-4">এই ক্লাসে কোনো Active Subject পাওয়া যায়নি।</td></tr>
                         <?php else: foreach ($subjects as $sub):
                             $sid = (int) $sub['id'];
                             $sv = $saved_subs[$sid] ?? null;
                             $is_checked = $model_row ? ($sv !== null) : true;
                             $fm_val = $sv ? (float) $sv['full_mark'] : 100;
                             $pm_val = $sv ? (float) $sv['pass_mark'] : 33;
-                            $pi_chk = $sv ? !empty($sv['pass_individual']) : true;
-                            $fa_chk = $sv ? !empty($sv['fail_on_absent']) : true;
+                            $fa_chk = $sv ? !empty($sv['fail_on_absent']) : false;
                         ?>
                             <tr class="em-row" data-sid="<?php echo $sid; ?>">
                                 <td class="text-center">
@@ -387,7 +386,6 @@ $view = $_GET['view'] ?? 'list';
                                     <td><input type="number" step="0.01" min="0" name="parts[<?php echo $sid; ?>][<?php echo $pid; ?>]" class="form-control form-control-sm text-center em-part" value="<?php echo emv($pv); ?>"></td>
                                 <?php endforeach; ?>
                                 <td class="text-center"><span class="badge bg-secondary em-status">—</span></td>
-                                <td class="text-center"><input type="checkbox" class="form-check-input" name="pass_individual[<?php echo $sid; ?>]" value="1" <?php echo $pi_chk ? 'checked' : ''; ?>></td>
                                 <td class="text-center"><input type="checkbox" class="form-check-input" name="fail_on_absent[<?php echo $sid; ?>]" value="1" <?php echo $fa_chk ? 'checked' : ''; ?>></td>
                             </tr>
                         <?php endforeach; endif; ?>
@@ -435,13 +433,14 @@ $view = $_GET['view'] ?? 'list';
             });
             sum = Math.round(sum * 100) / 100;
             fm = Math.round(fm * 100) / 100;
-            var ok = (!hasNeg && hasPos && fm > 0 && Math.abs(sum - fm) <= 0.001);
+            var ok = (!hasNeg && hasPos && fm > 0 && sum <= fm + 0.001);
             if (ok) {
+                var gap = Math.round((fm - sum) * 100) / 100;
                 badge.className = 'badge bg-success em-status';
-                badge.textContent = sum + ' = ' + fm + ' ✓';
+                badge.textContent = gap > 0 ? (sum + ' / ' + fm + ' (+' + gap + ' Monthly)') : (sum + ' = ' + fm + ' ✓');
             } else {
                 badge.className = 'badge bg-danger em-status';
-                badge.textContent = sum + ' ≠ ' + fm;
+                badge.textContent = sum + ' > ' + fm;
             }
             return { inc: true, ok: ok };
         }

@@ -924,6 +924,10 @@ if (!function_exists('ebs_render_marks_sheet')) {
 
         $col_catalog = is_array($ctx['custom_catalog'] ?? null) ? $ctx['custom_catalog'] : ebs_marks_column_catalog();
         $custom_cols = ebs_normalize_marks_columns($ctx['custom_columns'] ?? ebs_default_marks_columns(), $col_catalog);
+        $hide_oral   = !empty($ctx['hide_oral']);
+        if ($hide_oral) {
+            $custom_cols = array_values(array_filter($custom_cols, static fn($k) => $k !== 'oral')) ?: ['total'];
+        }
         $dyn_cols = [];
         if ($tpl === 'nctb_board') {
             $dyn_cols = [
@@ -937,18 +941,22 @@ if (!function_exists('ebs_render_marks_sheet')) {
             $dyn_cols = [
                 ['label' => 'CT / SBA',       'width' => '80px'],
                 ['label' => 'Written / Term', 'width' => '92px'],
-                ['label' => 'Oral / Prac.',   'width' => '80px'],
-                ['label' => 'Total (' . $fm_str . ')', 'width' => '85px'],
-                ['label' => 'Remarks',        'width' => '76px'],
             ];
+            if (!$hide_oral) {
+                $dyn_cols[] = ['label' => 'Oral / Prac.', 'width' => '80px'];
+            }
+            $dyn_cols[] = ['label' => 'Total (' . $fm_str . ')', 'width' => '85px'];
+            $dyn_cols[] = ['label' => 'Remarks', 'width' => '76px'];
         } elseif ($tpl === 'formative_oral_monthly') {
             $dyn_cols = [
                 ['label' => 'Formative', 'width' => '76px'],
                 ['label' => 'Written',   'width' => '84px'],
-                ['label' => 'Oral',      'width' => '72px'],
-                ['label' => 'Monthly',   'width' => '74px'],
-                ['label' => 'Total (' . $fm_str . ')', 'width' => '84px'],
             ];
+            if (!$hide_oral) {
+                $dyn_cols[] = ['label' => 'Oral', 'width' => '72px'];
+            }
+            $dyn_cols[] = ['label' => 'Monthly', 'width' => '74px'];
+            $dyn_cols[] = ['label' => 'Total (' . $fm_str . ')', 'width' => '84px'];
         } elseif ($tpl === 'custom_columns') {
             foreach ($custom_cols as $ck) {
                 $clbl = $col_catalog[$ck]['label'] ?? ucfirst(str_replace('_', ' ', $ck));

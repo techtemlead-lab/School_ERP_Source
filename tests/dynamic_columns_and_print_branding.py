@@ -200,16 +200,33 @@ check(rs_post in (200, 302, 303), 'saving Custom Column Breakdown settings succe
 saved_cols = json.loads(php(db_head + "echo $pdo->query('SELECT report_card_columns_json FROM exam_result_settings WHERE id=1')->fetchColumn();", service='worker').decode())
 check(saved_cols == ['formative', 'written', 'oral', 'monthly', 'total'], 'report_card_columns_json persists exact client columns without mcq')
 
-# Report Card: renders Formative, Written, Oral, Monthly, Total (and NO MCQ column header)
+# Report Card: hides Oral when Oral is NOT set in Assign Exam, and shows Oral once assigned
 s, rc_custom, _ = demo.get(
     f"/admin/index.php?page=result_students_report_card&session_id={stu_meta['session_id']}"
     f"&class_id={stu_meta['class_id']}&term_id={term_id}&student_id={stu_meta['id']}&search_result=1"
 )
 rc_table_m = re.search(rb'<table class="cc-marks".*?</table>', rc_custom, re.S)
 check(s == 200 and rc_table_m is not None, 'Custom Column Breakdown report card renders cc-marks table')
+rc_tbl_no_oral = rc_table_m.group(0)
+check(b'Oral' not in rc_tbl_no_oral and b'Written' in rc_tbl_no_oral,
+      'Custom Column Breakdown hides Oral when Oral is not set in Assign Exam')
+
+# Assign Oral (10 marks) so conditional Oral visibility renders Oral across Report Card, Tabulation & Blank Sheet
+php(
+    db_head
+    + f"$oralPid=(int)$pdo->query(\"SELECT id FROM exam_parts WHERE session_id={int(stu_meta['session_id'])} AND LOWER(part_name)='oral' LIMIT 1\")->fetchColumn();"
+    + f"if($oralPid>0){{$pdo->exec(\"INSERT INTO exam_assign_subjects (session_id,class_id,term_id,part_id,subject_id,full_mark_subject,mark_for_term_percent,full_mark_exam,pass_mark_exam,pass_individual,fail_on_absent,status) VALUES ({int(stu_meta['session_id'])},{int(stu_meta['class_id'])},{term_id},$oralPid,{sub_id},100,100,10,0,0,0,'Active') ON DUPLICATE KEY UPDATE full_mark_exam=10,status='Active'\");}}",
+    service='worker',
+)
+
+s, rc_custom, _ = demo.get(
+    f"/admin/index.php?page=result_students_report_card&session_id={stu_meta['session_id']}"
+    f"&class_id={stu_meta['class_id']}&term_id={term_id}&student_id={stu_meta['id']}&search_result=1"
+)
+rc_table_m = re.search(rb'<table class="cc-marks".*?</table>', rc_custom, re.S)
 rc_tbl = rc_table_m.group(0)
 check(b'Formative' in rc_tbl and b'Written' in rc_tbl and b'Oral' in rc_tbl and b'Monthly' in rc_tbl and b'Total' in rc_tbl and b'>MCQ<' not in rc_tbl,
-      'Custom Column Breakdown table renders exact checked columns without MCQ')
+      'Custom Column Breakdown table renders exact checked columns (including assigned Oral) without MCQ')
 check(b'erp-pow-wrap' in rc_custom and b'techteamlead.com' in rc_custom,
       'Custom Column Breakdown report card renders bottom-pinned stacked TechTeam footer')
 
