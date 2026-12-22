@@ -134,6 +134,17 @@ function api_ensure_tables(PDO $pdo): void
             KEY idx_last_msg (last_message_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
+    try {
+        $chkCt = $pdo->prepare(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'comm_threads' AND COLUMN_NAME = 'broadcast_audience'"
+        );
+        $chkCt->execute();
+        if (!$chkCt->fetch()) {
+            $pdo->exec("ALTER TABLE comm_threads ADD COLUMN broadcast_audience VARCHAR(30) NULL AFTER admin_user_id");
+        }
+    } catch (Throwable $e) {
+    }
 
     $pdo->exec(
         "CREATE TABLE IF NOT EXISTS comm_messages (
@@ -160,6 +171,11 @@ function api_ensure_tables(PDO $pdo): void
         'attachment_size' => 'INT NULL AFTER attachment_mime',
         'reply_to_message_id' => 'BIGINT NULL AFTER attachment_size',
         'is_deleted' => 'TINYINT(1) NOT NULL DEFAULT 0 AFTER reply_to_message_id',
+        'is_pinned' => 'TINYINT(1) NOT NULL DEFAULT 0 AFTER is_deleted',
+        'is_edited' => 'TINYINT(1) NOT NULL DEFAULT 0 AFTER is_pinned',
+        'edited_at' => 'DATETIME NULL AFTER is_edited',
+        'forwarded_from_id' => 'BIGINT NULL AFTER edited_at',
+        'card_json' => 'TEXT NULL AFTER forwarded_from_id',
     ] as $cmCol => $cmDef) {
         try {
             $chkCm = $pdo->prepare(
@@ -208,6 +224,56 @@ function api_ensure_tables(PDO $pdo): void
             last_read_message_id BIGINT NOT NULL DEFAULT 0,
             read_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (thread_id, actor_portal, actor_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS comm_message_stars (
+            message_id BIGINT NOT NULL,
+            actor_portal VARCHAR(20) NOT NULL,
+            actor_id INT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (message_id, actor_portal, actor_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS comm_polls (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            message_id BIGINT NOT NULL,
+            thread_id BIGINT NOT NULL,
+            question VARCHAR(300) NOT NULL,
+            options_json TEXT NOT NULL,
+            allow_multiple TINYINT(1) NOT NULL DEFAULT 0,
+            is_closed TINYINT(1) NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_poll_msg (message_id),
+            KEY idx_poll_thread (thread_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS comm_poll_votes (
+            poll_id BIGINT NOT NULL,
+            option_index TINYINT NOT NULL,
+            actor_portal VARCHAR(20) NOT NULL,
+            actor_id INT NOT NULL,
+            actor_name VARCHAR(150) NOT NULL DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (poll_id, actor_portal, actor_id, option_index),
+            KEY idx_vote_poll (poll_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS comm_typing_status (
+            thread_id BIGINT NOT NULL,
+            actor_portal VARCHAR(20) NOT NULL,
+            actor_id INT NOT NULL,
+            actor_name VARCHAR(150) NOT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (thread_id, actor_portal, actor_id),
+            KEY idx_typing_thread_time (thread_id, updated_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
 }
