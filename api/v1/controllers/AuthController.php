@@ -664,21 +664,137 @@ class AuthController
         $auth = api_require_auth($pdo, null, true);
         $body = api_read_json_body();
         $fcm = trim((string) ($body['fcm_token'] ?? ''));
-        $appVer = trim((string) ($body['app_version'] ?? '1.0'));
+        $appVer = trim((string) ($body['app_version'] ?? '2.1.0'));
+        $platform = strtolower(trim((string) ($body['platform'] ?? 'android')));
+        if (!in_array($platform, ['android', 'ios', 'desktop'], true)) {
+            $platform = 'android';
+        }
         if ($fcm === '' || strlen($fcm) > 500) {
             api_err('সঠিক FCM token দিন।', 422, 'INVALID_FCM_TOKEN');
         }
-        $uidClaim = (int) ($auth['user']['id'] ?? 0);
-        if ($auth['portal'] === 'admin') {
-            api_err('অ্যাডমিন অ্যাকাউন্টের জন্য ডিভাইস টোকেন সাপোর্টেড নয়।', 400, 'NOT_SUPPORTED');
-        }
+        $uidClaim = $auth['portal'] === 'admin'
+            ? (int) ($auth['admin']['id'] ?? 0)
+            : (int) ($auth['user']['id'] ?? 0);
         $pdo->prepare(
             "INSERT INTO api_device_tokens (portal, user_id, fcm_token, platform, app_version)
-             VALUES (?, ?, ?, 'android', ?)
-             ON DUPLICATE KEY UPDATE app_version = VALUES(app_version), updated_at = CURRENT_TIMESTAMP"
-        )->execute([$auth['portal'], $uidClaim, $fcm, mb_substr($appVer, 0, 30)]);
+             VALUES (?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE platform = VALUES(platform), app_version = VALUES(app_version), updated_at = CURRENT_TIMESTAMP"
+        )->execute([$auth['portal'], $uidClaim, $fcm, $platform, mb_substr($appVer, 0, 30)]);
 
         api_ok([], 'Device token saved');
+    }
+
+    public static function notificationFeed(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, null, true);
+        $portal = (string) $auth['portal'];
+        $branchId = 0;
+        if ($portal === 'admin') {
+            $branchId = (int) ($auth['admin']['branch_id'] ?? 0);
+        } elseif ($portal === 'teacher') {
+            $branchId = (int) ($auth['teacher']['branch_id'] ?? 0);
+        } else {
+            $branchId = (int) ($auth['student']['branch_id'] ?? 0);
+        }
+
+        $items = [];
+
+        // 1) Recent active notices
+        try {
+            $nw = ['is_active = 1'];
+            $np = [];
+            if ($branchId > 0) {
+                $nw[] = '(branch_id IS NULL OR branch_id = ?)';
+                $np[] = $branchId;
+            }
+            $nSt = $pdo->prepare('SELECT id, title, notice_date, body FROM notices WHERE ' . implode(' AND ', $nw) . ' ORDER BY notice_date DESC, id DESC LIMIT 6');
+            $nSt->execute($np);
+            foreach ($nSt->fetchAll(PDO::FETCH_ASSOC) as $nr) {
+                $items[] = [
+                    'id' => 'notice-' . (int) $nr['id'],
+                    'kind' => 'notice',
+                    'title' => (string) $nr['title'],
+                    'body' => mb_substr(trim(strip_tags((string) ($nr['body'] ?? ''))), 0, 120),
+                    'route' => $portal === 'admin' ? 'a_notices' : ($portal === 'teacher' ? 't_dashboard' : 'notices'),
+                    'created_at' => (string) ($nr['notice_date'] ?? ''),
+                ];
+            }
+        } catch (Throwable $e) {
+        }
+
+        // 2) Recent communication messages visible to this portal
+        try {
+            if ($portal === 'admin') {
+                $mSt = $pdo->query(
+                    "SELECT m.id, m.thread_id, m.sender_name, m.sender_role_title, m.body, m.message_type, m.created_at, t.subject
+                     FROM comm_messages m
+                     JOIN comm_threads t ON t.id = m.thread_id
+                     WHERE m.sender_portal <> 'admin'
+                     ORDER BY m.id DESC LIMIT 6"
+                );
+                $mRows = $mSt ? $mSt->fetchAll(PDO::FETCH_ASSOC) : [];
+            } elseif ($portal === 'teacher') {
+                $tid = (int) ($auth['teacher']['id'] ?? 0);
+                $mSt = $pdo->prepare(
+                    "SELECT m.id, m.thread_id, m.sender_name, m.sender_role_title, m.body, m.message_type, m.created_at, t.subject
+                     FROM comm_messages m
+                     JOIN comm_threads t ON t.id = m.thread_id
+                     WHERE m.sender_portal <> 'teacher'
+                       AND (t.channel_type = 'staff_internal' AND t.teacher_id = ?
+                            OR EXISTS (SELECT 1 FROM comm_dedicated_teachers dt WHERE dt.thread_id = t.id AND dt.employee_id = ?)
+                            OR EXISTS (SELECT 1 FROM comm_class_teachers ct WHERE ct.class_id = t.class_id AND ct.employee_id = ?))
+                     ORDER BY m.id DESC LIMIT 6"
+                );
+                $mSt->execute([$tid, $tid, $tid]);
+                $mRows = $mSt->fetchAll(PDO::FETCH_ASSOC);
+            } else {
+                $sid = (int) ($auth['student']['id'] ?? 0);
+                $mSt = $pdo->prepare(
+                    "SELECT m.id, m.thread_id, m.sender_name, m.sender_role_title, m.body, m.message_type, m.created_at, t.subject
+                     FROM comm_messages m
+                     JOIN comm_threads t ON t.id = m.thread_id
+                     WHERE m.sender_portal <> 'student' AND t.student_id = ?
+                     ORDER BY m.id DESC LIMIT 6"
+                );
+                $mSt->execute([$sid]);
+                $mRows = $mSt->fetchAll(PDO::FETCH_ASSOC);
+            }
+            foreach ($mRows as $mr) {
+                $prefix = $mr['message_type'] === 'google_meet'
+                    ? 'Google Meet: '
+                    : ($mr['message_type'] === 'call_invite' ? 'কল ইনভাইট: ' : '');
+                $items[] = [
+                    'id' => 'comm-' . (int) $mr['id'],
+                    'kind' => $mr['message_type'] === 'text' ? 'message' : 'call',
+                    'title' => (string) $mr['sender_name'] . ($mr['subject'] ? ' — ' . $mr['subject'] : ''),
+                    'body' => $prefix . mb_substr((string) ($mr['body'] ?? ''), 0, 110),
+                    'route' => 'comm',
+                    'created_at' => (string) ($mr['created_at'] ?? ''),
+                ];
+            }
+        } catch (Throwable $e) {
+        }
+
+        // 3) Admin pending leaves summary notification
+        if ($portal === 'admin') {
+            try {
+                $cnt = (int) $pdo->query("SELECT COUNT(*) FROM leave_registers WHERE approval_status = 'Pending'")->fetchColumn();
+                if ($cnt > 0) {
+                    $items[] = [
+                        'id' => 'leaves-pending-' . $cnt,
+                        'kind' => 'leave',
+                        'title' => "{$cnt}টি ছুটির আবেদন অনুমোদনের অপেক্ষায়",
+                        'body' => 'শিক্ষক ছুটির আবেদনগুলো পর্যালোচনা করুন।',
+                        'route' => 'a_leaves',
+                        'created_at' => date('Y-m-d H:i:s'),
+                    ];
+                }
+            } catch (Throwable $e) {
+            }
+        }
+
+        usort($items, static fn(array $a, array $b): int => strcmp((string) $b['created_at'], (string) $a['created_at']));
+        api_ok(['items' => array_slice($items, 0, 15)]);
     }
 
     public static function bootstrap(PDO $pdo): never
