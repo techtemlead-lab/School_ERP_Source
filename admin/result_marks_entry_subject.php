@@ -178,7 +178,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_marks'])) {
         // Result Module > Exam Settings > Result Lock/Unlock পেজ থেকে আবার Unlock করা হয়
         $_SESSION['me_err'] = 'এই Class-এর এই Term-এর রেজাল্ট Lock করা আছে, তাই মার্ক এন্ট্রি/এডিট করা যাবে না। আগে Result Lock/Unlock পেজ থেকে Unlock করুন।';
     } else {
-        $fm_stmt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' ORDER BY id DESC LIMIT 1");
+        $fm_stmt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' AND full_mark_exam > 0 ORDER BY id DESC LIMIT 1");
         $fm_stmt->execute([$class_id, $term_id, $part_id, $subject_id]);
         $fm_row = $fm_stmt->fetch();
         if (!$fm_row) {
@@ -619,7 +619,7 @@ if ($all_selected && !$just_saved) {
             }
         }
     } else {
-        $assign_stmt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' ORDER BY id DESC LIMIT 1");
+        $assign_stmt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' AND full_mark_exam > 0 ORDER BY id DESC LIMIT 1");
         $assign_stmt->execute([$sel_class, $sel_term, $sel_part, $sel_subject]);
         $assign_row = $assign_stmt->fetch();
         if ($assign_row) {

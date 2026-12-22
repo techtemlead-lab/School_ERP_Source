@@ -341,11 +341,11 @@ function mbApplyColPreset(containerId, keys, autoSubmit) {
     $pass_marks = null;
     if (!empty($g['term_id']) && !empty($g['subject_id'])) {
         try {
-            $fm_stmt = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND part_id = ? AND subject_id = ? AND status = 'Active' LIMIT 1");
+            $fm_stmt = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND part_id = ? AND subject_id = ? AND status = 'Active' AND full_mark_exam > 0 LIMIT 1");
             $fm_stmt->execute([$g['class_id'], $g['term_id'], (int) ($g['part_id'] ?? 0), $g['subject_id']]);
             $fm_row = $fm_stmt->fetch(PDO::FETCH_ASSOC);
             if (!$fm_row && empty($g['part_id'])) {
-                $fm_stmt2 = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND subject_id = ? AND status = 'Active' LIMIT 1");
+                $fm_stmt2 = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND subject_id = ? AND status = 'Active' AND full_mark_exam > 0 LIMIT 1");
                 $fm_stmt2->execute([$g['class_id'], $g['term_id'], $g['subject_id']]);
                 $fm_row = $fm_stmt2->fetch(PDO::FETCH_ASSOC);
             }
