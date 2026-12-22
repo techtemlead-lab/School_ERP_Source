@@ -15,7 +15,11 @@ class CommunicationController
         'video_call',
         'group_call',
         'google_meet',
+        'poll',
+        'erp_card',
     ];
+    private const VALID_BROADCAST_AUDIENCES = ['all', 'teachers', 'students', 'class'];
+    private const VALID_ERP_CARD_KINDS = ['exam', 'homework', 'fee', 'meeting'];
 
     private static function getRoutingTemplate(PDO $pdo): string
     {
@@ -239,6 +243,74 @@ class CommunicationController
         return $tpl;
     }
 
+    private static function siblingClassIds(PDO $pdo, array $auth): array
+    {
+        $siblings = array_map('intval', (array) ($auth['siblings'] ?? [(int) ($auth['student']['id'] ?? 0)]));
+        $siblings = array_values(array_filter($siblings, static fn (int $id): bool => $id > 0));
+        if (!$siblings) {
+            return [];
+        }
+        $ids = [];
+        try {
+            $ph = implode(',', array_fill(0, count($siblings), '?'));
+            $st = $pdo->prepare("SELECT DISTINCT class_id FROM students WHERE id IN ($ph) AND class_id IS NOT NULL");
+            $st->execute($siblings);
+            foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $cid) {
+                $cidInt = (int) $cid;
+                if ($cidInt > 0) {
+                    $ids[] = $cidInt;
+                }
+            }
+        } catch (Throwable $e) {
+        }
+        return $ids;
+    }
+
+    private static function canAccessBroadcast(PDO $pdo, array $auth, array $thread): bool
+    {
+        $portal = (string) $auth['portal'];
+        if ($portal === 'admin') {
+            return true;
+        }
+        $aud = strtolower(trim((string) ($thread['broadcast_audience'] ?? 'all')));
+        if ($aud === '') {
+            $aud = 'all';
+        }
+        if ($portal === 'teacher') {
+            return in_array($aud, ['all', 'teachers'], true);
+        }
+        // student
+        if (in_array($aud, ['all', 'students'], true)) {
+            return true;
+        }
+        if ($aud === 'class') {
+            $tcid = (int) ($thread['class_id'] ?? 0);
+            if ($tcid <= 0) {
+                return false;
+            }
+            return in_array($tcid, self::siblingClassIds($pdo, $auth), true);
+        }
+        return false;
+    }
+
+    private static function assertCanReadThread(PDO $pdo, array $auth, array $actor, array $thread): string
+    {
+        $channel = (string) ($thread['channel_type'] ?? '');
+        if ($channel === 'group_room') {
+            if ($actor['portal'] !== 'admin' && !self::isGroupMember($pdo, (int) $thread['id'], $actor['portal'], $actor['id'])) {
+                api_err('এই গ্রুপে আপনার অ্যাক্সেস নেই।', 403, 'THREAD_FORBIDDEN');
+            }
+            return self::getRoutingTemplate($pdo);
+        }
+        if ($channel === 'broadcast') {
+            if (!self::canAccessBroadcast($pdo, $auth, $thread)) {
+                api_err('এই ঘোষণা চ্যানেলে আপনার অ্যাক্সেস নেই।', 403, 'THREAD_FORBIDDEN');
+            }
+            return self::getRoutingTemplate($pdo);
+        }
+        return self::assertCanAccessThread($pdo, $auth, $thread);
+    }
+
     private static function isGroupMember(PDO $pdo, int $threadId, string $portal, int $actorId): bool
     {
         try {
@@ -328,6 +400,21 @@ class CommunicationController
                 $title = 'গ্রুপ মিটিং রুম';
             }
             $subtitle = 'গ্রুপ চ্যাট ও গ্রুপ কল';
+        } elseif ($channelType === 'broadcast') {
+            if ($title === '') {
+                $title = 'অফিশিয়াল ঘোষণা চ্যানেল';
+            }
+            $aud = strtolower(trim((string) ($r['broadcast_audience'] ?? 'all')));
+            if ($aud === 'teachers') {
+                $subtitle = 'শিক্ষকদের জন্য ঘোষণা';
+            } elseif ($aud === 'students') {
+                $subtitle = 'শিক্ষার্থী ও অভিভাবকদের জন্য ঘোষণা';
+            } elseif ($aud === 'class') {
+                $clsName = trim((string) ($r['class_name'] ?? ''));
+                $subtitle = $clsName !== '' ? ($clsName . ' ঘোষণা') : 'নির্দিষ্ট শ্রেণির ঘোষণা';
+            } else {
+                $subtitle = 'সকলের জন্য ঘোষণা';
+            }
         } else {
             $tName = trim((string) ($r['teacher_name'] ?? ''));
             $aName = trim((string) ($r['admin_full_name'] ?? '')) ?: trim((string) ($r['admin_username'] ?? ''));
@@ -360,6 +447,7 @@ class CommunicationController
             'title' => $title,
             'subtitle' => $subtitle,
             'subject' => (string) ($r['subject'] ?? ''),
+            'broadcast_audience' => api_str_or_null($r['broadcast_audience'] ?? null),
             'unread_count' => $unreadCount,
             'member_count' => $memberCount > 0 ? $memberCount : null,
             'dedicated_teacher_ids' => $dedicatedIds,
@@ -504,14 +592,14 @@ class CommunicationController
 
         $where = [];
         $params = [];
-        if (in_array($channelFilter, ['student_support', 'staff_internal', 'group_room'], true)) {
+        if (in_array($channelFilter, ['student_support', 'staff_internal', 'group_room', 'broadcast'], true)) {
             $where[] = 't.channel_type = ?';
             $params[] = $channelFilter;
         }
         if ($portal === 'student') {
             $siblings = array_map('intval', (array) ($auth['siblings'] ?? [(int) $auth['student']['id']]));
             $ph = implode(',', array_fill(0, count($siblings), '?'));
-            $where[] = "((t.channel_type = 'student_support' AND t.student_id IN ($ph)) OR (t.channel_type = 'group_room' AND EXISTS (SELECT 1 FROM comm_group_members gm WHERE gm.thread_id = t.id AND gm.member_portal = 'student' AND gm.member_id IN ($ph))))";
+            $where[] = "((t.channel_type = 'student_support' AND t.student_id IN ($ph)) OR (t.channel_type = 'group_room' AND EXISTS (SELECT 1 FROM comm_group_members gm WHERE gm.thread_id = t.id AND gm.member_portal = 'student' AND gm.member_id IN ($ph))) OR t.channel_type = 'broadcast')";
             $params = array_merge($params, $siblings, $siblings);
         }
 
@@ -526,7 +614,11 @@ class CommunicationController
 
         $threads = [];
         foreach ($rows as $r) {
-            if ($portal === 'teacher') {
+            if ((string) $r['channel_type'] === 'broadcast') {
+                if (!self::canAccessBroadcast($pdo, $auth, $r)) {
+                    continue;
+                }
+            } elseif ($portal === 'teacher') {
                 if ((string) $r['channel_type'] === 'group_room') {
                     if (!self::isGroupMember($pdo, (int) $r['id'], 'teacher', (int) $auth['teacher']['id'])) {
                         continue;
@@ -555,12 +647,40 @@ class CommunicationController
         if ($channelType === '') {
             $channelType = $portal === 'student' ? 'student_support' : 'staff_internal';
         }
-        if (!in_array($channelType, ['student_support', 'staff_internal'], true)) {
+        if (!in_array($channelType, ['student_support', 'staff_internal', 'broadcast'], true)) {
             api_err('অবৈধ চ্যানেল টাইপ।', 422, 'INVALID_CHANNEL');
         }
 
         $subject = mb_substr(trim((string) ($body['subject'] ?? '')), 0, 200);
         $initialMsg = trim((string) ($body['message'] ?? ''));
+
+        if ($channelType === 'broadcast') {
+            if ($portal !== 'admin') {
+                api_err('শুধুমাত্র অ্যাডমিন/প্রিন্সিপাল ঘোষণা চ্যানেল তৈরি করতে পারবেন।', 403, 'FORBIDDEN');
+            }
+            $audience = strtolower(trim((string) ($body['broadcast_audience'] ?? 'all')));
+            if (!in_array($audience, self::VALID_BROADCAST_AUDIENCES, true)) {
+                api_err('সঠিক দর্শক শ্রেণি নির্বাচন করুন।', 422, 'INVALID_AUDIENCE');
+            }
+            $classId = null;
+            if ($audience === 'class') {
+                $classId = (int) ($body['class_id'] ?? 0);
+                if ($classId <= 0) {
+                    api_err('ঘোষণার জন্য একটি শ্রেণি নির্বাচন করুন।', 422, 'VALIDATION_ERROR');
+                }
+            }
+            $adminUserId = (int) ($auth['admin']['id'] ?? 0);
+            $ins = $pdo->prepare(
+                "INSERT INTO comm_threads (channel_type, class_id, admin_user_id, broadcast_audience, subject, last_message_at)
+                 VALUES ('broadcast', ?, ?, ?, ?, NOW())"
+            );
+            $ins->execute([$classId, $adminUserId, $audience, $subject !== '' ? $subject : 'অফিশিয়াল ঘোষণা']);
+            $threadId = (int) $pdo->lastInsertId();
+            if ($initialMsg !== '') {
+                self::insertMessage($pdo, $threadId, $actor, 'text', $initialMsg, null);
+            }
+            api_ok(['thread' => self::loadFormattedThread($pdo, $threadId)], 'ঘোষণা চ্যানেল তৈরি হয়েছে', 201);
+        }
 
         if ($channelType === 'student_support') {
             $studentId = 0;
@@ -736,13 +856,7 @@ class CommunicationController
             api_err('থ্রেড খুঁজে পাওয়া যায়নি।', 404, 'THREAD_NOT_FOUND');
         }
 
-        if ((string) $thread['channel_type'] === 'group_room') {
-            if ($actor['portal'] !== 'admin' && !self::isGroupMember($pdo, $threadId, $actor['portal'], $actor['id'])) {
-                api_err('এই গ্রুপে আপনার অ্যাক্সেস নেই।', 403, 'THREAD_FORBIDDEN');
-            }
-        } else {
-            self::assertCanAccessThread($pdo, $auth, $thread);
-        }
+        self::assertCanReadThread($pdo, $auth, $actor, $thread);
 
         $afterId = (int) ($_GET['after_id'] ?? 0);
         if ($afterId > 0) {
@@ -763,9 +877,11 @@ class CommunicationController
         }
 
         $reactionsMap = [];
+        $starsMap = [];
+        $pollsMap = [];
         if ($msgIds) {
+            $ph = implode(',', array_fill(0, count($msgIds), '?'));
             try {
-                $ph = implode(',', array_fill(0, count($msgIds), '?'));
                 $rxSt = $pdo->prepare("SELECT message_id, emoji, actor_portal, actor_id FROM comm_message_reactions WHERE message_id IN ($ph)");
                 $rxSt->execute($msgIds);
                 foreach ($rxSt->fetchAll(PDO::FETCH_ASSOC) as $rx) {
@@ -781,6 +897,36 @@ class CommunicationController
                 }
             } catch (Throwable $e) {
             }
+
+            try {
+                $stSt = $pdo->prepare("SELECT message_id FROM comm_message_stars WHERE actor_portal = ? AND actor_id = ? AND message_id IN ($ph)");
+                $stSt->execute(array_merge([$actor['portal'], $actor['id']], $msgIds));
+                foreach ($stSt->fetchAll(PDO::FETCH_COLUMN) as $smid) {
+                    $starsMap[(int) $smid] = true;
+                }
+            } catch (Throwable $e) {
+            }
+
+            try {
+                $pSt = $pdo->prepare("SELECT * FROM comm_polls WHERE message_id IN ($ph)");
+                $pSt->execute($msgIds);
+                $pollRows = $pSt->fetchAll(PDO::FETCH_ASSOC);
+                if ($pollRows) {
+                    $pollIds = array_map(static fn (array $pr): int => (int) $pr['id'], $pollRows);
+                    $votesByPoll = [];
+                    $pph = implode(',', array_fill(0, count($pollIds), '?'));
+                    $vSt = $pdo->prepare("SELECT poll_id, option_index, actor_portal, actor_id FROM comm_poll_votes WHERE poll_id IN ($pph)");
+                    $vSt->execute($pollIds);
+                    foreach ($vSt->fetchAll(PDO::FETCH_ASSOC) as $vr) {
+                        $votesByPoll[(int) $vr['poll_id']][] = $vr;
+                    }
+                    foreach ($pollRows as $pr) {
+                        $pid = (int) $pr['id'];
+                        $pollsMap[(int) $pr['message_id']] = self::formatPollRow($pr, $votesByPoll[$pid] ?? [], $actor);
+                    }
+                }
+            } catch (Throwable $e) {
+            }
         }
 
         $maxOtherRead = 0;
@@ -788,6 +934,40 @@ class CommunicationController
             $oSt = $pdo->prepare('SELECT MAX(last_read_message_id) FROM comm_thread_reads WHERE thread_id = ? AND NOT (actor_portal = ? AND actor_id = ?)');
             $oSt->execute([$threadId, $actor['portal'], $actor['id']]);
             $maxOtherRead = (int) ($oSt->fetchColumn() ?: 0);
+        } catch (Throwable $e) {
+        }
+
+        $pinnedMessages = [];
+        try {
+            $pinSt = $pdo->prepare('SELECT id, sender_name, body, message_type FROM comm_messages WHERE thread_id = ? AND is_pinned = 1 AND is_deleted = 0 ORDER BY id DESC LIMIT 5');
+            $pinSt->execute([$threadId]);
+            foreach ($pinSt->fetchAll(PDO::FETCH_ASSOC) as $pr) {
+                $pinnedMessages[] = [
+                    'id' => (int) $pr['id'],
+                    'sender_name' => (string) $pr['sender_name'],
+                    'message_type' => (string) $pr['message_type'],
+                    'body' => mb_substr((string) $pr['body'], 0, 140),
+                ];
+            }
+        } catch (Throwable $e) {
+        }
+
+        $typingUsers = [];
+        try {
+            $tySt = $pdo->prepare(
+                'SELECT actor_name FROM comm_typing_status
+                 WHERE thread_id = ?
+                   AND updated_at >= (NOW() - INTERVAL 6 SECOND)
+                   AND NOT (actor_portal = ? AND actor_id = ?)
+                 ORDER BY updated_at DESC LIMIT 5'
+            );
+            $tySt->execute([$threadId, $actor['portal'], $actor['id']]);
+            foreach ($tySt->fetchAll(PDO::FETCH_COLUMN) as $tn) {
+                $name = trim((string) $tn);
+                if ($name !== '') {
+                    $typingUsers[] = $name;
+                }
+            }
         } catch (Throwable $e) {
         }
 
@@ -805,6 +985,13 @@ class CommunicationController
                     'message_type' => (string) $rm['message_type'],
                     'body' => !empty($rm['is_deleted']) ? 'এই মেসেজটি মুছে ফেলা হয়েছে' : mb_substr((string) $rm['body'], 0, 120),
                 ];
+            }
+            $cardData = null;
+            if (!$isDeleted && !empty($m['card_json'])) {
+                $decoded = json_decode((string) $m['card_json'], true);
+                if (is_array($decoded)) {
+                    $cardData = $decoded;
+                }
             }
             $messages[] = [
                 'id' => $mid,
@@ -824,6 +1011,13 @@ class CommunicationController
                 'reply_preview' => $replyPreview,
                 'reactions' => isset($reactionsMap[$mid]) ? array_values($reactionsMap[$mid]) : [],
                 'is_deleted' => $isDeleted,
+                'is_pinned' => !$isDeleted && !empty($m['is_pinned']),
+                'is_edited' => !$isDeleted && !empty($m['is_edited']),
+                'edited_at' => $isDeleted ? null : api_str_or_null($m['edited_at'] ?? null),
+                'forwarded_from_id' => !empty($m['forwarded_from_id']) ? (int) $m['forwarded_from_id'] : null,
+                'starred_by_me' => isset($starsMap[$mid]),
+                'card_data' => $cardData,
+                'poll' => !$isDeleted && isset($pollsMap[$mid]) ? $pollsMap[$mid] : null,
                 'seen_by_other' => ($mid <= $maxOtherRead),
                 'created_at' => (string) $m['created_at'],
             ];
@@ -832,12 +1026,78 @@ class CommunicationController
         api_ok([
             'thread' => self::loadFormattedThread($pdo, $threadId),
             'messages' => $messages,
+            'pinned_messages' => $pinnedMessages,
+            'typing_users' => $typingUsers,
         ]);
+    }
+
+    private static function formatPollRow(array $pollRow, array $voteRows, array $actor): array
+    {
+        $rawOpts = json_decode((string) ($pollRow['options_json'] ?? '[]'), true);
+        if (!is_array($rawOpts)) {
+            $rawOpts = [];
+        }
+        $counts = [];
+        $votedMine = [];
+        $totalVotes = 0;
+        foreach ($voteRows as $vr) {
+            $idx = (int) $vr['option_index'];
+            $counts[$idx] = ($counts[$idx] ?? 0) + 1;
+            $totalVotes++;
+            if ((string) $vr['actor_portal'] === $actor['portal'] && (int) $vr['actor_id'] === $actor['id']) {
+                $votedMine[$idx] = true;
+            }
+        }
+        $options = [];
+        foreach (array_values($rawOpts) as $idx => $label) {
+            $v = (int) ($counts[$idx] ?? 0);
+            $options[] = [
+                'index' => $idx,
+                'label' => (string) $label,
+                'votes' => $v,
+                'percent' => $totalVotes > 0 ? (int) round(($v / $totalVotes) * 100) : 0,
+                'voted_by_me' => isset($votedMine[$idx]),
+            ];
+        }
+        return [
+            'id' => (int) $pollRow['id'],
+            'message_id' => (int) $pollRow['message_id'],
+            'question' => (string) $pollRow['question'],
+            'allow_multiple' => !empty($pollRow['allow_multiple']),
+            'is_closed' => !empty($pollRow['is_closed']),
+            'total_votes' => $totalVotes,
+            'options' => $options,
+        ];
+    }
+
+    private static function sanitizeErpCard(mixed $raw): ?array
+    {
+        if (!is_array($raw)) {
+            return null;
+        }
+        $kind = strtolower(trim((string) ($raw['kind'] ?? '')));
+        if (!in_array($kind, self::VALID_ERP_CARD_KINDS, true)) {
+            api_err('সঠিক স্কুল কার্ড টাইপ নির্বাচন করুন।', 422, 'INVALID_CARD_KIND');
+        }
+        $title = mb_substr(trim((string) ($raw['title'] ?? '')), 0, 160);
+        if ($title === '') {
+            api_err('কার্ডের শিরোনাম আবশ্যক।', 422, 'VALIDATION_ERROR');
+        }
+        $subtitle = mb_substr(trim((string) ($raw['subtitle'] ?? '')), 0, 300);
+        $dateLabel = mb_substr(trim((string) ($raw['date_label'] ?? '')), 0, 80);
+        $route = preg_replace('/[^a-zA-Z0-9_-]/', '', trim((string) ($raw['route'] ?? ''))) ?: '';
+        return [
+            'kind' => $kind,
+            'title' => $title,
+            'subtitle' => $subtitle,
+            'date_label' => $dateLabel,
+            'route' => $route,
+        ];
     }
 
     private static function sanitizeMeetingUrl(?string $rawUrl, string $msgType, int $threadId): ?string
     {
-        if (in_array($msgType, ['text', 'image', 'video', 'audio', 'file'], true)) {
+        if (in_array($msgType, ['text', 'image', 'video', 'audio', 'file', 'poll', 'erp_card'], true)) {
             return null;
         }
         $clean = trim((string) ($rawUrl ?? ''));
@@ -953,11 +1213,14 @@ class CommunicationController
         string $bodyText,
         ?string $meetingUrl,
         ?array $attachment = null,
-        ?int $replyToId = null
+        ?int $replyToId = null,
+        ?int $forwardedFromId = null,
+        ?array $cardData = null
     ): array {
+        $cardJson = $cardData !== null ? json_encode($cardData, JSON_UNESCAPED_UNICODE) : null;
         $ins = $pdo->prepare(
-            'INSERT INTO comm_messages (thread_id, sender_portal, sender_id, sender_name, sender_role_title, message_type, body, meeting_url, attachment_url, attachment_name, attachment_mime, attachment_size, reply_to_message_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT INTO comm_messages (thread_id, sender_portal, sender_id, sender_name, sender_role_title, message_type, body, meeting_url, attachment_url, attachment_name, attachment_mime, attachment_size, reply_to_message_id, forwarded_from_id, card_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         $ins->execute([
             $threadId,
@@ -973,6 +1236,8 @@ class CommunicationController
             $attachment['mime'] ?? null,
             $attachment['size'] ?? null,
             $replyToId && $replyToId > 0 ? $replyToId : null,
+            $forwardedFromId && $forwardedFromId > 0 ? $forwardedFromId : null,
+            $cardJson,
         ]);
         $msgId = (int) $pdo->lastInsertId();
         $pdo->prepare('UPDATE comm_threads SET last_message_at = NOW() WHERE id = ?')->execute([$threadId]);
@@ -997,6 +1262,13 @@ class CommunicationController
             'reply_to_message_id' => empty($m['reply_to_message_id']) ? null : (int) $m['reply_to_message_id'],
             'reactions' => [],
             'is_deleted' => false,
+            'is_pinned' => false,
+            'is_edited' => false,
+            'edited_at' => null,
+            'forwarded_from_id' => empty($m['forwarded_from_id']) ? null : (int) $m['forwarded_from_id'],
+            'starred_by_me' => false,
+            'card_data' => $cardData,
+            'poll' => null,
             'seen_by_other' => false,
             'created_at' => (string) $m['created_at'],
         ];
@@ -1020,12 +1292,9 @@ class CommunicationController
             api_err('থ্রেড খুঁজে পাওয়া যায়নি।', 404, 'THREAD_NOT_FOUND');
         }
 
-        if ((string) $thread['channel_type'] === 'group_room') {
-            if ($actor['portal'] !== 'admin' && !self::isGroupMember($pdo, $threadId, $actor['portal'], $actor['id'])) {
-                api_err('এই গ্রুপে আপনার অ্যাক্সেস নেই।', 403, 'THREAD_FORBIDDEN');
-            }
-        } else {
-            self::assertCanAccessThread($pdo, $auth, $thread);
+        self::assertCanReadThread($pdo, $auth, $actor, $thread);
+        if ((string) $thread['channel_type'] === 'broadcast' && $actor['portal'] !== 'admin') {
+            api_err('ঘোষণা চ্যানেলে শুধুমাত্র অ্যাডমিন/প্রিন্সিপাল মেসেজ পাঠাতে পারবেন।', 403, 'BROADCAST_READ_ONLY');
         }
 
         $attachment = self::handleAttachmentUpload();
@@ -1033,8 +1302,22 @@ class CommunicationController
         if ($attachment !== null && $msgType === 'text') {
             $msgType = $attachment['msg_type'];
         }
+        if ($msgType === 'poll') {
+            api_err('পোল তৈরি করতে POST comm/polls ব্যবহার করুন।', 422, 'USE_POLLS_ENDPOINT');
+        }
         if (!in_array($msgType, self::VALID_MSG_TYPES, true)) {
             api_err('অবৈধ মেসেজ টাইপ।', 422, 'INVALID_MESSAGE_TYPE');
+        }
+
+        $cardData = null;
+        if ($msgType === 'erp_card') {
+            if ($actor['portal'] === 'student') {
+                api_err('শিক্ষার্থী/অভিভাবক স্কুল কার্ড পাঠাতে পারবেন না।', 403, 'FORBIDDEN');
+            }
+            $cardData = self::sanitizeErpCard($body['card_data'] ?? null);
+            if ($cardData === null) {
+                api_err('কার্ডের তথ্য আবশ্যক।', 422, 'VALIDATION_ERROR');
+            }
         }
 
         $replyToId = (int) ($_POST['reply_to_message_id'] ?? $body['reply_to_message_id'] ?? 0);
@@ -1045,6 +1328,8 @@ class CommunicationController
                 $text = 'Google Meet মিটিং লিংক শেয়ার করা হয়েছে';
             } elseif (in_array($msgType, ['call_invite', 'audio_call', 'video_call', 'group_call'], true)) {
                 $text = 'কল শুরু করা হয়েছে — জয়েন করুন';
+            } elseif ($msgType === 'erp_card' && $cardData !== null) {
+                $text = $cardData['title'];
             } elseif ($attachment !== null) {
                 $text = $msgType === 'image' ? 'ছবি পাঠানো হয়েছে' : ($msgType === 'video' ? 'HD ভিডিও পাঠানো হয়েছে' : ($msgType === 'audio' ? 'ভয়েস নোট পাঠানো হয়েছে' : 'ফাইল সংযুক্ত করা হয়েছে'));
             } else {
@@ -1052,7 +1337,7 @@ class CommunicationController
             }
         }
 
-        $msg = self::insertMessage($pdo, $threadId, $actor, $msgType, $text, $meetingUrl, $attachment, $replyToId > 0 ? $replyToId : null);
+        $msg = self::insertMessage($pdo, $threadId, $actor, $msgType, $text, $meetingUrl, $attachment, $replyToId > 0 ? $replyToId : null, null, $cardData);
 
         try {
             require_once __DIR__ . '/../../../config/fcm_helper.php';
@@ -1251,5 +1536,293 @@ class CommunicationController
         api_ok([
             'thread' => self::loadFormattedThread($pdo, $threadId),
         ], 'থ্রেডের ডেডিকেটেড শিক্ষক আপডেট হয়েছে');
+    }
+
+    private static function loadMessageWithThread(PDO $pdo, int $msgId): array
+    {
+        if ($msgId <= 0) {
+            api_err('message_id আবশ্যক।', 422, 'VALIDATION_ERROR');
+        }
+        $st = $pdo->prepare('SELECT * FROM comm_messages WHERE id = ? LIMIT 1');
+        $st->execute([$msgId]);
+        $msg = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$msg) {
+            api_err('মেসেজ পাওয়া যায়নি।', 404, 'NOT_FOUND');
+        }
+        $tSt = $pdo->prepare('SELECT * FROM comm_threads WHERE id = ? LIMIT 1');
+        $tSt->execute([(int) $msg['thread_id']]);
+        $thread = $tSt->fetch(PDO::FETCH_ASSOC);
+        if (!$thread) {
+            api_err('থ্রেড খুঁজে পাওয়া যায়নি।', 404, 'THREAD_NOT_FOUND');
+        }
+        return [$msg, $thread];
+    }
+
+    public static function pinMessage(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, null, true);
+        $actor = self::actorIdentity($pdo, $auth);
+        if ($actor['portal'] === 'student') {
+            api_err('শুধুমাত্র অ্যাডমিন বা শিক্ষক মেসেজ পিন করতে পারবেন।', 403, 'FORBIDDEN');
+        }
+        $body = api_read_json_body();
+        $msgId = (int) ($body['message_id'] ?? 0);
+        [$msg, $thread] = self::loadMessageWithThread($pdo, $msgId);
+        self::assertCanReadThread($pdo, $auth, $actor, $thread);
+        if (!empty($msg['is_deleted'])) {
+            api_err('মুছে ফেলা মেসেজ পিন করা যাবে না।', 422, 'INVALID_MESSAGE');
+        }
+        $newState = array_key_exists('pinned', $body) ? ($body['pinned'] ? 1 : 0) : (!empty($msg['is_pinned']) ? 0 : 1);
+        $pdo->prepare('UPDATE comm_messages SET is_pinned = ? WHERE id = ?')->execute([$newState, $msgId]);
+        api_ok(['id' => $msgId, 'is_pinned' => $newState === 1], $newState === 1 ? 'মেসেজ পিন করা হয়েছে' : 'পিন সরানো হয়েছে');
+    }
+
+    public static function toggleStar(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, null, true);
+        $actor = self::actorIdentity($pdo, $auth);
+        $body = api_read_json_body();
+        $msgId = (int) ($body['message_id'] ?? 0);
+        [, $thread] = self::loadMessageWithThread($pdo, $msgId);
+        self::assertCanReadThread($pdo, $auth, $actor, $thread);
+        $chk = $pdo->prepare('SELECT 1 FROM comm_message_stars WHERE message_id = ? AND actor_portal = ? AND actor_id = ? LIMIT 1');
+        $chk->execute([$msgId, $actor['portal'], $actor['id']]);
+        if ($chk->fetchColumn()) {
+            $pdo->prepare('DELETE FROM comm_message_stars WHERE message_id = ? AND actor_portal = ? AND actor_id = ?')
+                ->execute([$msgId, $actor['portal'], $actor['id']]);
+            api_ok(['message_id' => $msgId, 'starred_by_me' => false], 'বুকমার্ক সরানো হয়েছে');
+        }
+        $pdo->prepare('INSERT INTO comm_message_stars (message_id, actor_portal, actor_id) VALUES (?, ?, ?)')
+            ->execute([$msgId, $actor['portal'], $actor['id']]);
+        api_ok(['message_id' => $msgId, 'starred_by_me' => true], 'মেসেজ স্টার/বুকমার্ক করা হয়েছে');
+    }
+
+    public static function forwardMessage(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, null, true);
+        $actor = self::actorIdentity($pdo, $auth);
+        $body = api_read_json_body();
+        $msgId = (int) ($body['message_id'] ?? 0);
+        $targetThreadId = (int) ($body['target_thread_id'] ?? 0);
+        if ($targetThreadId <= 0) {
+            api_err('গন্তব্য কথোপকথন নির্বাচন করুন।', 422, 'VALIDATION_ERROR');
+        }
+        [$srcMsg, $srcThread] = self::loadMessageWithThread($pdo, $msgId);
+        self::assertCanReadThread($pdo, $auth, $actor, $srcThread);
+
+        if (!empty($srcMsg['is_deleted'])) {
+            api_err('মুছে ফেলা মেসেজ ফরওয়ার্ড করা যাবে না।', 422, 'INVALID_MESSAGE');
+        }
+        $srcType = (string) $srcMsg['message_type'];
+        if (in_array($srcType, ['poll', 'call_invite', 'audio_call', 'video_call', 'group_call', 'google_meet'], true)) {
+            api_err('পোল বা কল লিংক সরাসরি ফরওয়ার্ড করা যাবে না।', 422, 'UNFORWARDABLE_TYPE');
+        }
+
+        $tSt = $pdo->prepare('SELECT * FROM comm_threads WHERE id = ? LIMIT 1');
+        $tSt->execute([$targetThreadId]);
+        $targetThread = $tSt->fetch(PDO::FETCH_ASSOC);
+        if (!$targetThread) {
+            api_err('গন্তব্য থ্রেড পাওয়া যায়নি।', 404, 'THREAD_NOT_FOUND');
+        }
+        self::assertCanReadThread($pdo, $auth, $actor, $targetThread);
+        if ((string) $targetThread['channel_type'] === 'broadcast' && $actor['portal'] !== 'admin') {
+            api_err('ঘোষণা চ্যানেলে শুধুমাত্র অ্যাডমিন ফরওয়ার্ড করতে পারবেন।', 403, 'BROADCAST_READ_ONLY');
+        }
+
+        $attachment = null;
+        if (!empty($srcMsg['attachment_url'])) {
+            $attachment = [
+                'url' => (string) $srcMsg['attachment_url'],
+                'name' => $srcMsg['attachment_name'] ?? null,
+                'mime' => $srcMsg['attachment_mime'] ?? null,
+                'size' => $srcMsg['attachment_size'] ?? null,
+            ];
+        }
+        $cardData = null;
+        if (!empty($srcMsg['card_json'])) {
+            $decoded = json_decode((string) $srcMsg['card_json'], true);
+            if (is_array($decoded)) {
+                $cardData = $decoded;
+            }
+        }
+        $newMsg = self::insertMessage(
+            $pdo,
+            $targetThreadId,
+            $actor,
+            $srcType,
+            (string) $srcMsg['body'],
+            null,
+            $attachment,
+            null,
+            (int) $srcMsg['id'],
+            $cardData
+        );
+        api_ok(['message' => $newMsg], 'মেসেজ ফরওয়ার্ড করা হয়েছে', 201);
+    }
+
+    public static function editMessage(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, null, true);
+        $actor = self::actorIdentity($pdo, $auth);
+        $body = api_read_json_body();
+        $msgId = (int) ($body['message_id'] ?? 0);
+        $newText = trim((string) ($body['body'] ?? ''));
+        if ($newText === '') {
+            api_err('মেসেজ খালি রাখা যাবে না।', 422, 'VALIDATION_ERROR');
+        }
+        [$msg, $thread] = self::loadMessageWithThread($pdo, $msgId);
+        self::assertCanReadThread($pdo, $auth, $actor, $thread);
+        $isOwner = (string) $msg['sender_portal'] === $actor['portal'] && (int) $msg['sender_id'] === $actor['id'];
+        if (!$isOwner) {
+            api_err('শুধুমাত্র নিজের পাঠানো মেসেজ সম্পাদনা করা যাবে।', 403, 'FORBIDDEN');
+        }
+        if (!empty($msg['is_deleted']) || (string) $msg['message_type'] !== 'text') {
+            api_err('শুধুমাত্র টেক্সট মেসেজ সম্পাদনা করা যাবে।', 422, 'NOT_EDITABLE');
+        }
+        $pdo->prepare('UPDATE comm_messages SET body = ?, is_edited = 1, edited_at = NOW() WHERE id = ?')
+            ->execute([$newText, $msgId]);
+        api_ok(['id' => $msgId, 'body' => $newText, 'is_edited' => true], 'মেসেজ সম্পাদনা করা হয়েছে');
+    }
+
+    public static function createPoll(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, null, true);
+        $actor = self::actorIdentity($pdo, $auth);
+        if ($actor['portal'] === 'student') {
+            api_err('শুধুমাত্র অ্যাডমিন বা শিক্ষক পোল তৈরি করতে পারবেন।', 403, 'FORBIDDEN');
+        }
+        $body = api_read_json_body();
+        $threadId = (int) ($body['thread_id'] ?? 0);
+        $question = mb_substr(trim((string) ($body['question'] ?? '')), 0, 300);
+        $rawOptions = $body['options'] ?? [];
+        $allowMultiple = !empty($body['allow_multiple']) ? 1 : 0;
+        if ($threadId <= 0 || $question === '' || !is_array($rawOptions)) {
+            api_err('থ্রেড, প্রশ্ন এবং অপশন আবশ্যক।', 422, 'VALIDATION_ERROR');
+        }
+        $options = [];
+        foreach ($rawOptions as $opt) {
+            $clean = mb_substr(trim((string) $opt), 0, 120);
+            if ($clean !== '') {
+                $options[] = $clean;
+            }
+        }
+        if (count($options) < 2 || count($options) > 6) {
+            api_err('পোলে ২ থেকে ৬টি অপশন দিন।', 422, 'INVALID_OPTIONS');
+        }
+        $tSt = $pdo->prepare('SELECT * FROM comm_threads WHERE id = ? LIMIT 1');
+        $tSt->execute([$threadId]);
+        $thread = $tSt->fetch(PDO::FETCH_ASSOC);
+        if (!$thread) {
+            api_err('থ্রেড খুঁজে পাওয়া যায়নি।', 404, 'THREAD_NOT_FOUND');
+        }
+        self::assertCanReadThread($pdo, $auth, $actor, $thread);
+        if ((string) $thread['channel_type'] === 'broadcast' && $actor['portal'] !== 'admin') {
+            api_err('ঘোষণা চ্যানেলে শুধুমাত্র অ্যাডমিন পোল তৈরি করতে পারবেন।', 403, 'BROADCAST_READ_ONLY');
+        }
+
+        $msg = self::insertMessage($pdo, $threadId, $actor, 'poll', $question, null);
+        $pIns = $pdo->prepare(
+            'INSERT INTO comm_polls (message_id, thread_id, question, options_json, allow_multiple)
+             VALUES (?, ?, ?, ?, ?)'
+        );
+        $pIns->execute([
+            (int) $msg['id'],
+            $threadId,
+            $question,
+            json_encode($options, JSON_UNESCAPED_UNICODE),
+            $allowMultiple,
+        ]);
+        $pollId = (int) $pdo->lastInsertId();
+        $pollRow = [
+            'id' => $pollId,
+            'message_id' => (int) $msg['id'],
+            'question' => $question,
+            'options_json' => json_encode($options, JSON_UNESCAPED_UNICODE),
+            'allow_multiple' => $allowMultiple,
+            'is_closed' => 0,
+        ];
+        $msg['poll'] = self::formatPollRow($pollRow, [], $actor);
+        api_ok(['message' => $msg, 'poll' => $msg['poll']], 'পোল তৈরি হয়েছে', 201);
+    }
+
+    public static function votePoll(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, null, true);
+        $actor = self::actorIdentity($pdo, $auth);
+        $body = api_read_json_body();
+        $pollId = (int) ($body['poll_id'] ?? 0);
+        $optIdx = isset($body['option_index']) ? (int) $body['option_index'] : -1;
+        if ($pollId <= 0 || $optIdx < 0) {
+            api_err('poll_id এবং option_index আবশ্যক।', 422, 'VALIDATION_ERROR');
+        }
+        $pSt = $pdo->prepare('SELECT * FROM comm_polls WHERE id = ? LIMIT 1');
+        $pSt->execute([$pollId]);
+        $pollRow = $pSt->fetch(PDO::FETCH_ASSOC);
+        if (!$pollRow) {
+            api_err('পোল পাওয়া যায়নি।', 404, 'POLL_NOT_FOUND');
+        }
+        if (!empty($pollRow['is_closed'])) {
+            api_err('এই পোলটি বন্ধ হয়ে গেছে।', 422, 'POLL_CLOSED');
+        }
+        $options = json_decode((string) ($pollRow['options_json'] ?? '[]'), true);
+        if (!is_array($options) || !isset($options[$optIdx])) {
+            api_err('অবৈধ অপশন নির্বাচন করা হয়েছে।', 422, 'INVALID_OPTION');
+        }
+        $tSt = $pdo->prepare('SELECT * FROM comm_threads WHERE id = ? LIMIT 1');
+        $tSt->execute([(int) $pollRow['thread_id']]);
+        $thread = $tSt->fetch(PDO::FETCH_ASSOC);
+        if (!$thread) {
+            api_err('থ্রেড খুঁজে পাওয়া যায়নি।', 404, 'THREAD_NOT_FOUND');
+        }
+        self::assertCanReadThread($pdo, $auth, $actor, $thread);
+
+        $chk = $pdo->prepare('SELECT 1 FROM comm_poll_votes WHERE poll_id = ? AND actor_portal = ? AND actor_id = ? AND option_index = ? LIMIT 1');
+        $chk->execute([$pollId, $actor['portal'], $actor['id'], $optIdx]);
+        $alreadyVoted = (bool) $chk->fetchColumn();
+
+        if (!empty($pollRow['allow_multiple'])) {
+            if ($alreadyVoted) {
+                $pdo->prepare('DELETE FROM comm_poll_votes WHERE poll_id = ? AND actor_portal = ? AND actor_id = ? AND option_index = ?')
+                    ->execute([$pollId, $actor['portal'], $actor['id'], $optIdx]);
+            } else {
+                $pdo->prepare('INSERT INTO comm_poll_votes (poll_id, option_index, actor_portal, actor_id, actor_name) VALUES (?, ?, ?, ?, ?)')
+                    ->execute([$pollId, $optIdx, $actor['portal'], $actor['id'], mb_substr($actor['name'], 0, 150)]);
+            }
+        } else {
+            $pdo->prepare('DELETE FROM comm_poll_votes WHERE poll_id = ? AND actor_portal = ? AND actor_id = ?')
+                ->execute([$pollId, $actor['portal'], $actor['id']]);
+            if (!$alreadyVoted) {
+                $pdo->prepare('INSERT INTO comm_poll_votes (poll_id, option_index, actor_portal, actor_id, actor_name) VALUES (?, ?, ?, ?, ?)')
+                    ->execute([$pollId, $optIdx, $actor['portal'], $actor['id'], mb_substr($actor['name'], 0, 150)]);
+            }
+        }
+
+        $vSt = $pdo->prepare('SELECT poll_id, option_index, actor_portal, actor_id FROM comm_poll_votes WHERE poll_id = ?');
+        $vSt->execute([$pollId]);
+        api_ok(['poll' => self::formatPollRow($pollRow, $vSt->fetchAll(PDO::FETCH_ASSOC), $actor)], 'ভোট সংরক্ষিত হয়েছে');
+    }
+
+    public static function setTyping(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, null, true);
+        $actor = self::actorIdentity($pdo, $auth);
+        $body = api_read_json_body();
+        $threadId = (int) ($body['thread_id'] ?? 0);
+        if ($threadId <= 0) {
+            api_err('thread_id আবশ্যক।', 422, 'VALIDATION_ERROR');
+        }
+        $tSt = $pdo->prepare('SELECT * FROM comm_threads WHERE id = ? LIMIT 1');
+        $tSt->execute([$threadId]);
+        $thread = $tSt->fetch(PDO::FETCH_ASSOC);
+        if (!$thread) {
+            api_err('থ্রেড খুঁজে পাওয়া যায়নি।', 404, 'THREAD_NOT_FOUND');
+        }
+        self::assertCanReadThread($pdo, $auth, $actor, $thread);
+        $pdo->prepare(
+            'INSERT INTO comm_typing_status (thread_id, actor_portal, actor_id, actor_name, updated_at)
+             VALUES (?, ?, ?, ?, NOW())
+             ON DUPLICATE KEY UPDATE actor_name = VALUES(actor_name), updated_at = NOW()'
+        )->execute([$threadId, $actor['portal'], $actor['id'], mb_substr($actor['name'], 0, 150)]);
+        api_ok(['ok' => true]);
     }
 }

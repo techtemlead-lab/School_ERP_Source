@@ -308,6 +308,20 @@ switch ($key) {
         CommunicationController::deleteMessage($pdo);
     case 'POST comm/read':
         CommunicationController::markRead($pdo);
+    case 'POST comm/pin':
+        CommunicationController::pinMessage($pdo);
+    case 'POST comm/star':
+        CommunicationController::toggleStar($pdo);
+    case 'POST comm/forward':
+        CommunicationController::forwardMessage($pdo);
+    case 'POST comm/edit-message':
+        CommunicationController::editMessage($pdo);
+    case 'POST comm/polls':
+        CommunicationController::createPoll($pdo);
+    case 'POST comm/polls/vote':
+        CommunicationController::votePoll($pdo);
+    case 'POST comm/typing':
+        CommunicationController::setTyping($pdo);
 
     default:
         api_err('API endpoint খুঁজে পাওয়া যায়নি।', 404, 'ENDPOINT_NOT_FOUND');
