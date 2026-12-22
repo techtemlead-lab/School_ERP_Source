@@ -6,6 +6,7 @@ erp_portal_require_role($pdo, $result_portal_role, 'result_formative_report');
 // Class + Shift + Section + Term + Subject অনুযায়ী প্রতিটা ছাত্রের Component/Class Test-ভিত্তিক মার্ক ও মোট Formative মার্ক,
 // প্রিন্টসহ (প্রতিষ্ঠানের হেডার, Portrait/Landscape, নিচে স্বাক্ষর)।
 require_once __DIR__ . '/../config/formative_helpers.php';
+require_once __DIR__ . '/../config/report_card_helpers.php';
 require_once __DIR__ . '/../config/exam_elig_grid.php';
 require_once __DIR__ . '/employee_attendance_common.php';
 
@@ -95,6 +96,14 @@ $by_tests = $setting && $setting['mode'] !== 'Component' && $tests;
 $title = 'Formative / Class Test Report : ' . $nm($terms, $term_id, 'term_name') . ' - ' . ($current_session['session_name'] ?? '');
 ?>
 <?php ea_print_css('portrait'); ?>
+<style>
+    @media print {
+        @page { margin: 8mm 8mm 14mm 8mm !important; }
+        .fr-print-card { padding-bottom: 14mm !important; }
+    }
+    .fr-sign { display: flex; justify-content: space-between; margin-top: 12px; font-size: 13px; break-inside: avoid; page-break-inside: avoid; }
+    .fr-sign div { margin-top: 56px; border-top: 1px solid #333; padding-top: 4px; min-width: 160px; text-align: center; }
+</style>
 <div class="card shadow-sm border-0 mb-4 no-print"><div class="card-body">
     <h4 class="fw-bold mb-3 text-dark"><i class="fa-solid fa-table-list"></i> Formative / Class Test Report</h4>
     <form method="GET" action="index.php" class="row g-2 align-items-end">
@@ -119,7 +128,7 @@ $title = 'Formative / Class Test Report : ' . $nm($terms, $term_id, 'term_name')
     <div class="alert alert-warning no-print"><?php echo frv($problem); ?></div>
 <?php else: ?>
     <div class="d-flex justify-content-end mb-2 no-print"><?php ea_print_controls('portrait', false); ?></div>
-    <div class="card shadow-sm border-0"><div class="card-body">
+    <div class="card shadow-sm border-0 fr-print-card"><div class="card-body">
         <?php ea_print_header($pdo, $title, false); ?>
         <div class="mb-2 small">
             Class : <strong><?php echo frv($nm($classes, $class_id, 'class_name')); ?></strong>,
@@ -145,10 +154,38 @@ $title = 'Formative / Class Test Report : ' . $nm($terms, $term_id, 'term_name')
             <?php endforeach; ?>
             <?php if (!$rows): ?><tr><td colspan="20" class="text-center text-muted">কোনো শিক্ষার্থী পাওয়া যায়নি।</td></tr><?php endif; ?>
             </tbody></table></div>
-        <div class="d-flex justify-content-between mt-5 pt-4" style="font-size:13px;">
-            <div style="border-top:1px solid #333;min-width:160px;text-align:center;">Subject Teacher</div>
-            <div style="border-top:1px solid #333;min-width:160px;text-align:center;">Class Teacher</div>
-            <div style="border-top:1px solid #333;min-width:160px;text-align:center;">Principal / Head</div>
+        <div class="fr-sign">
+            <div>Subject Teacher</div>
+            <div>Class Teacher</div>
+            <div>Principal / Head</div>
         </div>
+        <?php
+        $fr_show_pow = true;
+        try {
+            if ($pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch()) {
+                rc_ensure_result_settings_schema($pdo);
+                $v = $pdo->query("SELECT show_powered_by FROM exam_result_settings WHERE id = 1")->fetchColumn();
+                if ($v !== false) { $fr_show_pow = ((int) $v === 1); }
+            }
+        } catch (Throwable $e) {}
+        echo erp_render_powered_by_block([
+            'surface'     => 'report_card',
+            'school_pref' => $fr_show_pow,
+            'size'        => 'full',
+            'fixed_print' => true,
+            'print_only'  => true,
+        ]);
+        ?>
     </div></div>
+    <script>
+    if (typeof window.eaPrint === 'function') {
+        window.eaPrint = function () {
+            var o = (document.getElementById('eaOrient') || {}).value || 'portrait';
+            var s = document.getElementById('eaPageStyle');
+            if (!s) { s = document.createElement('style'); s.id = 'eaPageStyle'; document.head.appendChild(s); }
+            s.textContent = '@page{size:A4 ' + o + ';margin:8mm 8mm 14mm 8mm;}';
+            window.print();
+        };
+    }
+    </script>
 <?php endif; ?>

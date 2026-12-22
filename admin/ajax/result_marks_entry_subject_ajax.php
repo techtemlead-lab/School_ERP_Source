@@ -23,6 +23,7 @@ erp_portal_require_role($pdo, $result_ajax_role, 'result_marks_entry_subject');
 require_once __DIR__ . '/../../config/subject_rank.php'; subject_rank_ensure($pdo);
 require_once __DIR__ . '/../../config/branch_scope.php';
 require_once __DIR__ . '/../../config/permissions.php';
+require_once __DIR__ . '/../../config/report_card_helpers.php';
 require_once __DIR__ . '/../../config/exam_att_grid.php';
 
 
@@ -134,6 +135,34 @@ if ($action === 'subjects') {
         $result[] = ['id' => (int) $s['id'], 'name' => $s['subject_name']];
     }
     echo json_encode(['success' => true, 'subjects' => $result], JSON_UNESCAPED_UNICODE);
+    exit();
+}
+
+// -----------------------------------------------------------
+// action=parts - Class + Term (+ Subject) অনুযায়ী শুধুমাত্র অ্যাসাইন করা Exam Part লিস্ট
+// (Oral অ্যাসাইন না থাকলে হাইড, ম্যানুয়াল Monthly হাইড)
+// -----------------------------------------------------------
+if ($action === 'parts') {
+    header('Content-Type: application/json; charset=utf-8');
+    $class_id   = (int) ($_GET['class_id'] ?? 0);
+    $term_id    = (int) ($_GET['term_id'] ?? 0);
+    $subject_id = (int) ($_GET['subject_id'] ?? 0);
+
+    $cur_sess = $pdo->query("SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetchColumn();
+    $sess_id = $cur_sess ? (int) $cur_sess : 0;
+
+    $parts_raw = [];
+    if ($sess_id > 0) {
+        $pst = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name FROM exam_parts WHERE session_id=? AND status='Active' ORDER BY rank ASC, id ASC");
+        $pst->execute([$sess_id]);
+        $parts_raw = $pst->fetchAll(PDO::FETCH_ASSOC);
+    }
+    $filtered = rc_filter_assignable_parts($pdo, $parts_raw, $term_id, $class_id, $subject_id, ($class_id > 0 && $term_id > 0));
+    $out = [];
+    foreach ($filtered as $p) {
+        $out[] = ['id' => (int) $p['id'], 'name' => (string) $p['part_name']];
+    }
+    echo json_encode(['success' => true, 'parts' => $out], JSON_UNESCAPED_UNICODE);
     exit();
 }
 
@@ -257,45 +286,92 @@ if ($action === 'table') {
             exit();
         }
     }
-    $all_selected = ($sel_class > 0 && $sel_shift > 0 && $sel_section > 0 && $sel_term > 0 && $sel_part > 0 && $sel_subject > 0);
+    $all_selected = ($sel_class > 0 && $sel_shift > 0 && $sel_section > 0 && $sel_term > 0 && $sel_subject > 0);
     $need_group = ($all_selected && $mg_groups && $sel_group <= 0);
     if ($need_group) $all_selected = false;
     $students = [];
     $full_mark_exam = 100;
     $assign_missing = false;
+    $mp_assigned_parts = [];
+    $mp_marks_map = [];
+    $mp_att_map = [];
+    $mp_subterm_cols = [];
 
     if ($all_selected) {
-        $assign_stmt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' ORDER BY id DESC LIMIT 1");
-        $assign_stmt->execute([$sel_class, $sel_term, $sel_part, $sel_subject]);
-        $assign_row = $assign_stmt->fetch();
-        if ($assign_row) {
-            $full_mark_exam = (float) $assign_row['full_mark_exam'];
-        } else {
-            $assign_missing = true;
-        }
-
         $mes_where = ['s.class_id=?', 's.shift_id=?', 's.section_id=?', "s.status='Active'", 's.is_current=1'];
-        $mes_params = [$sel_term, $sel_part, $sel_subject, $sel_term, $sel_part, $sel_subject, $sel_class, $sel_shift, $sel_section];
+        $mes_params = [$sel_class, $sel_shift, $sel_section];
         if ($mg_groups) { $mes_where[] = 's.group_id=?'; $mes_params[] = $sel_group; }
         branch_apply_filter($mes_where, $mes_params, 's.branch_id');
-        $stu_stmt = $pdo->prepare(
-            "SELECT s.id, s.student_id, s.roll_no, s.name_en, s.photo_path,
-                    em.marks_obtained AS saved_mark,
-                    ea.status AS attendance_status
-             FROM students s
-             LEFT JOIN exam_marks em ON em.student_id = s.id AND em.term_id = ? AND em.part_id = ? AND em.subject_id = ?
-             LEFT JOIN exam_attendance_subject ea ON ea.student_id = s.id AND ea.term_id = ? AND ea.part_id = ? AND ea.subject_id = ?
-             WHERE " . implode(' AND ', $mes_where) . "
-             ORDER BY (s.roll_no + 0) ASC, s.roll_no ASC"
-        );
-        $stu_stmt->execute($mes_params);
-        $students = $stu_stmt->fetchAll();
+
+        if ($sel_part === 0) {
+            $ap_stmt = $pdo->prepare(
+                "SELECT eas.part_id, p.part_name, COALESCE(p.part_short_name, '') AS part_short_name, eas.full_mark_exam
+                 FROM exam_assign_subjects eas
+                 INNER JOIN exam_parts p ON p.id = eas.part_id AND p.status = 'Active'
+                 WHERE eas.class_id=? AND eas.term_id=? AND eas.subject_id=? AND eas.status='Active' AND eas.full_mark_exam > 0
+                 ORDER BY p.rank ASC, p.id ASC"
+            );
+            $ap_stmt->execute([$sel_class, $sel_term, $sel_subject]);
+            $is_monthly_sel = rc_term_is_monthly($pdo, $sel_term);
+            $mp_assigned_parts = array_values(array_filter(
+                $ap_stmt->fetchAll(PDO::FETCH_ASSOC),
+                static fn($r) => $is_monthly_sel || rc_match_component_key((string) ($r['part_name'] ?? ''), (string) ($r['part_short_name'] ?? '')) !== 'monthly'
+            ));
+            if (!$mp_assigned_parts) {
+                $assign_missing = true;
+            } else {
+                $stu_stmt = $pdo->prepare(
+                    "SELECT s.id, s.student_id, s.roll_no, s.name_en, s.photo_path
+                     FROM students s
+                     WHERE " . implode(' AND ', $mes_where) . "
+                     ORDER BY (s.roll_no + 0) ASC, s.roll_no ASC"
+                );
+                $stu_stmt->execute($mes_params);
+                $students = $stu_stmt->fetchAll(PDO::FETCH_ASSOC);
+                if ($students) {
+                    $sids = array_map(static fn($r) => (int) $r['id'], $students);
+                    $in_s = implode(',', array_fill(0, count($sids), '?'));
+                    $ms = $pdo->prepare("SELECT student_id, part_id, marks_obtained FROM exam_marks WHERE term_id=? AND subject_id=? AND student_id IN ($in_s)");
+                    $ms->execute(array_merge([$sel_term, $sel_subject], $sids));
+                    foreach ($ms->fetchAll(PDO::FETCH_ASSOC) as $mr) {
+                        $mp_marks_map[(int) $mr['student_id']][(int) $mr['part_id']] = $mr['marks_obtained'];
+                    }
+                    $as = $pdo->prepare("SELECT student_id, part_id, status FROM exam_attendance_subject WHERE term_id=? AND subject_id=? AND student_id IN ($in_s)");
+                    $as->execute(array_merge([$sel_term, $sel_subject], $sids));
+                    foreach ($as->fetchAll(PDO::FETCH_ASSOC) as $ar) {
+                        $mp_att_map[(int) $ar['student_id']][(int) $ar['part_id']] = (string) $ar['status'];
+                    }
+                    $mp_subterm_cols = mes_load_subterm_columns($pdo, $sel_class, $sel_term, $sel_subject, $sids);
+                }
+            }
+        } else {
+            $assign_stmt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' AND full_mark_exam > 0 ORDER BY id DESC LIMIT 1");
+            $assign_stmt->execute([$sel_class, $sel_term, $sel_part, $sel_subject]);
+            $assign_row = $assign_stmt->fetch();
+            if ($assign_row) {
+                $full_mark_exam = (float) $assign_row['full_mark_exam'];
+            } else {
+                $assign_missing = true;
+            }
+            $stu_stmt = $pdo->prepare(
+                "SELECT s.id, s.student_id, s.roll_no, s.name_en, s.photo_path,
+                        em.marks_obtained AS saved_mark,
+                        ea.status AS attendance_status
+                 FROM students s
+                 LEFT JOIN exam_marks em ON em.student_id = s.id AND em.term_id = ? AND em.part_id = ? AND em.subject_id = ?
+                 LEFT JOIN exam_attendance_subject ea ON ea.student_id = s.id AND ea.term_id = ? AND ea.part_id = ? AND ea.subject_id = ?
+                 WHERE " . implode(' AND ', $mes_where) . "
+                 ORDER BY (s.roll_no + 0) ASC, s.roll_no ASC"
+            );
+            $stu_stmt->execute(array_merge([$sel_term, $sel_part, $sel_subject, $sel_term, $sel_part, $sel_subject], $mes_params));
+            $students = $stu_stmt->fetchAll();
+        }
     }
     ?>
     <?php if ($need_group): ?>
         <?php echo ea_group_need_msg('Mark Entry'); ?>
     <?php elseif (!$all_selected): ?>
-        <div class="text-center text-muted py-4">উপরে Class, Shift, Section, Exam Term, Exam Part এবং Subject সিলেক্ট করুন — তাহলে স্টুডেন্ট লিস্ট এখানে দেখাবে।</div>
+        <div class="text-center text-muted py-4">উপরে Class, Shift, Section, Exam Term এবং Subject সিলেক্ট করুন — তাহলে স্টুডেন্ট লিস্ট এখানে দেখাবে।</div>
     <?php elseif ($assign_missing): ?>
         <div class="text-center text-muted py-4">
             এই Term/Part/Subject কম্বিনেশনের জন্য এখনো Full Mark সেট করা হয়নি।
@@ -303,6 +379,8 @@ if ($action === 'table') {
         </div>
     <?php elseif (!$students): ?>
         <div class="text-center text-muted py-4">এই Class/Shift/Section এ কোনো Active Student পাওয়া যায়নি।</div>
+    <?php elseif ($sel_part === 0): ?>
+        <?php mes_render_multipart_subject_form($pdo, $sel_class, $sel_shift, $sel_section, $sel_term, $sel_subject, $sel_group, $mp_assigned_parts, $students, $mp_marks_map, $mp_att_map, !$is_teacher_ctx, $mp_subterm_cols); ?>
     <?php else: ?>
         <?php mes_render_subject_form($pdo, $sel_class, $sel_shift, $sel_section, $sel_term, $sel_part, $sel_subject, $sel_group, (float) $full_mark_exam, $students); ?>
     <?php endif; ?>

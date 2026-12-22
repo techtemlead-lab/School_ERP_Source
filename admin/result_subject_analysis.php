@@ -115,6 +115,20 @@ if ($searched && $f_class_id && $f_term_id) {
             $att_all = [];
             foreach ($at->fetchAll() as $r) { $att_all[$r['student_id']][$r['subject_id']][$r['part_id']] = $r['status']; }
 
+            $sa_prep = rc_apply_term_monthly_and_composition(
+                $pdo,
+                (int) $f_class_id,
+                (int) $f_term_id,
+                (int) $f_part_id,
+                $defs,
+                $marks_all,
+                $att_all,
+                array_map('intval', $stu_ids)
+            );
+            $defs      = $sa_prep['defs'];
+            $marks_all = $sa_prep['marks'];
+            $att_all   = $sa_prep['att'];
+
             foreach ($subject_ids as $sid) {
                 $subj_stats[$sid] = [
                     'name' => $defs[$sid]['name'], 'full' => 0.0,

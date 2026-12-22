@@ -253,6 +253,7 @@ $wt_active = $wt_state['active_theme'] ?? 'E-Learning';
             <p class="text-muted small mb-0">এখান থেকে সম্পূর্ণ ওয়েবসাইটের স্ট্রাকচার (Full Website Template), থিম বেকার (রঙ ও লোগো) এবং শিক্ষক/স্টাফদের স্মার্ট জেন্ডার ও মাদ্রাসা অ্যাভাটার নিয়ন্ত্রণ করুন।</p>
         </div>
         <div class="d-flex gap-2 flex-wrap">
+            <a href="index.php?page=website_directory" class="btn btn-sm btn-success fw-bold"><i class="fa-solid fa-people-group me-1"></i>Teacher &amp; Staff Categories</a>
             <a href="index.php?page=institute" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-image me-1"></i>লোগো আপলোড</a>
             <a href="../index.php" target="_blank" class="btn btn-sm btn-primary"><i class="fa-solid fa-arrow-up-right-from-square me-1"></i>লাইভ ওয়েবসাইট দেখুন</a>
         </div>

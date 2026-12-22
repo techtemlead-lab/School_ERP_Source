@@ -10,6 +10,8 @@ $fh_err = $_SESSION['fh_err'] ?? '';
 $fh_msg = $_SESSION['fh_msg'] ?? '';
 unset($_SESSION['fh_err'], $_SESSION['fh_msg']);
 
+require_once __DIR__ . '/../config/fees_period_resolver.php';
+
 // ---------------------------------------------------------------
 // টেবিল না থাকলে অটো তৈরি
 // ---------------------------------------------------------------
@@ -22,6 +24,7 @@ $pdo->exec(
         ac_code VARCHAR(30) NOT NULL,
         ac_head VARCHAR(150) NOT NULL,
         period_type VARCHAR(10) NOT NULL DEFAULT 'Monthly',
+        is_late_fee TINYINT(1) NOT NULL DEFAULT 0,
         has_child VARCHAR(5) NOT NULL DEFAULT 'No',
         status VARCHAR(20) NOT NULL DEFAULT 'Active',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -30,6 +33,7 @@ $pdo->exec(
         KEY idx_parent (parent_id), KEY idx_type (ac_type)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
+fc_ensure_late_fee_schema($pdo);
 
 $AC_TYPES = ['Academic', 'General', 'Bank'];
 
@@ -51,6 +55,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $ac_code     = trim($_POST['ac_code'] ?? '');
         $ac_head     = trim($_POST['ac_head'] ?? '');
         $period_type = trim($_POST['period_type'] ?? 'Monthly');
+        $is_late_fee = !empty($_POST['is_late_fee']) ? 1 : 0;
         $has_child   = trim($_POST['has_child'] ?? 'No');
         $status      = trim($_POST['status'] ?? 'Active');
 
@@ -71,18 +76,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($id > 0) {
                     $stmt = $pdo->prepare(
                         "UPDATE finance_account_heads
-                         SET ac_type=?, ac_category=?, parent_id=?, ac_code=?, ac_head=?, period_type=?, has_child=?, status=?
+                         SET ac_type=?, ac_category=?, parent_id=?, ac_code=?, ac_head=?, period_type=?, is_late_fee=?, has_child=?, status=?
                          WHERE id=?"
                     );
-                    $stmt->execute([$ac_type, $ac_category, $parent_id, $ac_code, $ac_head, $period_type, $has_child, $status, $id]);
+                    $stmt->execute([$ac_type, $ac_category, $parent_id, $ac_code, $ac_head, $period_type, $is_late_fee, $has_child, $status, $id]);
                     sec_log_activity($pdo, 'Finance', 'Update', "A/C Head আপডেট করা হয়েছে: {$ac_code} - {$ac_head}");
                     $_SESSION['fh_msg'] = 'A/C Head আপডেট করা হয়েছে।';
                 } else {
                     $stmt = $pdo->prepare(
-                        "INSERT INTO finance_account_heads (ac_type, ac_category, parent_id, ac_code, ac_head, period_type, has_child, status)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                        "INSERT INTO finance_account_heads (ac_type, ac_category, parent_id, ac_code, ac_head, period_type, is_late_fee, has_child, status)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
                     );
-                    $stmt->execute([$ac_type, $ac_category, $parent_id, $ac_code, $ac_head, $period_type, $has_child, $status]);
+                    $stmt->execute([$ac_type, $ac_category, $parent_id, $ac_code, $ac_head, $period_type, $is_late_fee, $has_child, $status]);
                     sec_log_activity($pdo, 'Finance', 'Create', "নতুন A/C Head তৈরি করা হয়েছে: {$ac_code} - {$ac_head}");
                     $_SESSION['fh_msg'] = 'নতুন A/C Head তৈরি করা হয়েছে।';
                 }
@@ -154,7 +159,7 @@ $fh_auto_code = str_pad((string) (((int) $fh_max_code) + 1), 3, '0', STR_PAD_LEF
     }
     $h = $edit_row ?: [
         'id' => 0, 'ac_type' => '', 'ac_category' => 'Receipts', 'parent_id' => 0, 'ac_code' => $fh_auto_code,
-        'ac_head' => '', 'period_type' => 'Monthly', 'has_child' => 'No', 'status' => 'Active',
+        'ac_head' => '', 'period_type' => 'Monthly', 'is_late_fee' => 0, 'has_child' => 'No', 'status' => 'Active',
     ];
     ?>
     <div class="card-custom">
@@ -228,7 +233,7 @@ $fh_auto_code = str_pad((string) (((int) $fh_max_code) + 1), 3, '0', STR_PAD_LEF
             <div class="row mb-3 align-items-center">
                 <label class="col-sm-3 col-form-label fw-bold text-end">A/C Head <span class="text-danger">*</span></label>
                 <div class="col-sm-6">
-                    <input type="text" name="ac_head" class="form-control" value="<?php echo fhv($h['ac_head']); ?>" required>
+                    <input type="text" name="ac_head" id="fhAcHeadInput" class="form-control" value="<?php echo fhv($h['ac_head']); ?>" required>
                 </div>
             </div>
 
@@ -258,6 +263,17 @@ $fh_auto_code = str_pad((string) (((int) $fh_max_code) + 1), 3, '0', STR_PAD_LEF
                         <input class="form-check-input" type="radio" name="has_child" id="fhChildNo" value="No" <?php echo $h['has_child'] === 'No' ? 'checked' : ''; ?>>
                         <label class="form-check-label" for="fhChildNo">No</label>
                     </div>
+                </div>
+            </div>
+
+            <div class="row mb-3 align-items-center">
+                <label class="col-sm-3 col-form-label fw-bold text-end">Late Fee Policy</label>
+                <div class="col-sm-6">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" name="is_late_fee" id="fhIsLateFee" value="1" <?php echo !empty($h['is_late_fee']) ? 'checked' : ''; ?>>
+                        <label class="form-check-label fw-semibold" for="fhIsLateFee">Late Fee Head (নির্দিষ্ট তারিখের পর প্রযোজ্য)</label>
+                    </div>
+                    <small class="text-muted" id="fhLateFeeHint">টিক দিলে এই হেডটি মাসের নির্ধারিত Due Day পার হওয়ার পর কেবল মূল ফি বকেয়া থাকলে প্রযোজ্য হবে (আগে পরিশোধ করলে ০ টাকা)।</small>
                 </div>
             </div>
 
@@ -342,6 +358,26 @@ $fh_auto_code = str_pad((string) (((int) $fh_max_code) + 1), 3, '0', STR_PAD_LEF
             }
             hiddenSelect.addEventListener('change', filterFhParents);
             filterFhParents();
+
+            const acHeadInput = document.getElementById('fhAcHeadInput');
+            const lateFeeChk = document.getElementById('fhIsLateFee');
+            const lateFeeHint = document.getElementById('fhLateFeeHint');
+            if (acHeadInput && lateFeeChk) {
+                let userTouchedLate = false;
+                const isAddMode = <?php echo $view === 'add' ? 'true' : 'false'; ?>;
+                lateFeeChk.addEventListener('change', function () { userTouchedLate = true; });
+                acHeadInput.addEventListener('input', function () {
+                    const looksLikeLate = /late[\s_-]*fee|লেট[\s_-]*ফি|বিলম্ব[\s_-]*ফি/i.test(acHeadInput.value || '');
+                    if (isAddMode && !userTouchedLate) {
+                        lateFeeChk.checked = looksLikeLate;
+                    }
+                    if (lateFeeHint) {
+                        lateFeeHint.textContent = looksLikeLate
+                            ? 'নাম অনুযায়ী এটি Late Fee Head হিসেবে শনাক্ত হয়েছে (স্বয়ংক্রিয়ভাবে টিক দেওয়া হয়েছে — না চাইলে আনচেক করুন)।'
+                            : 'টিক দিলে এই হেডটি মাসের নির্ধারিত Due Day পার হওয়ার পর কেবল মূল ফি বকেয়া থাকলে প্রযোজ্য হবে (আগে পরিশোধ করলে ০ টাকা)।';
+                    }
+                });
+            }
         });
     </script>
 
@@ -428,7 +464,14 @@ $fh_auto_code = str_pad((string) (((int) $fh_max_code) + 1), 3, '0', STR_PAD_LEF
                             <tr>
                                 <td><?php echo $srl++; ?></td>
                                 <td class="fw-bold text-primary"><?php echo fhv($row['ac_code']); ?></td>
-                                <td><?php echo fhv($row['ac_head']); ?></td>
+                                <td>
+                                    <?php echo fhv($row['ac_head']); ?>
+                                    <?php if ((int) ($row['is_late_fee'] ?? 0) === 1): ?>
+                                        <span class="badge bg-warning text-dark ms-1">Late Fee</span>
+                                    <?php elseif (fc_is_late_fee_head($row)): ?>
+                                        <span class="badge bg-warning-subtle text-dark border border-warning ms-1" title="নাম অনুযায়ী শর্তসাপেক্ষ Late Fee নীতি প্রযোজ্য">Late Fee (Auto)</span>
+                                    <?php endif; ?>
+                                </td>
                                 <td><span class="badge bg-secondary"><?php echo fhv($row['ac_type']); ?></span></td>
                                 <td>
                                     <?php if ($row['ac_category'] === 'Receipts'): ?>

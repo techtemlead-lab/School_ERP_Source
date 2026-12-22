@@ -75,6 +75,7 @@ if ($voucher) {
     $details = $d->fetchAll();
 }
 
+require_once __DIR__ . '/../config/branding_policy.php';
 require_once __DIR__ . '/../config/money_receipt_render.php';
 require_once __DIR__ . '/../config/document_templates.php';
 $vp_branch = null;
@@ -104,6 +105,8 @@ $vp_paper = isset($_GET['paper']) && in_array(strtoupper((string) $_GET['paper']
 $vp_ori = $vp_templates[$vp_tpl]['ori'];
 $vp_color = (($_GET['color'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color';
 $vp_dims = dt_paper_dims_mm($vp_paper, $vp_ori);
+$vp_min_h_mm = dt_print_content_min_height_mm($vp_paper, $vp_ori, 'normal');
+$vp_pow_size = ($vp_tpl === 'dual_office_party' || $vp_paper === 'A5') ? 'half' : 'full';
 $vp_logo_src = dt_logo_src($inst['logo_path'] ?? '', '../');
 ?>
 <style>
@@ -115,7 +118,7 @@ $vp_logo_src = dt_logo_src($inst['logo_path'] ?? '', '../');
         .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; width: 100% !important; min-height: 0 !important; }
         .content-body { padding: 0 !important; margin: 0 !important; }
         .card-custom { box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 !important; }
-        .voucher-print-wrap { box-shadow: none !important; border: none !important; max-width: none !important; width: 100% !important; padding: 0 !important; min-height: 0 !important; height: auto !important; }
+        .voucher-print-wrap { box-shadow: none !important; border: none !important; max-width: none !important; width: 100% !important; padding: 0 !important; <?php echo $vp_tpl === 'dual_office_party' ? '' : 'min-height: ' . $vp_min_h_mm . 'mm !important;'; ?> }
         .vp-table tr { page-break-inside: avoid; }
     }
     .voucher-print-wrap {
@@ -123,7 +126,7 @@ $vp_logo_src = dt_logo_src($inst['logo_path'] ?? '', '../');
         padding: <?php echo $vp_tpl === 'half_a5_landscape' ? '6mm 8mm' : '10mm 12mm'; ?>;
         border: 1px solid #cbd5e1; box-shadow: 0 4px 16px rgba(15,23,42,.12);
         position: relative; overflow: hidden; display: flex; flex-direction: column;
-        min-height: <?php echo $vp_tpl === 'half_a5_landscape' ? '130mm' : '250mm'; ?>;
+        min-height: <?php echo $vp_tpl === 'dual_office_party' ? 'auto' : $vp_min_h_mm . 'mm'; ?>;
         font-family: Arial, 'Noto Sans Bengali', sans-serif; color: #111827; box-sizing: border-box;
     }
     .voucher-print-wrap.dt-grayscale { filter: grayscale(100%) contrast(108%); }
@@ -152,11 +155,12 @@ $vp_logo_src = dt_logo_src($inst['logo_path'] ?? '', '../');
     .vp-stamp { position: absolute; bottom: 52mm; right: 16mm; z-index: 3; transform: rotate(-18deg); width: 100px; height: 100px; border: 3px double; border-radius: 50%;
                 display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: .38; pointer-events: none; }
     .vp-stamp b { font-size: 15px; letter-spacing: 1px; } .vp-stamp span { font-size: 9px; }
-    .vp-sign { display: flex; justify-content: space-between; margin-top: auto; padding-top: 32px; gap: 12px; }
+    .vp-sign { display: flex; justify-content: space-between; margin-top: auto; padding-top: <?php echo ($vp_tpl === 'dual_office_party' || $vp_tpl === 'half_a5_landscape') ? '40px' : '54px'; ?>; gap: 12px; break-inside: avoid; page-break-inside: avoid; }
     .vp-sign div { border-top: 1px solid #374151; flex: 1; text-align: center; padding-top: 4px; font-size: 11.5px; font-weight: 700; }
-    .vp-foot { text-align: center; font-size: 9px; color: #9ca3af; margin-top: 8px; }
+    .vp-foot { text-align: center; font-size: 8.5px; color: #9ca3af; margin-top: 4px; }
     .vp-ifrs-band { background: linear-gradient(135deg,#0f172a,#1e3a8a); color: #fff; padding: 10px 14px; border-bottom: 4px solid #b45309; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; border-radius: 4px 4px 0 0; }
-    .vp-dual-copy { border: 1.5px solid #334155; border-radius: 6px; padding: 7mm 9mm; position: relative; }
+    .vp-dual-copy { border: 1.5px solid #334155; border-radius: 6px; padding: 6mm 8mm; position: relative; display: flex; flex-direction: column; min-height: 131mm; box-sizing: border-box; }
+    .voucher-print-wrap .dt-cut-line { margin: 8px 0 !important; }
 </style>
 
 <div class="no-print d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
@@ -195,7 +199,7 @@ $vp_logo_src = dt_logo_src($inst['logo_path'] ?? '', '../');
 <?php else:
     $vp_color_hex = $vp_is_recv ? '#15803d' : '#1e3a5f';
     $vp_qr_text = $voucher['voucher_no'] . ' | ' . vp_money($voucher['total_amount']) . ' | ' . $voucher['transaction_date'];
-    $render_core = static function (string $copy_badge = '') use ($voucher, $inst, $vp_addr, $vp_logo_src, $details, $vp_is_recv, $vp_color_hex, $vp_qr_text, $vp_tpl): string {
+    $render_core = static function (string $copy_badge = '') use ($voucher, $inst, $vp_addr, $vp_logo_src, $details, $vp_is_recv, $vp_color_hex, $vp_qr_text, $vp_tpl, $vp_pow_size): string {
         ob_start(); ?>
         <?php if ($vp_tpl === 'international_ledger' && $copy_badge === ''): ?>
             <div class="vp-ifrs-band">
@@ -260,11 +264,14 @@ $vp_logo_src = dt_logo_src($inst['logo_path'] ?? '', '../');
         <?php if (!empty($voucher['description'])): ?>
             <div class="vp-desc"><strong>Description:</strong> <?php echo nl2br(vpv($voucher['description'])); ?></div>
         <?php endif; ?>
-        <div class="vp-sign" style="<?php echo $copy_badge ? 'padding-top:18px;' : ''; ?>">
+        <div class="vp-sign">
             <div>Prepared By</div>
             <div>Checked By</div>
             <div>Authorized Signature</div>
         </div>
+        <?php if ($copy_badge !== ''): ?>
+            <?php echo erp_render_powered_by_block(['surface' => 'money_receipt', 'logo_prefix' => '../', 'size' => $vp_pow_size, 'border_top' => true]); ?>
+        <?php endif; ?>
         <?php return (string) ob_get_clean();
     };
     ?>
@@ -286,6 +293,9 @@ $vp_logo_src = dt_logo_src($inst['logo_path'] ?? '', '../');
                 <?php endif; ?>
             <?php endif; ?>
             <div class="vp-foot">Printed on <?php echo vpv(date('d M Y, h:i A')); ?></div>
+            <?php if ($vp_tpl !== 'dual_office_party'): ?>
+                <?php echo erp_render_powered_by_block(['surface' => 'money_receipt', 'logo_prefix' => '../', 'size' => $vp_pow_size, 'border_top' => true]); ?>
+            <?php endif; ?>
         </div>
     </div>
     <?php echo dt_qr_script(); ?>

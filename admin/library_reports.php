@@ -16,7 +16,110 @@ $lr_titles = [
 ];
 $lr_title = $lr_titles[$tab] ?? 'Library Report';
 $lr_sub   = $tab === 'history' ? ('Period: ' . $from . ' to ' . $to) : ('As of: ' . $today);
+
+if (($_GET['print_report'] ?? '') === '1'):
+    require_once __DIR__ . '/../config/modern_print_kit.php';
+    $lr_inst = mpk_fetch_institute($pdo);
+    $lr_books = []; $lr_issues = []; $lr_fine_collected = 0.0;
+    try {
+        $lr_books = $pdo->query(
+            "SELECT lb.title, COALESCE(lb.author, '—') AS author, COALESCE(lc.category_name, 'General') AS category_name,
+                    COALESCE(lb.shelf_no, '—') AS shelf_no, lb.total_copies, lb.available_copies, lb.price
+             FROM library_books lb
+             LEFT JOIN library_categories lc ON lc.id = lb.category_id
+             WHERE lb.status = 'Active'
+             ORDER BY lb.title ASC"
+        )->fetchAll(PDO::FETCH_ASSOC);
+        $lr_issues = $pdo->query(
+            "SELECT li.issue_date, li.due_date, lb.title, s.name_en, s.student_id AS stu_code, s.roll_no,
+                    COALESCE(ac.class_name, '—') AS class_name
+             FROM library_issues li
+             JOIN library_books lb ON lb.id = li.book_id
+             JOIN students s ON s.id = li.student_id
+             LEFT JOIN academic_classes ac ON ac.id = s.class_id
+             WHERE li.status = 'Issued'
+             ORDER BY li.due_date ASC LIMIT 60"
+        )->fetchAll(PDO::FETCH_ASSOC);
+        $lr_fine_collected = (float) $pdo->query("SELECT COALESCE(SUM(fine_amount), 0) FROM library_issues WHERE fine_paid = 1")->fetchColumn();
+    } catch (Throwable $e) {}
+    $lr_copies = 0; $lr_avail = 0; $lr_stock_val = 0.0; $lr_overdue = 0;
+    foreach ($lr_books as $b) {
+        $tc = (int) $b['total_copies']; $av = (int) $b['available_copies'];
+        $lr_copies += $tc; $lr_avail += $av; $lr_stock_val += $tc * (float) $b['price'];
+    }
+    $lr_issued_cnt = max(0, $lr_copies - $lr_avail);
+    foreach ($lr_issues as $is) {
+        if ((string) $is['due_date'] < $today) { $lr_overdue++; }
+    }
+    $lr_code = mpk_verify_code('LIB', ($lr_inst['code'] ?: $lr_inst['name']) . date('Ym'));
+    echo mpk_css('portrait');
 ?>
+<div class="no-print d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+    <a href="index.php?page=library_reports" class="btn btn-secondary btn-sm fw-bold"><i class="fa-solid fa-arrow-left me-1"></i> Back to Library Reports</a>
+    <button type="button" class="btn btn-success btn-sm fw-bold" onclick="window.print()"><i class="fa-solid fa-print me-1"></i> Print Library Report</button>
+</div>
+<div class="mpk-sheet">
+    <?php echo mpk_header($lr_inst, 'LIBRARY REPORT', ['badge' => 'LIBRARY STOCK & ISSUES', 'qr_value' => $lr_code, 'qr_label' => $lr_inst['code'] ?: $lr_code, 'qr_caption' => '']); ?>
+    <?php echo mpk_kpis([
+        ['label' => 'Titles', 'value' => (string) count($lr_books)],
+        ['label' => 'Copies', 'value' => (string) $lr_copies],
+        ['label' => 'Available', 'value' => (string) $lr_avail, 'tone' => 'em'],
+        ['label' => 'Issued', 'value' => (string) $lr_issued_cnt],
+        ['label' => 'Overdue', 'value' => (string) $lr_overdue, 'tone' => 'danger'],
+        ['label' => 'Fine Collected', 'value' => '৳' . number_format($lr_fine_collected, 0)],
+    ]); ?>
+    <div class="mpk-sec-title">Book Stock</div>
+    <table class="mpk-table">
+        <thead><tr><th>BOOK</th><th>AUTHOR</th><th>CATEGORY</th><th class="tc">SHELF</th><th class="tc">COPIES</th><th class="tc">AVAILABLE</th><th class="tc">ISSUED</th><th class="tr">PRICE</th><th class="tr">STOCK VALUE</th></tr></thead>
+        <tbody>
+            <?php if ($lr_books): foreach ($lr_books as $idx => $b):
+                $tc = (int) $b['total_copies']; $av = (int) $b['available_copies']; $iss = max(0, $tc - $av);
+                $pr = (float) $b['price']; $sv = $tc * $pr;
+            ?>
+            <tr<?php echo ($idx % 2 === 1) ? ' class="mpk-row-soft"' : ''; ?>>
+                <td><strong><?php echo mpk_e($b['title']); ?></strong></td>
+                <td><?php echo mpk_e($b['author']); ?></td>
+                <td><?php echo mpk_e($b['category_name']); ?></td>
+                <td class="tc"><?php echo mpk_e($b['shelf_no']); ?></td>
+                <td class="tc"><?php echo $tc; ?></td>
+                <td class="tc"><?php echo $av; ?></td>
+                <td class="tc"><?php echo $iss; ?></td>
+                <td class="tr">৳<?php echo number_format($pr, 0); ?></td>
+                <td class="tr"><strong>৳<?php echo number_format($sv, 0); ?></strong></td>
+            </tr>
+            <?php endforeach; else: ?>
+            <tr><td colspan="9" class="tc">No books found in catalog.</td></tr>
+            <?php endif; ?>
+            <tr class="mpk-row-total"><td colspan="8">Total Stock Value</td><td class="tr">৳<?php echo number_format($lr_stock_val, 0); ?></td></tr>
+        </tbody>
+    </table>
+
+    <div class="mpk-sec-title">Currently Issued / Overdue</div>
+    <table class="mpk-table">
+        <thead><tr><th>BOOK</th><th>MEMBER</th><th>CLASS</th><th class="tc">ROLL</th><th class="tc">ISSUED ON</th><th class="tc">DUE DATE</th><th class="tc">STATUS</th></tr></thead>
+        <tbody>
+            <?php if ($lr_issues): foreach ($lr_issues as $is):
+                $is_od = ((string) $is['due_date'] < $today);
+            ?>
+            <tr<?php echo $is_od ? ' class="mpk-row-alert"' : ''; ?>>
+                <td><strong><?php echo mpk_e($is['title']); ?></strong></td>
+                <td><?php echo mpk_e($is['name_en']); ?> (<?php echo mpk_e($is['stu_code']); ?>)</td>
+                <td><?php echo mpk_e($is['class_name']); ?></td>
+                <td class="tc"><?php echo mpk_e($is['roll_no'] ?: '—'); ?></td>
+                <td class="tc"><?php echo mpk_e(date('j M Y', strtotime($is['issue_date']))); ?></td>
+                <td class="tc"><?php echo mpk_e(date('j M Y', strtotime($is['due_date']))); ?></td>
+                <td class="tc"><?php echo $is_od ? '<span class="mpk-pill-red">Overdue</span>' : '<span class="mpk-pill-amber">Issued</span>'; ?></td>
+            </tr>
+            <?php endforeach; else: ?>
+            <tr><td colspan="7" class="tc">No active book issues.</td></tr>
+            <?php endif; ?>
+        </tbody>
+    </table>
+    <?php echo mpk_signatures([['label' => 'Prepared By'], ['label' => "Principal's Signature", 'img' => $lr_inst['principal_sig'] ?? '']]); ?>
+    <?php echo mpk_footer('table_print', true, 'Library Report'); ?>
+</div>
+<?php echo mpk_qr_script(); ?>
+<?php else: ?>
 <?php echo tprint_page_css('portrait', 11); ?>
 
 <ul class="nav nav-tabs mb-3 no-print">
@@ -24,6 +127,7 @@ $lr_sub   = $tab === 'history' ? ('Period: ' . $from . ' to ' . $to) : ('As of: 
     <li class="nav-item"><a class="nav-link <?php echo $tab === 'history' ? 'active' : ''; ?>" href="index.php?page=library_reports&tab=history">Return History</a></li>
     <li class="nav-item"><a class="nav-link <?php echo $tab === 'fine' ? 'active' : ''; ?>" href="index.php?page=library_reports&tab=fine">Fine Collection</a></li>
     <li class="nav-item"><a class="nav-link <?php echo $tab === 'popular' ? 'active' : ''; ?>" href="index.php?page=library_reports&tab=popular">Most Popular Books</a></li>
+    <li class="nav-item ms-auto"><a class="btn btn-success btn-sm fw-bold" href="index.php?page=library_reports&print_report=1"><i class="fa-solid fa-file-invoice me-1"></i> Modern Emerald Report</a></li>
 </ul>
 
 <div class="card-custom">
@@ -199,3 +303,4 @@ $lr_sub   = $tab === 'history' ? ('Period: ' . $from . ' to ' . $to) : ('As of: 
 <?php endif; ?>
 
 </div>
+<?php endif; ?>

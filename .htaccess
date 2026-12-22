@@ -1,5 +1,6 @@
 Options -Indexes
 RewriteEngine On
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 RewriteRule ^uploads/(?:demo/)?[^/]+/teacher_questions(?:/|$) - [F,L,NC]
 RewriteRule ^uploads/(?:demo/)?[^/]+/tmp(?:/|$) - [F,L,NC]
 RewriteRule ^admin/(?!(?:index|captcha_refresh|print_money_receipt|canteen_invoice_print|inventory_invoice_print|zk_agent_list|zk_receiver)\.php$)[^/]+\.php$ - [R=404,L,NC]
@@ -11,6 +12,8 @@ RewriteRule ^uploads/.*\.(?:php[0-9]*|pht|phtml|phar|shtml|xhtml|cgi|pl|html?|sv
 RewriteRule ^master/assets/uploads/.*\.(?:php[0-9]*|pht|phtml|phar|shtml|xhtml|cgi|pl|html?|svg|xml|js|json|txt)$ - [F,L,NC]
 RewriteRule ^uploads/demo/(.*)$ demo/file.php?path=uploads/demo/$1 [QSA,L]
 RewriteRule ^demo/?$ demo/index.php [L]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^api/v1/(.*)$ api/v1/index.php?_route=$1 [QSA,L]
 <FilesMatch "(?i)\.(sql|log|ini|md|bak|zip|env|sh|yml|yaml|txt|json|conf|py)$">
     Require all denied
 </FilesMatch>

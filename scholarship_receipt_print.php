@@ -74,6 +74,10 @@ $copy = $role === 'admin' ? 'Office Copy' : 'Student Copy';
     <title>Scholarship Receipt<?php echo $d ? ' - ' . lp_e($d['receipt_no']) : ''; ?></title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
     <style><?php echo lp_print_css(); ?>
+        .lp-sheet.sr-half-sheet { min-height: 136mm; display: flex; flex-direction: column; }
+        @media print { .lp-sheet.sr-half-sheet { min-height: 136mm !important; } }
+        .sr-bottom-block { margin-top: auto; page-break-inside: avoid; break-inside: avoid; }
+        .sr-bottom-block .lp-sign-row { margin-top: 0; padding-top: 12px; }
         .sr-amt, table.lp-items thead th.sr-amt { text-align: right; white-space: nowrap; width: 130px; }
         table.lp-items tbody td.sr-amt { font-weight: 400; }
         .sr-total td { font-weight: 700; border-top: 1px solid #9ca3af; text-align: right; }
@@ -89,7 +93,7 @@ $copy = $role === 'admin' ? 'Office Copy' : 'Student Copy';
     $total = (float) $d['total_amount'];
     $dateTxt = date('d F Y', strtotime($d['disbursed_at']));
     ?>
-<div class="lp-sheet">
+<div class="lp-sheet sr-half-sheet">
     <?php if ($logo): ?><img src="<?php echo lp_e($logo); ?>" class="lp-watermark" alt=""><?php endif; ?>
     <div class="lp-stamp" style="color:#15803d;border-color:#15803d;"><b>PAID</b><span><?php echo lp_e(date('d/m/Y', strtotime($d['disbursed_at']))); ?></span></div>
     <div class="lp-body">
@@ -138,11 +142,26 @@ $copy = $role === 'admin' ? 'Office Copy' : 'Student Copy';
         <div class="sr-note"><span>Scholarship disbursed successfully</span><span><?php echo lp_e(date('d M Y', strtotime($d['disbursed_at']))); ?></span></div>
         <?php if (trim((string) ($d['remarks'] ?? '')) !== ''): ?><div style="font-size:11px;margin-top:6px;"><b>Remarks:</b> <?php echo lp_e($d['remarks']); ?></div><?php endif; ?>
 
-        <div class="lp-sign-row">
-            <div class="lp-sign"><small>&nbsp;</small><div class="lp-sign-line"></div>Received By (Guardian)</div>
-            <div class="lp-sign"><small><?php echo lp_e($d['disbursed_by'] ?? ''); ?></small><div class="lp-sign-line"></div>Accounts Officer</div>
+        <div class="sr-bottom-block">
+            <div class="lp-sign-row">
+                <div class="lp-sign">
+                    <div class="lp-sign-space"></div>
+                    <div class="lp-sign-line"></div>
+                    <div>Received By (Guardian)</div>
+                    <small>&nbsp;</small>
+                </div>
+                <div class="lp-sign">
+                    <div class="lp-sign-space"></div>
+                    <div class="lp-sign-line"></div>
+                    <div>Accounts Officer</div>
+                    <small><?php echo lp_e($d['disbursed_by'] ?? ''); ?></small>
+                </div>
+            </div>
+            <div class="lp-foot">
+                <span>Printed on <?php echo lp_e(date('d M Y, h:i A')); ?></span>
+                <div style="flex:0 0 auto;"><?php echo erp_render_powered_by_block(['surface' => 'money_receipt', 'size' => 'half', 'logo_prefix' => '']); ?></div>
+            </div>
         </div>
-        <div class="lp-foot">Printed on <?php echo lp_e(date('d M Y, h:i A')); ?></div>
     </div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>

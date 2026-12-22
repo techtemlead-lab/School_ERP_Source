@@ -362,11 +362,30 @@ if (!function_exists('dt_paper_dims_mm')) {
     }
 }
 
+if (!function_exists('dt_print_content_min_height_mm')) {
+    /**
+     * Returns safe printable content min-height (mm) for 1-page framed documents
+     * (paper height minus top+bottom margins minus 2.5mm subpixel overflow buffer).
+     */
+    function dt_print_content_min_height_mm(string $paper = 'A4', string $orientation = 'portrait', string $margin = 'normal'): float
+    {
+        $dims = dt_paper_dims_mm($paper, $orientation);
+        $margin_mm_map = [
+            'none'   => 0.0,
+            'narrow' => 5.0,
+            'normal' => 8.0,
+            'wide'   => 14.0,
+        ];
+        $m = $margin_mm_map[strtolower(trim($margin))] ?? 8.0;
+        return max(80.0, round($dims['h'] - (2.0 * $m) - 2.5, 1));
+    }
+}
+
 if (!function_exists('dt_render_signature_bar')) {
     /**
      * Renders 1, 2, or 3 authority signature blocks with optional scanned principal signature image.
      */
-    function dt_render_signature_bar(array $labels, string $accent = '#334155', ?string $principal_sig_src = null): string
+    function dt_render_signature_bar(array $labels, string $accent = '#334155', ?string $principal_sig_src = null, bool $compact = false): string
     {
         $labels = array_values(array_filter(array_map('trim', $labels), static fn($v) => $v !== ''));
         if (!$labels) {
@@ -375,14 +394,18 @@ if (!function_exists('dt_render_signature_bar')) {
         $ac = preg_match('/^#[0-9a-fA-F]{3,8}$/', $accent) ? $accent : '#334155';
         $n = count($labels);
         $justify = $n === 1 ? 'flex-end' : 'space-between';
-        $html = '<div class="dt-sign-bar" style="display:flex;justify-content:' . $justify . ';align-items:flex-end;gap:18px;margin-top:auto;padding-top:26px;">';
+        $pad_top = $compact ? '22px' : '34px';
+        $spacer_h = $compact ? '36px' : '48px';
+        $img_pad_top = $compact ? '18px' : '28px';
+        $has_sig_img = ($principal_sig_src !== null && trim($principal_sig_src) !== '');
+        $html = '<div class="dt-sign-bar" style="display:flex;justify-content:' . $justify . ';align-items:flex-end;gap:18px;margin-top:auto;padding-top:' . ($has_sig_img ? $img_pad_top : $pad_top) . ';page-break-inside:avoid;break-inside:avoid;">';
         foreach ($labels as $idx => $lbl) {
             $is_last = ($idx === $n - 1);
             $html .= '<div class="dt-sign-box" style="text-align:center;min-width:155px;font-size:12px;color:#1e293b;">';
-            if ($is_last && $principal_sig_src !== null && trim($principal_sig_src) !== '') {
-                $html .= '<img src="' . dt_e($principal_sig_src) . '" alt="" style="max-height:38px;max-width:130px;object-fit:contain;display:block;margin:0 auto 4px;">';
+            if ($is_last && $has_sig_img) {
+                $html .= '<img src="' . dt_e($principal_sig_src) . '" alt="" style="max-height:38px;max-width:130px;object-fit:contain;display:block;margin:0 auto 5px;">';
             } else {
-                $html .= '<div style="height:32px;"></div>';
+                $html .= '<div style="height:' . $spacer_h . ';"></div>';
             }
             $html .= '<div style="border-top:1px dashed ' . $ac . ';padding-top:5px;font-weight:600;">' . dt_e($lbl) . '</div>';
             $html .= '</div>';

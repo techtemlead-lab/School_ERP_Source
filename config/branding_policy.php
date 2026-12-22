@@ -51,6 +51,11 @@ if (!function_exists('erp_branding_surfaces')) {
                 'group' => 'Finance & Payroll',
                 'desc'  => 'মানি রিসিট ও পে-স্লিপ প্রিন্ট',
             ],
+            'table_print' => [
+                'label' => 'General Reports & Table Print Footer',
+                'group' => 'Reports & Tables',
+                'desc'  => 'সকল প্রিন্টযোগ্য রিপোর্ট ও টেবিলের নিচে Powered by TechTeam ফুটার',
+            ],
             'public_website_footer' => [
                 'label' => 'Public School Website Footer Credit & Agency Tooltip',
                 'group' => 'Public Website',
@@ -164,5 +169,183 @@ if (!function_exists('erp_branding_summary')) {
         }
         $locked_cnt = $counts['force_on'] + $counts['force_off'];
         return ['label' => "Custom ({$locked_cnt}/{$total} Locked)", 'badge' => 'bg-primary'];
+    }
+}
+
+if (!function_exists('erp_powered_by_css')) {
+    /**
+     * Emits idempotent CSS for responsive, stacked Powered by TechTeam footers across all print sizes.
+     */
+    function erp_powered_by_css(): string
+    {
+        static $emitted = false;
+        if ($emitted) {
+            return '';
+        }
+        $emitted = true;
+        return '<style>
+.erp-pow-wrap { display: block; width: 100%; box-sizing: border-box; font-family: Arial, "Noto Sans Bengali", sans-serif; break-inside: avoid; page-break-inside: avoid; }
+.erp-pow-inner { display: inline-flex; flex-direction: column; line-height: 1.1; }
+.erp-pow-top { display: inline-flex; align-items: center; gap: 4px; line-height: 1.1; }
+.erp-pow-lbl { font-style: italic; color: #64748b; white-space: nowrap; }
+.erp-pow-logo { display: inline-block; width: auto; height: 13px; vertical-align: middle; flex-shrink: 0; }
+.erp-pow-url { display: block; font-weight: 600; color: #16285B; line-height: 1.15; margin-top: 1px; letter-spacing: 0.1px; }
+.erp-pow-right { text-align: right; }
+.erp-pow-right .erp-pow-inner { align-items: flex-end; text-align: right; }
+.erp-pow-center { text-align: center; }
+.erp-pow-center .erp-pow-inner { align-items: center; text-align: center; }
+.erp-pow-left { text-align: left; }
+.erp-pow-left .erp-pow-inner { align-items: flex-start; text-align: left; }
+.erp-pow-border { border-top: 1px dashed #cbd5e1; padding-top: 4px; margin-top: 6px; }
+.erp-pow-sz-full .erp-pow-lbl { font-size: 8.5px; }
+.erp-pow-sz-full .erp-pow-logo { height: 13px; }
+.erp-pow-sz-full .erp-pow-url { font-size: 8px; }
+.erp-pow-sz-half .erp-pow-lbl { font-size: 7.2px; }
+.erp-pow-sz-half .erp-pow-logo { height: 9.5px; }
+.erp-pow-sz-half .erp-pow-url { font-size: 6.8px; }
+.erp-pow-sz-split .erp-pow-lbl { font-size: 6.8px; }
+.erp-pow-sz-split .erp-pow-logo { height: 8.5px; }
+.erp-pow-sz-split .erp-pow-url { font-size: 6.5px; }
+.erp-pow-sz-pos .erp-pow-lbl { font-size: 6.2px; }
+.erp-pow-sz-pos .erp-pow-logo { height: 7.5px; }
+.erp-pow-sz-pos .erp-pow-url { font-size: 6px; }
+.erp-pow-sz-micro .erp-pow-lbl { font-size: 4.6pt; }
+.erp-pow-sz-micro .erp-pow-logo { height: 6px; }
+.erp-pow-sz-micro .erp-pow-url { font-size: 4.4pt; }
+.erp-pow-print-only { display: none; }
+@media print {
+    .erp-pow-print-only { display: block !important; }
+    .erp-pow-fixed-print {
+        display: block !important;
+        position: fixed !important;
+        bottom: 0 !important;
+        left: 0 !important;
+        right: 0 !important;
+        background: #ffffff !important;
+        border-top: 1px solid #cbd5e1 !important;
+        padding: 3px 2px 0 !important;
+        margin: 0 !important;
+        z-index: 9999 !important;
+    }
+}
+</style>';
+    }
+}
+
+if (!function_exists('erp_render_powered_by_block')) {
+    /**
+     * Renders responsive "Powered by [TechTeam]" with techteamlead.com always stacked underneath.
+     * Enforces Master branding_policy_json white-label rules for the given surface.
+     */
+    function erp_render_powered_by_block(array $opts = []): string
+    {
+        $surface     = trim((string) ($opts['surface'] ?? 'report_card'));
+        $school_pref = array_key_exists('school_pref', $opts) ? (bool) $opts['school_pref'] : true;
+        if (!erp_branding_resolve_show($surface, $school_pref)) {
+            return '';
+        }
+
+        $logo_prefix = (string) ($opts['logo_prefix'] ?? '../');
+        if ($logo_prefix !== '' && substr($logo_prefix, -1) !== '/') {
+            $logo_prefix .= '/';
+        }
+
+        $size_map = [
+            'full'  => ['lbl' => '8.5px', 'img' => '13px',  'url' => '8px'],
+            'half'  => ['lbl' => '7.2px', 'img' => '9.5px', 'url' => '6.8px'],
+            'split' => ['lbl' => '6.8px', 'img' => '8.5px', 'url' => '6.5px'],
+            'pos'   => ['lbl' => '6.2px', 'img' => '7.5px', 'url' => '6px'],
+            'micro' => ['lbl' => '4.6pt', 'img' => '6px',   'url' => '4.4pt'],
+        ];
+        $size = strtolower(trim((string) ($opts['size'] ?? 'full')));
+        if (!isset($size_map[$size])) {
+            $size = 'full';
+        }
+        $sz = $size_map[$size];
+
+        $align = strtolower(trim((string) ($opts['align'] ?? 'right')));
+        if (!in_array($align, ['right', 'center', 'left'], true)) {
+            $align = 'right';
+        }
+        $flex_align = $align === 'center' ? 'center' : ($align === 'left' ? 'flex-start' : 'flex-end');
+
+        $border_top  = !empty($opts['border_top']);
+        $fixed_print = !empty($opts['fixed_print']);
+        $print_only  = !empty($opts['print_only']);
+        $include_css = !array_key_exists('include_css', $opts) || !empty($opts['include_css']);
+        $extra_class = trim((string) ($opts['class'] ?? ''));
+
+        $site_url = trim((string) (getenv('ERP_AGENCY_URL') ?: 'https://techteamlead.com'));
+        $site_host = (string) (parse_url($site_url, PHP_URL_HOST) ?: 'techteamlead.com');
+        if ($site_host === '') {
+            $site_host = 'techteamlead.com';
+        }
+
+        $esc = static fn($v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+        $classes = [
+            'erp-pow-wrap',
+            'erp-pow-' . $align,
+            'erp-pow-sz-' . $size,
+        ];
+        if ($border_top) {
+            $classes[] = 'erp-pow-border';
+        }
+        if ($fixed_print) {
+            $classes[] = 'erp-pow-fixed-print';
+        }
+        if ($print_only) {
+            $classes[] = 'erp-pow-print-only';
+        }
+        if ($extra_class !== '') {
+            $classes[] = $extra_class;
+        }
+
+        $wrap_style = 'text-align:' . $align . ';width:100%;box-sizing:border-box;';
+        if ($border_top) {
+            $wrap_style .= 'border-top:1px dashed #cbd5e1;padding-top:4px;margin-top:6px;';
+        }
+
+        $html = $include_css ? erp_powered_by_css() : '';
+        $html .= '<div class="' . $esc(implode(' ', $classes)) . '" style="' . $esc($wrap_style) . '">'
+            . '<div class="erp-pow-inner" style="display:inline-flex;flex-direction:column;align-items:' . $flex_align . ';text-align:' . $align . ';line-height:1.1;">'
+            . '<div class="erp-pow-top" style="display:inline-flex;align-items:center;gap:4px;line-height:1.1;">'
+            . '<span class="erp-pow-lbl" style="font-size:' . $sz['lbl'] . ';font-style:italic;color:#64748b;">Powered by</span>'
+            . '<img class="erp-pow-logo" src="' . $esc($logo_prefix . 'assets/techteam-logo.svg') . '" alt="TechTeam" style="height:' . $sz['img'] . ';width:auto;display:inline-block;vertical-align:middle;">'
+            . '</div>'
+            . '<div class="erp-pow-url" style="font-size:' . $sz['url'] . ';font-weight:600;color:#16285B;line-height:1.15;margin-top:1px;">' . $esc($site_host) . '</div>'
+            . '</div>'
+            . '</div>';
+        return $html;
+    }
+}
+
+if (!function_exists('erp_mpdf_powered_footer_html')) {
+    /**
+     * Generates mPDF-compatible footer HTML with stacked techteamlead.com directly below Powered by TechTeam.
+     */
+    function erp_mpdf_powered_footer_html(string $left_text = '', string $surface = 'report_card', bool $school_pref = true): string
+    {
+        $esc = static fn($v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+        $show_pow = erp_branding_resolve_show($surface, $school_pref);
+        if (!$show_pow && trim($left_text) === '') {
+            return '';
+        }
+        $right_cell = '';
+        if ($show_pow) {
+            $svg_path = str_replace('\\', '/', realpath(__DIR__ . '/../assets/techteam-logo.svg') ?: (__DIR__ . '/../assets/techteam-logo.svg'));
+            $brand_mark = is_file($svg_path)
+                ? '<img src="' . $esc($svg_path) . '" style="height:11px;width:auto;vertical-align:middle;" alt="TechTeam">'
+                : '<span style="font-weight:700;color:#16285B;">TechTeam</span>';
+            $right_cell = '<div style="font-size:7.5pt;color:#64748b;line-height:1.15;">'
+                . '<span style="font-style:italic;">Powered by</span> ' . $brand_mark
+                . '</div>'
+                . '<div style="font-size:7pt;font-weight:bold;color:#16285B;line-height:1.15;margin-top:1px;">techteamlead.com</div>';
+        }
+        return '<table width="100%" style="border-top:1px solid #cbd5e1;padding-top:3px;font-family:freeserif,sans-serif;">'
+            . '<tr>'
+            . '<td style="text-align:left;font-size:7.5pt;color:#64748b;vertical-align:bottom;">' . $esc($left_text) . '</td>'
+            . '<td style="text-align:right;vertical-align:bottom;">' . $right_cell . '</td>'
+            . '</tr>'
+            . '</table>';
     }
 }

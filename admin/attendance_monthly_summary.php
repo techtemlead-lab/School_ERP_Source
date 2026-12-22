@@ -105,7 +105,8 @@ if ($submitted) {
     if (mktime(0, 0, 0, $f_month, 1, $f_year) > $today->getTimestamp()) { $end_day = 0; }
 
     foreach ($students as $stu) {
-        $summary = ['weekend' => 0, 'holidays' => 0, 'attend' => 0, 'absent' => 0, 'green' => 0, 'orange' => 0, 'red' => 0];
+        $summary = ['weekend' => 0, 'holidays' => 0, 'attend' => 0, 'absent' => 0, 'leave' => 0, 'green' => 0, 'orange' => 0, 'red' => 0];
+        $daily_marks = [];
 
         // ঐ স্টুডেন্টের এই মাসের সব ডিভাইস পাঞ্চ ও ম্যানুয়াল স্ট্যাটাস একসাথে টেনে PHP-তে দিনভিত্তিক গ্রুপ করা
         $punch_by_day = [];
@@ -141,6 +142,7 @@ if ($submitted) {
             $in_time = $day_punches ? $day_punches[0]['punch_time'] : null;
             $manual_status = $manual_by_day[$date_str] ?? null;
             $attended = ($in_time !== null) || ($manual_status === 'Present');
+            $on_leave = (!$attended && $manual_status === 'Leave');
 
             $mark = null;
             if ($in_time && !empty($stu['start_time'])) {
@@ -153,14 +155,24 @@ if ($submitted) {
                 else { $mark = 'R'; }
             }
 
-            if ($is_weekend) { $summary['weekend']++; }
+            if ($is_weekend) {
+                $summary['weekend']++;
+                $daily_marks[$d] = 'W';
+            } elseif ($attended) {
+                $daily_marks[$d] = 'P';
+            } elseif ($on_leave) {
+                $summary['leave']++;
+                $daily_marks[$d] = 'L';
+            } else {
+                $daily_marks[$d] = 'A';
+            }
             if ($attended) { $summary['attend']++; } else { $summary['absent']++; }
             if ($mark === 'G') { $summary['green']++; }
             if ($mark === 'Y') { $summary['orange']++; }
             if ($mark === 'R') { $summary['red']++; }
         }
 
-        $report_rows[] = $stu + ['summary' => $summary];
+        $report_rows[] = $stu + ['summary' => $summary, 'daily' => $daily_marks];
     }
 }
 
@@ -258,13 +270,128 @@ $display_month_year = ($months[$f_month] ?? '') . ' ' . $f_year;
     </form>
 </div>
 
-<?php if ($submitted): ?>
-    <div class="d-flex justify-content-end mb-2 no-print">
+<?php if ($submitted):
+    $ams_tpl = (($_GET['print_tpl'] ?? '') === 'modern_emerald') ? 'modern_emerald' : 'classic';
+    $ams_classic_qs = $ams_emerald_qs = $_GET;
+    unset($ams_classic_qs['print_tpl']);
+    $ams_emerald_qs['print_tpl'] = 'modern_emerald';
+?>
+    <div class="d-flex justify-content-between align-items-center mb-2 no-print flex-wrap gap-2">
+        <div class="btn-group btn-group-sm" role="group" aria-label="Attendance Template">
+            <a href="index.php?<?php echo dms_esc(http_build_query($ams_classic_qs)); ?>" class="btn <?php echo $ams_tpl === 'classic' ? 'btn-primary fw-bold' : 'btn-outline-primary'; ?>">Classic Summary</a>
+            <a href="index.php?<?php echo dms_esc(http_build_query($ams_emerald_qs)); ?>" class="btn <?php echo $ams_tpl === 'modern_emerald' ? 'btn-success fw-bold' : 'btn-outline-success'; ?>">Modern Emerald Matrix</a>
+        </div>
         <button type="button" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;" onclick="window.print()">
             <i class="fa-solid fa-print"></i> Print
         </button>
     </div>
 
+    <?php if ($ams_tpl === 'modern_emerald'): ?>
+        <?php
+        require_once __DIR__ . '/../config/modern_print_kit.php';
+        $ams_inst = mpk_fetch_institute($pdo);
+        $ams_days_total = (int) date('t', mktime(0, 0, 0, $f_month, 1, $f_year));
+        $ams_cls_lbl = '';
+        foreach ($classes_list as $cl) {
+            if ((int) $cl['id'] === $f_class) { $ams_cls_lbl = ' · Class: ' . $cl['class_name']; break; }
+        }
+        $ams_code = mpk_verify_code('ATT', sprintf('%04d%02d|%d|%d', $f_year, $f_month, $f_class, $f_shift));
+        echo mpk_css('landscape');
+        ?>
+        <style>
+        .ams-mtx { font-size: 8px !important; }
+        .ams-mtx th, .ams-mtx td { padding: 2.5px 2px !important; }
+        .ams-day-pill { display: inline-block; width: 13px; height: 13px; line-height: 13px; text-align: center; border-radius: 3px; font-weight: 800; font-size: 7.5px; }
+        .ams-p { background: #dff2e8; color: #0f5132; border: 0.5px solid #bae2cd; }
+        .ams-a { background: #fee2e2; color: #991b1b; border: 0.5px solid #fca5a5; }
+        .ams-l { background: #fef3c7; color: #92400e; border: 0.5px solid #fcd34d; }
+        .ams-w { color: #cbd5e1; }
+        </style>
+        <div class="mpk-sheet">
+            <?php echo mpk_header($ams_inst, 'CLASS MONTHLY ATTENDANCE REPORT', [
+                'subtitle' => $display_month_year . $ams_cls_lbl,
+                'qr_value' => $ams_code,
+                'qr_label' => $ams_code,
+                'qr_caption' => '',
+            ]); ?>
+            <div class="table-responsive">
+                <table class="mpk-table ams-mtx">
+                    <thead>
+                        <tr>
+                            <th style="width:24px;">PHOTO</th>
+                            <th class="tc" style="width:32px;">ROLL</th>
+                            <th style="min-width:95px;">NAME</th>
+                            <?php for ($d = 1; $d <= $ams_days_total; $d++): ?>
+                                <th class="tc" style="width:16px;"><?php echo $d; ?></th>
+                            <?php endfor; ?>
+                            <th class="tc">WORKING DAYS</th>
+                            <th class="tc">PRESENT</th>
+                            <th class="tc">ABSENT</th>
+                            <th class="tc">LEAVE</th>
+                            <th class="tc">ATTENDANCE %</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php
+                        $tot_w = 0; $tot_p = 0; $tot_a = 0; $tot_l = 0;
+                        foreach ($report_rows as $ridx => $row):
+                            $sm = $row['summary'];
+                            $dm = $row['daily'] ?? [];
+                            $wd = max(0, (int) $sm['attend'] + (int) $sm['absent'] - (int) $sm['weekend']);
+                            $pr = (int) $sm['attend'];
+                            $lv = (int) ($sm['leave'] ?? 0);
+                            $ab = max(0, (int) $sm['absent'] - (int) $sm['weekend'] - $lv);
+                            $pct = $wd > 0 ? round(($pr / $wd) * 100, 1) : 0.0;
+                            $tot_w += $wd; $tot_p += $pr; $tot_a += $ab; $tot_l += $lv;
+                            $ph = !empty($row['photo_path']) ? mpk_asset_url($row['photo_path']) : '';
+                        ?>
+                        <tr<?php echo ($ridx % 2 === 1) ? ' class="mpk-row-soft"' : ''; ?>>
+                            <td class="tc">
+                                <?php if ($ph !== ''): ?>
+                                    <img src="<?php echo mpk_e($ph); ?>" alt="" style="width:18px;height:18px;border-radius:50%;object-fit:cover;">
+                                <?php else: ?>
+                                    <span class="mpk-pill-slate" style="padding:1px 4px;font-size:7.5px;"><?php echo mpk_e(mpk_initials((string) $row['name_en'])); ?></span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="tc"><strong><?php echo mpk_e($row['roll_no']); ?></strong></td>
+                            <td><strong><?php echo mpk_e($row['name_en']); ?></strong></td>
+                            <?php for ($d = 1; $d <= $ams_days_total; $d++):
+                                $code_d = $dm[$d] ?? '';
+                            ?>
+                                <td class="tc">
+                                    <?php if ($code_d === 'P'): ?><span class="ams-day-pill ams-p">P</span>
+                                    <?php elseif ($code_d === 'A'): ?><span class="ams-day-pill ams-a">A</span>
+                                    <?php elseif ($code_d === 'L'): ?><span class="ams-day-pill ams-l">L</span>
+                                    <?php else: ?><span class="ams-w">&middot;</span><?php endif; ?>
+                                </td>
+                            <?php endfor; ?>
+                            <td class="tc"><?php echo $wd; ?></td>
+                            <td class="tc"><strong><?php echo $pr; ?></strong></td>
+                            <td class="tc"><?php echo $ab; ?></td>
+                            <td class="tc"><?php echo $lv; ?></td>
+                            <td class="tc"><strong><?php echo number_format($pct, 1); ?>%</strong></td>
+                        </tr>
+                        <?php endforeach; ?>
+                        <?php $tot_pct = $tot_w > 0 ? round(($tot_p / $tot_w) * 100, 1) : 0.0; ?>
+                        <tr class="mpk-row-total">
+                            <td colspan="<?php echo 3 + $ams_days_total; ?>">Total</td>
+                            <td class="tc"><?php echo $tot_w; ?></td>
+                            <td class="tc"><?php echo $tot_p; ?></td>
+                            <td class="tc"><?php echo $tot_a; ?></td>
+                            <td class="tc"><?php echo $tot_l; ?></td>
+                            <td class="tc"><?php echo number_format($tot_pct, 1); ?>%</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            <?php echo mpk_signatures([
+                ['label' => 'Class Teacher'],
+                ['label' => 'Principal', 'img' => $ams_inst['principal_sig'] ?? ''],
+            ]); ?>
+            <?php echo mpk_footer('table_print', true, 'Monthly Attendance'); ?>
+        </div>
+        <?php echo mpk_qr_script(); ?>
+    <?php else: ?>
     <div class="card-custom">
         <div class="dms-report-header">
             <h4><?php echo dms_esc($branch['branch_name'] ?? ''); ?></h4>
@@ -322,6 +449,7 @@ $display_month_year = ($months[$f_month] ?? '') . ' ' . $f_year;
             </table>
         </div>
     </div>
+    <?php endif; ?>
 <?php else: ?>
     <div class="card-custom text-center text-muted py-4">
         <i class="fa-solid fa-arrow-up"></i> রিপোর্ট দেখতে উপর থেকে ফিল্টার সিলেক্ট করে Submit চাপুন।

@@ -28,7 +28,7 @@ if ($ib_remark === '') {
 ?>
 <style>
     .ib-sheet {
-        width: 194mm; max-width: 100%; min-height: 274mm; margin: 0 auto 20px; background: #fff;
+        width: 194mm; max-width: 100%; min-height: 278mm; margin: 0 auto 20px; background: #fff;
         position: relative; padding: 9mm 10mm 8mm; box-sizing: border-box;
         font-family: 'Segoe UI', 'Inter', 'Noto Sans Bengali', Arial, sans-serif; color: #0f172a;
         border: 1.5px solid #cbd5e1; border-top: 6px solid #0f172a;
@@ -94,16 +94,20 @@ if ($ib_remark === '') {
     .ib-panel h6 { margin: 0 0 5px; font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px; color: #1e3a8a; }
     .ib-legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 10px; color: #334155; }
     .ib-legend span { background: #fff; border: 1px solid #cbd5e1; border-radius: 3px; padding: 1px 6px; }
-    .ib-sigs { margin-top: auto; padding-top: 26px; display: flex; justify-content: space-between; gap: 22px; font-size: 11px; }
+    .ib-bottom-dock { margin-top: auto; padding-top: 8px; break-inside: avoid; page-break-inside: avoid; }
+    .ib-sigs { margin-top: 0; display: flex; justify-content: space-between; gap: 22px; font-size: 11px; }
     .ib-sig { flex: 1; text-align: center; }
-    .ib-sig-line { border-top: 1.2px solid #0f172a; padding-top: 4px; font-weight: 700; color: #0f172a; }
+    .ib-sig-line { margin-top: 52px; border-top: 1.2px solid #0f172a; padding-top: 4px; font-weight: 700; color: #0f172a; }
     .ib-foot {
         margin-top: 8px; padding-top: 6px; border-top: 1px solid #e2e8f0;
-        display: flex; justify-content: space-between; align-items: center; font-size: 9.5px; color: #64748b;
+        display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; font-size: 9.5px; color: #64748b;
     }
     @media print {
-        .ib-sheet { border-color: #cbd5e1 !important; box-shadow: none !important; margin: 0 auto !important; page-break-inside: avoid; break-inside: avoid; }
+        .ib-sheet { width: 100% !important; max-width: none !important; min-height: 278mm !important; border-color: #cbd5e1 !important; box-shadow: none !important; margin: 0 auto !important; display: flex !important; flex-direction: column !important; page-break-inside: avoid; break-inside: avoid; }
+        .ib-sig-line { margin-top: 52px !important; }
     }
+    body.rc-printing .ib-sheet { width: 100% !important; min-height: 278mm !important; display: flex !important; flex-direction: column !important; }
+    body.rc-printing .ib-sig-line { margin-top: 52px !important; }
 </style>
 
 <div class="ib-sheet"<?php echo ($rc_idx < count($reports) - 1) ? ' style="page-break-after: always;"' : ''; ?>>
@@ -259,17 +263,17 @@ if ($ib_remark === '') {
             </div>
         </div>
 
-        <div class="ib-sigs">
-            <div class="ib-sig"><div class="ib-sig-line"><?php echo rcv($rc_settings['left_signature'] ?? 'Class Advisor / Teacher'); ?></div></div>
-            <div class="ib-sig"><div class="ib-sig-line"><?php echo rcv($rc_settings['middle_signature'] ?? 'Academic Registrar'); ?></div></div>
-            <div class="ib-sig"><div class="ib-sig-line"><?php echo rcv($rc_settings['right_signature'] ?? 'Principal / Head of School'); ?></div></div>
-        </div>
+        <div class="ib-bottom-dock">
+            <div class="ib-sigs">
+                <div class="ib-sig"><div class="ib-sig-line"><?php echo rcv($rc_settings['left_signature'] ?? 'Class Advisor / Teacher'); ?></div></div>
+                <div class="ib-sig"><div class="ib-sig-line"><?php echo rcv($rc_settings['middle_signature'] ?? 'Academic Registrar'); ?></div></div>
+                <div class="ib-sig"><div class="ib-sig-line"><?php echo rcv($rc_settings['right_signature'] ?? 'Principal / Head of School'); ?></div></div>
+            </div>
 
-        <div class="ib-foot">
-            <span>Official Transcript &bull; Issued: <?php echo date('d M Y'); ?></span>
-            <?php if (function_exists('erp_branding_resolve_show') && erp_branding_resolve_show('report_card', true)): ?>
-            <span>Powered by TechTeam</span>
-            <?php endif; ?>
+            <div class="ib-foot">
+                <span>Official Transcript &bull; Issued: <?php echo date('d M Y'); ?></span>
+                <div style="flex:1;"><?php echo erp_render_powered_by_block(['surface' => 'report_card', 'school_pref' => $rc_show_powered ?? true, 'size' => 'full']); ?></div>
+            </div>
         </div>
     </div>
 </div>

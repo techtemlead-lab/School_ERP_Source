@@ -4,6 +4,7 @@ function rvv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_
 function fmt_time_rv($t): string { return $t ? date('h:i A', strtotime($t)) : ''; }
 require_once __DIR__ . '/../config/routine_grid.php';
 require_once __DIR__ . '/../config/document_templates.php';
+require_once __DIR__ . '/../config/branding_policy.php';
 
 // টেবিল না থাকলে অটো তৈরি (routine_general.php ও routine_dynamic.php একই টেবিল শেয়ার করে)
 $pdo->exec(
@@ -121,7 +122,7 @@ $inst_name = (string) ($inst_row['institute_name'] ?? '');
 $rv_logo = dt_logo_src($inst_row['logo_path'] ?? '', '../');
 $rv_session = (string) ($pdo->query("SELECT session_name FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetchColumn() ?: '');
 $print_tpl = in_array($_GET['print_tpl'] ?? '', ['executive_color', 'classroom_poster_landscape', 'minimal_bw'], true) ? $_GET['print_tpl'] : 'executive_color';
-$rv_paper  = in_array(strtoupper((string) ($_GET['paper'] ?? 'A4')), ['A4', 'LETTER', 'LEGAL'], true) ? strtoupper((string) $_GET['paper']) : 'A4';
+$rv_paper  = in_array(strtoupper((string) ($_GET['paper'] ?? 'A4')), ['A4', 'LETTER', 'LEGAL'], true) ? strtoupper((string) ($_GET['paper'] ?? 'A4')) : 'A4';
 $rv_orient = isset($_GET['print_orient']) && in_array($_GET['print_orient'], ['landscape', 'portrait'], true)
     ? $_GET['print_orient']
     : ($print_tpl === 'classroom_poster_landscape' ? 'landscape' : 'landscape');
@@ -143,12 +144,12 @@ echo rg_css();
         .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer { display: none !important; }
         .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; padding: 0 !important; }
         .content-body, .card-custom { padding: 0 !important; margin: 0 !important; border: none !important; box-shadow: none !important; }
-        .rv-sig-strip { display: block !important; margin-top: 8mm; }
+        .rv-sig-strip { display: block !important; margin-top: 8mm; break-inside: avoid; page-break-inside: avoid; }
         .rg-block { break-inside: avoid; page-break-inside: avoid; }
         .rg-block + .rg-block { page-break-before: always; break-before: page; }
     }
 </style>
-<style id="rvDynamicPageStyle">@media print { <?php echo $rv_page_css; ?> }</style>
+<style id="rvDynamicPageStyle">@media print { <?php echo $rv_page_css; ?> @page { margin: 8mm 8mm 14mm 8mm; } }</style>
 
 <div class="card-custom no-print">
     <form method="GET" action="index.php" class="row g-3 align-items-end">
@@ -237,6 +238,7 @@ echo rg_css();
             </div>
         <?php endforeach; ?>
         <?php if ($all_classes): ?><p class="text-muted small no-print mb-0">মোট <?php echo count($blocks); ?> টি Class/Section-এর রুটিন দেখানো হচ্ছে। Print চাপলে প্রতিটা আলাদা পাতায় প্রিন্ট হবে।</p><?php endif; ?>
+        <?php echo erp_render_powered_by_block(['surface' => 'table_print', 'size' => 'full', 'fixed_print' => true, 'print_only' => true]); ?>
     <?php endif; ?>
 </div>
 
@@ -252,7 +254,7 @@ echo rg_css();
         }
         var st = document.getElementById('rvDynamicPageStyle');
         if (st) {
-            st.textContent = '@media print { @page { size: ' + paper + ' ' + orient + '; margin: 6mm; } }';
+            st.textContent = '@media print { @page { size: ' + paper + ' ' + orient + '; margin: 8mm 8mm 14mm 8mm; } }';
         }
     }
     function filterRvSections() {

@@ -27,9 +27,9 @@ try {
     $t_stmt->execute([$session_id]);
     $terms = $t_stmt->fetchAll();
 
-    $p_stmt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
+    $p_stmt = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
     $p_stmt->execute([$session_id]);
-    $parts = $p_stmt->fetchAll();
+    $parts = rc_filter_assignable_parts($pdo, $p_stmt->fetchAll(), (int) ($_GET['term_id'] ?? 0), $class_id, 0, true);
 } catch (Throwable $e) {
     $table_ready = false;
 }
@@ -67,41 +67,15 @@ $total_full = 0.0;
 
 if ($table_ready && $sel_term > 0 && !empty($eligibility['eligible'])) {
     try {
-        $group_id = (int) ($student['group_id'] ?? 0);
-        $defs = rc_get_subject_defs($pdo, $class_id, $sel_term, $sel_part, $group_id);
-        $sr_map = sr_subject_map($pdo, array_unique(array_map(fn($d) => (int) $d['subject_id'], $defs)));
-        $defs = array_values(array_filter($defs, function ($d) use ($sr_map, $student) {
-            return sr_applicable($sr_map[(int) $d['subject_id']] ?? '', $student['religion'] ?? '');
-        }));
-
-        $g_st = $pdo->prepare("SELECT grade_letter, gpa, mark_from, mark_to FROM exam_grade_points WHERE session_id = ? ORDER BY mark_from DESC");
+        $g_st = $pdo->prepare("SELECT grade_letter, gpa, mark_from, mark_to, remarks FROM exam_grade_points WHERE session_id = ? ORDER BY mark_from DESC");
         $g_st->execute([$session_id]);
         $grade_bands = $g_st->fetchAll();
 
-        $mk_sql = "SELECT subject_id, part_id, marks_obtained FROM exam_marks WHERE term_id = ? AND student_id = ?";
-        $mk_p = [$sel_term, (int) $student['id']];
-        if ($sel_part > 0) { $mk_sql .= " AND part_id = ?"; $mk_p[] = $sel_part; }
-        $mk_st = $pdo->prepare($mk_sql);
-        $mk_st->execute($mk_p);
-        $marks_map = [];
-        foreach ($mk_st->fetchAll() as $r) {
-            $marks_map[(int) $r['subject_id']][(int) $r['part_id']] = $r['marks_obtained'];
-        }
-
-        $at_sql = "SELECT subject_id, part_id, status FROM exam_attendance_subject WHERE term_id = ? AND student_id = ?";
-        $at_st = $pdo->prepare($at_sql . ($sel_part > 0 ? " AND part_id = ?" : ''));
-        $at_st->execute($mk_p);
-        $att_map = [];
-        foreach ($at_st->fetchAll() as $r) {
-            $att_map[(int) $r['subject_id']][(int) $r['part_id']] = $r['status'];
-        }
-
-        $excl = rc_excluded_subjects($pdo, $defs, $sel_term, (int) $student['id']);
-        $computed = rc_student_result($defs, $marks_map, $att_map, $grade_bands, $excl);
+        $computed = pr_compute_student_transcript($pdo, $student, $session_id, $sel_term, $sel_part, $grade_bands);
         $subject_rows   = $computed['subject_rows'] ?? [];
-        $overall_gpa    = (float) ($computed['overall_gpa'] ?? 0.00);
-        $overall_gl     = (string) ($computed['overall_gl'] ?? 'F');
-        $any_fail       = !empty($computed['overall_fail']);
+        $overall_gpa    = (float) ($computed['gpa'] ?? 0.00);
+        $overall_gl     = (string) ($computed['gl'] ?? 'F');
+        $any_fail       = !empty($computed['fail']);
         $total_obtained = (float) ($computed['obtained_total'] ?? 0.0);
         $total_full     = (float) ($computed['full_total'] ?? 0.0);
     } catch (Throwable $e) {
@@ -114,6 +88,10 @@ $official_view = !empty($_GET['official']) && (string) $_GET['official'] === '1'
 .sp-rc-official-stage { overflow-x: auto; padding: 6px 2px; }
 @media print {
     .sp-rc-card-shell { border: none !important; box-shadow: none !important; padding: 0 !important; background: transparent !important; }
+    <?php if (!$official_view): ?>
+    @page { size: A4 portrait; margin: 8mm 8mm 14mm 8mm; }
+    .sp-rc-card-shell { padding-bottom: 14mm !important; }
+    <?php endif; ?>
 }
 </style>
 <div class="card-custom sp-rc-card-shell">
@@ -234,6 +212,23 @@ $official_view = !empty($_GET['official']) && (string) $_GET['official'] === '1'
                     </tbody>
                 </table>
             </div>
+            <?php
+            $sp_rc_show_pow = true;
+            try {
+                if ($pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch()) {
+                    rc_ensure_result_settings_schema($pdo);
+                    $sp_pow_val = $pdo->query("SELECT show_powered_by FROM exam_result_settings WHERE id = 1")->fetchColumn();
+                    if ($sp_pow_val !== false) { $sp_rc_show_pow = ((int) $sp_pow_val === 1); }
+                }
+            } catch (Throwable $e) {}
+            echo erp_render_powered_by_block([
+                'surface'     => 'report_card',
+                'school_pref' => $sp_rc_show_pow,
+                'size'        => 'full',
+                'fixed_print' => true,
+                'print_only'  => true,
+            ]);
+            ?>
         <?php endif; ?>
     <?php endif; ?>
 </div>

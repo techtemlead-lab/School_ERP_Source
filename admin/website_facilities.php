@@ -4,7 +4,47 @@
 // (আগে index.php-তে হার্ডকোড করা ছিল)। ডেটা: config/website_facilities.php
 require_once __DIR__ . '/../config/website_facilities.php';
 if (!function_exists('site_i18n_dictionary')) { require_once __DIR__ . '/../config/lang.php'; } // প্রথমবার ডিফল্ট ৬টা বসানোর জন্য ডিকশনারি
-wf_ensure_table($pdo);
+try {
+    wf_ensure_table($pdo);
+} catch (Throwable $e) {}
+try {
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS website_facilities (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            title_en VARCHAR(255) NULL,
+            description TEXT NULL,
+            description_en TEXT NULL,
+            image_path VARCHAR(255) NULL,
+            sort_order INT NOT NULL DEFAULT 0,
+            is_active TINYINT(1) NOT NULL DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+} catch (Throwable $e) {}
+try {
+    $wf_existing_cols = [];
+    $wf_col_stmt = $pdo->query("SHOW COLUMNS FROM `website_facilities`");
+    if ($wf_col_stmt) {
+        foreach ($wf_col_stmt->fetchAll() as $wf_col_row) {
+            if (!empty($wf_col_row['Field'])) {
+                $wf_existing_cols[strtolower((string) $wf_col_row['Field'])] = true;
+            }
+        }
+    }
+    foreach ([
+        'title_en'       => 'VARCHAR(255) NULL',
+        'description'    => 'TEXT NULL',
+        'description_en' => 'TEXT NULL',
+        'image_path'     => 'VARCHAR(255) NULL',
+        'sort_order'     => 'INT NOT NULL DEFAULT 0',
+        'is_active'      => 'TINYINT(1) NOT NULL DEFAULT 1',
+    ] as $wf_col => $wf_def) {
+        if (!isset($wf_existing_cols[$wf_col])) {
+            $pdo->exec("ALTER TABLE `website_facilities` ADD COLUMN `{$wf_col}` {$wf_def}");
+        }
+    }
+} catch (Throwable $e) {}
 
 $wf_msg = $_SESSION['wf_msg'] ?? '';
 $wf_err = $_SESSION['wf_err'] ?? '';
@@ -33,6 +73,13 @@ function wfa_img($path): string { return preg_match('#^https?://#i', (string) $p
 // POST Handlers
 // -----------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($_POST) && empty($_FILES) && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+        $maxPost = ini_get('post_max_size') ?: 'সার্ভারের সীমা';
+        $_SESSION['wf_err'] = 'আপলোড করা ফাইলের সাইজ সার্ভারের অনুমোদিত সীমার (' . $maxPost . ') বেশি হয়েছে। অনুগ্রহ করে ছোট ফাইল দিন।';
+        header('Location: index.php?page=website_facilities');
+        exit();
+    }
+
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['wf_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
         header('Location: index.php?page=website_facilities');

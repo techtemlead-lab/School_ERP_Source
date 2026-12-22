@@ -28,28 +28,7 @@ fc_ensure_receipt_token_column($pdo);
 // Money Receipt Settings (logo/due/waiver/signature/footer টগল — admin প্রিন্ট পেজের
 // সাথে হুবহু একই সেটিংস রিইউজ করা হয়, শুধু copy_type/paper_size এখানে প্রযোজ্য না)
 // -----------------------------------------------------------
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS finance_money_receipt_settings (
-        id INT PRIMARY KEY DEFAULT 1,
-        copy_type VARCHAR(20) NOT NULL DEFAULT 'student',
-        paper_size VARCHAR(20) NOT NULL DEFAULT 'a4_portrait',
-        show_due TINYINT(1) NOT NULL DEFAULT 1,
-        show_logo TINYINT(1) NOT NULL DEFAULT 1,
-        show_signature TINYINT(1) NOT NULL DEFAULT 1,
-        footer_note VARCHAR(255) NULL,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
-$mr_cols = $pdo->query("SHOW COLUMNS FROM finance_money_receipt_settings")->fetchAll(PDO::FETCH_COLUMN);
-if (!in_array('show_waiver', $mr_cols, true)) {
-    $pdo->exec("ALTER TABLE finance_money_receipt_settings ADD COLUMN show_waiver TINYINT(1) NOT NULL DEFAULT 1 AFTER show_due");
-}
-if (!in_array('show_waiver_student', $mr_cols, true)) {
-    $pdo->exec("ALTER TABLE finance_money_receipt_settings ADD COLUMN show_waiver_student TINYINT(1) NOT NULL DEFAULT 1 AFTER show_waiver");
-}
-if ((int) $pdo->query("SELECT COUNT(*) FROM finance_money_receipt_settings")->fetchColumn() === 0) {
-    $pdo->exec("INSERT INTO finance_money_receipt_settings (id) VALUES (1)");
-}
+mr_ensure_settings_schema($pdo);
 $mr_settings = $pdo->query("SELECT * FROM finance_money_receipt_settings WHERE id = 1")->fetch();
 
 // -----------------------------------------------------------
@@ -160,7 +139,11 @@ if ($first && (int) $mr_settings['show_due'] === 1) {
 }
 
 $GLOBALS['mr_qr_ids'] = [];
-$mr_paper = 'a4_portrait'; // পাবলিক ভিউতে সবসময় ফোনে/ব্রাউজারে দেখার জন্য A4 Portrait একটা কপি
+$mr_template = mr_resolve_template(['receipt_template' => $mr_settings['receipt_template'] ?? 'classic_stamp']);
+$mr_paper = trim((string) ($mr_settings['paper_size'] ?? 'a4_portrait')) ?: 'a4_portrait';
+$mr_sheet_class = ($mr_template === 'bank_challan_3part' || $mr_paper === 'a4_landscape')
+    ? 'mr-landscape'
+    : (($mr_paper === 'a5' && $mr_template !== 'thermal_pos_80mm') ? 'mr-a5' : 'mr-portrait');
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -170,7 +153,7 @@ $mr_paper = 'a4_portrait'; // পাবলিক ভিউতে সবসময
     <title>Money Receipt<?php echo $folio_no ? ' - ' . mr_e($folio_no) : ''; ?></title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
     <style>
-        <?php echo mr_receipt_css($mr_paper); ?>
+        <?php echo mr_receipt_css($mr_paper, $mr_template); ?>
         /* ফোনে ছোট স্ক্রিনে পুরো A4 শিট না ছড়িয়ে জুম করে দেখানো/স্ক্রল করানোর জন্য */
         @media (max-width: 700px) {
             body { padding: 8px; overflow-x: auto; }
@@ -192,12 +175,16 @@ $mr_paper = 'a4_portrait'; // পাবলিক ভিউতে সবসময
     <?php else: ?>
         <?php
         $ctx = compact('first', 'rows', 'folio_no', 'total_amount', 'mr_waiver_on', 'mr_wv_office', 'mr_wv_student', 'mr_row_fin', 'total_fee', 'total_waiver', 'period_due_total', 'paid_for_label', 'class_label', 'inst', 'addr_line') + [
-            'show_logo' => (int) $mr_settings['show_logo'] === 1,
-            'show_signature' => (int) $mr_settings['show_signature'] === 1,
-            'footer_note' => $mr_settings['footer_note'],
+            'receipt_template' => $mr_template,
+            'paper_size' => $mr_paper,
+            'copy_count' => 1,
+            'show_logo' => (int) ($mr_settings['show_logo'] ?? 1) === 1,
+            'show_signature' => (int) ($mr_settings['show_signature'] ?? 1) === 1,
+            'show_powered_by' => !isset($mr_settings['show_powered_by']) || !empty($mr_settings['show_powered_by']),
+            'footer_note' => $mr_settings['footer_note'] ?? '',
         ];
         ?>
-        <div class="mr-sheet mr-portrait">
+        <div class="mr-sheet <?php echo $mr_sheet_class; ?>">
             <?php echo mr_render_copy($ctx, 'Student Copy', 'mrqr-0-0', ''); ?>
         </div>
 

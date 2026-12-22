@@ -568,6 +568,9 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
     <link rel="manifest" href="../manifest.php">
     <title>School ERP - <?php echo htmlspecialchars($_SESSION['institute_branch'] ?? ($GLOBALS['tenant']['school_name'] ?? 'Your School Name')); ?></title>
     <?php echo $_favicon_tag; ?>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
@@ -577,7 +580,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             --sidebar-width: 260px;
             --sidebar-collapsed-width: 80px;
         }
-        body { background-color: #f1f5f9; font-family: 'Segoe UI', Tahoma, sans-serif; overflow-x: hidden; }
+        body { background-color: #f1f5f9; font-family: 'Plus Jakarta Sans', 'Noto Sans Bengali', 'Segoe UI', system-ui, sans-serif; color: #0f172a; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
         
         .sidebar {
             position: fixed; top: 0; left: 0;
@@ -585,7 +588,12 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
             background: #0f172a; border-right: 1px solid #1e293b;
             z-index: 1000; display: flex; flex-direction: column;
             overflow-y: auto; overflow-x: hidden; transition: all 0.3s ease-in-out;
+            scrollbar-width: thin; scrollbar-color: #334155 #0f172a;
         }
+        .sidebar::-webkit-scrollbar { width: 5px; }
+        .sidebar::-webkit-scrollbar-track { background: #0f172a; }
+        .sidebar::-webkit-scrollbar-thumb { background: #334155; border-radius: 999px; }
+        .sidebar::-webkit-scrollbar-thumb:hover { background: #475569; }
         .sidebar.collapsed { width: var(--sidebar-collapsed-width); }
         .sidebar.collapsed .brand-text,
         .sidebar.collapsed .sidebar-search,
@@ -608,13 +616,16 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
         .sidebar-menu { list-style: none; padding: 10px 0; margin: 0; white-space: nowrap; }
         .sidebar-menu li a {
             color: #cbd5e1; text-decoration: none; display: flex;
-            align-items: center; justify-content: space-between; padding: 11px 20px;
-            font-size: 13.5px; font-weight: 600; transition: all 0.2s; border-left: 4px solid transparent;
+            align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px;
+            font-size: 13px; font-weight: 600; transition: all 0.2s; border-left: 4px solid transparent;
         }
+        .sidebar-menu li a > span { min-width: 0; overflow: hidden; }
+        .sidebar-menu li a .menu-text { overflow: hidden; text-overflow: ellipsis; }
         .sidebar-menu li a:hover, .sidebar-menu li a.active {
             background: #1e293b; color: #38bdf8; border-left-color: #38bdf8;
         }
-        .sidebar-menu li a i { width: 25px; color: #94a3b8; }
+        .sidebar-menu li a i { width: 22px; flex-shrink: 0; color: #94a3b8; text-align: center; }
+        .sidebar-menu li a > i:last-child { width: auto; font-size: 10px; }
 
         .submenu { list-style: none; padding-left: 0; background: #090d16; border-bottom: 1px solid #1e293b; }
         .submenu li a { padding: 8px 20px 8px 35px !important; font-size: 12.5px !important; color: #94a3b8 !important; border-left: none !important; }
@@ -644,7 +655,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
 
         .sticky-top-area { position: sticky; top: 0; z-index: 999; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
         .top-navbar {
-            background: var(--primary); color: white; padding: 0px 20px; height: 60px;
+            background: linear-gradient(90deg, #0a2540 0%, #0f172a 100%); color: white; padding: 0px 20px; height: 60px;
             display: flex; justify-content: space-between; align-items: center;
         }
         .top-navbar .nav-icons { display: flex; gap: 12px; align-items: center; }
@@ -683,9 +694,26 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
         .side-stat-info h3 { font-size: 22px; font-weight: 800; margin: 0; line-height: 1.2; }
         .side-stat-info p { font-size: 11.5px; margin: 0; opacity: 0.95; font-weight: 500; }
         .card-custom {
-            background: white; border-radius: 10px; border: 1px solid #e2e8f0;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.02); padding: 25px; margin-bottom: 25px;
+            background: white; border-radius: 12px; border: 1px solid #e2e8f0;
+            box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04); padding: 24px; margin-bottom: 24px;
         }
+        select.form-select {
+            -webkit-appearance: none !important;
+            -moz-appearance: none !important;
+            appearance: none !important;
+            white-space: nowrap;
+        }
+        select.form-select::picker-icon, select::picker-icon { display: none !important; }
+        .form-control:focus, .form-select:focus {
+            border-color: #0284c7;
+            box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15);
+        }
+        .table thead th {
+            font-size: 0.78rem; font-weight: 700; text-transform: uppercase;
+            letter-spacing: 0.03em; color: #475569; background-color: #f8fafc;
+        }
+        .btn { border-radius: 8px; }
+        .btn-sm { border-radius: 7px; }
         .tab-btn { cursor: pointer; text-decoration: none; transition: 0.2s; }
         .sidebar-overlay {
             display: none; position: fixed; inset: 0;
@@ -716,9 +744,9 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 margin-left: 0 !important;
                 width: 100% !important;
             }
-            .content-body { padding: 14px 12px; }
+            .content-body { padding: 14px 12px; min-width: 0; max-width: 100%; }
             .content-body .table-responsive,
-            .content-body .card-custom { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+            .content-body .card-custom { overflow-x: auto; -webkit-overflow-scrolling: touch; min-width: 0; max-width: 100%; }
             .breadcrumb-bar { padding: 8px 14px; flex-wrap: wrap; gap: 4px; }
         }
     </style>
@@ -834,6 +862,23 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                             'inventory_reports' => 'Reports', 'inventory_settings' => 'Settings',
                         ];
                         echo 'Inventory & Sales > ' . ($inv_labels[$page] ?? 'Management');
+                    } elseif (in_array($page, ['asset_dashboard', 'asset_campus', 'asset_rooms', 'asset_items', 'asset_transfers', 'asset_categories', 'asset_maintenance', 'asset_audit'], true)) {
+                        $asset_labels = [
+                            'asset_dashboard' => 'Overview & Analytics', 'asset_campus' => 'Campus, Land & Rent',
+                            'asset_rooms' => 'Classrooms & Rooms', 'asset_items' => 'Asset Register',
+                            'asset_transfers' => 'Custody & Transfers', 'asset_categories' => 'Asset Categories',
+                            'asset_maintenance' => 'Maintenance & Disposal', 'asset_audit' => 'Audit & QR Tags',
+                        ];
+                        echo 'Asset Management > ' . ($asset_labels[$page] ?? 'Management');
+                    } elseif (in_array($page, ['hostel_dashboard', 'hostel_rooms', 'hostel_allocations', 'hostel_staff', 'hostel_mess', 'hostel_gatepass', 'hostel_attendance', 'hostel_fees', 'hostel_accounts'], true)) {
+                        $hostel_labels = [
+                            'hostel_dashboard' => 'Overview & Occupancy', 'hostel_rooms' => 'Buildings & Rooms',
+                            'hostel_allocations' => 'Resident Allocation', 'hostel_staff' => 'Staff & Wardens',
+                            'hostel_mess' => 'Mess & Meal Plans', 'hostel_gatepass' => 'Gate Pass & Visitors',
+                            'hostel_attendance' => 'Night Roll Call', 'hostel_fees' => 'Hostel Fees & Billing',
+                            'hostel_accounts' => 'Expenses & Accounts',
+                        ];
+                        echo 'Hostel Management > ' . ($hostel_labels[$page] ?? 'Management');
                     } elseif (in_array($page, ['canteen_raw_materials', 'canteen_purchase', 'canteen_supplier', 'canteen_menu', 'canteen_pos', 'canteen_due', 'canteen_stock_adjustment', 'canteen_reports', 'canteen_settings'], true)) {
                         $canteen_labels = [
                             'canteen_raw_materials' => 'Raw Materials', 'canteen_purchase' => 'Purchase', 'canteen_supplier' => 'Supplier Payment', 'canteen_menu' => 'Items',
@@ -924,84 +969,99 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                     } elseif ($page == 'payroll_salary_chart') {
                         $sv = $_GET['view'] ?? 'list';
                         echo 'Human Resource > Payroll Module > Employee Salary Chart' . ($sv === 'add' ? ' > Add Employee Salary Chart' : ($sv === 'edit' ? ' > Edit Employee Salary Chart' : ''));
+                    } elseif ($page == 'exam_master_settings') {
+                        echo 'Exam Module > Exam Settings > Exam Master Settings';
+                    } elseif ($page == 'exam_models') {
+                        $sv = $_GET['view'] ?? 'list';
+                        echo 'Exam Module > Exam Settings > Exam Models' . ($sv === 'add' ? ' > Create Model' : ($sv === 'edit' ? ' > Edit Model' : ''));
+                    } elseif ($page == 'exam_duty_plan') {
+                        echo 'Exam Module > Exam Operations &amp; Fees > Teacher Routine &amp; Duty Plan';
                     } elseif ($page == 'result_settings') {
-                        echo 'Result Module > Exam Settings > Master Settings';
+                        echo 'Result Module > Result Settings > Result Master Settings';
+                    } elseif ($page == 'result_custom_model') {
+                        echo 'Result Module > Result Settings > Custom Model Builder';
                     } elseif ($page == 'result_grade_points') {
                         $sv = $_GET['view'] ?? 'list';
-                        echo 'Result Module > Exam Settings > Grade Points' . ($sv === 'add' ? ' > Add Grade Point' : ($sv === 'edit' ? ' > Edit Grade Point' : ''));
+                        echo 'Result Module > Result Settings > Grade Points' . ($sv === 'add' ? ' > Add Grade Point' : ($sv === 'edit' ? ' > Edit Grade Point' : ''));
                     } elseif ($page == 'result_exam_terms') {
                         $sv = $_GET['view'] ?? 'list';
-                        echo 'Result Module > Exam Settings > Exam Terms' . ($sv === 'add' ? ' > Add Exam Term' : ($sv === 'edit' ? ' > Edit Exam Term' : ''));
+                        echo 'Exam Module > Exam Settings > Exam Terms' . ($sv === 'add' ? ' > Add Exam Term' : ($sv === 'edit' ? ' > Edit Exam Term' : ''));
                     } elseif ($page == 'result_term_settings') {
-                        echo 'Result Module > Exam Settings > Term Publish Settings';
+                        echo 'Result Module > Result Settings > Term Publish Settings';
                     } elseif ($page == 'result_exam_parts') {
                         $sv = $_GET['view'] ?? 'list';
-                        echo 'Result Module > Exam Settings > Exam Parts' . ($sv === 'add' ? ' > Add Exam Part' : ($sv === 'edit' ? ' > Edit Exam Part' : ''));
+                        echo 'Exam Module > Exam Settings > Exam Parts' . ($sv === 'add' ? ' > Add Exam Part' : ($sv === 'edit' ? ' > Edit Exam Part' : ''));
                     } elseif ($page == 'result_assign_exams') {
                         $sv = $_GET['view'] ?? 'list';
-                        echo 'Result Module > Exam Settings > Assign Exam' . ($sv === 'add' ? ' > Assign Exam' : '');
+                        echo 'Exam Module > Exam Settings > Assign Exam' . ($sv === 'add' ? ' > Assign Exam' : '');
                     } elseif ($page == 'result_formative_settings') {
-                        echo 'Result Module > Exam Settings > Formative / Class Test';
+                        echo 'Result Module > Result Settings > Formative / Class Test';
                     } elseif ($page == 'result_merit_tiebreaker') {
-                        echo 'Result Module > Exam Settings > Merit Tie-Breaker';
+                        echo 'Result Module > Result Settings > Merit Tie-Breaker';
                     } elseif ($page == 'result_lock_control') {
-                        echo 'Result Module > Exam Settings > Result Lock/Unlock';
+                        echo 'Result Module > Result Settings > Result Lock/Unlock';
                     } elseif ($page == 'result_assign_subject_teacher') {
-                        echo 'Result Module > Exam Settings > Assign Subject to Teacher';
+                        echo 'Exam Module > Exam Settings > Assign Subject to Teacher';
                     } elseif ($page == 'result_working_days') {
                         $sv = $_GET['view'] ?? 'list';
                         $cur_sess = $pdo->query("SELECT session_name FROM academic_sessions WHERE is_current_session=1 LIMIT 1")->fetch();
-                        echo 'Result Module > Exam Settings > ' . ($sv === 'add' ? 'Add Working Days for Session : ' . ($cur_sess['session_name'] ?? '') : 'Working Days');
+                        echo 'Exam Module > Exam Settings > ' . ($sv === 'add' ? 'Add Working Days for Session : ' . ($cur_sess['session_name'] ?? '') : 'Working Days');
                     } elseif ($page == 'result_exam_routine') {
-                        echo 'Result Module > Exam Procedure > Exam Routine';
+                        echo 'Exam Module > Exam Operations &amp; Fees > Exam Routine';
                     } elseif ($page == 'result_exam_eligibility') {
-                        echo 'Result Module > Exam Procedure > Exam Eligibility';
+                        echo 'Exam Module > Exam Operations &amp; Fees > Exam Eligibility';
                     } elseif ($page == 'result_attendance_subject') {
-                        echo 'Result Module > Exam Procedure > Attendance (Subject)';
+                        echo 'Exam Module > Exam Operations &amp; Fees > Attendance (Subject)';
                     } elseif ($page == 'result_attendance_exam') {
-                        echo 'Result Module > Exam Procedure > Attendance (Exam)';
+                        echo 'Exam Module > Exam Operations &amp; Fees > Attendance (Exam)';
                     } elseif ($page == 'result_exam_seat_plan') {
-                        echo 'Result Module > Exam Procedure > Exam Seat Plan';
+                        echo 'Exam Module > Exam Operations &amp; Fees > Exam Seat Plan';
+                    } elseif ($page == 'result_exam_fee_settings') {
+                        echo 'Exam Module > Exam Operations &amp; Fees > Exam Fee Gateway Settings';
+                    } elseif ($page == 'result_exam_fee_collection') {
+                        echo 'Exam Module > Exam Operations &amp; Fees > Exam Fee Online Payments';
                     } elseif ($page == 'result_formative_report') {
-                        echo 'Result Module > Exam Procedure > Formative / Class Test Report';
+                        echo 'Result Module > Marks Entry > Formative / Class Test Report';
                     } elseif ($page == 'result_formative_entry') {
-                        echo 'Result Module > Exam Procedure > Formative / Class Test Marks Entry';
+                        echo 'Result Module > Marks Entry > Formative / Class Test Entry';
                     } elseif ($page == 'result_marks_entry_subject') {
-                        echo 'Result Module > Exam Procedure > Marks Entry (Subject)';
+                        echo 'Result Module > Marks Entry > Marks Entry (Subject)';
                     } elseif ($page == 'result_marks_entry_exam') {
-                        echo 'Result Module > Exam Procedure > Marks Entry (Exam)';
+                        echo 'Result Module > Marks Entry > Marks Entry (Exam)';
                     } elseif ($page == 'result_admit_card_customize') {
-                        echo 'Result Module > Result Reports > Customize Admit Card';
+                        echo 'Exam Module > Exam Documents &amp; Blank Sheets > Customize Admit Card';
                     } elseif ($page == 'result_download_admit_card') {
-                        echo 'Result Module > Result Reports > Download Admit Card';
+                        echo 'Exam Module > Exam Documents &amp; Blank Sheets > Download Admit Card';
                     } elseif ($page == 'result_attendance_blank_sheet') {
-                        echo 'Result Module > Result Reports > Attendance Blank Sheet';
+                        echo 'Exam Module > Exam Documents &amp; Blank Sheets > Attendance Blank Sheet';
                     } elseif ($page == 'result_marks_entry_blank_sheet') {
-                        echo 'Result Module > Result Reports > Marks Entry Blank Sheet';
+                        echo 'Exam Module > Exam Documents &amp; Blank Sheets > Marks Entry Blank Sheet';
                     } elseif ($page == 'result_tabulation_sheet') {
-                        echo 'Result Module > Result Reports > Tabulation Sheet';
+                        echo 'Result Module > Result Sheets &amp; Print > Tabulation Sheet';
                     } elseif ($page == 'result_students_merit_list') {
-                        echo 'Result Module > Result Reports > Students Merit List';
+                        echo 'Result Module > Result Sheets &amp; Print > Students Merit List';
                     } elseif ($page == 'result_students_report_card') {
-                        echo 'Result Module > Result Reports > Students Report Card';
+                        echo 'Result Module > Result Sheets &amp; Print > Students Report Card';
                     } elseif ($page == 'result_final_aggregated_result') {
-                        echo 'Result Module > Result Reports > Final Aggregated Result';
+                        echo 'Result Module > Result Sheets &amp; Print > Final Aggregated Result';
                     } elseif ($page == 'result_summary_report') {
-                        echo 'Result Module > Result Reports > Result Summary (Class &amp; Gender)';
+                        echo 'Result Module > Result Analytics > Result Summary (Class &amp; Gender)';
                     } elseif ($page == 'result_subject_analysis') {
-                        echo 'Result Module > Result Reports > Subject-wise Performance Analysis';
+                        echo 'Result Module > Result Analytics > Subject-wise Performance Analysis';
                     } elseif ($page == 'result_student_progress') {
-                        echo 'Result Module > Result Reports > Student Progress Tracking';
+                        echo 'Result Module > Result Analytics > Student Progress Tracking';
                     } elseif ($page == 'result_section_comparison') {
-                        echo 'Result Module > Result Reports > Class/Section Comparison Report';
+                        echo 'Result Module > Result Analytics > Class/Section Comparison Report';
                     } elseif ($page == 'result_performer_alert') {
-                        echo 'Result Module > Result Reports > Top/Bottom Performer Alert';
+                        echo 'Result Module > Result Analytics > Top/Bottom Performer Alert';
                     } elseif ($page == 'result_marks_pending') {
-                        echo 'Result Module > Result Reports > Marks Entry Pending Status';
+                        echo 'Result Module > Marks Entry > Marks Entry Pending Status';
+                    } elseif ($page == 'result_view_marks') {
+                        echo 'Result Module > Marks Entry > View Marks';
                     } elseif ($page == 'result_bulk_pdf_export') {
-                        echo 'Result Module > Result Reports > Bulk Result PDF Export';
+                        echo 'Result Module > Result Sheets &amp; Print > Bulk Result PDF Export';
                     } elseif ($page == 'result_multiyear_cgpa') {
-                        echo 'Result Module > Result Reports > Multi-Year CGPA';
+                        echo 'Result Module > Result Sheets &amp; Print > Multi-Year CGPA';
                     } elseif ($page == 'result_question_create') {
                         echo 'Question Management > Create Question';
                     } elseif ($page == 'result_question_list') {
@@ -1047,9 +1107,10 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Finance Module > Accounts Voucher > ' . $finance_voucher_labels[$page];
                     } elseif ($page == 'finance_voucher_print') {
                         echo 'Finance Module > Accounts Voucher > Print Voucher';
-                    } elseif (in_array($page, ['finance_daily_collection', 'finance_report_fees_collection', 'finance_students_dues', 'finance_students_ledger', 'finance_report_students_waiver', 'finance_accounts_ledger', 'finance_trial_balance', 'finance_cash_book', 'finance_bank_book', 'finance_balance_sheet', 'finance_payable_receivable'], true)) {
+                    } elseif (in_array($page, ['finance_daily_collection', 'finance_report_fees_collection', 'finance_income_expense_report', 'finance_students_dues', 'finance_students_ledger', 'finance_report_students_waiver', 'finance_accounts_ledger', 'finance_trial_balance', 'finance_cash_book', 'finance_bank_book', 'finance_balance_sheet', 'finance_payable_receivable'], true)) {
                         $finance_report_labels = [
                             'finance_daily_collection' => 'Daily Collection', 'finance_report_fees_collection' => 'Fees Collection',
+                            'finance_income_expense_report' => 'Annual / Period Income & Expense',
                             'finance_students_dues' => 'Students Dues', 'finance_students_ledger' => 'Students Ledger',
                             'finance_report_students_waiver' => 'Students Waiver', 'finance_accounts_ledger' => 'Accounts Ledger',
                             'finance_trial_balance' => 'Trial Balance', 'finance_cash_book' => 'Cash Book',
@@ -1120,6 +1181,10 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Transport Module > GPS Settings';
                     } elseif ($page == 'transport_live_map') {
                         echo 'Transport Module > Live GPS Map';
+                    } elseif ($page == 'website_settings') {
+                        echo 'Website Module > Website Settings';
+                    } elseif ($page == 'website_directory') {
+                        echo 'Website Module > Teachers & Staff Categories';
                     } elseif ($page == 'website_notice') {
                         echo 'Website Module > Notice List';
                     } elseif ($page == 'website_slider') {
@@ -1302,8 +1367,9 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'transport_fees'            => 'transport_fees.php',
                 'transport_gps_settings'    => 'transport_gps_settings.php',
                 'transport_live_map'        => 'transport_live_map.php',
-                'website_settings' => 'website_settings.php',
-                'website_notice'  => 'website.php',
+                'website_settings'  => 'website_settings.php',
+                'website_directory' => 'website_directory.php',
+                'website_notice'    => 'website.php',
                 'website_slider'  => 'website.php',
                 'website_message' => 'website_message.php',
                 'website_gallery' => 'website.php',
@@ -1346,7 +1412,11 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'leave_entry'                 => 'leave_entry.php',
                 'leave_manage'                => 'leave_manage.php',
                 'payroll_head'                => 'payroll_head.php',
+                'exam_master_settings'        => 'exam_master_settings.php',
+                'exam_models'                 => 'exam_models.php',
+                'exam_duty_plan'              => 'exam_duty_plan.php',
                 'result_settings'             => 'result_settings.php',
+                'result_custom_model'         => 'result_custom_model.php',
                 'result_grade_points'         => 'result_grade_points.php',
                 'result_exam_terms'           => 'result_exam_terms.php',
                 'result_term_settings'        => 'result_term_settings.php',
@@ -1380,6 +1450,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'result_section_comparison'   => 'result_section_comparison.php',
                 'result_performer_alert'      => 'result_performer_alert.php',
                 'result_marks_pending'        => 'result_marks_pending.php',
+                'result_view_marks'           => 'result_view_marks.php',
                 'result_bulk_pdf_export'      => 'result_bulk_pdf_export.php',
                 'result_multiyear_cgpa'       => 'result_multiyear_cgpa.php',
                 'result_lock_control'         => 'result_lock_control.php',
@@ -1422,6 +1493,24 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'finance_voucher_print'        => 'finance_voucher_print.php',
                 'finance_daily_collection'     => 'finance_daily_collection.php',
                 'finance_report_fees_collection' => 'finance_report_fees_collection.php',
+                'finance_income_expense_report'  => 'finance_income_expense_report.php',
+                'asset_dashboard'              => 'asset_dashboard.php',
+                'asset_campus'                 => 'asset_campus.php',
+                'asset_rooms'                  => 'asset_rooms.php',
+                'asset_items'                  => 'asset_items.php',
+                'asset_transfers'              => 'asset_transfers.php',
+                'asset_categories'             => 'asset_categories.php',
+                'asset_maintenance'            => 'asset_maintenance.php',
+                'asset_audit'                  => 'asset_audit.php',
+                'hostel_dashboard'             => 'hostel_dashboard.php',
+                'hostel_rooms'                 => 'hostel_rooms.php',
+                'hostel_allocations'           => 'hostel_allocations.php',
+                'hostel_staff'                 => 'hostel_staff.php',
+                'hostel_mess'                  => 'hostel_mess.php',
+                'hostel_gatepass'              => 'hostel_gatepass.php',
+                'hostel_attendance'            => 'hostel_attendance.php',
+                'hostel_fees'                  => 'hostel_fees.php',
+                'hostel_accounts'              => 'hostel_accounts.php',
                 'finance_students_dues'        => 'finance_students_dues.php',
                 'finance_students_due_details' => 'finance_students_due_details.php',
                 'finance_student_due_month_details' => 'finance_student_due_month_details.php',

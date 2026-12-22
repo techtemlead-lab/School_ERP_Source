@@ -72,7 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $vendors = $pdo->query(
     "SELECT v.*,
-        (SELECT COALESCE(SUM(amount - paid_amount), 0) FROM accounts_vendor_bills WHERE vendor_id = v.id) AS due
+        (COALESCE(v.opening_due, 0) + COALESCE((SELECT SUM(amount - paid_amount) FROM accounts_vendor_bills WHERE vendor_id = v.id), 0)) AS due
      FROM accounts_vendors v ORDER BY v.name ASC"
 )->fetchAll();
 ?>
@@ -105,7 +105,7 @@ $vendors = $pdo->query(
             <div class="row mb-3"><label class="col-sm-3 col-form-label fw-bold text-end">ঠিকানা</label>
                 <div class="col-sm-6"><textarea name="address" class="form-control" rows="2"><?php echo vd($d['address']); ?></textarea></div></div>
             <div class="row mb-3"><label class="col-sm-3 col-form-label fw-bold text-end">Opening Due</label>
-                <div class="col-sm-6"><input type="number" step="0.01" name="opening_due" class="form-control" value="<?php echo vd_money($d['opening_due']); ?>"></div></div>
+                <div class="col-sm-6"><input type="number" step="0.01" name="opening_due" class="form-control" value="<?php echo number_format((float) $d['opening_due'], 2, '.', ''); ?>"></div></div>
             <hr>
             <div class="row"><div class="col-sm-6 offset-sm-3">
                 <?php if (perm_action_allowed($pdo, 'accounts_vendors', $view === 'edit' ? 'edit' : 'add')): ?>
@@ -130,7 +130,7 @@ $vendors = $pdo->query(
                             <td class="fw-bold"><?php echo vd($v['name']); ?></td>
                             <td><?php echo vd($v['phone']); ?></td>
                             <td><?php echo vd($v['email']); ?></td>
-                            <td class="text-nowrap"><?php echo vd_money((float) $v['opening_due'] + (float) $v['due']); ?></td>
+                            <td class="text-nowrap"><?php echo vd_money($v['due']); ?></td>
                             <td><?php echo $v['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                             <td class="text-nowrap">
                                 <?php if (perm_page_allowed($pdo, 'accounts_vendor_bills')): ?>

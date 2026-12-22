@@ -4,6 +4,7 @@ require_once __DIR__ . '/env.php';
 date_default_timezone_set('Asia/Dhaka');
 function erp_host(): string { return strtolower(preg_replace('/:\d+$/', '', (string) ($_SERVER['HTTP_HOST'] ?? ''))); }
 function erp_primary_host(): string { return strtolower(erp_env('ERP_PRIMARY_HOST','www.schoolmng.com')); }
+function erp_base_domain(): string { return (string) preg_replace('/^www\./i', '', erp_primary_host()); }
 function erp_demo_host(): string { return strtolower(erp_env('ERP_DEMO_HOST','demo.schoolmng.techteamlead.com')); }
 function erp_is_demo(): bool { return PHP_SAPI !== 'cli' && erp_host() === erp_demo_host(); }
 function erp_primary_url(): string { return rtrim(erp_env('ERP_PRIMARY_URL','https://' . erp_primary_host()),'/'); }
@@ -39,6 +40,16 @@ if (PHP_SAPI !== 'cli') {
     $path = '/' . implode('/', $pathSegments);
     if (preg_match('#^/master(?:/|$)#i',$path) && erp_host() !== erp_primary_host()) erp_stop(404,'The master panel is available only on the ERP main domain.');
     if (erp_host() === erp_primary_host()) {
+        if (preg_match('#^/api/v1(?:/|$)#i', $path)) {
+            http_response_code(404);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode([
+                'success' => false,
+                'error_code' => 'PRIMARY_HOST_NOT_TENANT',
+                'message' => 'এটি মূল ERP ডোমেইন। অনুগ্রহ করে আপনার স্কুলের নিজস্ব ওয়েবসাইট ঠিকানা (URL) দিন।',
+            ], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
         if (preg_match('#^/admin(?:/|$)#i',$path)) { header('Location: '.erp_primary_url().'/master/'); exit; }
         if (preg_match('#^/(student|teacher)(?:/|$)#i',$path)) erp_stop(404,'Open a school domain to use its portal.');
     }

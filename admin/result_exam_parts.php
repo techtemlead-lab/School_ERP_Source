@@ -38,6 +38,15 @@ $current_session_name = $current_session['session_name'] ?? '—';
 $calc_methods    = ['Average', 'Percentage', 'Best Count'];
 $combine_methods = ['None', 'Percentage', 'Average'];
 $attach_scopes   = ['Every Term', 'Final Term Only'];
+$quick_std_parts = [
+    'formative' => ['name' => 'Formative',       'short' => 'Formative'],
+    'written'   => ['name' => 'Written',         'short' => 'Written'],
+    'oral'      => ['name' => 'Oral',            'short' => 'Oral'],
+    'monthly'   => ['name' => 'Monthly',         'short' => 'Monthly'],
+    'mcq'       => ['name' => 'MCQ',             'short' => 'MCQ'],
+    'practical' => ['name' => 'Practical',       'short' => 'Practical'],
+    'ct'        => ['name' => 'CT / Assignment', 'short' => 'CT'],
+];
 
 function epv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -85,6 +94,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->execute([$current_session_id, $main_part_val, $part_name, $part_short_name, $calc_method, $sub_part_full_marks, $rank, $term_combine_method, $attach_scope, $status]);
                 sec_log_activity($pdo, 'Result', 'Create', "নতুন Exam Part তৈরি করা হয়েছে: {$part_name}");
                 $_SESSION['ep_msg'] = 'নতুন Exam Part যোগ করা হয়েছে।';
+            }
+        }
+    } elseif (isset($_POST['quick_add_parts'])) {
+        $picked = (array) ($_POST['standard_parts'] ?? []);
+        if ($current_session_id <= 0) {
+            $_SESSION['ep_err'] = 'Current Session সেট করা নেই।';
+        } elseif (!$picked) {
+            $_SESSION['ep_err'] = 'যোগ করার জন্য অন্তত একটি Exam Part নির্বাচন করুন।';
+        } else {
+            $ex_st = $pdo->prepare("SELECT LOWER(TRIM(part_name)) FROM exam_parts WHERE session_id = ? AND status = 'Active'");
+            $ex_st->execute([$current_session_id]);
+            $existing_names = array_flip($ex_st->fetchAll(PDO::FETCH_COLUMN));
+            $mx_st = $pdo->prepare("SELECT COALESCE(MAX(rank), 0) FROM exam_parts WHERE session_id = ?");
+            $mx_st->execute([$current_session_id]);
+            $next_rank = (int) $mx_st->fetchColumn() + 1;
+
+            $ins_st = $pdo->prepare(
+                "INSERT INTO exam_parts (session_id, main_part_id, part_name, part_short_name, calc_method, sub_part_full_marks, rank, term_combine_method, attach_scope, status)
+                 VALUES (?, NULL, ?, ?, 'Average', NULL, ?, 'None', 'Every Term', 'Active')"
+            );
+            $added_names = [];
+            foreach ($picked as $pkey) {
+                $pkey = trim((string) $pkey);
+                if (!isset($quick_std_parts[$pkey])) { continue; }
+                $pname = $quick_std_parts[$pkey]['name'];
+                $pshort = $quick_std_parts[$pkey]['short'];
+                if (isset($existing_names[strtolower($pname)])) { continue; }
+                $ins_st->execute([$current_session_id, $pname, $pshort, $next_rank++]);
+                $existing_names[strtolower($pname)] = true;
+                $added_names[] = $pname;
+            }
+            if ($added_names) {
+                $joined = implode(', ', $added_names);
+                sec_log_activity($pdo, 'Result', 'Create', "Quick Add Standard Exam Parts: {$joined}");
+                $_SESSION['ep_msg'] = 'সফলভাবে যোগ হয়েছে: ' . $joined;
+            } else {
+                $_SESSION['ep_msg'] = 'নির্বাচিত সব পার্ট ইতিমধ্যেই এই সেশনে Active আছে।';
             }
         }
     } elseif (isset($_POST['toggle_status'])) {
@@ -242,10 +288,45 @@ $view = $_GET['view'] ?? 'list';
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
     $rows = $stmt->fetchAll();
+
+    $active_part_names = [];
+    if ($current_session_id > 0) {
+        $ap_st = $pdo->prepare("SELECT LOWER(TRIM(part_name)) FROM exam_parts WHERE session_id = ? AND status = 'Active'");
+        $ap_st->execute([$current_session_id]);
+        $active_part_names = array_flip($ap_st->fetchAll(PDO::FETCH_COLUMN));
+    }
     ?>
     <div class="card-custom">
         <?php if ($ep_msg): ?><div class="alert alert-success py-2"><?php echo epv($ep_msg); ?></div><?php endif; ?>
         <?php if ($ep_err): ?><div class="alert alert-danger py-2"><?php echo epv($ep_err); ?></div><?php endif; ?>
+
+        <div class="border rounded p-3 mb-3 bg-light">
+            <form method="POST" action="index.php?page=result_exam_parts" class="mb-0">
+                <?php echo csrf_field(); ?>
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                    <div>
+                        <strong class="text-primary"><i class="fa-solid fa-bolt me-1"></i> Quick Add Standard Exam Parts (এক ক্লিকে পার্ট যোগ)</strong>
+                        <span class="small text-muted ms-2">Session: <?php echo epv($current_session_name); ?></span>
+                    </div>
+                    <button type="submit" name="quick_add_parts" value="1" class="btn btn-sm btn-primary fw-bold" style="background-color:#1e3a8a;">
+                        <i class="fa-solid fa-plus me-1"></i> Add Selected Parts
+                    </button>
+                </div>
+                <div class="d-flex flex-wrap gap-3 align-items-center">
+                    <?php foreach ($quick_std_parts as $qkey => $qmeta):
+                        $is_added = isset($active_part_names[strtolower($qmeta['name'])]);
+                    ?>
+                        <div class="form-check form-check-inline m-0">
+                            <input class="form-check-input" type="checkbox" name="standard_parts[]" id="qpart_<?php echo epv($qkey); ?>" value="<?php echo epv($qkey); ?>" <?php echo $is_added ? 'checked disabled' : ''; ?>>
+                            <label class="form-check-label small fw-semibold" for="qpart_<?php echo epv($qkey); ?>">
+                                <?php echo epv($qmeta['name']); ?>
+                                <?php if ($is_added): ?><span class="badge bg-success ms-1" style="font-size:10px;">Added</span><?php endif; ?>
+                            </label>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </form>
+        </div>
 
         <div id="ep_result_wrap">
         <div class="d-flex justify-content-between align-items-center mb-3">

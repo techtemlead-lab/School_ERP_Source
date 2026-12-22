@@ -7,7 +7,15 @@ $__pu_uid = perm_current_system_user_id();
 if (!$__pu_uid) { return; }
 $__pu = perm_load($pdo, $__pu_uid);
 if (empty($__pu['restricted'])) { return; }
-$__pu_act = $__pu['actions'][$page ?? ''] ?? ['add' => true, 'edit' => true, 'delete' => true];
+$__pu_page = (string) ($page ?? '');
+$__pu_effective = $__pu_page;
+if (!in_array($__pu_effective, $__pu['allowed'], true)) {
+    $__pu_parent = perm_parent_page($__pu_page);
+    if ($__pu_parent !== null && in_array($__pu_parent, $__pu['allowed'], true)) {
+        $__pu_effective = $__pu_parent;
+    }
+}
+$__pu_act = $__pu['actions'][$__pu_effective] ?? ['add' => true, 'edit' => true, 'delete' => true];
 $__pu_allowed_all = array_values($__pu['allowed']);
 $__pu_lookup = array_flip($__pu_allowed_all);
 foreach (perm_child_page_map() as $__pu_child => $__pu_parent) {

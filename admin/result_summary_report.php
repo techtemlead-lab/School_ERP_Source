@@ -235,6 +235,24 @@ if ($searched && $f_session_id > 0 && $f_term_id > 0) {
             foreach ($at->fetchAll() as $r) {
                 $att_all[(int) $r['student_id']][(int) $r['subject_id']][(int) $r['part_id']] = $r['status'];
             }
+
+            if ((int) $f_part_id === 0 && !empty($defs_by_group[0])) {
+                $rsr_prep = rc_apply_term_monthly_and_composition(
+                    $pdo,
+                    (int) $cid,
+                    (int) $f_term_id,
+                    0,
+                    $defs_by_group[0],
+                    $marks_all,
+                    $att_all,
+                    array_map('intval', $stu_ids)
+                );
+                $marks_all = $rsr_prep['marks'];
+                $att_all   = $rsr_prep['att'];
+                foreach ($group_ids as $gid_p) {
+                    $defs_by_group[$gid_p] = rc_filter_defs_by_group($rsr_prep['defs'], (int) $gid_p);
+                }
+            }
         }
 
         $bucket = rsr_empty_bucket();
@@ -262,10 +280,11 @@ if ($searched && $f_session_id > 0 && $f_term_id > 0) {
             $stu_marks = $marks_all[$sid_stu] ?? [];
             $stu_att   = $att_all[$sid_stu] ?? [];
 
-            // Determine Present vs Absent: Present if at least 1 mark recorded or at least 1 Present attendance
+            // Determine Present vs Absent: Present if at least 1 main mark recorded or at least 1 main Present attendance
             $has_mark = false;
             foreach ($stu_marks as $by_part) {
-                foreach ($by_part as $val) {
+                foreach ($by_part as $mp_id => $val) {
+                    if ((int) $mp_id <= -1000) { continue; }
                     if ($val !== null && $val !== '') {
                         $has_mark = true;
                         break 2;
@@ -274,7 +293,8 @@ if ($searched && $f_session_id > 0 && $f_term_id > 0) {
             }
             $has_present_att = false;
             foreach ($stu_att as $by_part) {
-                foreach ($by_part as $st_val) {
+                foreach ($by_part as $mp_id => $st_val) {
+                    if ((int) $mp_id <= -1000) { continue; }
                     if ($st_val === 'Present') {
                         $has_present_att = true;
                         break 2;
@@ -338,12 +358,12 @@ $grade_cols = [
 ?>
 <style>
     @media print {
-        @page { size: A4 landscape; margin: 7mm; }
+        @page { size: A4 landscape; margin: 7mm 7mm 14mm 7mm; }
         html, body { background: #fff !important; }
         .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, .alert, footer { display: none !important; }
         .main-wrapper, .main-wrapper.expanded { margin-left: 0 !important; width: 100% !important; min-height: 0 !important; }
         .content-body { padding: 0 !important; margin: 0 !important; }
-        .card-custom { box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 !important; }
+        .card-custom { box-shadow: none !important; border: none !important; padding: 0 0 14mm 0 !important; margin: 0 !important; }
         .table-responsive { overflow: visible !important; }
         .rsr-table th, .rsr-table td { font-size: 9px !important; padding: 2px 3px !important; }
         * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -360,8 +380,8 @@ $grade_cols = [
     .rsr-table td.rsr-class { text-align: left; font-weight: 700; color: #0f172a; padding-left: 7px; }
     .rsr-table td.rsr-sub-g { color: #475569; font-size: 10.5px; }
     .rsr-table td.rsr-all { font-weight: 700; color: #0f172a; }
-    .rsr-sign { display: flex; justify-content: space-around; margin-top: 52px; font-size: 13px; }
-    .rsr-sign div { border-top: 1px solid #333; padding-top: 4px; min-width: 170px; text-align: center; }
+    .rsr-sign { display: flex; justify-content: space-around; margin-top: 12px; font-size: 13px; break-inside: avoid; page-break-inside: avoid; }
+    .rsr-sign div { margin-top: 54px; border-top: 1px solid #333; padding-top: 4px; min-width: 170px; text-align: center; }
 </style>
 
 <div class="card-custom no-print">
@@ -518,6 +538,23 @@ $grade_cols = [
                 <div>Exam Controller</div>
                 <div>Head Master / Principal</div>
             </div>
+            <?php
+            $rsr_show_pow = true;
+            try {
+                if ($pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch()) {
+                    rc_ensure_result_settings_schema($pdo);
+                    $v = $pdo->query("SELECT show_powered_by FROM exam_result_settings WHERE id = 1")->fetchColumn();
+                    if ($v !== false) { $rsr_show_pow = ((int) $v === 1); }
+                }
+            } catch (Throwable $e) {}
+            echo erp_render_powered_by_block([
+                'surface'     => 'report_card',
+                'school_pref' => $rsr_show_pow,
+                'size'        => 'full',
+                'fixed_print' => true,
+                'print_only'  => true,
+            ]);
+            ?>
         </div>
     <?php endif; ?>
 <?php endif; ?>

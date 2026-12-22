@@ -154,18 +154,22 @@ if (!function_exists('mr_show_powered_by')) {
 }
 
 if (!function_exists('mr_powered_footer_html')) {
-    function mr_powered_footer_html(string $logo_prefix, bool $show_powered, bool $compact = false): string
+    function mr_powered_footer_html(string $logo_prefix, bool $show_powered, $size_mode = 'half'): string
     {
-        if (!$show_powered) {
-            return '';
+        if ($size_mode === true) {
+            $sz = 'pos';
+        } elseif ($size_mode === false) {
+            $sz = 'half';
+        } else {
+            $sz = in_array((string) $size_mode, ['full', 'half', 'split', 'pos'], true) ? (string) $size_mode : 'half';
         }
-        $img_h = $compact ? '12px' : '15px';
-        $font_sz = $compact ? '8.5px' : '9.5px';
-        return '<div class="mr-pow-foot" style="display:flex;align-items:center;justify-content:flex-end;gap:5px;margin-top:6px;padding-top:4px;border-top:1px dashed #e2e8f0;font-size:' . $font_sz . ';color:#64748b;">'
-            . '<span>Powered by</span>'
-            . '<img src="' . mr_e($logo_prefix) . 'assets/techteam-logo.svg" alt="TechTeam" style="height:' . $img_h . ';width:auto;">'
-            . '<span style="font-weight:600;color:#475569;">techteamlead.com</span>'
-            . '</div>';
+        return erp_render_powered_by_block([
+            'surface'     => 'money_receipt',
+            'school_pref' => $show_powered,
+            'logo_prefix' => $logo_prefix,
+            'size'        => $sz,
+            'border_top'  => true,
+        ]);
     }
 }
 
@@ -266,6 +270,19 @@ if (!function_exists('mr_render_copy')) {
         extract($ctx);
         $tpl = mr_resolve_template($ctx);
         $show_powered = mr_show_powered_by($ctx);
+        $paper_ctx = (string) ($ctx['paper_size'] ?? ($GLOBALS['mr_settings']['paper_size'] ?? 'a4_portrait'));
+        $copy_cnt  = (int) ($ctx['copy_count'] ?? 0);
+        if ($copy_cnt <= 0) {
+            $ct = (string) ($GLOBALS['mr_settings']['copy_type'] ?? 'student');
+            $copy_cnt = $ct === 'office_bank_student' ? 3 : ($ct === 'office_student' ? 2 : 1);
+        }
+        if ($tpl === 'thermal_pos_80mm') {
+            $pow_size = 'pos';
+        } elseif ($tpl === 'bank_challan_3part' || ($tpl !== 'student_photo_ledger' && $paper_ctx !== 'a5' && $copy_cnt >= 2)) {
+            $pow_size = 'split';
+        } else {
+            $pow_size = 'half';
+        }
         $mr_show_wv = $mr_waiver_on && ($copy_label === 'Student Copy' ? $mr_wv_student : $mr_wv_office);
         $GLOBALS['mr_qr_ids'][] = ['id' => $qr_id, 'text' => $folio_no . ' | ' . ($first['receipt_no'] ?? '')];
         $pay_ts = strtotime((string) ($first['collected_at'] ?? 'now')) ?: time();
@@ -437,14 +454,16 @@ if (!function_exists('mr_render_copy')) {
                         </table>
                     </div>
 
-                    <?php if ($show_signature): ?>
-                        <div class="mr-sign-row">
-                            <div class="mr-sign"><div class="mr-sign-line"></div>Account's Signature</div>
-                            <div class="mr-sign"><div class="mr-sign-line" style="border-top:none;font-weight:600;color:#475569;"><?php echo mr_e($pay_date_str); ?></div>Payment Date</div>
-                            <div class="mr-sign"><div class="mr-sign-line"></div>Principal's Signature</div>
-                        </div>
-                    <?php endif; ?>
-                    <?php echo mr_powered_footer_html($logo_prefix, $show_powered); ?>
+                    <div class="mr-bottom-dock">
+                        <?php if ($show_signature): ?>
+                            <div class="mr-sign-row">
+                                <div class="mr-sign"><div class="mr-sign-line"></div>Account's Signature</div>
+                                <div class="mr-sign"><div class="mr-sign-line" style="border-top:none;font-weight:600;color:#475569;"><?php echo mr_e($pay_date_str); ?></div>Payment Date</div>
+                                <div class="mr-sign"><div class="mr-sign-line"></div>Principal's Signature</div>
+                            </div>
+                        <?php endif; ?>
+                        <?php echo mr_powered_footer_html($logo_prefix, $show_powered, $pow_size); ?>
+                    </div>
                 </div>
             </div>
             <?php
@@ -533,13 +552,15 @@ if (!function_exists('mr_render_copy')) {
                         </div>
                     </div>
 
-                    <?php if ($show_signature): ?>
-                        <div class="mr-sign-row">
-                            <div class="mr-sign"><div class="mr-sign-line"></div>Received By</div>
-                            <div class="mr-sign"><div class="mr-sign-line"></div>Accounts Officer</div>
-                        </div>
-                    <?php endif; ?>
-                    <?php echo mr_powered_footer_html($logo_prefix, $show_powered); ?>
+                    <div class="mr-bottom-dock">
+                        <?php if ($show_signature): ?>
+                            <div class="mr-sign-row">
+                                <div class="mr-sign"><div class="mr-sign-line"></div>Received By</div>
+                                <div class="mr-sign"><div class="mr-sign-line"></div>Accounts Officer</div>
+                            </div>
+                        <?php endif; ?>
+                        <?php echo mr_powered_footer_html($logo_prefix, $show_powered, $pow_size); ?>
+                    </div>
                 </div>
             </div>
             <?php
@@ -607,7 +628,7 @@ if (!function_exists('mr_render_copy')) {
                     <?php if ($show_signature): ?>
                         <div class="mr-pos-sign">Collected By: <?php echo mr_e($first['collected_by'] ?? 'Accounts'); ?></div>
                     <?php endif; ?>
-                    <?php echo mr_powered_footer_html($logo_prefix, $show_powered, true); ?>
+                    <?php echo mr_powered_footer_html($logo_prefix, $show_powered, 'pos'); ?>
                 </div>
             </div>
             <?php
@@ -669,13 +690,15 @@ if (!function_exists('mr_render_copy')) {
                         <div class="mr-due-line" style="font-size:10px;"><span>Due Balance</span><span><?php echo mr_money($due_val); ?> Tk</span></div>
                     <?php endif; ?>
 
-                    <?php if ($show_signature): ?>
-                        <div class="mr-sign-row" style="padding-top:16px;">
-                            <div class="mr-sign" style="font-size:9.5px;"><div class="mr-sign-line" style="width:85px;"></div>Depositor</div>
-                            <div class="mr-sign" style="font-size:9.5px;"><div class="mr-sign-line" style="width:95px;"></div>Bank Officer / Seal</div>
-                        </div>
-                    <?php endif; ?>
-                    <?php echo mr_powered_footer_html($logo_prefix, $show_powered, true); ?>
+                    <div class="mr-bottom-dock">
+                        <?php if ($show_signature): ?>
+                            <div class="mr-sign-row">
+                                <div class="mr-sign" style="font-size:9.5px;"><div class="mr-sign-line" style="width:85px;"></div>Depositor</div>
+                                <div class="mr-sign" style="font-size:9.5px;"><div class="mr-sign-line" style="width:95px;"></div>Bank Officer / Seal</div>
+                            </div>
+                        <?php endif; ?>
+                        <?php echo mr_powered_footer_html($logo_prefix, $show_powered, 'split'); ?>
+                    </div>
                 </div>
             </div>
             <?php
@@ -755,16 +778,18 @@ if (!function_exists('mr_render_copy')) {
                         </div>
                     </div>
 
-                    <div class="d-flex justify-content-between align-items-end mt-auto pt-3">
-                        <div class="mr-head-qr" id="<?php echo mr_e($qr_id); ?>"></div>
-                        <?php if ($show_signature): ?>
-                            <div class="mr-sign-row flex-grow-1 ps-3" style="padding-top:12px;">
-                                <div class="mr-sign"><div class="mr-sign-line"></div>Bursar / Accounts</div>
-                                <div class="mr-sign"><div class="mr-sign-line"></div>Principal / Head</div>
-                            </div>
-                        <?php endif; ?>
+                    <div class="mr-bottom-dock">
+                        <div class="d-flex justify-content-between align-items-end pt-2">
+                            <div class="mr-head-qr" id="<?php echo mr_e($qr_id); ?>"></div>
+                            <?php if ($show_signature): ?>
+                                <div class="mr-sign-row flex-grow-1 ps-3">
+                                    <div class="mr-sign"><div class="mr-sign-line"></div>Bursar / Accounts</div>
+                                    <div class="mr-sign"><div class="mr-sign-line"></div>Principal / Head</div>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                        <?php echo mr_powered_footer_html($logo_prefix, $show_powered, $pow_size); ?>
                     </div>
-                    <?php echo mr_powered_footer_html($logo_prefix, $show_powered); ?>
                 </div>
             </div>
             <?php
@@ -866,13 +891,15 @@ if (!function_exists('mr_render_copy')) {
                     <p class="mr-footer-note"><?php echo mr_e($footer_note); ?></p>
                 <?php endif; ?>
 
-                <?php if ($show_signature): ?>
-                    <div class="mr-sign-row">
-                        <div class="mr-sign"><div class="mr-sign-line"></div>Received By</div>
-                        <div class="mr-sign"><div class="mr-sign-line"></div>Accounts Officer</div>
-                    </div>
-                <?php endif; ?>
-                <?php echo mr_powered_footer_html($logo_prefix, $show_powered); ?>
+                <div class="mr-bottom-dock">
+                    <?php if ($show_signature): ?>
+                        <div class="mr-sign-row">
+                            <div class="mr-sign"><div class="mr-sign-line"></div>Received By</div>
+                            <div class="mr-sign"><div class="mr-sign-line"></div>Accounts Officer</div>
+                        </div>
+                    <?php endif; ?>
+                    <?php echo mr_powered_footer_html($logo_prefix, $show_powered, $pow_size); ?>
+                </div>
             </div>
         </div>
         <?php
@@ -897,15 +924,15 @@ if (!function_exists('mr_receipt_css')) {
         .no-print-bar { max-width: 1000px; margin: 0 auto 16px; display: flex; justify-content: space-between; }
         .mr-sheet { background: #fff; margin: 0 auto 20px; box-shadow: 0 0 8px rgba(0,0,0,0.15); position: relative; display: flex; <?php echo $is_gray ? 'filter: grayscale(100%) contrast(108%);' : ''; ?> }
         <?php if ($is_challan): ?>
-        .mr-sheet { width: 297mm !important; min-height: 185mm !important; padding: 6mm !important; flex-direction: row !important; gap: 0; }
+        .mr-sheet { width: 297mm !important; min-height: 192mm !important; padding: 6mm !important; flex-direction: row !important; gap: 0; }
         .mr-copy { border-right: 1.5px dashed #64748b !important; border-bottom: none !important; padding: 0 8px !important; }
         .mr-copy:last-child { border-right: none !important; }
         <?php endif; ?>
-        .mr-portrait { width: 210mm; min-height: 148mm; padding: 8mm; box-sizing: border-box; }
-        .mr-landscape { width: 297mm; min-height: 140mm; padding: 8mm; box-sizing: border-box; }
-        .mr-a5 { width: 148mm; min-height: 210mm; padding: 8mm; box-sizing: border-box; }
+        .mr-portrait { width: 210mm; min-height: 138mm; padding: 8mm; box-sizing: border-box; }
+        .mr-landscape { width: 297mm; min-height: 192mm; padding: 8mm; box-sizing: border-box; }
+        .mr-a5 { width: 148mm; min-height: 192mm; padding: 8mm; box-sizing: border-box; }
 
-        .mr-copy { flex: 1 1 0; padding: 0 10px; position: relative; border-right: 1px dotted #888; overflow: hidden; display: flex; flex-direction: column; }
+        .mr-copy { flex: 1 1 0; padding: 0 10px; position: relative; border-right: 1px dotted #888; overflow: hidden; display: flex; flex-direction: column; box-sizing: border-box; }
         .mr-copy:last-child { border-right: none; }
         .mr-copy-body { position: relative; z-index: 2; flex: 1 1 auto; width: 100%; display: flex; flex-direction: column; }
         .mr-watermark { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: 60%; max-height: 60%; opacity: 0.08; z-index: 1; }
@@ -940,9 +967,13 @@ if (!function_exists('mr_receipt_css')) {
         .mr-due-line { display: flex; justify-content: space-between; color: #b91c1c; background: #fef2f2; border: 1px solid #fca5a5; border-radius: 4px; padding: 4px 8px; font-weight: 700; font-size: 11px; margin-bottom: 6px; }
         .mr-footer-note { font-size: 10px; color: #666; margin: 4px 0; }
 
-        .mr-sign-row { display: flex; justify-content: space-between; margin-top: auto; padding-top: 24px; gap: 12px; }
-        .mr-sign { text-align: center; font-size: 10.5px; font-weight: 700; }
-        .mr-sign-line { border-top: 1px solid #374151; width: 120px; margin: 0 auto 3px; }
+        .mr-bottom-dock { margin-top: auto; width: 100%; break-inside: avoid; page-break-inside: avoid; }
+        .mr-sign-row { display: flex; justify-content: space-between; margin-top: 0; padding-top: 42px; gap: 12px; break-inside: avoid; page-break-inside: avoid; }
+        .mr-tpl-student_photo_ledger .mr-sign-row { padding-top: 38px; }
+        .mr-tpl-bank_challan_3part .mr-sign-row { padding-top: 36px; }
+        .mr-tpl-international_invoice .mr-sign-row { padding-top: 42px; }
+        .mr-sign { text-align: center; font-size: 10.5px; font-weight: 700; min-width: 0; }
+        .mr-sign-line { border-top: 1px solid #374151; width: 120px; max-width: 100%; margin: 0 auto 3px; }
         .mr-stamp { position: absolute; top: 46%; left: 50%; z-index: 3; transform: translate(-50%,-50%) rotate(-18deg); width: 96px; height: 96px; border: 3px double; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: .4; pointer-events: none; }
         .mr-stamp b { font-size: 20px; letter-spacing: 1px; } .mr-stamp span { font-size: 8px; }
         .mr-stamp-due { color: #b91c1c; border-color: #b91c1c; } .mr-stamp-paid { color: #15803d; border-color: #15803d; }
@@ -950,7 +981,7 @@ if (!function_exists('mr_receipt_css')) {
         /* ---- Student Photo Ledger Template ---- */
         <?php if ($is_ledger): ?>
         .mr-portrait { flex-direction: column; gap: 10mm; }
-        .mr-portrait .mr-copy { border-right: none; border-bottom: 1.5px dashed #94a3b8; padding: 0 0 8mm; }
+        .mr-portrait .mr-copy { border-right: none; border-bottom: 1.5px dashed #94a3b8; padding: 0 0 6mm; min-height: 134mm; box-sizing: border-box; }
         .mr-portrait .mr-copy:last-child { border-bottom: none; padding-bottom: 0; }
         <?php endif; ?>
         .mr-spl-header { display: flex; align-items: flex-start; gap: 10px; border-bottom: 2px solid #15803d; padding-bottom: 8px; margin-bottom: 10px; }
@@ -1019,7 +1050,7 @@ if (!function_exists('mr_receipt_css')) {
         table.mr-pos-items td { padding: 2px 0; vertical-align: top; }
         .mr-pos-words { font-size: 9.5px; margin-top: 4px; font-style: italic; }
         .mr-pos-qr-row { display: flex; justify-content: center; margin: 6px 0 3px; }
-        .mr-pos-sign { text-align: center; font-size: 10px; margin-top: 8px; border-top: 1px dotted #000; padding-top: 3px; }
+        .mr-pos-sign { text-align: center; font-size: 10px; margin-top: 28px; border-top: 1px dotted #000; padding-top: 3px; }
 
         /* ---- Bank Challan 3-Part & International Invoice ---- */
         .mr-bc-card { border: 1.5px solid #1e3a8a; border-radius: 5px; padding: 7px 9px; background: #fff; }
@@ -1039,7 +1070,15 @@ if (!function_exists('mr_receipt_css')) {
         @media print {
             body { background: #fff; padding: 0; margin: 0; }
             .no-print-bar { display: none; }
-            .mr-sheet { box-shadow: none; margin: 0; width: <?php echo $is_thermal ? '80mm' : 'auto'; ?>; min-height: 0; padding: 0; }
+            .mr-sheet { box-shadow: none; margin: 0; width: <?php echo $is_thermal ? '80mm' : '100%'; ?> !important; padding: 0 !important; <?php echo $is_thermal ? 'min-height: auto !important;' : ''; ?> }
+            <?php if (!$is_thermal): ?>
+            .mr-portrait { min-height: 138mm; }
+            .mr-landscape { min-height: 192mm; }
+            .mr-a5 { min-height: 192mm; }
+            <?php if ($is_challan): ?>
+            .mr-sheet { min-height: 192mm !important; }
+            <?php endif; ?>
+            <?php endif; ?>
             .mr-page-break { page-break-after: always; }
             .mr-copy { page-break-inside: avoid; break-inside: avoid; }
         }

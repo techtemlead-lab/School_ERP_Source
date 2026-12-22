@@ -77,6 +77,7 @@ function pr_ensure_result_tables(PDO $pdo): void
                 class_id INT NOT NULL,
                 subject_id INT NOT NULL,
                 full_mark_subject DECIMAL(6,2) NOT NULL DEFAULT 100.00,
+                pass_mark_subject DECIMAL(6,2) NULL DEFAULT NULL,
                 mark_for_term_percent DECIMAL(6,2) NOT NULL DEFAULT 100.00,
                 full_mark_exam DECIMAL(6,2) NOT NULL DEFAULT 100.00,
                 pass_mark_exam DECIMAL(6,2) NOT NULL DEFAULT 33.00,
@@ -124,6 +125,7 @@ function pr_ensure_result_tables(PDO $pdo): void
         );
 
         subject_rank_ensure($pdo);
+        rc_ensure_assign_pass_mark_column($pdo);
     } catch (Throwable $e) {
         error_log('pr_ensure_result_tables warning: ' . $e->getMessage());
     }
@@ -177,11 +179,19 @@ function pr_compute_student_transcript(PDO $pdo, array $student, int $session_id
         $att_all[$student_id][(int) $r['subject_id']][(int) $r['part_id']] = $r['status'];
     }
 
-    $defs = $defs_orig;
-    $rc_comp = ($part_id === 0) ? rc_term_composition($pdo, $term_id, $class_id) : null;
-    if ($rc_comp) {
-        [$defs, $marks_all, $att_all] = rc_compose_term($pdo, $rc_comp, $class_id, $defs_orig, $marks_all, $att_all, [$student_id]);
-    }
+    $pr_prep = rc_apply_term_monthly_and_composition(
+        $pdo,
+        $class_id,
+        $term_id,
+        $part_id,
+        $defs_orig,
+        $marks_all,
+        $att_all,
+        [$student_id]
+    );
+    $defs      = $pr_prep['defs'];
+    $marks_all = $pr_prep['marks'];
+    $att_all   = $pr_prep['att'];
 
     $excl = rc_excluded_subjects($pdo, $defs, $term_id, $student_id);
     $computed = rc_student_result_mode($defs, $marks_all[$student_id] ?? [], $att_all[$student_id] ?? [], $grade_bands, 'separate', $excl);

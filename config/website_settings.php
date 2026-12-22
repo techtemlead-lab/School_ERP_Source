@@ -11,6 +11,7 @@
  */
 
 require_once __DIR__ . '/avatar_helpers.php';
+require_once __DIR__ . '/website_directory_categories.php';
 
 if (!function_exists('ws_e')) {
     function ws_e($v): string
@@ -193,6 +194,7 @@ function ws_ensure_schema(PDO $pdo): void
         error_log('ws_ensure_schema error: ' . $e->getMessage());
     }
 
+    wdc_ensure_schema($pdo);
     $done[$dbKey] = true;
 }
 
@@ -426,13 +428,18 @@ function ws_query_public_employees(PDO $pdo, array $ws, ?int $branch_id = null, 
 
         $sql = "SELECT e.id, e.name, e.gender, e.mobile, e.email, e.present_address, e.photo_path, e.type, e.section_level,
                        e.major_subject, e.extra_qualification, e.blood_group, e.joining_date, e.branch_id,
+                       e.website_category_id, e.website_cat_order,
+                       wc.category_name, wc.category_name_bn, wc.layout_style AS category_layout, wc.sort_order AS category_sort_order,
                        d.title AS designation_title, {$eduCol}, {$brCol}
                 FROM employees e
                 LEFT JOIN designations d ON d.id = e.designation_id
+                LEFT JOIN website_staff_categories wc ON wc.id = e.website_category_id AND wc.is_active = 1
                 {$eduJoin}
                 {$brJoin}
                 WHERE e.status = 'Active' AND e.is_current = 1 AND e.type IN ({$in}) {$branchSql}
-                ORDER BY FIELD(e.type, 'Board Of Directors', 'Academic Committee', 'Teachers', 'Staffs'),
+                ORDER BY (wc.id IS NULL), wc.sort_order ASC, wc.id ASC,
+                         (e.website_cat_order IS NULL OR e.website_cat_order = 0), e.website_cat_order ASC,
+                         FIELD(e.type, 'Board Of Directors', 'Academic Committee', 'Teachers', 'Staffs'),
                          (e.`rank` IS NULL OR e.`rank` = 0), e.`rank` ASC, e.name ASC";
 
         $st = $pdo->prepare($sql);
@@ -480,8 +487,14 @@ function ws_query_public_employees(PDO $pdo, array $ws, ?int $branch_id = null, 
             'mobile'            => $showMob ? (string) ($r['mobile'] ?? '') : '',
             'email'             => $showEmail ? (string) ($r['email'] ?? '') : '',
             'present_address'   => $showAddr ? (string) ($r['present_address'] ?? '') : '',
-            'blood_group'       => $showBlood ? (string) ($r['blood_group'] ?? '') : '',
-            'joining_date'      => $showJoin ? (string) ($r['joining_date'] ?? '') : '',
+            'blood_group'         => $showBlood ? (string) ($r['blood_group'] ?? '') : '',
+            'joining_date'        => $showJoin ? (string) ($r['joining_date'] ?? '') : '',
+            'website_category_id' => !empty($r['website_category_id']) ? (int) $r['website_category_id'] : 0,
+            'website_cat_order'   => !empty($r['website_cat_order']) ? (int) $r['website_cat_order'] : 0,
+            'category_name'       => (string) ($r['category_name'] ?? ''),
+            'category_name_bn'    => (string) ($r['category_name_bn'] ?? ''),
+            'category_layout'     => (string) ($r['category_layout'] ?? 'grid'),
+            'category_sort_order' => !empty($r['category_sort_order']) ? (int) $r['category_sort_order'] : 9999,
         ];
     }
     return $out;

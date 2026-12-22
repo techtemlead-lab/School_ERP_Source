@@ -58,6 +58,8 @@ try:
  s,raw,h=owner.get('/master/create_tenant.php');check(s==200,'authorized school setup form')
  status,raw,h=owner.get('/master/create_tenant.php',{'csrf_token':token(raw),'school_name':'CI Fictional School','school_code':code,'plan':'Trial','db_mode':'auto','super_admin_username':'ci_school_owner','super_admin_password':school_password,'contact_name':'CI Test','contact_phone':'','contact_email':'office@example.invalid'})
  check(status==200 and b'School setup queued' in raw,'automatic provisioning queued')
+ check((code+'.schoolmng.localhost').encode() in raw and b'.www.' not in raw,'created school address omits www prefix')
+ check(php("putenv('ERP_PRIMARY_HOST=www.schoolmng.com');$_ENV['ERP_PRIMARY_HOST']='www.schoolmng.com';require 'config/runtime.php';echo erp_base_domain();")==b'schoolmng.com','erp_base_domain strips www prefix')
  tenant=None
  for i in range(30):
   value=php("require 'config/master_db.php';$q=$pdo_master->prepare('SELECT * FROM tenants WHERE school_code=?');$q->execute(["+json.dumps(code)+"]);echo json_encode($q->fetch());")

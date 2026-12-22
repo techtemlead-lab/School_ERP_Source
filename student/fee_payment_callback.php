@@ -34,6 +34,19 @@ function fpcb_reply_ipn(bool $ok, string $msg): void
 
 function fpcb_redirect(string $payment_status): void
 {
+    if (!empty($_SESSION['erp_mobile_return'])) {
+        unset($_SESSION['erp_mobile_return']);
+        $deepLink = 'schoolerp://payment-result?status=' . rawurlencode($payment_status);
+        header('Content-Type: text/html; charset=UTF-8');
+        echo '<!doctype html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            . '<title>Payment Status</title></head><body style="font-family:system-ui,sans-serif;text-align:center;padding:48px 20px;background:#f8fafc;color:#0f172a;">'
+            . '<h2>' . ($payment_status === 'success' ? 'পেমেন্ট সফল হয়েছে' : 'পেমেন্ট সম্পন্ন হয়নি') . '</h2>'
+            . '<p>অ্যাপে ফিরে যেতে নিচের বাটনে চাপ দিন।</p>'
+            . '<a href="' . htmlspecialchars($deepLink, ENT_QUOTES, 'UTF-8') . '" style="display:inline-block;padding:12px 24px;background:#16285B;color:#fff;border-radius:10px;text-decoration:none;font-weight:700;">অ্যাপে ফিরে যান</a>'
+            . '<script>setTimeout(function(){window.location.href=' . json_encode($deepLink) . ';},250);</script>'
+            . '</body></html>';
+        exit();
+    }
     header('Location: index.php?page=my_dues&payment=' . urlencode($payment_status));
     exit();
 }

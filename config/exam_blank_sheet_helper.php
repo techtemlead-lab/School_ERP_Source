@@ -70,6 +70,18 @@ if (!function_exists('ebs_marks_templates')) {
                 'ori'   => 'portrait',
                 'desc'  => 'CT / SBA, Written, Oral / Practical ও Total কলামসহ আধুনিক ফরম্যাট',
             ],
+            'formative_oral_monthly' => [
+                'name'  => 'Formative / Written / Oral / Monthly',
+                'badge' => 'স্কুল স্ট্যান্ডার্ড (No MCQ)',
+                'ori'   => 'portrait',
+                'desc'  => 'Formative, Written, Oral, Monthly ও Total কলামসহ নম্বর ফর্দ (MCQ ছাড়া)',
+            ],
+            'custom_columns' => [
+                'name'  => 'Custom Selectable Columns (পছন্দমতো কলাম)',
+                'badge' => 'চেকমার্ক অনুযায়ী কলাম',
+                'ori'   => 'portrait',
+                'desc'  => 'চেকমার্ক দিয়ে পছন্দমতো কলাম (Formative, Written, Oral, Monthly, MCQ, Practical, Total, Words, Grade, Remarks) নির্বাচন করুন',
+            ],
             'main_words' => [
                 'name'  => 'Official Mark Foil (Figure & Words)',
                 'badge' => 'অঙ্কে ও কথায় নম্বর ফর্দ',
@@ -83,6 +95,76 @@ if (!function_exists('ebs_marks_templates')) {
                 'desc'  => 'পাশাপাশি ২ কলামে বড় ক্লাসের ৫০+ শিক্ষার্থীর নম্বর এন্ট্রি এক পাতায়',
             ],
         ];
+    }
+}
+
+if (!function_exists('ebs_marks_column_catalog')) {
+    function ebs_marks_column_catalog(?PDO $pdo = null, int $session_id = 0): array
+    {
+        $cols = [
+            'formative' => ['label' => 'Formative',      'width' => '72px'],
+            'written'   => ['label' => 'Written',        'width' => '76px'],
+            'oral'      => ['label' => 'Oral',           'width' => '68px'],
+            'monthly'   => ['label' => 'Monthly',        'width' => '70px'],
+            'mcq'       => ['label' => 'MCQ',            'width' => '64px'],
+            'practical' => ['label' => 'Practical / CA', 'width' => '78px'],
+            'ct_sba'    => ['label' => 'CT / SBA',       'width' => '70px'],
+            'total'     => ['label' => 'Total',          'width' => '76px'],
+            'in_words'  => ['label' => 'In Words',       'width' => '145px'],
+            'grade'     => ['label' => 'Grade',          'width' => '62px'],
+            'remarks'   => ['label' => 'Remarks',        'width' => '76px'],
+        ];
+        if ($pdo instanceof PDO && $session_id > 0) {
+            try {
+                $st = $pdo->prepare("SELECT id, part_name, COALESCE(NULLIF(part_short_name, ''), part_name) AS short_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
+                $st->execute([$session_id]);
+                foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $ep) {
+                    $pn = strtolower(trim((string) ($ep['part_name'] ?? '')));
+                    $ps = strtolower(trim((string) ($ep['short_name'] ?? '')));
+                    $matched = false;
+                    foreach ([$pn, $ps] as $s) {
+                        if ($s === '') { continue; }
+                        if (str_contains($s, 'formative') || $s === 'ca' || $s === 'sba' || str_contains($s, 'written') || $s === 'cq'
+                            || str_contains($s, 'oral') || str_contains($s, 'viva') || str_contains($s, 'monthly')
+                            || str_contains($s, 'mcq') || str_contains($s, 'practical') || $s === 'prac'
+                            || preg_match('/\bct\b/', $s) || str_contains($s, 'tutorial') || str_contains($s, 'assignment')) {
+                            $matched = true;
+                            break;
+                        }
+                    }
+                    if (!$matched && trim((string) $ep['part_name']) !== '') {
+                        $cols['part_' . (int) $ep['id']] = ['label' => trim((string) $ep['part_name']), 'width' => '74px'];
+                    }
+                }
+            } catch (Throwable $e) {}
+        }
+        return $cols;
+    }
+}
+
+if (!function_exists('ebs_default_marks_columns')) {
+    function ebs_default_marks_columns(): array
+    {
+        return ['formative', 'written', 'oral', 'monthly', 'total'];
+    }
+}
+
+if (!function_exists('ebs_normalize_marks_columns')) {
+    function ebs_normalize_marks_columns($raw, array $catalog): array
+    {
+        if (!is_array($raw)) {
+            return ebs_default_marks_columns();
+        }
+        $out = [];
+        $seen = [];
+        foreach ($raw as $k) {
+            $key = trim((string) $k);
+            if ($key !== '' && isset($catalog[$key]) && !isset($seen[$key])) {
+                $seen[$key] = true;
+                $out[] = $key;
+            }
+        }
+        return $out ?: ['total'];
     }
 }
 
@@ -234,7 +316,7 @@ if (!function_exists('ebs_css')) {
             : ($p === 'Legal' ? '216mm' : ($p === 'Letter' ? '216mm' : '210mm'));
 
         return '<style>'
-            . '@page { size: ' . $p . ' ' . $o . '; margin: 8mm 10mm; }'
+            . '@page { size: ' . $p . ' ' . $o . '; margin: 8mm 10mm 14mm 10mm; }'
             . <<<'CSS'
 @media print {
     .no-print, .sidebar, .sticky-top-area, .top-navbar, .breadcrumb-bar, footer, .sidebar-overlay { display: none !important; }
@@ -253,8 +335,15 @@ if (!function_exists('ebs_css')) {
     .ebs-tbl { width: 100% !important; page-break-inside: auto !important; break-inside: auto !important; }
     .ebs-tbl thead { display: table-header-group !important; }
     .ebs-tbl tr { break-inside: avoid !important; page-break-inside: avoid !important; }
-    .ebs-bottom-block { margin-top: 12px !important; break-inside: avoid !important; page-break-inside: avoid !important; width: 100% !important; }
-    .ebs-summary-box, .ebs-sig-grid, .ebs-foot { break-inside: avoid; page-break-inside: avoid; }
+    .ebs-bottom-block { margin-top: 12px !important; padding-bottom: 14mm !important; break-inside: avoid !important; page-break-inside: avoid !important; width: 100% !important; }
+    .ebs-summary-box, .ebs-sig-grid { break-inside: avoid; page-break-inside: avoid; }
+    .ebs-foot {
+        position: fixed !important; bottom: 0 !important; left: 0 !important; right: 0 !important;
+        background: #fff !important; border-top: 1px solid #cbd5e1 !important;
+        padding-top: 4px !important; z-index: 50 !important;
+        break-inside: avoid; page-break-inside: avoid;
+    }
+    .ebs-sheet ~ .ebs-sheet .ebs-foot { display: none !important; }
 }
 .ebs-sheet {
     background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 16px 20px 14px;
@@ -391,7 +480,7 @@ if (!function_exists('ebs_css')) {
 .ebs-sig-grid.cols-2 { grid-template-columns: repeat(2, 1fr); }
 .ebs-sig-grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
 .ebs-sig-item { text-align: center; font-size: 11px; color: #1e293b; }
-.ebs-sig-line { border-top: 1.2px solid #111827; padding-top: 4px; font-weight: 700; margin-top: 24px; }
+.ebs-sig-line { border-top: 1.2px solid #111827; padding-top: 4px; font-weight: 700; margin-top: 54px; }
 .ebs-sig-sub { font-size: 9.5px; color: #475569; margin-top: 1px; }
 .ebs-foot {
     border-top: 1px solid #cbd5e1; padding-top: 5px; margin-top: 6px;
@@ -461,7 +550,7 @@ if (!function_exists('ebs_render_header')) {
 }
 
 if (!function_exists('ebs_render_footer')) {
-    function ebs_render_footer(array $inst, bool $show_powered): string
+    function ebs_render_footer(array $inst, bool $show_powered, string $surface = 'marks_blank_sheet'): string
     {
         ob_start(); ?>
         <div class="ebs-foot">
@@ -471,13 +560,9 @@ if (!function_exists('ebs_render_footer')) {
                     <div style="font-style:italic;">Official Exam Document &bull; <?php echo ebs_e($inst['name']); ?></div>
                 <?php endif; ?>
             </div>
-            <?php if ($show_powered): ?>
-            <div class="ebs-foot-right">
-                <div class="ebs-pow-lbl">Powered by</div>
-                <img class="ebs-pow-logo" src="../assets/techteam-logo.svg" alt="TechTeam">
-                <div class="ebs-pow-url">techteamlead.com</div>
+            <div style="flex:1;">
+                <?php echo erp_render_powered_by_block(['surface' => $surface, 'school_pref' => $show_powered, 'size' => 'full']); ?>
             </div>
-            <?php endif; ?>
         </div>
         <?php
         return ob_get_clean();
@@ -542,7 +627,7 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                         <p class="text-muted text-center py-5 mb-0">নির্বাচিত ফিল্টারে কোনো শিক্ষার্থী পাওয়া যায়নি।</p>
                     </div>
                     <div class="ebs-bottom-block">
-                        <?php echo ebs_render_footer($inst, $show_powered); ?>
+                        <?php echo ebs_render_footer($inst, $show_powered, 'attendance_blank_sheet'); ?>
                     </div>
                 </div>
                 <?php
@@ -649,7 +734,7 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                             </div>
                         </div>
 
-                        <?php echo ebs_render_footer($inst, $show_powered); ?>
+                        <?php echo ebs_render_footer($inst, $show_powered, 'attendance_blank_sheet'); ?>
                     </div>
                 </div>
             <?php endforeach;
@@ -794,7 +879,7 @@ if (!function_exists('ebs_render_attendance_sheet')) {
                         </div>
                     <?php endif; ?>
 
-                    <?php echo ebs_render_footer($inst, $show_powered); ?>
+                    <?php echo ebs_render_footer($inst, $show_powered, 'attendance_blank_sheet'); ?>
                 </div>
             </div>
             <?php
@@ -836,6 +921,51 @@ if (!function_exists('ebs_render_marks_sheet')) {
         $title = 'Marks Entry Blank Sheet : ' . ($ctx['term_name'] ?? '')
             . (!empty($ctx['part_name']) ? ' (' . $ctx['part_name'] . ')' : '')
             . ' - ' . ($ctx['session_name'] ?? date('Y'));
+
+        $col_catalog = is_array($ctx['custom_catalog'] ?? null) ? $ctx['custom_catalog'] : ebs_marks_column_catalog();
+        $custom_cols = ebs_normalize_marks_columns($ctx['custom_columns'] ?? ebs_default_marks_columns(), $col_catalog);
+        $hide_oral   = !empty($ctx['hide_oral']);
+        if ($hide_oral) {
+            $custom_cols = array_values(array_filter($custom_cols, static fn($k) => $k !== 'oral')) ?: ['total'];
+        }
+        $dyn_cols = [];
+        if ($tpl === 'nctb_board') {
+            $dyn_cols = [
+                ['label' => 'CQ / Written',   'width' => '82px'],
+                ['label' => 'MCQ',            'width' => '70px'],
+                ['label' => 'Practical / CA', 'width' => '80px'],
+                ['label' => 'Total (' . $fm_str . ')', 'width' => '85px'],
+                ['label' => 'Grade / Rem.',   'width' => '76px'],
+            ];
+        } elseif ($tpl === 'private_ca') {
+            $dyn_cols = [
+                ['label' => 'CT / SBA',       'width' => '80px'],
+                ['label' => 'Written / Term', 'width' => '92px'],
+            ];
+            if (!$hide_oral) {
+                $dyn_cols[] = ['label' => 'Oral / Prac.', 'width' => '80px'];
+            }
+            $dyn_cols[] = ['label' => 'Total (' . $fm_str . ')', 'width' => '85px'];
+            $dyn_cols[] = ['label' => 'Remarks', 'width' => '76px'];
+        } elseif ($tpl === 'formative_oral_monthly') {
+            $dyn_cols = [
+                ['label' => 'Formative', 'width' => '76px'],
+                ['label' => 'Written',   'width' => '84px'],
+            ];
+            if (!$hide_oral) {
+                $dyn_cols[] = ['label' => 'Oral', 'width' => '72px'];
+            }
+            $dyn_cols[] = ['label' => 'Monthly', 'width' => '74px'];
+            $dyn_cols[] = ['label' => 'Total (' . $fm_str . ')', 'width' => '84px'];
+        } elseif ($tpl === 'custom_columns') {
+            foreach ($custom_cols as $ck) {
+                $clbl = $col_catalog[$ck]['label'] ?? ucfirst(str_replace('_', ' ', $ck));
+                if ($ck === 'total') {
+                    $clbl = 'Total (' . $fm_str . ')';
+                }
+                $dyn_cols[] = ['label' => $clbl, 'width' => $col_catalog[$ck]['width'] ?? '74px'];
+            }
+        }
 
         ob_start(); ?>
         <div class="ebs-sheet ebs-sheet-portrait ebs-tpl-<?php echo ebs_e($tpl) . $gray_cls; ?>">
@@ -885,22 +1015,14 @@ if (!function_exists('ebs_render_marks_sheet')) {
                                     <th style="width:64px;">Roll</th>
                                     <th style="width:105px;">Student ID</th>
                                     <th style="text-align:left;">Student Name</th>
-                                    <?php if ($tpl === 'nctb_board'): ?>
-                                        <th style="width:82px;">CQ / Written</th>
-                                        <th style="width:70px;">MCQ</th>
-                                        <th style="width:80px;">Practical / CA</th>
-                                        <th style="width:85px;">Total (<?php echo ebs_e($fm_str); ?>)</th>
-                                        <th style="width:76px;">Grade / Rem.</th>
-                                    <?php elseif ($tpl === 'private_ca'): ?>
-                                        <th style="width:80px;">CT / SBA</th>
-                                        <th style="width:92px;">Written / Term</th>
-                                        <th style="width:80px;">Oral / Prac.</th>
-                                        <th style="width:85px;">Total (<?php echo ebs_e($fm_str); ?>)</th>
-                                        <th style="width:76px;">Remarks</th>
-                                    <?php else: ?>
+                                    <?php if ($tpl === 'main_words'): ?>
                                         <th style="width:110px;">Marks (In Figure)<br><small>(<?php echo ebs_e($fm_str); ?>)</small></th>
                                         <th style="width:210px;">Marks (In Words)</th>
                                         <th style="width:80px;">Remarks</th>
+                                    <?php else: ?>
+                                        <?php foreach ($dyn_cols as $dc): ?>
+                                            <th style="width:<?php echo ebs_e($dc['width']); ?>;"><?php echo ebs_e($dc['label']); ?></th>
+                                        <?php endforeach; ?>
                                     <?php endif; ?>
                                 </tr>
                             </thead>
@@ -914,7 +1036,7 @@ if (!function_exists('ebs_render_marks_sheet')) {
                                     <?php if ($tpl === 'main_words'): ?>
                                         <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
                                     <?php else: ?>
-                                        <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
+                                        <?php foreach ($dyn_cols as $_dc): ?><td>&nbsp;</td><?php endforeach; ?>
                                     <?php endif; ?>
                                 </tr>
                                 <?php endforeach; ?>
@@ -950,7 +1072,7 @@ if (!function_exists('ebs_render_marks_sheet')) {
                     </div>
                 <?php endif; ?>
 
-                <?php echo ebs_render_footer($inst, $show_powered); ?>
+                <?php echo ebs_render_footer($inst, $show_powered, 'marks_blank_sheet'); ?>
             </div>
         </div>
         <?php

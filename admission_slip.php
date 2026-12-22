@@ -23,6 +23,7 @@ $as_layouts = [
 $as_layout = isset($as_layouts[$_GET['layout'] ?? '']) ? (string) $_GET['layout'] : 'classic';
 $as_color  = (($_GET['color'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color';
 $show_powered = erp_branding_resolve_show('certificate_suite', true);
+$is_compact_or_2up = in_array($as_layout, ['dual_counterfoil', 'compact_a5_landscape'], true);
 
 // institute_settings এ website কলাম না থাকলে নিরাপদে যোগ করে দেওয়া হচ্ছে
 $col_chk = $pdo->query(
@@ -91,7 +92,8 @@ if (!$branch) {
     .as-print-btn-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 10px; flex-wrap: wrap; }
     .as-layout-select { padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 13.5px; background: #fff; color: #0f172a; }
     .as-print-btn { background: #1565c0; color: #fff; border: none; padding: 10px 20px; border-radius: 5px; font-weight: 700; font-size: 14px; cursor: pointer; }
-    .as-card { background: #fff; border: 1px solid #e0e4e8; border-radius: 6px; padding: 26px 30px; position: relative; }
+    .as-card { background: #fff; border: 1px solid #e0e4e8; border-radius: 6px; padding: <?php echo $as_layout === 'dual_counterfoil' ? '14px 20px' : '24px 28px'; ?>; position: relative; display: flex; flex-direction: column; min-height: <?php echo $as_layout === 'compact_a5_landscape' ? '128mm' : '134mm'; ?>; page-break-inside: avoid; break-inside: avoid; }
+    .as-wrap .dt-cut-line { margin: 6px 0 !important; }
     .as-header { text-align: center; }
     .as-logo { position: absolute; left: 24px; top: 24px; max-width: 60px; max-height: 60px; }
     .as-photo { position: absolute; right: 24px; top: 24px; width: 70px; height: 80px; border: 1px solid #ccc; object-fit: cover; background: #eee; }
@@ -102,7 +104,7 @@ if (!$branch) {
     table.as-table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 14px; }
     table.as-table td { border: 1px solid #d7dde3; padding: 10px 14px; }
     table.as-table td.as-label { background: #f1f6fb; font-weight: 700; width: 25%; }
-    .as-sign { text-align: right; margin-top: 40px; padding-top: 6px; border-top: 1px solid #333; width: 220px; margin-left: auto; font-size: 12.5px; color: #333; }
+    .as-sign { text-align: center; margin-top: <?php echo $is_compact_or_2up ? '36px' : '46px'; ?>; padding-top: 6px; border-top: 1px solid #333; width: 220px; margin-left: auto; font-size: 12.5px; color: #333; }
 
     /* --- Modern Executive Layout --- */
     .as-card.tpl-modern_executive {
@@ -122,8 +124,7 @@ if (!$branch) {
         border: 1.5px solid #cbd5e1; border-top: 6px solid #1e3a8a; border-radius: 10px; box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08);
     }
     .as-wrap.dt-grayscale { filter: grayscale(100%) contrast(108%); }
-    .as-footer-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 28px; }
-    .as-powered { margin-top: 12px; text-align: right; font-size: 10px; color: #64748b; }
+    .as-footer-row { display: flex; justify-content: space-between; align-items: flex-end; margin-top: auto; padding-top: 10px; page-break-inside: avoid; break-inside: avoid; }
     <?php echo dt_page_print_css($as_layout === 'compact_a5_landscape' ? 'A5' : 'A4', $as_layout === 'compact_a5_landscape' ? 'landscape' : 'portrait', $as_layout === 'dual_counterfoil' ? 'narrow' : 'normal'); ?>
     @media print {
         * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
@@ -174,7 +175,7 @@ if (!$branch) {
     </script>
 
     <?php
-    $as_render_card = static function (string $copy_lbl = '') use ($as_layout, $inst, $branch, $student, $as_qr_payload, $show_powered): string {
+    $as_render_card = static function (string $copy_lbl = '') use ($as_layout, $inst, $branch, $student, $as_qr_payload, $show_powered, $is_compact_or_2up): string {
         ob_start(); ?>
         <div class="as-card tpl-<?php echo asv($as_layout); ?>">
             <?php if (!empty($inst['logo_path'])): ?><img src="<?php echo asv($inst['logo_path']); ?>" class="as-logo"><?php endif; ?>
@@ -222,10 +223,13 @@ if (!$branch) {
                     <?php echo dt_qr_img($as_qr_payload, 64); ?>
                     <div style="font-size:9.5px;color:#64748b;margin-top:2px;">Verify Slip</div>
                 </div>
-                <div class="as-sign" style="margin-top:0;">Signature of Authority</div>
+                <div class="as-sign">Signature of Authority</div>
             </div>
-            <?php if ($show_powered): ?>
-                <div class="as-powered">Powered by TechTeam</div>
+            <?php
+            $as_pow_html = erp_render_powered_by_block(['surface' => 'certificate_suite', 'school_pref' => $show_powered, 'size' => ($is_compact_or_2up ? 'half' : 'full'), 'logo_prefix' => '']);
+            if ($as_pow_html !== ''):
+            ?>
+                <div style="margin-top:8px;"><?php echo $as_pow_html; ?></div>
             <?php endif; ?>
         </div>
         <?php return (string) ob_get_clean();

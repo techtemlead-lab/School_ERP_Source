@@ -1,5 +1,5 @@
 // Safe static-asset service worker (never caches HTML/PHP responses or POST requests)
-const ERP_CACHE_NAME = 'school-erp-static-v1';
+const ERP_CACHE_NAME = 'school-erp-static-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

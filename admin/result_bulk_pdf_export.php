@@ -42,13 +42,14 @@ if ($f_term_id && $f_class_id) {
     // কোন Part অ্যাসাইন করা আছে সেটা exam_assign_subjects থেকে DISTINCT করে বের করতে হয়
     // (result_marks_entry_exam.php-এর মতো একই প্যাটার্ন)
     $p = $pdo->prepare(
-        "SELECT DISTINCT ep.id, ep.part_name FROM exam_assign_subjects eas
+        "SELECT DISTINCT ep.id, ep.part_name, COALESCE(ep.part_short_name, '') AS part_short_name
+         FROM exam_assign_subjects eas
          JOIN exam_parts ep ON ep.id = eas.part_id
-         WHERE eas.class_id = ? AND eas.term_id = ? AND eas.status = 'Active'
+         WHERE eas.class_id = ? AND eas.term_id = ? AND eas.status = 'Active' AND eas.full_mark_exam > 0
          ORDER BY ep.rank ASC, ep.id ASC"
     );
     $p->execute([$f_class_id, $f_term_id]);
-    $parts = $p->fetchAll();
+    $parts = rc_filter_assignable_parts($pdo, $p->fetchAll(), $f_term_id);
 }
 if ($f_part_id && !in_array($f_part_id, array_map(fn($r) => (int) $r['id'], $parts), true)) {
     $f_part_id = 0;
@@ -79,30 +80,108 @@ $inst_addr = $branch ? trim(($branch['address'] ?? '') . ', ' . ($branch['city']
 // পুরোপুরি কাস্টমাইজড (ওয়াটারমার্ক/QR/স্বাক্ষর ইত্যাদি) না, কিন্তু দরকারি সবকিছু (নাম,
 // রোল, ক্লাস, সাবজেক্ট-ভিত্তিক মার্ক/GPA, ফলাফল, Remarks) স্পষ্টভাবে দেখায়।
 // -----------------------------------------------------------------
-function bpe_build_html(array $student, array $result, string $inst_name, string $inst_addr, string $term_name, string $session_name, string $class_name): string
+function bpe_build_html(array $student, array $result, string $inst_name, string $inst_addr, string $term_name, string $session_name, string $class_name, ?array $custom_col_ctx = null, array $sig_labels = []): string
 {
+    $fmt_num = static function ($n): string {
+        $v = (float) $n;
+        return floor($v) == $v ? number_format($v, 0) : number_format($v, 2);
+    };
+
+    $thead_html = '<tr><th>SL</th><th>Subject</th><th>Marks (Obtained/Full)</th><th>Grade</th><th>GP</th><th>Status</th></tr>';
     $rows = '';
-    foreach ($result['subject_rows'] as $sr) {
-        $status = $sr['fail'] ? '<span style="color:#c0392b;font-weight:bold;">Fail</span>' : '<span style="color:#1e7e34;">Pass</span>';
-        $rows .= '<tr>'
-            . '<td>' . bpev($sr['sl']) . '</td>'
-            . '<td style="text-align:left;">' . bpev($sr['name']) . '</td>'
-            . '<td>' . bpev(number_format($sr['obtained'], 2)) . ' / ' . bpev(number_format($sr['full'], 2)) . '</td>'
-            . '<td>' . bpev($sr['gl']) . '</td>'
-            . '<td>' . bpev(number_format($sr['gp'], 2)) . '</td>'
-            . '<td>' . $status . '</td>'
-            . '</tr>';
+    if ($custom_col_ctx !== null) {
+        $cols     = $custom_col_ctx['cols'] ?? [];
+        $avail    = $custom_col_ctx['avail'] ?? [];
+        $cells    = $custom_col_ctx['cells'] ?? [];
+        $col_full = $custom_col_ctx['col_full'] ?? [];
+        $highest  = $custom_col_ctx['highest'] ?? [];
+        $summary_keys = ['full_marks', 'highest_marks', 'total', 'percentage', 'letter_grade', 'grade_point', 'gpa', 'remarks'];
+
+        $thead_html = '<tr><th>SL</th><th>Subject</th>';
+        foreach ($cols as $ck) {
+            $lbl = $avail[$ck]['label'] ?? ucfirst(str_replace('_', ' ', $ck));
+            $hint = (!in_array($ck, $summary_keys, true) && isset($col_full[$ck]) && $col_full[$ck] !== null)
+                ? ' (' . $fmt_num($col_full[$ck]) . ')'
+                : '';
+            $thead_html .= '<th>' . bpev($lbl . $hint) . '</th>';
+        }
+        $thead_html .= '</tr>';
+
+        $n_rows = max(1, count($result['subject_rows']));
+        $ri = 0;
+        foreach ($result['subject_rows'] as $sr) {
+            $sid = (int) $sr['subject_id'];
+            $not_taken = !empty($sr['not_taken']);
+            $rows .= '<tr><td>' . bpev($sr['sl']) . '</td><td style="text-align:left;">' . bpev($sr['name']) . '</td>';
+            foreach ($cols as $ck) {
+                if ($ck === 'full_marks') {
+                    $rows .= '<td>' . ($not_taken ? '—' : bpev($fmt_num($sr['full']))) . '</td>';
+                } elseif ($ck === 'highest_marks') {
+                    $hi = $highest[$sid] ?? null;
+                    $rows .= '<td>' . (!$not_taken && $hi !== null ? bpev($fmt_num($hi)) : '—') . '</td>';
+                } elseif ($ck === 'total') {
+                    $rows .= '<td><b>' . ($not_taken ? '—' : bpev($fmt_num($sr['obtained']))) . '</b></td>';
+                } elseif ($ck === 'percentage') {
+                    $spct = $sr['full'] > 0 ? (($sr['obtained'] / $sr['full']) * 100) : 0.0;
+                    $rows .= '<td>' . ($not_taken || $sr['full'] <= 0 ? '—' : number_format($spct, 1) . '%') . '</td>';
+                } elseif ($ck === 'letter_grade') {
+                    $rows .= '<td style="font-weight:bold;color:' . (!empty($sr['fail']) ? '#c0392b' : '#1e7e34') . ';">'
+                        . ($not_taken ? '—' : (!empty($sr['fail']) ? 'F' : bpev($sr['gl']))) . '</td>';
+                } elseif ($ck === 'grade_point') {
+                    $rows .= '<td>' . ($not_taken ? '—' : number_format((float) $sr['gp'], 2)) . '</td>';
+                } elseif ($ck === 'gpa') {
+                    if ($ri === 0) {
+                        $rows .= '<td rowspan="' . $n_rows . '" style="font-weight:bold;">'
+                            . ($result['overall_fail'] ? '0.00 (F)' : number_format((float) $result['overall_gpa'], 2) . ' (' . bpev($result['overall_gl']) . ')')
+                            . '</td>';
+                    }
+                } elseif ($ck === 'remarks') {
+                    $rows .= '<td>' . ($not_taken ? 'Not Taken' : (!empty($sr['fail']) ? '<span style="color:#c0392b;font-weight:bold;">Fail</span>' : '<span style="color:#1e7e34;">Pass</span>')) . '</td>';
+                } else {
+                    $c = $cells[$sid][$ck] ?? ['value' => null, 'absent' => false, 'applicable' => false, 'full' => 0.0];
+                    if ($not_taken || empty($c['applicable']) || (float) ($c['full'] ?? 0) <= 0) {
+                        $rows .= '<td>—</td>';
+                    } elseif (!empty($c['absent'])) {
+                        $rows .= '<td style="color:#c0392b;font-weight:bold;">Ab</td>';
+                    } elseif ($c['value'] === null) {
+                        $rows .= '<td>-</td>';
+                    } else {
+                        $rows .= '<td>' . bpev($fmt_num($c['value'])) . '</td>';
+                    }
+                }
+            }
+            $rows .= '</tr>';
+            $ri++;
+        }
+    } else {
+        foreach ($result['subject_rows'] as $sr) {
+            $status = $sr['fail'] ? '<span style="color:#c0392b;font-weight:bold;">Fail</span>' : '<span style="color:#1e7e34;">Pass</span>';
+            $rows .= '<tr>'
+                . '<td>' . bpev($sr['sl']) . '</td>'
+                . '<td style="text-align:left;">' . bpev($sr['name']) . '</td>'
+                . '<td>' . bpev(number_format($sr['obtained'], 2)) . ' / ' . bpev(number_format($sr['full'], 2)) . '</td>'
+                . '<td>' . bpev($sr['gl']) . '</td>'
+                . '<td>' . bpev(number_format($sr['gp'], 2)) . '</td>'
+                . '<td>' . $status . '</td>'
+                . '</tr>';
+        }
     }
 
-    // শাখা-ভিত্তিক আলাদা "Arabic Result" ব্লক (থাকলে)
+    // শাখা/আরবি বিভাগ অনুযায়ী আলাদা "Arabic Result" ব্লক (থাকলে)
     $arabic_html = '';
     if (!empty($result['arabic'])) {
         $ab = $result['arabic'];
         $fmt = function ($n) { return rtrim(rtrim(number_format((float) $n, 2), '0'), '.'); };
         $names = implode(', ', array_map(function ($r) { return $r['name']; }, $ab['rows']));
-        $arabic_html = '<table class="marks"><tr><th>Arabic Result</th><th>Department</th><th>Total</th><th>Grade</th><th>GP</th></tr>'
+        $ab_dept = trim((string) ($student['arabic_department'] ?? ''));
+        if ($ab_dept === '') { $ab_dept = trim((string) ($student['group_name'] ?? '')); }
+        $ab_ar_cls = trim((string) ($student['arabic_class'] ?? ''));
+        $arabic_html = '<table class="marks"><tr><th>Arabic Result</th><th>Department</th>'
+            . ($ab_ar_cls !== '' ? '<th>Arabic Class</th>' : '')
+            . '<th>Total</th><th>Grade</th><th>GP</th></tr>'
             . '<tr><td style="text-align:left;">' . bpev($names) . '</td>'
-            . '<td>' . bpev($student['group_name'] ?? '-') . '</td>'
+            . '<td>' . bpev($ab_dept !== '' ? $ab_dept : '-') . '</td>'
+            . ($ab_ar_cls !== '' ? '<td>' . bpev($ab_ar_cls) . '</td>' : '')
             . '<td>' . bpev($fmt($ab['obtained_total'])) . ' / ' . bpev($fmt($ab['full_total'])) . '</td>'
             . '<td>' . ($ab['fail'] ? '<span style="color:#c0392b;font-weight:bold;">F</span>' : bpev($ab['gl'])) . '</td>'
             . '<td>' . bpev(number_format($ab['fail'] ? 0 : $ab['gp'], 2)) . '</td></tr></table>';
@@ -132,8 +211,9 @@ function bpe_build_html(array $student, array $result, string $inst_name, string
         .summary { margin-top: 10px; font-size: 10.5pt; }
         .summary td { padding: 3px 6px; }
         .remarks-box { margin-top: 12px; border: 1px dashed #888; padding: 6px 10px; font-size: 10pt; }
-        .footer { margin-top: 40px; }
-        .sign { display:inline-block; width:30%; text-align:center; border-top: 1px solid #333; padding-top:4px; font-size:9pt; }
+        .footer { margin-top: 48px; }
+        .sign-td { width: 33.3%; text-align: center; vertical-align: bottom; }
+        .sign-line { width: 78%; margin: 52px auto 0; border-top: 1px solid #333; padding-top: 5px; font-size: 9pt; }
     </style></head><body>
         <div class="header">
             <div class="inst-name">' . bpev($inst_name) . '</div>
@@ -151,7 +231,7 @@ function bpe_build_html(array $student, array $result, string $inst_name, string
             </tr>
         </table>
         <table class="marks">
-            <tr><th>SL</th><th>Subject</th><th>Marks (Obtained/Full)</th><th>Grade</th><th>GP</th><th>Status</th></tr>
+            ' . $thead_html . '
             ' . $rows . '
         </table>
         ' . $arabic_html . '
@@ -166,9 +246,9 @@ function bpe_build_html(array $student, array $result, string $inst_name, string
         <div class="remarks-box"><b>মন্তব্য / Remarks:</b> ' . bpev($remark_text) . '</div>
         <div class="footer">
             <table width="100%"><tr>
-                <td class="sign">Class Teacher</td>
-                <td class="sign">Guardian</td>
-                <td class="sign">Head Teacher</td>
+                <td class="sign-td"><div class="sign-line">' . bpev($sig_labels['left'] ?? 'Class Teacher') . '</div></td>
+                <td class="sign-td"><div class="sign-line">' . bpev($sig_labels['middle'] ?? 'Guardian') . '</div></td>
+                <td class="sign-td"><div class="sign-line">' . bpev($sig_labels['right'] ?? 'Head Teacher') . '</div></td>
             </tr></table>
         </div>
     </body></html>';
@@ -189,10 +269,11 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
     $sess_row->execute([$f_session_id]);
     $session_name = $sess_row->fetchColumn() ?: ($current_session['session_name'] ?? '');
 
+    rc_ensure_arabic_student_columns($pdo);
     $stu_where = ["status = 'Active'", "session_id = ?", "class_id = ?"];
     $stu_params = [$f_session_id, $f_class_id];
     if (function_exists('branch_apply_filter')) { branch_apply_filter($stu_where, $stu_params); }
-    $stu_stmt = $pdo->prepare("SELECT id, student_id, name_en, roll_no, group_id, (SELECT group_name FROM academic_groups WHERE academic_groups.id = students.group_id) AS group_name FROM students WHERE " . implode(' AND ', $stu_where) . " ORDER BY CAST(roll_no AS UNSIGNED) ASC, name_en ASC");
+    $stu_stmt = $pdo->prepare("SELECT id, student_id, name_en, roll_no, group_id, arabic_department, arabic_class, (SELECT group_name FROM academic_groups WHERE academic_groups.id = students.group_id) AS group_name FROM students WHERE " . implode(' AND ', $stu_where) . " ORDER BY CAST(roll_no AS UNSIGNED) ASC, name_en ASC");
     $stu_stmt->execute($stu_params);
     $students = $stu_stmt->fetchAll();
 
@@ -242,14 +323,55 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
     $zip->open($zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE);
 
     try {
-        $used_names = [];
-        $rc_comp_b = ($f_part_id === 0) ? rc_term_composition($pdo, (int) $f_term_id, (int) $f_class_id) : null;
-        $composed_all = null;
-        if ($rc_comp_b) {
-            [$defs_comp_b, $cm_b, $ca_b] = rc_compose_term($pdo, $rc_comp_b, (int) $f_class_id, $defs, $marks_all, $att_all, $stu_ids);
-            $composed_all = [$defs_comp_b, $cm_b, $ca_b];
+        $rc_settings = [];
+        try {
+            if ($pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch()) {
+                rc_ensure_result_settings_schema($pdo);
+                $rc_settings = $pdo->query("SELECT * FROM exam_result_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC) ?: [];
+            }
+        } catch (Throwable $e) {
+            $rc_settings = [];
         }
+        $rc_template     = $rc_settings['report_card_template'] ?? 'Govt. / MPO';
+        $rc_show_powered = erp_branding_resolve_show('report_card', !isset($rc_settings['show_powered_by']) || (int) $rc_settings['show_powered_by'] === 1);
+        $sig_labels      = [
+            'left'   => trim((string) ($rc_settings['left_signature'] ?? '')) ?: 'Class Teacher',
+            'middle' => trim((string) ($rc_settings['middle_signature'] ?? '')) ?: 'Guardian',
+            'right'  => trim((string) ($rc_settings['right_signature'] ?? '')) ?: 'Head Teacher',
+        ];
+        $use_custom_cols = ($rc_template === 'Custom Column Breakdown');
+        $bpe_avail_cols  = $use_custom_cols ? rc_available_result_columns($pdo, $f_session_id, $f_class_id, $f_term_id) : [];
+        $bpe_sel_cols    = $use_custom_cols
+            ? (!empty($rc_settings['report_card_columns_json'])
+                ? rc_normalize_selected_columns($rc_settings['report_card_columns_json'], $bpe_avail_cols)
+                : rc_default_custom_columns())
+            : [];
 
+        $used_names = [];
+        $defs_orig  = $defs;
+        $marks_orig = $marks_all;
+        $att_orig   = $att_all;
+        if ($use_custom_cols) {
+            $bpe_sel_cols = rc_filter_visible_result_columns($pdo, (int) $f_class_id, (int) $f_term_id, $defs_orig, $bpe_sel_cols);
+        }
+        $bpe_prep = rc_apply_term_monthly_and_composition(
+            $pdo,
+            (int) $f_class_id,
+            (int) $f_term_id,
+            (int) $f_part_id,
+            $defs_orig,
+            $marks_orig,
+            $att_orig,
+            $stu_ids
+        );
+        $rc_comp_b    = $bpe_prep['comp'];
+        $composed_all = [$bpe_prep['defs'], $bpe_prep['marks'], $bpe_prep['att']];
+        $subterm_monthly_all = ($use_custom_cols && $f_part_id === 0)
+            ? rc_load_subterm_monthly_marks($pdo, (int) $f_term_id, (int) $f_class_id, $stu_ids)
+            : [];
+
+        $stu_results = [];
+        $subject_highest_map = [];
         foreach ($students as $student) {
             $sid = (int) $student['id'];
             if ($composed_all) {
@@ -257,22 +379,64 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
                 $marks_map = $composed_all[1][$sid] ?? [];
                 $att_map = $composed_all[2][$sid] ?? [];
             } else {
-                $defs_use = $defs;
-                $marks_map = $marks_all[$sid] ?? [];
-                $att_map = $att_all[$sid] ?? [];
+                $defs_use = $defs_orig;
+                $marks_map = $marks_orig[$sid] ?? [];
+                $att_map = $att_orig[$sid] ?? [];
             }
-
             $result = rc_student_result_mode($defs_use, $marks_map, $att_map, $grade_bands, 'separate', rc_excluded_subjects($pdo, $defs_use, (int) $f_term_id, (int) $sid));
-            $html = bpe_build_html($student, $result, $inst_name, $inst_addr, $term_name, $session_name, $class_name);
+            $stu_results[$sid] = ['result' => $result, 'comp_marks' => $composed_all ? $marks_map : []];
+            if ($use_custom_cols && in_array('highest_marks', $bpe_sel_cols, true)) {
+                foreach ($result['subject_rows'] as $sr) {
+                    if (!empty($sr['not_taken'])) { continue; }
+                    $csid = (int) $sr['subject_id'];
+                    $cobt = (float) ($sr['obtained'] ?? 0);
+                    if (!isset($subject_highest_map[$csid]) || $cobt > $subject_highest_map[$csid]) {
+                        $subject_highest_map[$csid] = $cobt;
+                    }
+                }
+            }
+        }
+
+        $mpdf_footer = erp_mpdf_powered_footer_html('Official Academic Transcript', 'report_card', $rc_show_powered);
+        foreach ($students as $student) {
+            $sid = (int) $student['id'];
+            $result = $stu_results[$sid]['result'];
+            $custom_col_ctx = null;
+            if ($use_custom_cols) {
+                $resolved = rc_resolve_subject_component_cells(
+                    $pdo,
+                    $f_session_id,
+                    $f_class_id,
+                    $f_term_id,
+                    $defs_orig,
+                    $marks_orig[$sid] ?? [],
+                    $att_orig[$sid] ?? [],
+                    $rc_comp_b,
+                    $stu_results[$sid]['comp_marks'],
+                    $subterm_monthly_all[$sid] ?? [],
+                    $bpe_sel_cols
+                );
+                $custom_col_ctx = [
+                    'cols'     => $bpe_sel_cols,
+                    'avail'    => $bpe_avail_cols,
+                    'cells'    => $resolved['cells'],
+                    'col_full' => $resolved['col_full'],
+                    'highest'  => $subject_highest_map,
+                ];
+            }
+            $html = bpe_build_html($student, $result, $inst_name, $inst_addr, $term_name, $session_name, $class_name, $custom_col_ctx, $sig_labels);
 
             $mpdf = new \Mpdf\Mpdf([
                 'mode' => 'utf-8',
-                'format' => 'A4',
+                'format' => ($use_custom_cols && count($bpe_sel_cols) > 10) ? 'A4-L' : 'A4',
                 'default_font' => 'freeserif',
                 'tempDir' => erp_pdf_temp_dir(),
                 'fontDir' => [__DIR__ . '/../config/pdf_lib/mpdf_ttfonts'],
-                'margin_top' => 12, 'margin_bottom' => 12, 'margin_left' => 14, 'margin_right' => 14,
+                'margin_top' => 12, 'margin_bottom' => 16, 'margin_left' => 14, 'margin_right' => 14,
             ]);
+            if ($mpdf_footer !== '') {
+                $mpdf->SetHTMLFooter($mpdf_footer);
+            }
             $mpdf->WriteHTML($html);
             $pdf_bytes = $mpdf->Output('', \Mpdf\Output\Destination::STRING_RETURN);
 
@@ -287,6 +451,7 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
 
             $zip->addFromString($file_name, $pdf_bytes);
             unset($mpdf, $pdf_bytes, $html);
+            gc_collect_cycles();
         }
         $zip->close();
 

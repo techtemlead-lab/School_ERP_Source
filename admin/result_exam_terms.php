@@ -38,8 +38,29 @@ ef_ensure_columns($pdo);
 
 // Main/Sub টার্ম ও ওয়েট (শতকরা/গড় মডেলের জন্য) — Master Settings-এ যে মডেল চালু, সেই অনুযায়ী ফিল্ড দেখায়
 require_once __DIR__ . '/../config/report_card_helpers.php';
+require_once __DIR__ . '/../config/exam_models_helper.php';
 rc_pct_ensure_term_columns($pdo);
 rc_ensure_formative_weight_column($pdo);
+em_ensure_schema($pdo);
+em_ensure_term_column($pdo);
+$et_models_list = [];
+try {
+    $ems_q = $pdo->prepare(
+        "SELECT m.id, m.model_name, c.class_name
+         FROM exam_models m
+         LEFT JOIN academic_classes c ON c.id = m.class_id
+         WHERE m.session_id = ? AND m.status = 'Active'
+         ORDER BY c.rank ASC, m.model_name ASC"
+    );
+    $ems_q->execute([$current_session_id]);
+    $et_models_list = $ems_q->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {
+    $et_models_list = [];
+}
+$et_model_names = [];
+foreach ($et_models_list as $em_r) {
+    $et_model_names[(int) $em_r['id']] = $em_r['model_name'] . (!empty($em_r['class_name']) ? ' (' . $em_r['class_name'] . ')' : '');
+}
 $et_active_model = '';
 try { $et_active_model = (string) $pdo->query("SELECT aggregate_result_type FROM exam_result_settings WHERE id = 1")->fetchColumn(); } catch (Throwable $e) { $et_active_model = ''; }
 $et_model_on   = rc_pct_is_model($et_active_model);
@@ -74,6 +95,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $session_id  = $current_session_id;
         $fee_month   = (int) ($_POST['fee_month'] ?? 0);
         $fee_head_id = (int) ($_POST['exam_fee_head_id'] ?? 0);
+        $exam_model_id = (int) ($_POST['exam_model_id'] ?? 0);
+        $apply_model_now = !empty($_POST['apply_model_now']);
 
         // Main/Sub ও ওয়েট (ফর্মে ফিল্ডগুলো দেখানো হলেই আসে; মডেল চালু না থাকলে আগের আচরণই বহাল)
         $has_struct = isset($_POST['term_kind']);
@@ -95,7 +118,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ((int) $cq->fetchColumn() > 0) { $struct_err = 'এই টার্মের নিজের Sub টার্ম আছে — তাই এটাকে Sub বানানো যাবে না।'; }
                 }
                 if ($struct_err === '' && in_array($et_model_type, ['nested', 'standalone'], true) && $w_in === null) { $struct_err = 'Sub টার্মের ভেতরের ওয়েট (%) দিন।'; }
-                if ($struct_err === '') { $parent_id = $pid; $weight = in_array($et_model_type, ['nested', 'standalone'], true) ? $w_in : null; $is_final = 0; $is_agg = 0; }
+                if ($struct_err === '') { $parent_id = $pid; $weight = $w_in; $is_final = 0; $is_agg = 0; }
             } elseif ($struct_err === '') {
                 $weight = in_array($et_model_type, ['flat', 'nested'], true) ? $w_in : null; // standalone/গড় মডেলে Main-এর মোটে ওয়েট লাগে না
             }
@@ -121,6 +144,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $fid = $id;
                     $pdo->prepare("UPDATE exam_terms SET formative_weight_pct = ? WHERE id = ?")->execute([$fw, $fid]);
                 }
+                if (array_key_exists('exam_model_id', $_POST)) {
+                    $pdo->prepare("UPDATE exam_terms SET exam_model_id = ? WHERE id = ?")->execute([$exam_model_id > 0 ? $exam_model_id : null, $id]);
+                    if ($apply_model_now && $exam_model_id > 0) {
+                        $mr = em_apply_model_to_term($pdo, $exam_model_id, $id);
+                        $_SESSION['et_msg'] .= ' ' . $mr['msg'];
+                    }
+                }
             } else {
                 $sql = "INSERT INTO exam_terms (session_id, term_name, rank, is_final_term, is_aggregated_result, website_result_publish, status, fee_month, exam_fee_head_id" . ($has_struct ? ", parent_term_id, weight_pct" : "") . ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?" . ($has_struct ? ", ?, ?" : "") . ")";
                 $args = [$session_id, $term_name, $rank, $is_final, $is_agg, $web_pub, $status, $fee_month ?: null, $fee_head_id ?: null];
@@ -135,6 +165,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($fw !== null && $fw <= 0) { $fw = null; }
                     $fid = $new_term_id;
                     $pdo->prepare("UPDATE exam_terms SET formative_weight_pct = ? WHERE id = ?")->execute([$fw, $fid]);
+                }
+                if (array_key_exists('exam_model_id', $_POST)) {
+                    $pdo->prepare("UPDATE exam_terms SET exam_model_id = ? WHERE id = ?")->execute([$exam_model_id > 0 ? $exam_model_id : null, $new_term_id]);
+                    if ($apply_model_now && $exam_model_id > 0) {
+                        $mr = em_apply_model_to_term($pdo, $exam_model_id, $new_term_id);
+                        $_SESSION['et_msg'] .= ' ' . $mr['msg'];
+                    }
                 }
             }
         }
@@ -225,8 +262,8 @@ $view = $_GET['view'] ?? 'list';
                 <div class="col-sm-3"><span class="text-danger small">Last Rank No : <?php echo (int) $last_rank; ?></span></div>
             </div>
 
-            <?php if ($et_model_on):
-                // ------- Main / Sub ও ওয়েট (চালু মডেল অনুযায়ী) -------
+            <?php
+                // ------- Main / Sub ও ওয়েট (সব মডেলেই চালু — Sub + Formative কম্পোজিশনের জন্য) -------
                 $d_parent = (int) ($d['parent_term_id'] ?? 0);
                 $d_is_sub = $d_parent > 0;
                 $d_has_children = false;
@@ -238,12 +275,18 @@ $view = $_GET['view'] ?? 'list';
                 $mq = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND parent_term_id IS NULL AND status = 'Active' AND id != ? ORDER BY rank ASC, id ASC");
                 $mq->execute([$current_session_id, (int) $d['id']]);
                 $et_main_options = $mq->fetchAll();
-                $sub_allowed = in_array($et_model_type, ['nested', 'standalone', 'avg_group'], true) && !$d_has_children;
+                $sub_allowed = ($et_model_type !== 'flat') && !$d_has_children;
                 if (!$sub_allowed) { $d_is_sub = false; }
             ?>
             <div class="border rounded p-3 mb-4 bg-light" id="etStructBox" data-model-type="<?php echo etv($et_model_type); ?>">
-                <div class="small mb-2"><i class="fa-solid fa-sliders"></i> <strong>Result মডেল (চালু আছে):</strong> <?php echo etv(rc_pct_model_label($et_active_model)); ?>
-                    <a href="index.php?page=result_settings#templates" class="ms-1">(বদলাতে Master Settings)</a></div>
+                <div class="small mb-2"><i class="fa-solid fa-sliders"></i>
+                    <?php if ($et_model_on): ?>
+                        <strong>Result মডেল (চালু আছে):</strong> <?php echo etv(rc_pct_model_label($et_active_model)); ?>
+                        <a href="index.php?page=result_settings#templates" class="ms-1">(বদলাতে Master Settings)</a>
+                    <?php else: ?>
+                        <strong>টার্ম কম্পোজিশন (Monthly + Formative + Exam):</strong> Sub টার্মের ওয়েট (%) ও Formative ওয়েট (%) দিলে ঐ Main টার্মের রেজাল্টে অটো ভাগ হয়ে যোগ হয় (৫০-মার্ক সাবজেক্টেও সাবজেক্টের পূর্ণমান অনুযায়ী স্কেল হয় — যেমন ৫ + ৫ + ৪০ = ৫০)।
+                    <?php endif; ?>
+                </div>
                 <div class="row mb-3 align-items-center">
                     <label class="col-sm-3 col-form-label fw-bold text-end">Term Type</label>
                     <div class="col-sm-9 d-flex gap-4 align-items-center flex-wrap">
@@ -282,7 +325,7 @@ $view = $_GET['view'] ?? 'list';
                     <div class="col-sm-3">
                         <div class="input-group"><input type="number" step="0.01" min="0" max="100" name="formative_weight_pct" class="form-control" value="<?php echo etv($d['formative_weight_pct'] ?? ''); ?>"><span class="input-group-text">%</span></div>
                     </div>
-                    <div class="col-sm-6 small text-muted">রিপোর্ট কার্ডে Formative আলাদা কলাম হবে (যেমন ১০)। Monthly = এই টার্মের Sub টার্মগুলোর ওয়েটের যোগফল, Term = ১০০ − Monthly − Formative। ফাঁকা = আগের মতো।</div>
+                    <div class="col-sm-6 small text-muted">রিপোর্ট কার্ড ও ট্যাবুলেশনে Formative আলাদা কলাম হবে (যেমন ১০%)। Monthly = এই টার্মের Sub টার্মগুলোর ওয়েটের যোগফল, Exam = ১০০ − Monthly − Formative (৫০-মার্কের সাবজেক্টে সাবজেক্টের পূর্ণমান অনুযায়ী অটো স্কেল হবে, যেমন ৫ + ৫ + ৪০ = ৫০)। ফাঁকা = আগের মতো।</div>
                 </div>
             </div>
             <script>
@@ -296,9 +339,9 @@ $view = $_GET['view'] ?? 'list';
                     var fr = document.getElementById('etFormRow'); if (fr) { fr.style.display = sub ? 'none' : ''; }
                     var wRow = document.getElementById('etWeightRow'), lbl = document.getElementById('etWeightLabel'), help = document.getElementById('etWeightHelp');
                     var show = false, text = '', hl = '';
-                    if (sub && (type === 'nested' || type === 'standalone')) {
+                    if (sub && type !== 'flat') {
                         show = true; text = 'Main-এর ভেতরে ওয়েট (%)';
-                        hl = 'Main টার্মের নিজের পরীক্ষার ওয়েট = ১০০ − এর সব Sub-এর ওয়েটের যোগফল (অটো)।';
+                        hl = 'Main টার্মের নিজের পরীক্ষার ওয়েট = ১০০ − সব Sub-এর ওয়েট − Formative ওয়েট (অটো)। ৫০-মার্ক সাবজেক্টে আনুপাতিক হারে স্কেল হয়।';
                     } else if (!sub && (type === 'flat' || type === 'nested')) {
                         show = true; text = 'মোটে ওয়েট (%)';
                         hl = type === 'flat' ? 'সব পরীক্ষার ওয়েটের যোগফল ১০০ হতে হবে। ফাঁকা = ফাইনাল ফলাফলে ধরা হবে না।' : 'সব Main টার্মের মোটে ওয়েটের যোগফল ১০০ হতে হবে। ফাঁকা = ফাইনাল ফলাফলে ধরা হবে না।';
@@ -312,7 +355,6 @@ $view = $_GET['view'] ?? 'list';
                 sync();
             })();
             </script>
-            <?php endif; ?>
 
             <div class="row mb-3 align-items-center" id="etFinalRow">
                 <label class="col-sm-3 col-form-label fw-bold text-end">Final Term ? <span class="text-danger">*</span></label>
@@ -404,6 +446,27 @@ $view = $_GET['view'] ?? 'list';
                 </div>
             </div>
 
+            <div class="row mb-3 align-items-center">
+                <label class="col-sm-3 col-form-label fw-bold text-end">Assigned Exam Model</label>
+                <div class="col-sm-6">
+                    <select name="exam_model_id" class="form-select">
+                        <option value="0">-- কোনো মডেল অ্যাসাইন করা নেই --</option>
+                        <?php foreach ($et_models_list as $em_r): ?>
+                            <option value="<?php echo (int) $em_r['id']; ?>" <?php echo (int) ($d['exam_model_id'] ?? 0) === (int) $em_r['id'] ? 'selected' : ''; ?>>
+                                <?php echo etv($em_r['model_name'] . (!empty($em_r['class_name']) ? ' (' . $em_r['class_name'] . ')' : '')); ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                    <div class="form-check mt-2">
+                        <input class="form-check-input" type="checkbox" name="apply_model_now" id="etApplyModelNow" value="1">
+                        <label class="form-check-label small" for="etApplyModelNow">সেভ করার সাথে সাথে এই মডেলের মার্কস কাঠামো <strong>Assign Exams</strong>-এ সিঙ্ক করুন</label>
+                    </div>
+                    <?php if (!$et_models_list): ?>
+                        <div class="small text-muted mt-1">নতুন মডেল বানাতে <a href="index.php?page=exam_models">Exam Models</a> পেজে যান।</div>
+                    <?php endif; ?>
+                </div>
+            </div>
+
             <hr>
             <div class="row">
                 <div class="col-sm-6 offset-sm-3">
@@ -435,7 +498,7 @@ $view = $_GET['view'] ?? 'list';
     $nq = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ?");
     $nq->execute([$current_session_id]);
     foreach ($nq->fetchAll() as $nr) { $et_names[(int) $nr['id']] = $nr['term_name']; }
-    if ($et_model_on) { $rows = rc_term_tree_order($rows); }
+    $rows = rc_term_tree_order($rows);
     ?>
     <div class="card-custom">
         <?php if ($et_msg): ?><div class="alert alert-success py-2"><?php echo etv($et_msg); ?></div><?php endif; ?>
@@ -490,7 +553,7 @@ $view = $_GET['view'] ?? 'list';
                             <th>Term Name</th>
                             <th>Final Term ?</th>
                             <th>Aggregated Result ?</th>
-                            <?php if ($et_model_on): ?><th>Type / Weight</th><?php endif; ?>
+                            <th>Type / Weight</th>
                             <th>Website Publish</th>
                             <th>Status</th>
                             <th>Actions</th>
@@ -507,7 +570,7 @@ $view = $_GET['view'] ?? 'list';
                                 </select>
                             </th>
                             <th></th>
-                            <?php if ($et_model_on): ?><th></th><?php endif; ?>
+                            <th></th>
                             <th></th>
                             <th>
                                 <select name="f_status" id="et_f_status" class="form-select form-select-sm">
@@ -524,10 +587,15 @@ $view = $_GET['view'] ?? 'list';
                             <tr>
                                 <td><?php echo $srl++; ?></td>
                                 <td><?php echo (int) $row['rank']; ?></td>
-                                <td<?php echo !empty($row['depth']) ? ' style="padding-left:28px;"' : ''; ?>><?php echo !empty($row['depth']) ? '<span class="text-muted">↳</span> ' : ''; ?><?php echo etv($row['term_name']); ?></td>
+                                <td<?php echo !empty($row['depth']) ? ' style="padding-left:28px;"' : ''; ?>>
+                                    <?php echo !empty($row['depth']) ? '<span class="text-muted">↳</span> ' : ''; ?><?php echo etv($row['term_name']); ?>
+                                    <?php $rmid = (int) ($row['exam_model_id'] ?? 0); if ($rmid > 0 && isset($et_model_names[$rmid])): ?>
+                                        <div class="mt-1"><span class="badge bg-info-subtle text-dark border small"><i class="fa-solid fa-cubes me-1"></i><?php echo etv($et_model_names[$rmid]); ?></span></div>
+                                    <?php endif; ?>
+                                </td>
                                 <td><?php echo $row['is_final_term'] ? '<span class="badge bg-primary">Yes</span>' : '<span class="text-muted">No</span>'; ?></td>
                                 <td><?php echo $row['is_aggregated_result'] ? '<span class="badge bg-primary">Yes</span>' : '<span class="text-muted">No</span>'; ?></td>
-                                <?php if ($et_model_on): ?><td><?php echo rc_term_weight_cell_html($row, $et_names, $et_model_type); ?></td><?php endif; ?>
+                                <td><?php echo rc_term_weight_cell_html($row, $et_names, $et_model_type); ?></td>
                                 <td>
                                     <button type="button" class="btn btn-sm <?php echo !empty($row['website_result_publish']) ? 'btn-success' : 'btn-outline-secondary'; ?>" onclick="return wcRowAction('index.php?page=result_exam_terms', 'toggle_website_publish', <?php echo (int) $row['id']; ?>);" title="ওয়েবসাইট পাবলিশ টগল করুন">
                                         <?php echo !empty($row['website_result_publish']) ? 'Published' : 'Hidden'; ?>
@@ -541,7 +609,7 @@ $view = $_GET['view'] ?? 'list';
                                     <button type="button" class="badge border-0 <?php echo $st_cls; ?>" title="Click to make <?php echo $st_active ? 'Inactive' : 'Active'; ?>" onclick="return wcRowAction('index.php?page=result_exam_terms', 'toggle_status', <?php echo (int) $row['id']; ?>, 'স্ট্যাটাস <?php echo $st_active ? 'Inactive' : 'Active'; ?> করবেন?');"><?php echo $st_lbl; ?></button>
                                     <?php else: ?><span class="badge <?php echo $st_cls; ?>"><?php echo $st_lbl; ?></span><?php endif; ?></td>
                                 <td class="text-nowrap">
-                                    <?php if ($et_model_on && empty($row['parent_term_id']) && in_array($et_model_type, ['nested', 'standalone', 'avg_group'], true)): ?>
+                                    <?php if (empty($row['parent_term_id']) && $et_model_type !== 'flat'): ?>
                                         <a href="index.php?page=result_exam_terms&view=add&parent=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-success" title="এই Main টার্মের ভেতরে Sub (মাসিক/ক্লাস টেস্ট) যোগ করুন"><i class="fa-solid fa-plus"></i> Sub</a>
                                     <?php endif; ?>
                                     <a href="index.php?page=result_exam_terms&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
@@ -549,7 +617,7 @@ $view = $_GET['view'] ?? 'list';
                                 </td>
                             </tr>
                         <?php endforeach; else: ?>
-                            <tr><td colspan="<?php echo $et_model_on ? 9 : 8; ?>" class="text-center text-muted py-3">No data found</td></tr>
+                            <tr><td colspan="9" class="text-center text-muted py-3">No data found</td></tr>
                         <?php endif; ?>
                     </tbody>
                 </table>

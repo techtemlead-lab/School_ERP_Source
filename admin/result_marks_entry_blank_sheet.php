@@ -4,6 +4,8 @@
 // Figure & Words Mark Foil, Dual-Column High Capacity) ও লাইভ প্রিভিউ/প্রিন্ট কন্ট্রোলসহ নম্বর ফর্দ।
 
 require_once __DIR__ . '/../config/exam_blank_sheet_helper.php';
+require_once __DIR__ . '/../config/exam_master_settings_helper.php';
+$ems_cfg = ems_load_settings($pdo);
 
 function mbv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -24,6 +26,7 @@ if ($fr_bid2 !== null) {
 }
 
 $marks_templates = ebs_marks_templates();
+$mb_col_catalog  = ebs_marks_column_catalog($pdo, $current_session_id);
 $brand_pol       = erp_branding_surface_policy('marks_blank_sheet');
 $can_pow_tog     = ($brand_pol === 'allow');
 
@@ -93,6 +96,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
             return '';
         })(),
     ];
+    $post_col_catalog = ebs_marks_column_catalog($pdo, $f_session_id ?: $current_session_id);
+    $post_cols = ebs_normalize_marks_columns($_POST['mb_cols'] ?? ebs_default_marks_columns(), $post_col_catalog);
     $_SESSION['mb_opts'] = [
         'template'        => isset($marks_templates[$tpl_in]) ? $tpl_in : 'nctb_board',
         'paper'           => in_array($paper_in, ['A4', 'Legal', 'Letter'], true) ? $paper_in : 'A4',
@@ -100,6 +105,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
         'color_mode'      => $col_in,
         'date_format'     => isset($date_formats[$_POST['date_format'] ?? '']) ? (string) $_POST['date_format'] : 'd M Y',
         'show_powered_by' => 1,
+        'custom_columns'  => $post_cols,
     ];
     header('Location: index.php?page=result_marks_entry_blank_sheet&view=output');
     exit();
@@ -107,24 +113,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_blank_sheet'
 
 $mb_opts = is_array($_SESSION['mb_opts'] ?? null) ? $_SESSION['mb_opts'] : [];
 $date_formats = ebs_date_formats();
+$def_mb_tpl = isset($marks_templates[$ems_cfg['default_blank_sheet_template'] ?? '']) ? (string) $ems_cfg['default_blank_sheet_template'] : 'nctb_board';
+$def_mb_paper = in_array($ems_cfg['default_blank_sheet_paper'] ?? '', ['A4', 'Legal', 'Letter'], true) ? (string) $ems_cfg['default_blank_sheet_paper'] : 'A4';
+$def_mb_color = (($ems_cfg['default_print_color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color';
 $opt_tpl = isset($_GET['template']) && isset($marks_templates[$_GET['template']])
     ? (string) $_GET['template']
-    : (isset($marks_templates[$mb_opts['template'] ?? '']) ? (string) $mb_opts['template'] : 'nctb_board');
+    : (isset($marks_templates[$mb_opts['template'] ?? '']) ? (string) $mb_opts['template'] : $def_mb_tpl);
 $opt_paper = isset($_GET['paper_size']) && in_array($_GET['paper_size'], ['A4', 'Legal', 'Letter'], true)
     ? (string) $_GET['paper_size']
-    : (in_array($mb_opts['paper'] ?? '', ['A4', 'Legal', 'Letter'], true) ? (string) $mb_opts['paper'] : 'A4');
+    : (in_array($mb_opts['paper'] ?? '', ['A4', 'Legal', 'Letter'], true) ? (string) $mb_opts['paper'] : $def_mb_paper);
 $opt_ori = isset($_GET['ori']) && in_array($_GET['ori'], ['auto', 'portrait', 'landscape'], true)
     ? (string) $_GET['ori']
     : (in_array($mb_opts['ori'] ?? '', ['auto', 'portrait', 'landscape'], true) ? (string) $mb_opts['ori'] : 'auto');
 $opt_col = isset($_GET['color_mode'])
     ? (($_GET['color_mode'] === 'grayscale') ? 'grayscale' : 'color')
-    : ((($mb_opts['color_mode'] ?? 'color') === 'grayscale') ? 'grayscale' : 'color');
+    : ((($mb_opts['color_mode'] ?? $def_mb_color) === 'grayscale') ? 'grayscale' : 'color');
 $opt_df = isset($_GET['date_format']) && isset($date_formats[$_GET['date_format']])
     ? (string) $_GET['date_format']
     : (isset($date_formats[$mb_opts['date_format'] ?? '']) ? (string) $mb_opts['date_format'] : 'd M Y');
 $opt_pow = $can_pow_tog
     ? (isset($_GET['show_powered_by']) ? (!empty($_GET['show_powered_by']) ? 1 : 0) : (!array_key_exists('show_powered_by', $mb_opts) || !empty($mb_opts['show_powered_by']) ? 1 : 0))
     : 1;
+$prev_sess_id = (int) (($_SESSION['mb_generate']['session_id'] ?? 0) ?: $current_session_id);
+$mb_out_catalog = ebs_marks_column_catalog($pdo, $prev_sess_id);
+$opt_cols = isset($_GET['mb_cols_present'])
+    ? ebs_normalize_marks_columns($_GET['mb_cols'] ?? [], $mb_out_catalog)
+    : ebs_normalize_marks_columns($mb_opts['custom_columns'] ?? ebs_default_marks_columns(), $mb_out_catalog);
+if (isset($_GET['mb_cols_present']) && !isset($_GET['template'])) {
+    $opt_tpl = 'custom_columns';
+}
 $_SESSION['mb_opts'] = [
     'template'        => $opt_tpl,
     'paper'           => $opt_paper,
@@ -132,6 +149,7 @@ $_SESSION['mb_opts'] = [
     'color_mode'      => $opt_col,
     'date_format'     => $opt_df,
     'show_powered_by' => $opt_pow,
+    'custom_columns'  => $opt_cols,
 ];
 
 $mb_routine_rows = [];
@@ -168,6 +186,20 @@ $parts    = $pdo->query("SELECT id, part_name, session_id FROM exam_parts WHERE 
 $view = $_GET['view'] ?? 'config';
 $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] : [];
 ?>
+<script>
+function mbApplyColPreset(containerId, keys, autoSubmit) {
+    var root = document.getElementById(containerId);
+    if (!root) { return; }
+    var set = {};
+    keys.forEach(function (k) { set[k] = true; });
+    root.querySelectorAll('.mb-col-chk').forEach(function (chk) {
+        chk.checked = !!set[chk.value];
+    });
+    if (autoSubmit && root.tagName === 'FORM') {
+        root.submit();
+    }
+}
+</script>
 
 <?php if ($view === 'output'): ?>
     <?php
@@ -304,24 +336,61 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
         }
     }
 
-    // exam_assign_subjects থেকে Full Marks এবং Pass Marks লোড
+    // exam_assign_subjects থেকে Full Marks এবং Pass Marks লোড (part_id না থাকলে Subject-level Full/Pass Mark)
     $full_marks = $subject_full_marks;
     $pass_marks = null;
+    $mb_hide_oral = false;
+    if (!empty($g['term_id']) && !empty($g['class_id'])) {
+        require_once __DIR__ . '/../config/report_card_helpers.php';
+        rc_ensure_assign_pass_mark_column($pdo);
+        try {
+            $or_sql = "SELECT eas.part_id, p.part_name, COALESCE(p.part_short_name, '') AS part_short_name
+                       FROM exam_assign_subjects eas
+                       INNER JOIN exam_parts p ON p.id = eas.part_id AND p.status = 'Active'
+                       WHERE eas.class_id = ? AND eas.term_id = ? AND eas.status = 'Active' AND eas.full_mark_exam > 0";
+            $or_params = [(int) $g['class_id'], (int) $g['term_id']];
+            if (!empty($g['subject_id'])) {
+                $or_sql .= ' AND eas.subject_id = ?';
+                $or_params[] = (int) $g['subject_id'];
+            }
+            $or_st = $pdo->prepare($or_sql);
+            $or_st->execute($or_params);
+            $has_oral_bs = false;
+            foreach ($or_st->fetchAll(PDO::FETCH_ASSOC) as $or_r) {
+                if (rc_match_component_key((string) ($or_r['part_name'] ?? ''), (string) ($or_r['part_short_name'] ?? '')) === 'oral') {
+                    $has_oral_bs = true;
+                    break;
+                }
+            }
+            $mb_hide_oral = !$has_oral_bs;
+        } catch (Throwable $e) {}
+    }
     if (!empty($g['term_id']) && !empty($g['subject_id'])) {
         try {
-            $fm_stmt = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND part_id = ? AND subject_id = ? AND status = 'Active' LIMIT 1");
-            $fm_stmt->execute([$g['class_id'], $g['term_id'], (int) ($g['part_id'] ?? 0), $g['subject_id']]);
-            $fm_row = $fm_stmt->fetch(PDO::FETCH_ASSOC);
-            if (!$fm_row && empty($g['part_id'])) {
-                $fm_stmt2 = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND subject_id = ? AND status = 'Active' LIMIT 1");
+            $sel_pid_bs = (int) ($g['part_id'] ?? 0);
+            if ($sel_pid_bs > 0) {
+                $fm_stmt = $pdo->prepare("SELECT full_mark_exam, full_mark_subject, pass_mark_subject, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND part_id = ? AND subject_id = ? AND status = 'Active' AND full_mark_exam > 0 LIMIT 1");
+                $fm_stmt->execute([$g['class_id'], $g['term_id'], $sel_pid_bs, $g['subject_id']]);
+                $fm_row = $fm_stmt->fetch(PDO::FETCH_ASSOC);
+                if ($fm_row) {
+                    $cand_fm = ($fm_row['full_mark_exam'] ?? null) ?: ($fm_row['full_mark_subject'] ?? null);
+                    if ($cand_fm !== null) { $full_marks = (float) $cand_fm; }
+                    if (isset($fm_row['pass_mark_exam']) && $fm_row['pass_mark_exam'] !== null && (float) $fm_row['pass_mark_exam'] > 0) {
+                        $pass_marks = (float) $fm_row['pass_mark_exam'];
+                    } elseif (isset($fm_row['pass_mark_subject']) && $fm_row['pass_mark_subject'] !== null) {
+                        $pass_marks = (float) $fm_row['pass_mark_subject'];
+                    }
+                }
+            } else {
+                $fm_stmt2 = $pdo->prepare("SELECT MAX(full_mark_subject) AS full_mark_subject, MAX(pass_mark_subject) AS pass_mark_subject, SUM(full_mark_exam) AS sum_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND subject_id = ? AND status = 'Active' AND full_mark_exam > 0");
                 $fm_stmt2->execute([$g['class_id'], $g['term_id'], $g['subject_id']]);
                 $fm_row = $fm_stmt2->fetch(PDO::FETCH_ASSOC);
-            }
-            if ($fm_row) {
-                $cand_fm = ($fm_row['full_mark_exam'] ?? null) ?: ($fm_row['full_mark_subject'] ?? null);
-                if ($cand_fm !== null) { $full_marks = (float) $cand_fm; }
-                if (isset($fm_row['pass_mark_exam']) && $fm_row['pass_mark_exam'] !== null) {
-                    $pass_marks = (float) $fm_row['pass_mark_exam'];
+                if ($fm_row && ((float) ($fm_row['full_mark_subject'] ?? 0) > 0 || (float) ($fm_row['sum_exam'] ?? 0) > 0)) {
+                    $cand_fm = ((float) ($fm_row['full_mark_subject'] ?? 0) > 0) ? (float) $fm_row['full_mark_subject'] : (float) $fm_row['sum_exam'];
+                    $full_marks = $cand_fm;
+                    if ($fm_row['pass_mark_subject'] !== null && $fm_row['pass_mark_subject'] !== '') {
+                        $pass_marks = (float) $fm_row['pass_mark_subject'];
+                    }
                 }
             }
         } catch (Throwable $e) {
@@ -382,9 +451,42 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
             <?php elseif ($brand_pol === 'force_on'): ?>
                 <span class="badge bg-light text-secondary border"><i class="fa-solid fa-lock me-1"></i>Powered by: Locked ON</span>
             <?php endif; ?>
+            <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" onclick="var p=document.getElementById('mbOutColsPanel'); if(p){p.style.display=p.style.display==='none'?'':'none';}">
+                <i class="fa-solid fa-table-columns me-1"></i> Select Columns
+            </button>
             <button type="button" class="btn btn-primary btn-sm fw-bold px-3" style="background:#1e3a8a;" onclick="window.print()">
                 <i class="fa-solid fa-print me-1"></i> Print / Save PDF
             </button>
+        </form>
+    </div>
+    <div id="mbOutColsPanel" class="no-print card-custom py-2 px-3 mb-3 bg-light" style="<?php echo $opt_tpl === 'custom_columns' ? '' : 'display:none;'; ?>">
+        <form method="GET" action="index.php" id="mbOutColsForm">
+            <input type="hidden" name="page" value="result_marks_entry_blank_sheet">
+            <input type="hidden" name="view" value="output">
+            <input type="hidden" name="template" value="custom_columns">
+            <input type="hidden" name="mb_cols_present" value="1">
+            <input type="hidden" name="subject_id" value="<?php echo (int) $active_subject_id; ?>">
+            <input type="hidden" name="exam_date" value="<?php echo mbv($active_exam_date); ?>">
+            <input type="hidden" name="paper_size" value="<?php echo mbv($opt_paper); ?>">
+            <input type="hidden" name="date_format" value="<?php echo mbv($opt_df); ?>">
+            <input type="hidden" name="ori" value="<?php echo mbv($opt_ori); ?>">
+            <input type="hidden" name="color_mode" value="<?php echo mbv($opt_col); ?>">
+            <?php if ($can_pow_tog): ?><input type="hidden" name="show_powered_by" value="<?php echo (int) $opt_pow; ?>"><?php endif; ?>
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                <span class="fw-bold small text-primary"><i class="fa-solid fa-table-columns me-1"></i> Custom Blank Sheet Columns (কলাম নির্বাচন)</span>
+                <div class="d-flex gap-2 align-items-center flex-wrap">
+                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size:11px;" onclick="mbApplyColPreset('mbOutColsForm',['formative','written','oral','monthly','total'],true)">Client Preset (Formative, Written, Oral, Monthly, Total)</button>
+                    <button type="submit" class="btn btn-primary btn-sm py-0 px-3 fw-bold" style="background:#1e3a8a;">Apply Columns</button>
+                </div>
+            </div>
+            <div class="d-flex flex-wrap gap-3">
+                <?php foreach ($mb_out_catalog as $ck => $cmeta): ?>
+                    <div class="form-check form-check-inline m-0">
+                        <input class="form-check-input mb-col-chk" type="checkbox" name="mb_cols[]" id="mb_ocol_<?php echo mbv($ck); ?>" value="<?php echo mbv($ck); ?>" <?php echo in_array($ck, $opt_cols, true) ? 'checked' : ''; ?>>
+                        <label class="form-check-label small" for="mb_ocol_<?php echo mbv($ck); ?>"><?php echo mbv($cmeta['label']); ?></label>
+                    </div>
+                <?php endforeach; ?>
+            </div>
         </form>
     </div>
 
@@ -408,6 +510,9 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
         'date_format'     => $opt_df,
         'color_mode'      => $opt_col,
         'show_powered_by' => ($opt_pow === 1),
+        'custom_columns'  => $opt_cols,
+        'custom_catalog'  => $mb_out_catalog,
+        'hide_oral'       => $mb_hide_oral,
     ]); ?>
 
 <?php else: ?>
@@ -528,11 +633,29 @@ $prev_g = is_array($_SESSION['mb_generate'] ?? null) ? $_SESSION['mb_generate'] 
                 </div>
                 <div class="col-lg-3 col-md-4 col-sm-6">
                     <label class="form-label fw-bold small mb-1">Choose Template</label>
-                    <select name="template" data-ss="off" class="form-select form-select-sm">
+                    <select name="template" id="mbbTplSelect" data-ss="off" class="form-select form-select-sm" onchange="document.getElementById('mbbCustomColsBox').style.display=this.value==='custom_columns'?'':'none'">
                         <?php foreach ($marks_templates as $tk => $tmeta): ?>
                             <option value="<?php echo mbv($tk); ?>"<?php echo $cfg_tpl === $tk ? ' selected' : ''; ?>><?php echo mbv($tmeta['name'] . ' — ' . $tmeta['badge']); ?></option>
                         <?php endforeach; ?>
                     </select>
+                </div>
+            </div>
+
+            <div id="mbbCustomColsBox" class="border rounded p-3 mb-3 bg-light" style="<?php echo $cfg_tpl === 'custom_columns' ? '' : 'display:none;'; ?>">
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                    <span class="fw-bold small text-primary"><i class="fa-solid fa-table-columns me-1"></i> Custom Blank Sheet Columns (কলাম নির্বাচন)</span>
+                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" style="font-size:11px;" onclick="mbApplyColPreset('mbbCustomColsBox',['formative','written','oral','monthly','total'],false)">
+                        Client Preset (Formative, Written, Oral, Monthly, Total)
+                    </button>
+                </div>
+                <div class="d-flex flex-wrap gap-3">
+                    <?php $cfg_cols = ebs_normalize_marks_columns($mb_opts['custom_columns'] ?? ebs_default_marks_columns(), $mb_col_catalog);
+                    foreach ($mb_col_catalog as $ck => $cmeta): ?>
+                        <div class="form-check form-check-inline m-0">
+                            <input class="form-check-input mb-col-chk" type="checkbox" name="mb_cols[]" id="mb_ccol_<?php echo mbv($ck); ?>" value="<?php echo mbv($ck); ?>" <?php echo in_array($ck, $cfg_cols, true) ? 'checked' : ''; ?>>
+                            <label class="form-check-label small" for="mb_ccol_<?php echo mbv($ck); ?>"><?php echo mbv($cmeta['label']); ?></label>
+                        </div>
+                    <?php endforeach; ?>
                 </div>
             </div>
 

@@ -63,7 +63,7 @@ require_once __DIR__ . '/_layout_top.php';
                                     <input type="hidden" name="id" value="<?php echo $t['id']; ?>">
                                     <button class="btn btn-sm btn-outline-success" title="Restore"><i class="fa fa-rotate-left me-1"></i> Restore</button>
                                 </form>
-                                <form method="POST" action="purge_tenant.php" onsubmit="return confirm('একদম স্থায়ীভাবে ডিলিট করবে? এটা আর কখনো ফেরানো যাবে না! (স্কুলের নিজস্ব DB/ডাটা এখান থেকে মুছে যায় না, শুধু tenant রেকর্ডটা মুছবে)');">
+                                <form method="POST" action="purge_tenant.php" onsubmit="return confirm('একদম স্থায়ীভাবে ডিলিট করবে? এটা আর কখনো ফেরানো যাবে না! এর ডাটাবেজ, কন্টেইনার ও SSL রাউট ব্যাকগ্রাউন্ডে স্বয়ংক্রিয়ভাবে পরিষ্কার হয়ে যাবে।');">
                                     <?php echo csrf_field(); ?>
                                     <input type="hidden" name="id" value="<?php echo $t['id']; ?>">
                                     <button class="btn btn-sm btn-outline-danger" title="Permanently Delete"><i class="fa fa-trash-can me-1"></i> স্থায়ীভাবে ডিলিট</button>

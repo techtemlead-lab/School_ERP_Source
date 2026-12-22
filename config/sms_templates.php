@@ -73,9 +73,24 @@ function sms_template_registry(): array
         // ---------------- ফি / হিসাব ----------------
         'fee_collection' => [
             'group' => 'ফি ও হিসাব', 'title' => 'Students Fee Collection SMS',
-            'where' => 'Fees Collection / Quick Collection-এ টাকা নেওয়ার পর',
-            'default' => 'Dear Parent, Tk {AMOUNT} collected for {FIRST_NAME} {LAST_NAME} ({FEES_TYPE}). Receipt: {RECEIPT_LINK}',
-            'placeholders' => $stu + ['AMOUNT' => 'জমার পরিমাণ', 'FEES_TYPE' => 'ফি-এর নাম', 'FOLIO_NO' => 'Folio নম্বর', 'RECEIPT_LINK' => 'Money Receipt লিংক (না বসালেও শেষে অটো যোগ হয়)'],
+            'where' => 'Fees Collection / Quick Collection / Re-collection / Online পেমেন্ট-এ টাকা নেওয়ার পর',
+            'default' => 'Dear Parent, Tk {AMOUNT} collected for {FIRST_NAME} {LAST_NAME} ({PURPOSE}). Folio: {FOLIO_NO}. Due: Tk {DUE_AMOUNT}. Receipt: {RECEIPT_LINK}',
+            'placeholders' => $stu + [
+                'NAME'           => 'শিক্ষার্থীর পুরো নাম',
+                'STUDENT_ID'     => 'Student ID',
+                'CLASS'          => 'ক্লাসের নাম',
+                'ROLL'           => 'রোল নম্বর',
+                'AMOUNT'         => 'জমার পরিমাণ',
+                'DUE_AMOUNT'     => 'বাকি বকেয়া',
+                'FEES_TYPE'      => 'ফি-এর নাম',
+                'PURPOSE'        => 'কিসের ফি ও কোন মাস/পরীক্ষা (যেমন: Monthly Fee - January 2026 বা Exam Fee - Annual Exam 2026)',
+                'MONTHS'         => 'মাসগুলোর নাম / পিরিয়ড',
+                'EXAM_TERM'      => 'পরীক্ষার নাম',
+                'PAYMENT_METHOD' => 'পেমেন্ট মাধ্যম (Cash/bKash/Online)',
+                'DATE'           => 'তারিখ',
+                'FOLIO_NO'       => 'Folio নম্বর',
+                'RECEIPT_LINK'   => 'Money Receipt লিংক (না বসালেও শেষে অটো যোগ হয়)',
+            ],
             'legacy' => 'content_fee_collection', 'toggle' => 'sms_fee_collection', 'wired' => true,
         ],
         'due' => [
@@ -88,8 +103,17 @@ function sms_template_registry(): array
         'transport_fee' => [
             'group' => 'ফি ও হিসাব', 'title' => 'Transport Fee Received SMS',
             'where' => 'Transport Fees > Collect-এ পেমেন্ট নেওয়ার পর',
-            'default' => 'প্রিয় অভিভাবক, {NAME} এর ট্রান্সপোর্ট ফি ৳{AMOUNT} গৃহীত হয়েছে। ধন্যবাদ - {SCHOOL_NAME}',
-            'placeholders' => ['NAME' => 'শিক্ষার্থীর নাম', 'AMOUNT' => 'গৃহীত টাকা', 'SCHOOL_NAME' => 'প্রতিষ্ঠানের নাম'],
+            'default' => 'প্রিয় অভিভাবক, {NAME} এর {MONTHS} মাসের ট্রান্সপোর্ট ফি ৳{AMOUNT} ({PAYMENT_METHOD}) গৃহীত হয়েছে। বাকি: ৳{DUE_AMOUNT}। ধন্যবাদ - {SCHOOL_NAME}',
+            'placeholders' => [
+                'NAME'           => 'শিক্ষার্থীর নাম',
+                'AMOUNT'         => 'গৃহীত টাকা',
+                'MONTHS'         => 'মাস (যেমন: Jan 2026)',
+                'DUE_AMOUNT'     => 'বাকি বকেয়া',
+                'PAYMENT_METHOD' => 'পেমেন্ট মাধ্যম (Cash/bKash/Nagad/Bank)',
+                'ROUTE'          => 'রুটের নাম',
+                'INVOICE_NO'     => 'ইনভয়েস নম্বর',
+                'SCHOOL_NAME'    => 'প্রতিষ্ঠানের নাম',
+            ],
             'legacy' => null, 'toggle' => null, 'wired' => true,
         ],
         'inventory_sale' => [
@@ -168,6 +192,12 @@ function sms_templates_ensure(PDO $pdo): void
         return;
     }
     try {
+        if ($pdo->query("SHOW TABLES LIKE 'sms_templates'")->fetchColumn()) {
+            return;
+        }
+        if ($pdo->inTransaction()) {
+            return;
+        }
         $pdo->exec(
             "CREATE TABLE IF NOT EXISTS sms_templates (
                 event_key VARCHAR(60) NOT NULL PRIMARY KEY,
@@ -205,10 +235,18 @@ function sms_templates_load_all(PDO $pdo): array
         foreach ($pdo->query("SELECT event_key, content, is_enabled FROM sms_templates")->fetchAll() as $r) { $new_rows[$r['event_key']] = $r; }
     } catch (Throwable $e) {}
 
+    $legacy_fee_defaults = [
+        'Dear Parent, Tk {AMOUNT} collected for {FIRST_NAME} {LAST_NAME} ({FEES_TYPE}). Receipt: {RECEIPT_LINK}',
+        'Dear Parent, TK {AMOUNT} for {FEES_TYPE} is collected for {FIRST_NAME} {LAST_NAME} from {SCHOOL_NAME}.',
+    ];
+
     $out = [];
     foreach ($reg as $key => $def) {
         if ($def['legacy'] !== null) {
             $content = trim((string) ($legacy_row[$def['legacy']] ?? ''));
+            if ($key === 'fee_collection' && in_array($content, $legacy_fee_defaults, true)) {
+                $content = '';
+            }
             $enabled = $def['toggle'] !== null ? ((int) ($legacy_row[$def['toggle']] ?? 0) === 1) : true;
         } else {
             $content = trim((string) ($new_rows[$key]['content'] ?? ''));

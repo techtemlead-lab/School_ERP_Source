@@ -481,6 +481,7 @@ function demo_run_helper_ensures(PDO $pdo): void
         ['config/report_card_helpers.php', 'rc_tiebreaker_ensure_table'],
         ['config/report_card_helpers.php', 'rc_pct_ensure_tables'],
         ['config/report_card_helpers.php', 'rc_lock_ensure_tables'],
+        ['config/report_card_helpers.php', 'rc_ensure_assign_pass_mark_column'],
         ['config/sms.php', 'sms_ensure_schema'],
     ];
     foreach ($calls as [$rel, $fn]) {

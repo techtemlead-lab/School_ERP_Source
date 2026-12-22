@@ -24,6 +24,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
 <div class="sidebar" id="sidebar">
     <div class="sidebar-brand d-flex align-items-center justify-content-between px-3">
         <div class="d-flex align-items-center gap-2">
+            <img src="../assets/erp-mark.svg" alt="School ERP" style="width:28px;height:28px;flex-shrink:0;">
             <span class="brand-text fw-bold fs-5 text-white">School ERP</span>
         </div>
         <i class="fa-solid fa-bars fs-5 sidebar-toggle-btn text-white" id="toggleSidebar" style="cursor: pointer;"></i>
@@ -295,81 +296,141 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
         </li>
         <?php endif; // perm: hr ?>
 
-        <?php if (sb_mod_ok($pdo, $__perm_tree, 'result')): ?>
-        <!-- Result Module -->
+        <?php if (sb_mod_ok($pdo, $__perm_tree, 'exam')): ?>
+        <!-- Exam Module -->
         <li class="has-submenu">
-            <a href="#" data-bs-toggle="collapse" data-bs-target="#resultModuleSubmenu" aria-expanded="false" title="Result Module">
+            <a href="#" data-bs-toggle="collapse" data-bs-target="#examModuleSubmenu" aria-expanded="false" title="Exam Module">
                 <span class="d-flex align-items-center gap-2">
-                    <i class="fa-solid fa-award menu-icon"></i> 
-                    <span class="menu-text">Result Module</span>
-                </span> 
+                    <i class="fa-solid fa-file-pen menu-icon"></i>
+                    <span class="menu-text">Exam Module</span>
+                </span>
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
-            <ul class="collapse submenu" id="resultModuleSubmenu">
-                <?php if (sb_any_ok($pdo, ['result_settings', 'result_grade_points', 'result_exam_terms', 'result_term_settings', 'result_exam_parts', 'result_lock_control', 'result_assign_exams', 'result_formative_settings', 'result_assign_subject_teacher', 'result_working_days'])): ?>
+            <ul class="collapse submenu" id="examModuleSubmenu">
+                <?php if (sb_any_ok($pdo, ['exam_master_settings', 'exam_models', 'result_exam_terms', 'result_exam_parts', 'result_assign_exams', 'result_assign_subject_teacher', 'result_working_days'])): ?>
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#examSettingsSubmenu" aria-expanded="false" title="Exam Settings">
                         <span>Exam Settings</span>
                         <i class="fa-solid fa-angles-down small"></i>
                     </a>
                     <ul class="collapse submenu submenu-nested" id="examSettingsSubmenu">
-                        <?php if (sb_page_ok($pdo, 'result_settings')): ?><li><a href="index.php?page=result_settings">Master Settings</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'result_grade_points')): ?><li><a href="index.php?page=result_grade_points">Grade Points</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'exam_master_settings')): ?><li><a href="index.php?page=exam_master_settings">Exam Master Settings</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'exam_models')): ?><li><a href="index.php?page=exam_models">Exam Models</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_exam_terms')): ?><li><a href="index.php?page=result_exam_terms">Exam Terms</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'result_term_settings')): ?><li><a href="index.php?page=result_term_settings">Term Publish Settings</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_exam_parts')): ?><li><a href="index.php?page=result_exam_parts">Exam Parts</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'result_lock_control')): ?><li><a href="index.php?page=result_lock_control">Result Lock/Unlock</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_assign_exams')): ?><li><a href="index.php?page=result_assign_exams">Assign Exams</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'result_formative_settings')): ?><li><a href="index.php?page=result_formative_settings">Formative / Class Test</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_assign_subject_teacher')): ?><li><a href="index.php?page=result_assign_subject_teacher">Assign Subject to Teacher</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_working_days')): ?><li><a href="index.php?page=result_working_days">Working Days</a></li><?php endif; ?>
                     </ul>
                 </li>
                 <?php endif; ?>
-                <?php if (sb_any_ok($pdo, ['result_exam_routine', 'result_exam_eligibility', 'result_attendance_subject', 'result_attendance_exam', 'result_exam_seat_plan', 'result_marks_entry_subject', 'result_formative_entry', 'result_formative_report', 'result_marks_entry_exam', 'result_exam_fee_settings', 'result_exam_fee_collection'])): ?>
+                <?php if (sb_any_ok($pdo, ['result_exam_routine', 'exam_duty_plan', 'result_exam_eligibility', 'result_exam_seat_plan', 'result_attendance_subject', 'result_attendance_exam', 'result_exam_fee_settings', 'result_exam_fee_collection'])): ?>
                 <li class="has-submenu">
-                    <a href="#" data-bs-toggle="collapse" data-bs-target="#examProcedureSubmenu" aria-expanded="false" title="Exam Procedure">
-                        <span>Exam Procedure</span>
+                    <a href="#" data-bs-toggle="collapse" data-bs-target="#examProcedureSubmenu" aria-expanded="false" title="Exam Operations &amp; Fees">
+                        <span>Exam Operations &amp; Fees</span>
                         <i class="fa-solid fa-angles-down small"></i>
                     </a>
                     <ul class="collapse submenu submenu-nested" id="examProcedureSubmenu">
-                        <?php if (sb_page_ok($pdo, 'result_exam_routine')): ?><li><a href="index.php?page=result_exam_routine">Exam Routine</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_exam_routine')): ?><li><a href="index.php?page=result_exam_routine">Exam Routine (Student)</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'exam_duty_plan')): ?><li><a href="index.php?page=exam_duty_plan">Teacher Routine &amp; Duty Plan</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_exam_eligibility')): ?><li><a href="index.php?page=result_exam_eligibility">Exam Eligibility</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_exam_seat_plan')): ?><li><a href="index.php?page=result_exam_seat_plan">Exam Seat Plan</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_attendance_subject')): ?><li><a href="index.php?page=result_attendance_subject">Attendance (Subject)</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_attendance_exam')): ?><li><a href="index.php?page=result_attendance_exam">Attendance (Exam)</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'result_exam_seat_plan')): ?><li><a href="index.php?page=result_exam_seat_plan">Exam Seat Plan</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'result_marks_entry_subject')): ?><li><a href="index.php?page=result_marks_entry_subject">Marks Entry (Subject)</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'result_formative_entry')): ?><li><a href="index.php?page=result_formative_entry">Formative / Class Test Entry</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'result_formative_report')): ?><li><a href="index.php?page=result_formative_report">Formative / Class Test Report</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'result_marks_entry_exam')): ?><li><a href="index.php?page=result_marks_entry_exam">Marks Entry (Exam)</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_exam_fee_settings')): ?><li><a href="index.php?page=result_exam_fee_settings">Exam Fee Gateway Settings</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_exam_fee_collection')): ?><li><a href="index.php?page=result_exam_fee_collection">Exam Fee Online Payments</a></li><?php endif; ?>
                     </ul>
                 </li>
                 <?php endif; ?>
-                <?php if (sb_any_ok($pdo, ['result_download_admit_card', 'result_admit_card_customize', 'result_attendance_blank_sheet', 'result_marks_entry_blank_sheet', 'result_tabulation_sheet', 'result_students_merit_list', 'result_students_report_card', 'result_final_aggregated_result', 'result_summary_report', 'result_subject_analysis', 'result_student_progress', 'result_section_comparison', 'result_performer_alert', 'result_marks_pending', 'result_bulk_pdf_export', 'result_multiyear_cgpa'])): ?>
+                <?php if (sb_any_ok($pdo, ['result_admit_card_customize', 'result_download_admit_card', 'result_attendance_blank_sheet', 'result_marks_entry_blank_sheet'])): ?>
                 <li class="has-submenu">
-                    <a href="#" data-bs-toggle="collapse" data-bs-target="#resultReportsSubmenu" aria-expanded="false" title="Result Reports">
-                        <span>Result Reports</span>
+                    <a href="#" data-bs-toggle="collapse" data-bs-target="#examDocumentsSubmenu" aria-expanded="false" title="Exam Documents &amp; Blank Sheets">
+                        <span>Exam Documents &amp; Blank Sheets</span>
                         <i class="fa-solid fa-angles-down small"></i>
                     </a>
-                    <ul class="collapse submenu submenu-nested" id="resultReportsSubmenu">
-                        <?php if (sb_page_ok($pdo, 'result_download_admit_card')): ?><li><a href="index.php?page=result_download_admit_card">Download Admit Card</a></li><?php endif; ?>
+                    <ul class="collapse submenu submenu-nested" id="examDocumentsSubmenu">
                         <?php if (sb_page_ok($pdo, 'result_admit_card_customize')): ?><li><a href="index.php?page=result_admit_card_customize">Customize Admit Card</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_download_admit_card')): ?><li><a href="index.php?page=result_download_admit_card">Download Admit Card</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_attendance_blank_sheet')): ?><li><a href="index.php?page=result_attendance_blank_sheet">Attendance Blank Sheet</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_marks_entry_blank_sheet')): ?><li><a href="index.php?page=result_marks_entry_blank_sheet">Marks Entry Blank Sheet</a></li><?php endif; ?>
+                    </ul>
+                </li>
+                <?php endif; ?>
+            </ul>
+        </li>
+        <?php endif; // perm: exam ?>
+
+        <?php if (sb_mod_ok($pdo, $__perm_tree, 'result')): ?>
+        <!-- Result Module -->
+        <li class="has-submenu">
+            <a href="#" data-bs-toggle="collapse" data-bs-target="#resultModuleSubmenu" aria-expanded="false" title="Result Module">
+                <span class="d-flex align-items-center gap-2">
+                    <i class="fa-solid fa-award menu-icon"></i>
+                    <span class="menu-text">Result Module</span>
+                </span>
+                <i class="fa-solid fa-chevron-down small menu-text"></i>
+            </a>
+            <ul class="collapse submenu" id="resultModuleSubmenu">
+                <?php if (sb_any_ok($pdo, ['result_settings', 'result_custom_model', 'result_grade_points', 'result_formative_settings', 'result_term_settings', 'result_lock_control'])): ?>
+                <li class="has-submenu">
+                    <a href="#" data-bs-toggle="collapse" data-bs-target="#resultSettingsSubmenu" aria-expanded="false" title="Result Settings">
+                        <span>Result Settings</span>
+                        <i class="fa-solid fa-angles-down small"></i>
+                    </a>
+                    <ul class="collapse submenu submenu-nested" id="resultSettingsSubmenu">
+                        <?php if (sb_page_ok($pdo, 'result_settings')): ?><li><a href="index.php?page=result_settings">Result Master Settings</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_custom_model')): ?><li><a href="index.php?page=result_custom_model">Custom Model Builder</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_grade_points')): ?><li><a href="index.php?page=result_grade_points">Grade Points</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_formative_settings')): ?><li><a href="index.php?page=result_formative_settings">Formative / Class Test</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_term_settings')): ?><li><a href="index.php?page=result_term_settings">Term Publish Settings</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_lock_control')): ?><li><a href="index.php?page=result_lock_control">Result Lock/Unlock</a></li><?php endif; ?>
+                    </ul>
+                </li>
+                <?php endif; ?>
+                <?php if (sb_any_ok($pdo, ['result_marks_entry_subject', 'result_marks_entry_exam', 'result_view_marks', 'result_formative_entry', 'result_formative_report', 'result_marks_pending'])): ?>
+                <li class="has-submenu">
+                    <a href="#" data-bs-toggle="collapse" data-bs-target="#resultMarksEntrySubmenu" aria-expanded="false" title="Marks Entry">
+                        <span>Marks Entry</span>
+                        <i class="fa-solid fa-angles-down small"></i>
+                    </a>
+                    <ul class="collapse submenu submenu-nested" id="resultMarksEntrySubmenu">
+                        <?php if (sb_page_ok($pdo, 'result_marks_entry_subject')): ?><li><a href="index.php?page=result_marks_entry_subject">Marks Entry (Subject)</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_marks_entry_exam')): ?><li><a href="index.php?page=result_marks_entry_exam">Marks Entry (Exam)</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_view_marks')): ?><li><a href="index.php?page=result_view_marks">View Marks</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_formative_entry')): ?><li><a href="index.php?page=result_formative_entry">Formative / Class Test Entry</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_formative_report')): ?><li><a href="index.php?page=result_formative_report">Formative / Class Test Report</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_marks_pending')): ?><li><a href="index.php?page=result_marks_pending">Marks Entry Pending Status</a></li><?php endif; ?>
+                    </ul>
+                </li>
+                <?php endif; ?>
+                <?php if (sb_any_ok($pdo, ['result_tabulation_sheet', 'result_students_merit_list', 'result_students_report_card', 'result_final_aggregated_result', 'result_bulk_pdf_export', 'result_multiyear_cgpa'])): ?>
+                <li class="has-submenu">
+                    <a href="#" data-bs-toggle="collapse" data-bs-target="#resultSheetsSubmenu" aria-expanded="false" title="Result Sheets &amp; Print">
+                        <span>Result Sheets &amp; Print</span>
+                        <i class="fa-solid fa-angles-down small"></i>
+                    </a>
+                    <ul class="collapse submenu submenu-nested" id="resultSheetsSubmenu">
                         <?php if (sb_page_ok($pdo, 'result_tabulation_sheet')): ?><li><a href="index.php?page=result_tabulation_sheet">Tabulation Sheet</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_students_merit_list')): ?><li><a href="index.php?page=result_students_merit_list">Students Merit List</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_students_report_card')): ?><li><a href="index.php?page=result_students_report_card">Students Report Card</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_final_aggregated_result')): ?><li><a href="index.php?page=result_final_aggregated_result">Final Aggregated Result</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_bulk_pdf_export')): ?><li><a href="index.php?page=result_bulk_pdf_export">Bulk Result PDF Export</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'result_multiyear_cgpa')): ?><li><a href="index.php?page=result_multiyear_cgpa">Multi-Year CGPA</a></li><?php endif; ?>
+                    </ul>
+                </li>
+                <?php endif; ?>
+                <?php if (sb_any_ok($pdo, ['result_summary_report', 'result_subject_analysis', 'result_student_progress', 'result_section_comparison', 'result_performer_alert'])): ?>
+                <li class="has-submenu">
+                    <a href="#" data-bs-toggle="collapse" data-bs-target="#resultAnalyticsSubmenu" aria-expanded="false" title="Result Analytics">
+                        <span>Result Analytics</span>
+                        <i class="fa-solid fa-angles-down small"></i>
+                    </a>
+                    <ul class="collapse submenu submenu-nested" id="resultAnalyticsSubmenu">
                         <?php if (sb_page_ok($pdo, 'result_summary_report')): ?><li><a href="index.php?page=result_summary_report">Result Summary (Class &amp; Gender)</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_subject_analysis')): ?><li><a href="index.php?page=result_subject_analysis">Subject-wise Analysis</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_student_progress')): ?><li><a href="index.php?page=result_student_progress">Student Progress Tracking</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_section_comparison')): ?><li><a href="index.php?page=result_section_comparison">Class/Section Comparison</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'result_performer_alert')): ?><li><a href="index.php?page=result_performer_alert">Top/Bottom Performer Alert</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'result_marks_pending')): ?><li><a href="index.php?page=result_marks_pending">Marks Entry Pending Status</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'result_bulk_pdf_export')): ?><li><a href="index.php?page=result_bulk_pdf_export">Bulk Result PDF Export</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'result_multiyear_cgpa')): ?><li><a href="index.php?page=result_multiyear_cgpa">Multi-Year CGPA</a></li><?php endif; ?>
                     </ul>
                 </li>
                 <?php endif; ?>
@@ -422,7 +483,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                     </ul>
                 </li>
                 <?php endif; ?>
-                <?php if (sb_any_ok($pdo, ['finance_daily_collection', 'finance_report_fees_collection', 'finance_students_dues', 'finance_students_ledger', 'finance_report_students_waiver', 'finance_accounts_ledger', 'finance_trial_balance', 'finance_cash_book', 'finance_bank_book', 'finance_balance_sheet', 'finance_payable_receivable'])): ?>
+                <?php if (sb_any_ok($pdo, ['finance_daily_collection', 'finance_report_fees_collection', 'finance_income_expense_report', 'finance_students_dues', 'finance_students_ledger', 'finance_report_students_waiver', 'finance_accounts_ledger', 'finance_trial_balance', 'finance_cash_book', 'finance_bank_book', 'finance_balance_sheet', 'finance_payable_receivable'])): ?>
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#financeReportsSubmenu" aria-expanded="false" title="Finance Reports">
                         <span>Finance Reports</span>
@@ -431,6 +492,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                     <ul class="collapse submenu submenu-nested" id="financeReportsSubmenu">
                         <?php if (sb_page_ok($pdo, 'finance_daily_collection')): ?><li><a href="index.php?page=finance_daily_collection">Daily Collection</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'finance_report_fees_collection')): ?><li><a href="index.php?page=finance_report_fees_collection">Fees Collection</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'finance_income_expense_report')): ?><li><a href="index.php?page=finance_income_expense_report">Income &amp; Expense (Annual)</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'finance_students_dues')): ?><li><a href="index.php?page=finance_students_dues">Students Dues</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'finance_students_ledger')): ?><li><a href="index.php?page=finance_students_ledger">Students Ledger</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'finance_report_students_waiver')): ?><li><a href="index.php?page=finance_report_students_waiver">Students Waiver</a></li><?php endif; ?>
@@ -562,6 +624,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                 <li class="px-3 py-1 text-white-50" style="font-size:10.5px;letter-spacing:.4px;">Template: <strong><?php echo htmlspecialchars($sb_active_theme, ENT_QUOTES, 'UTF-8'); ?></strong></li>
                 <?php if (sb_page_ok($pdo, 'website_settings')): ?>
                     <li><a href="index.php?page=website_settings">Template, Theme Baker &amp; Avatars</a></li>
+                    <li><a href="index.php?page=website_directory">Teachers &amp; Staff Categories</a></li>
                 <?php endif; ?>
                 <?php if ($sb_notice_hub): ?>
                     <li><a href="index.php?page=<?php echo $sb_notice_hub; ?>">Notices<?php echo wt_template_has($sb_active_theme, 'sliders') ? ', Sliders' : ''; ?><?php echo wt_template_has($sb_active_theme, 'gallery') ? ' &amp; Gallery' : ''; ?></a></li>
@@ -729,11 +792,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
         </li>
         <?php endif; // perm: inventory ?>
 
-        <?php
-            $sb_canteen_sell = !empty($_SESSION['is_super_admin']) || in_array($_SESSION['user_role'] ?? '', ['Admin', 'Canteen Staff'], true);
-            $sb_canteen_mgr  = !empty($_SESSION['is_super_admin']) || ($_SESSION['user_role'] ?? '') === 'Admin';
-        ?>
-        <?php if ($sb_canteen_sell && sb_mod_ok($pdo, $__perm_tree, 'canteen')): ?>
+        <?php if (sb_mod_ok($pdo, $__perm_tree, 'canteen')): ?>
         <!-- Canteen Module -->
         <li class="has-submenu">
             <a href="#" data-bs-toggle="collapse" data-bs-target="#canteenModuleSubmenu" aria-expanded="false" title="Canteen Module">
@@ -746,18 +805,63 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
             <ul class="collapse submenu" id="canteenModuleSubmenu">
                 <?php if (sb_page_ok($pdo, 'canteen_pos')): ?><li><a href="index.php?page=canteen_pos">Sales (POS)</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'canteen_due')): ?><li><a href="index.php?page=canteen_due">Due Collection</a></li><?php endif; ?>
-                <?php if ($sb_canteen_mgr): ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_menu')): ?><li><a href="index.php?page=canteen_menu">Items</a></li><?php endif; ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_raw_materials')): ?><li><a href="index.php?page=canteen_raw_materials">Raw Materials</a></li><?php endif; ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_purchase')): ?><li><a href="index.php?page=canteen_purchase">Purchase</a></li><?php endif; ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_supplier')): ?><li><a href="index.php?page=canteen_supplier">Supplier Payment</a></li><?php endif; ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_stock_adjustment')): ?><li><a href="index.php?page=canteen_stock_adjustment">Stock Adjustment</a></li><?php endif; ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_reports')): ?><li><a href="index.php?page=canteen_reports">Reports</a></li><?php endif; ?>
-                    <?php if (sb_page_ok($pdo, 'canteen_settings')): ?><li><a href="index.php?page=canteen_settings">Settings</a></li><?php endif; ?>
-                <?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_menu')): ?><li><a href="index.php?page=canteen_menu">Items</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_raw_materials')): ?><li><a href="index.php?page=canteen_raw_materials">Raw Materials</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_purchase')): ?><li><a href="index.php?page=canteen_purchase">Purchase</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_supplier')): ?><li><a href="index.php?page=canteen_supplier">Supplier Payment</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_stock_adjustment')): ?><li><a href="index.php?page=canteen_stock_adjustment">Stock Adjustment</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_reports')): ?><li><a href="index.php?page=canteen_reports">Reports</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'canteen_settings')): ?><li><a href="index.php?page=canteen_settings">Settings</a></li><?php endif; ?>
             </ul>
         </li>
         <?php endif; // perm: canteen ?>
+
+        <?php if (sb_mod_ok($pdo, $__perm_tree, 'assets')): ?>
+        <!-- Asset Management -->
+        <li class="has-submenu">
+            <a href="#" data-bs-toggle="collapse" data-bs-target="#assetManagementSubmenu" aria-expanded="false" title="Asset Management">
+                <span class="d-flex align-items-center gap-2">
+                    <i class="fa-solid fa-boxes-stacked menu-icon"></i>
+                    <span class="menu-text">Asset Management</span>
+                </span>
+                <i class="fa-solid fa-chevron-down small menu-text"></i>
+            </a>
+            <ul class="collapse submenu" id="assetManagementSubmenu">
+                <?php if (sb_page_ok($pdo, 'asset_dashboard')): ?><li><a href="index.php?page=asset_dashboard">Overview &amp; Analytics</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_campus')): ?><li><a href="index.php?page=asset_campus">Campus, Land &amp; Rent</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_rooms')): ?><li><a href="index.php?page=asset_rooms">Classrooms &amp; Rooms</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_items')): ?><li><a href="index.php?page=asset_items">Asset Register</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_transfers')): ?><li><a href="index.php?page=asset_transfers">Custody &amp; Transfers</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_maintenance')): ?><li><a href="index.php?page=asset_maintenance">Maintenance &amp; Disposal</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_audit')): ?><li><a href="index.php?page=asset_audit">Audit &amp; QR Tags</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'asset_categories')): ?><li><a href="index.php?page=asset_categories">Asset Categories</a></li><?php endif; ?>
+            </ul>
+        </li>
+        <?php endif; // perm: assets ?>
+
+        <?php if (sb_mod_ok($pdo, $__perm_tree, 'hostel')): ?>
+        <!-- Hostel Management -->
+        <li class="has-submenu">
+            <a href="#" data-bs-toggle="collapse" data-bs-target="#hostelManagementSubmenu" aria-expanded="false" title="Hostel Management">
+                <span class="d-flex align-items-center gap-2">
+                    <i class="fa-solid fa-bed menu-icon"></i>
+                    <span class="menu-text">Hostel Management</span>
+                </span>
+                <i class="fa-solid fa-chevron-down small menu-text"></i>
+            </a>
+            <ul class="collapse submenu" id="hostelManagementSubmenu">
+                <?php if (sb_page_ok($pdo, 'hostel_dashboard')): ?><li><a href="index.php?page=hostel_dashboard">Overview &amp; Occupancy</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_rooms')): ?><li><a href="index.php?page=hostel_rooms">Buildings &amp; Rooms</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_allocations')): ?><li><a href="index.php?page=hostel_allocations">Resident Allocation</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_staff')): ?><li><a href="index.php?page=hostel_staff">Staff &amp; Wardens</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_mess')): ?><li><a href="index.php?page=hostel_mess">Mess &amp; Meal Plans</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_gatepass')): ?><li><a href="index.php?page=hostel_gatepass">Gate Pass &amp; Visitors</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_attendance')): ?><li><a href="index.php?page=hostel_attendance">Night Roll Call</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_fees')): ?><li><a href="index.php?page=hostel_fees">Hostel Fees &amp; Billing</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'hostel_accounts')): ?><li><a href="index.php?page=hostel_accounts">Expenses &amp; Accounts</a></li><?php endif; ?>
+            </ul>
+        </li>
+        <?php endif; // perm: hostel ?>
 
         <!-- User Management -->
         <?php

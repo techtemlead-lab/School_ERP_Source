@@ -153,7 +153,7 @@ function dac_render_routine_block_alert(string $cls_name, string $trm_name, stri
     if ($scope !== '') {
         echo '<strong>' . dacv($scope) . '</strong>-এর জন্য ';
     }
-    echo '<strong>Result Module &gt; Exam Procedure &gt; Exam Routine</strong> মডিউলে এখনো কোনো Exam Routine যোগ করা হয়নি। অ্যাডমিট কার্ড জেনারেট করতে চাইলে ওখানে গিয়ে আগে এই শ্রেণি/পরীক্ষার Exam Routine যোগ করে আসুন, অথবা Customize Admit Card সেটিংস থেকে <strong>Exam Routine</strong> অপশনটি অফ (OFF) করে দিন।</div>'
+    echo '<strong>Exam Module &gt; Exam Operations &amp; Fees &gt; Exam Routine</strong> মডিউলে এখনো কোনো Exam Routine যোগ করা হয়নি। অ্যাডমিট কার্ড জেনারেট করতে চাইলে ওখানে গিয়ে আগে এই শ্রেণি/পরীক্ষার Exam Routine যোগ করে আসুন, অথবা Customize Admit Card সেটিংস থেকে <strong>Exam Routine</strong> অপশনটি অফ (OFF) করে দিন।</div>'
        . '<div class="d-flex gap-2 flex-wrap">';
     if ($can_routine) {
         echo '<a href="' . dacv($routine_url) . '" class="btn btn-sm btn-primary fw-semibold"><i class="fa-solid fa-calendar-plus me-1"></i> Exam Routine যোগ করুন</a>';
@@ -251,7 +251,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_admit_cards'
     $post_preset = ac_normalize_layout_key((string) ($post_ac_settings['default_layout'] ?? '1full_modern'), (string) ($post_ac_settings['full_template'] ?? 'modern'));
     $routine_required = ($post_type === 'general')
         && !empty($post_ac_settings['show_routine'])
-        && ($post_preset === '1full_modern');
+        && in_array($post_preset, ['1full_modern', 'modern_emerald_detailed'], true);
 
     if ($routine_required && !dac_fetch_routine_rows($pdo, $post_g)) {
         unset($_SESSION['dac_generate']);
@@ -435,7 +435,7 @@ $all_students = $rdac_stmt->fetchAll();
 
     $routine_required = ($admit_type === 'general')
         && !empty($ac_settings['show_routine'])
-        && ($dac_layout['preset'] === '1full_modern');
+        && in_array($dac_layout['preset'], ['1full_modern', 'modern_emerald_detailed'], true);
     $output_routine_blocked = $routine_required && !$all_routine_rows;
 
     $admit_year = date('Y');

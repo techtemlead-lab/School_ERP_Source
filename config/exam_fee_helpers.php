@@ -181,27 +181,31 @@ if (!function_exists('ef_post_to_finance')) {
     function ef_post_to_finance(PDO $pdo, array $claim, string $payment_method): int
     {
         require_once __DIR__ . '/branch_scope.php';
-        branch_ensure_column($pdo, 'finance_fee_collections');
+        require_once __DIR__ . '/fee_collection_sms.php';
 
-        $pdo->exec(
-            "CREATE TABLE IF NOT EXISTS finance_fee_collections (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                student_id INT NOT NULL,
-                session_id INT NOT NULL,
-                period_type ENUM('Admission','Monthly') NOT NULL,
-                month TINYINT NOT NULL DEFAULT 0,
-                ac_head_id INT NULL,
-                amount DECIMAL(10,2) NOT NULL DEFAULT 0,
-                payment_method VARCHAR(30) NOT NULL DEFAULT 'Cash',
-                trx_id VARCHAR(100) NULL,
-                folio_no VARCHAR(50) NULL,
-                receipt_no VARCHAR(50) NULL,
-                collected_by VARCHAR(100) NULL,
-                collected_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                status VARCHAR(20) NOT NULL DEFAULT 'Paid',
-                KEY idx_lookup (student_id, session_id, period_type, month)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
+        if (!$pdo->query("SHOW TABLES LIKE 'finance_fee_collections'")->fetchColumn() && !$pdo->inTransaction()) {
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS finance_fee_collections (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    student_id INT NOT NULL,
+                    session_id INT NOT NULL,
+                    period_type ENUM('Admission','Monthly') NOT NULL,
+                    month TINYINT NOT NULL DEFAULT 0,
+                    ac_head_id INT NULL,
+                    amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                    payment_method VARCHAR(30) NOT NULL DEFAULT 'Cash',
+                    trx_id VARCHAR(100) NULL,
+                    folio_no VARCHAR(50) NULL,
+                    receipt_no VARCHAR(50) NULL,
+                    collected_by VARCHAR(100) NULL,
+                    collected_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    status VARCHAR(20) NOT NULL DEFAULT 'Paid',
+                    KEY idx_lookup (student_id, session_id, period_type, month)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+        }
+        branch_ensure_column($pdo, 'finance_fee_collections');
+        fc_ensure_receipt_token_column($pdo);
 
         $trx_id = trim((string) ($claim['trx_id'] ?? ''));
         if ($trx_id !== '') {
@@ -216,31 +220,73 @@ if (!function_exists('ef_post_to_finance')) {
             }
         }
 
-        $b_stmt = $pdo->prepare("SELECT branch_id FROM students WHERE id = ? LIMIT 1");
+        $b_stmt = $pdo->prepare("SELECT branch_id, class_id FROM students WHERE id = ? LIMIT 1");
         $b_stmt->execute([$claim['student_id']]);
-        $bid = $b_stmt->fetchColumn();
-        $branch_id = ($bid !== false && $bid !== null) ? (int) $bid : null;
+        $stu_meta = $b_stmt->fetch();
+        $branch_id = ($stu_meta && $stu_meta['branch_id'] !== null) ? (int) $stu_meta['branch_id'] : null;
+        $stu_class_id = $stu_meta ? (int) ($stu_meta['class_id'] ?? 0) : 0;
+
+        $term_name = '';
+        if (!empty($claim['term_id'])) {
+            $ts = $pdo->prepare("SELECT term_name FROM exam_terms WHERE id = ? LIMIT 1");
+            $ts->execute([(int) $claim['term_id']]);
+            $term_name = trim((string) ($ts->fetchColumn() ?: ''));
+        }
+        $head_name = '';
+        if (!empty($claim['ac_head_id'])) {
+            $hs = $pdo->prepare("SELECT ac_head FROM finance_account_heads WHERE id = ? LIMIT 1");
+            $hs->execute([(int) $claim['ac_head_id']]);
+            $head_name = trim((string) ($hs->fetchColumn() ?: ''));
+        }
+        if ($head_name === '') { $head_name = 'Exam Fee'; }
 
         $folio_no = 'EXM' . date('ymd') . strtoupper(bin2hex(random_bytes(3)));
+        $receipt_token = fc_new_receipt_token();
         $ownTx = !$pdo->inTransaction();
         if ($ownTx) {
             $pdo->beginTransaction();
         }
         try {
             $ins = $pdo->prepare(
-                "INSERT INTO finance_fee_collections (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, collected_by, status)
-                 VALUES (?, ?, ?, 'Monthly', ?, ?, ?, ?, ?, ?, ?, 'Paid')"
+                "INSERT INTO finance_fee_collections (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, receipt_token, collected_by, status)
+                 VALUES (?, ?, ?, 'Monthly', ?, ?, ?, ?, ?, ?, ?, ?, 'Paid')"
             );
             $ins->execute([
                 $claim['student_id'], $claim['session_id'], $branch_id, $claim['month'], $claim['ac_head_id'],
-                $claim['amount'], $payment_method, $claim['trx_id'], $folio_no, $payment_method,
+                $claim['amount'], $payment_method, $claim['trx_id'], $folio_no, $receipt_token, $payment_method,
             ]);
             $new_id = (int) $pdo->lastInsertId();
             $pdo->prepare("UPDATE finance_fee_collections SET receipt_no = ? WHERE id = ?")
                 ->execute(['RC' . date('ym') . '-' . str_pad((string) $new_id, 5, '0', STR_PAD_LEFT), $new_id]);
+
+            $due_after = 0.0;
+            try {
+                if (!empty($claim['ac_head_id']) && !empty($claim['month']) && $stu_class_id > 0) {
+                    require_once __DIR__ . '/../admin/finance_due_report_common.php';
+                    $head_row = [['id' => (int) $claim['ac_head_id'], 'ac_code' => '', 'ac_head' => $head_name]];
+                    $d_items = dr_resolve_period($pdo, (int) $claim['student_id'], (int) $claim['session_id'], $stu_class_id, (int) $claim['month'], $head_row);
+                    if ($d_items) {
+                        $due_after = max(0.0, round((float) ($d_items[0]['dues'] ?? 0), 2));
+                    }
+                }
+            } catch (Throwable $e) {
+                $due_after = 0.0;
+            }
+
             if ($ownTx) {
                 $pdo->commit();
             }
+
+            $purpose = $term_name !== '' ? "Exam Fee - {$term_name}" : $head_name;
+            fc_send_receipt_sms($pdo, (int) $claim['student_id'], $folio_no, $receipt_token, (float) $claim['amount'], [$head_name], [
+                'PURPOSE'        => $purpose,
+                'EXAM_TERM'      => $term_name,
+                'MONTHS'         => $term_name,
+                'DUE_AMOUNT'     => $due_after,
+                'PAYMENT_METHOD' => $payment_method,
+                'DATE'           => date('d/m/Y'),
+            ]);
+
             return $new_id;
         } catch (Throwable $e) {
             if ($ownTx && $pdo->inTransaction()) {

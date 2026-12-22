@@ -22,13 +22,14 @@ $sp_nav = [
     'admit_card'     => ['icon' => 'fa-id-card-clip',         'label' => 'My Admit Card'],
     'report_card'    => ['icon' => 'fa-file-lines',           'label' => 'My Report Card'],
     'my_dues'        => ['icon' => 'fa-money-bill-wave',      'label' => 'My Dues (Monthly)'],
+    'my_hostel'      => ['icon' => 'fa-bed',                  'label' => 'My Hostel'],
     'scholarship_apply' => ['icon' => 'fa-hand-holding-dollar', 'label' => 'Scholarship Apply'],
 ];
 ?>
 <div class="sidebar" id="sidebar">
     <div class="sidebar-brand">
         <div class="d-flex align-items-center gap-2">
-            <i class="fa-solid fa-graduation-cap" style="color:#2dd4bf;font-size:20px;"></i>
+            <img src="../assets/erp-mark.svg" alt="School ERP" style="width:28px;height:28px;flex-shrink:0;">
             <span class="brand-text">Student Portal</span>
         </div>
     </div>

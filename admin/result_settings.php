@@ -6,6 +6,8 @@ unset($_SESSION['rs_err'], $_SESSION['rs_msg']);
 
 // শতকরা ওয়েট মডেল ও গড় মডেলের হেল্পার — ওয়েট/কাঠামো এখন Exam Terms পেজে (Main/Sub টার্ম) দেওয়া হয়
 require_once __DIR__ . '/../config/report_card_helpers.php';
+require_once __DIR__ . '/../config/result_separate_groups_helper.php';
+rsg_ensure_schema($pdo);
 
 // exam_terms টেবিল এখনো তৈরি না হয়ে থাকতে পারে (Result Module > Exam Settings > Exam Terms
 // পেজ কখনো ভিজিট না করা হলে) — এই পেজ নিচে exam_terms থেকে SELECT করে (Default Term বের
@@ -57,6 +59,8 @@ $pdo->exec(
         enable_merit_tiebreaker TINYINT(1) NOT NULL DEFAULT 1,
         aggregate_result_type VARCHAR(50) NOT NULL DEFAULT 'Terms Wise Percentage',
         report_card_template VARCHAR(50) NOT NULL DEFAULT 'Govt. / MPO',
+        report_card_columns_json TEXT NULL,
+        report_card_logo_position VARCHAR(20) NOT NULL DEFAULT 'left',
         left_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Teacher',
         middle_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Coordinator',
         right_signature VARCHAR(100) NOT NULL DEFAULT 'Signature of Headmaster',
@@ -70,6 +74,7 @@ $pdo->exec(
         remarks_progress_color VARCHAR(10) NOT NULL DEFAULT '#00B1E1',
         table_footer_color VARCHAR(10) NOT NULL DEFAULT '#00B1E1',
         fail_part_marks_color VARCHAR(10) NOT NULL DEFAULT '#ff0000',
+        show_powered_by TINYINT(1) NOT NULL DEFAULT 1,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
@@ -99,6 +104,7 @@ $toggle_fields = [
     'show_result_remarks', 'show_working_days_attend_absent', 'show_absent_count',
     'show_discipline_cleanliness', 'show_interpretation', 'show_total_subject_fail_count',
     'show_part_marks_calculation', 'calculate_merit_position_by_marks', 'enable_merit_tiebreaker',
+    'show_powered_by',
 ];
 $text_fields = [
     'left_signature', 'middle_signature', 'right_signature',
@@ -113,6 +119,7 @@ $pct_labels = [
     'Percentage Model 2' => 'মডেল ২ — মাসিক + টার্ম মিলিয়ে একটা রেজাল্ট, তারপর টার্মের ওয়েট',
     'Percentage Model 3' => 'মডেল ৩ — প্রতি টার্ম আলাদা রেজাল্ট (মাসিক + টার্ম), অন্য টার্মের সাথে যোগ হয় না',
     'Percentage Model 4' => 'মডেল ৪ — সব পরীক্ষার (সাময়িক ও মাসিক) আলাদা শতকরা মিলিয়ে ফাইনাল ফলাফল',
+    'Custom Model'       => 'কাস্টম মডেল — ক্লাস অনুযায়ী নিজের মতো পরীক্ষা, পার্ট ও % ওয়েট সাজান (Custom Builder)',
 ];
 $avg_labels = [
     'Average Model 1' => 'গড় মডেল — মাসিক + টার্ম নম্বরের গড় করে গ্রুপের রেজাল্ট, তারপর গ্রুপগুলোর গড় = ফাইনাল',
@@ -158,6 +165,15 @@ $pct_explain = [
         'formula' => 'ফাইনাল % = Σ (প্রতিটা পরীক্ষার % × তার ওয়েট) ÷ ১০০ (সাময়িক ও মাসিক সব মিলিয়ে)',
         'example' => 'সাময়িক ৭০/৬০/৭৫% (ওয়েট ১০/১০/৬৫), মাসিক ৮০/৯০/৭০% (ওয়েট ৫/৫/৫) → ৭ + ৬ + ৪৮.৭৫ + ৪ + ৪.৫ + ৩.৫ = ৭৩.৭৫%',
     ],
+    'Custom Model' => [
+        'how' => [
+            'Custom Model Builder পেজে গিয়ে Session ও একসাথে একাধিক Class (যেমন Play, Nursery, KG বা Class 1–5) সিলেক্ট করুন।',
+            'অন্য কোন পরীক্ষা (যেমন Monthly / Tutorial) কত শতাংশ (%) যুক্ত হবে এবং Formative Mark থাকবে কিনা ও কত শতাংশ (%) হবে তা ঠিক করুন।',
+            'প্রতিটি সাবজেক্টের Full Mark (50 / 100) ও পরীক্ষার পার্ট (Written / Oral / MCQ / Practical) বসিয়ে Save & Apply করলেই Exam Terms, Formative ও Assign Exams অটো সেট হয়ে যাবে।',
+        ],
+        'formula' => 'Main Exam % = 100% − (অন্যান্য পরীক্ষার % যোগফল) − Formative % (সকল ৫০ ও ১০০ মার্ক সাবজেক্টে অটো স্কেল)',
+        'example' => 'Monthly 10% + Formative 10% → Main Exam 80% (৫০-মার্কে ৫+৫+৪০ = ৫০; ১০০-মার্কে ১০+১০+৮০ = ১০০)',
+    ],
     'Average Model 1' => [
         'how' => [
             'Exam Terms পেজে Main টার্ম (১ম টার্ম, ২য় টার্ম, ফাইনাল) বানান — গড়ে যেগুলো ধরা হবে সেগুলোতে "Aggregated Result = YES" দিন।',
@@ -190,6 +206,8 @@ $font_sizes = [10, 11, 12, 13, 14, 15, 16, 18, 20];
 // -----------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['tb_action'])) {
     require_once __DIR__ . '/../config/report_card_helpers.php';
+require_once __DIR__ . '/../config/result_separate_groups_helper.php';
+rsg_ensure_schema($pdo);
     rc_tiebreaker_ensure_table($pdo);
     while (ob_get_level() > 0) { ob_end_clean(); } // admin/index.php আগেই HTML বাফার করে রাখে, সেটা ফেলে দিয়ে শুধু JSON
     header('Content-Type: application/json; charset=utf-8');
@@ -271,6 +289,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $set_parts = [];
         $params = [];
         foreach ($toggle_fields as $f) {
+            if ($f === 'show_powered_by' && !erp_branding_can_school_toggle('report_card')) {
+                continue;
+            }
             $set_parts[] = "$f = ?";
             $params[] = isset($_POST[$f]) && $_POST[$f] === '1' ? 1 : 0;
         }
@@ -285,14 +306,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $set_parts[] = "aggregate_result_type = ?"; $params[] = $aggregate_result_type;
         $set_parts[] = "report_card_template = ?";  $params[] = $report_card_template;
+        $logo_pos = in_array($_POST['report_card_logo_position'] ?? 'left', ['left', 'center', 'right'], true) ? $_POST['report_card_logo_position'] : 'left';
+        $set_parts[] = "report_card_logo_position = ?"; $params[] = $logo_pos;
         $set_parts[] = "body_font_style = ?";        $params[] = $body_font_style;
         $set_parts[] = "body_font_size = ?";         $params[] = $body_font_size;
+
+        if (isset($_POST['rc_cols_present']) && $_POST['rc_cols_present'] === '1') {
+            $cur_sid_post = (int) ($pdo->query("SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetchColumn() ?: 0);
+            $avail_cols_post = rc_available_result_columns($pdo, $cur_sid_post);
+            $norm_cols_post  = rc_normalize_selected_columns($_POST['report_card_columns'] ?? [], $avail_cols_post);
+            $set_parts[] = "report_card_columns_json = ?";
+            $params[]    = json_encode($norm_cols_post, JSON_UNESCAPED_UNICODE);
+        }
 
         $sql = "UPDATE exam_result_settings SET " . implode(', ', $set_parts) . " WHERE id = 1";
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         sec_log_activity($pdo, 'Result', 'Update', 'Result Master Setting আপডেট করা হয়েছে');
         $_SESSION['rs_msg'] = 'Master Setting সফলভাবে সেভ হয়েছে!';
+    } elseif (isset($_POST['save_sep_group'])) {
+        $sg_id   = (int) ($_POST['sg_id'] ?? 0);
+        $sg_name = mb_substr(trim((string) ($_POST['sg_name'] ?? '')), 0, 120);
+        $sg_cls  = (int) ($_POST['sg_class_id'] ?? 0);
+        $sg_ord  = max(1, (int) ($_POST['sg_sort_order'] ?? 1));
+        $sg_st   = (($_POST['sg_status'] ?? 'Active') === 'Inactive') ? 'Inactive' : 'Active';
+        $sg_subs = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['sg_subject_ids'] ?? [])), static fn($v) => $v > 0)));
+        if ($sg_name === '' || !$sg_subs) {
+            $_SESSION['rs_err'] = 'Group Name এবং কমপক্ষে ১টি Subject নির্বাচন করুন।';
+        } else {
+            $sg_json = json_encode($sg_subs, JSON_UNESCAPED_UNICODE);
+            $cur_sid_sg = (int) ($pdo->query("SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetchColumn() ?: 0);
+            if ($sg_id > 0) {
+                $pdo->prepare("UPDATE result_separate_groups SET class_id=?, group_name=?, subject_ids_json=?, status=?, sort_order=? WHERE id=?")
+                    ->execute([$sg_cls, $sg_name, $sg_json, $sg_st, $sg_ord, $sg_id]);
+                sec_log_activity($pdo, 'Result', 'Update', "Separate Result Group আপডেট করা হয়েছে: {$sg_name}");
+                $_SESSION['rs_msg'] = "Separate Result Group '{$sg_name}' আপডেট হয়েছে।";
+            } else {
+                $pdo->prepare("INSERT INTO result_separate_groups (session_id, class_id, group_name, subject_ids_json, status, sort_order) VALUES (?, ?, ?, ?, ?, ?)")
+                    ->execute([$cur_sid_sg, $sg_cls, $sg_name, $sg_json, $sg_st, $sg_ord]);
+                sec_log_activity($pdo, 'Result', 'Create', "নতুন Separate Result Group তৈরি করা হয়েছে: {$sg_name}");
+                $_SESSION['rs_msg'] = "নতুন Separate Result Group '{$sg_name}' তৈরি হয়েছে।";
+            }
+        }
+        header('Location: index.php?page=result_settings#sepgroups');
+        exit();
+    } elseif (isset($_POST['delete_sep_group'])) {
+        $sg_id = (int) ($_POST['sg_id'] ?? 0);
+        if ($sg_id > 0) {
+            $pdo->prepare("DELETE FROM result_separate_groups WHERE id = ?")->execute([$sg_id]);
+            sec_log_activity($pdo, 'Result', 'Delete', "Separate Result Group মুছে ফেলা হয়েছে: ID {$sg_id}");
+            $_SESSION['rs_msg'] = 'Separate Result Group মুছে ফেলা হয়েছে।';
+        }
+        header('Location: index.php?page=result_settings#sepgroups');
+        exit();
     } elseif (isset($_POST['copy_grade_points'])) {
         $from_session_id = (int) ($_POST['from_session_id'] ?? 0);
         $cur = $pdo->query("SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
@@ -346,8 +412,19 @@ foreach (array_keys($pct_models) as $mk) {
 $tb_sessions = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
 $tb_classes  = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
 $tb_subjects = [];
-foreach ($pdo->query("SELECT id, class_id, subject_name FROM academic_subjects WHERE status = 'Active' ORDER BY sort_order ASC, id ASC")->fetchAll() as $sb) {
+$rsg_all_subjects = $pdo->query("SELECT id, class_id, subject_name FROM academic_subjects WHERE status = 'Active' ORDER BY sort_order ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+foreach ($rsg_all_subjects as $sb) {
     $tb_subjects[(int) $sb['class_id']][] = ['id' => (int) $sb['id'], 'n' => $sb['subject_name']];
+}
+$rsg_groups = [];
+$rsg_class_names = [];
+foreach ($tb_classes as $tc) { $rsg_class_names[(int) $tc['id']] = $tc['class_name']; }
+$rsg_sub_names = [];
+foreach ($rsg_all_subjects as $sb) { $rsg_sub_names[(int) $sb['id']] = $sb['subject_name'] . (!empty($rsg_class_names[(int) $sb['class_id']]) ? ' (' . $rsg_class_names[(int) $sb['class_id']] . ')' : ''); }
+try {
+    $rsg_groups = $pdo->query("SELECT * FROM result_separate_groups ORDER BY sort_order ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {
+    $rsg_groups = [];
 }
 
 function rsv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
@@ -397,6 +474,22 @@ function render_color(string $name, string $label, string $val): void
 </style>
 
 <div class="card-custom">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 pb-3 mb-3 border-bottom">
+        <div>
+            <h5 class="mb-1 fw-bold" style="color:#1e3a8a;">
+                <i class="fa-solid fa-award me-1"></i> Result Master Settings
+            </h5>
+            <div class="small text-muted">রেজাল্ট ক্যালকুলেশন, গ্রেড পয়েন্ট, প্রোগ্রেস রিপোর্ট ও টেমপ্লেট সেটিংস</div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <?php if (!function_exists('perm_page_allowed') || perm_page_allowed($pdo, 'exam_master_settings')): ?>
+            <a href="index.php?page=exam_master_settings" class="btn btn-sm btn-outline-primary fw-semibold">
+                <i class="fa-solid fa-file-pen me-1"></i> Exam Master Settings &rarr;
+            </a>
+            <?php endif; ?>
+        </div>
+    </div>
+
     <?php if ($rs_msg): ?><div class="alert alert-success py-2"><?php echo rsv($rs_msg); ?></div><?php endif; ?>
     <?php if ($rs_err): ?><div class="alert alert-danger py-2"><?php echo rsv($rs_err); ?></div><?php endif; ?>
 
@@ -407,6 +500,7 @@ function render_color(string $name, string $label, string $val): void
         <li class="nav-item"><a href="#templates" class="nav-link" data-rs-tab="templates"><i class="fa-solid fa-table-list"></i> Result Templates</a></li>
         <li class="nav-item"><a href="#signatures" class="nav-link" data-rs-tab="signatures"><i class="fa-solid fa-signature"></i> Signatures</a></li>
         <li class="nav-item"><a href="#fonts" class="nav-link" data-rs-tab="fonts"><i class="fa-solid fa-font"></i> Fonts &amp; Colors</a></li>
+        <li class="nav-item"><a href="#sepgroups" class="nav-link" data-rs-tab="sepgroups"><i class="fa-solid fa-layer-group"></i> Separate Result Groups</a></li>
     </ul>
 
     <!-- ================= Copy Grade Points ================= -->
@@ -467,6 +561,15 @@ function render_color(string $name, string $label, string $val): void
         render_yn('show_part_marks_calculation', 'Show Part Marks Calculation (%)', $settings['show_part_marks_calculation']);
         render_yn('calculate_merit_position_by_marks', 'Calculate Merit Position By Marks', $settings['calculate_merit_position_by_marks']);
         render_yn('enable_merit_tiebreaker', 'Enable Merit Tie-Breaker (সমান Total-এ ক্রাইটেরিয়া দিয়ে কাটাকাটি)', $settings['enable_merit_tiebreaker']);
+        if (erp_branding_can_school_toggle('report_card')) {
+            render_yn('show_powered_by', 'Show Powered by TechTeam (Report Card / Result Print Footer)', $settings['show_powered_by'] ?? 1);
+        } else {
+            $rc_brand_pol = erp_branding_surface_policy('report_card');
+            echo '<div class="row mb-3 align-items-center yn-row">
+                <div class="col-auto"><span class="badge bg-secondary">' . ($rc_brand_pol === 'force_on' ? 'Locked ON' : 'White-label OFF') . '</span></div>
+                <div class="col text-muted">Show Powered by TechTeam (Controlled by Master Branding Policy)</div>
+            </div>';
+        }
         ?>
         </div>
         <div class="form-text mb-2">
@@ -573,9 +676,9 @@ function render_color(string $name, string $label, string $val): void
             <?php foreach ($pct_preview as $mk => $html): ?>
                 <div class="pct-preview d-none" data-model="<?php echo rsv($mk); ?>"><?php echo $html; ?></div>
             <?php endforeach; ?>
-            <div class="small text-muted">
-                মাসিক/টার্ম ও ওয়েট বসাতে বা বদলাতে <a href="index.php?page=result_exam_terms" class="fw-bold"><i class="fa-solid fa-arrow-up-right-from-square"></i> Exam Terms</a> পেজে যান — টার্ম বানানোর সময়ই Main/Sub ও ওয়েট দেওয়া যায়।
-                মডেলটা চালু করতে নিচের <strong>Update</strong> বাটনে সেভ করুন।
+            <div class="small text-muted d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <span>মাসিক/টার্ম ও ওয়েট বসাতে বা বদলাতে <a href="index.php?page=result_exam_terms" class="fw-bold"><i class="fa-solid fa-arrow-up-right-from-square"></i> Exam Terms</a> পেজে যান — টার্ম বানানোর সময়ই Main/Sub ও ওয়েট দেওয়া যায়। মডেলটা চালু করতে নিচের <strong>Update</strong> বাটনে সেভ করুন।</span>
+                <a href="index.php?page=result_custom_model" class="btn btn-sm btn-success fw-semibold"><i class="fa-solid fa-wand-magic-sparkles me-1"></i> Open Custom Model Builder &rarr;</a>
             </div>
         </div>
         <div class="row mb-4 align-items-start">
@@ -593,10 +696,70 @@ function render_color(string $name, string $label, string $val): void
             </div>
         </div>
 
+        <?php
+        $rs_avail_cols = rc_available_result_columns($pdo, $current_session_id);
+        $rs_saved_cols = !empty($settings['report_card_columns_json'])
+            ? rc_normalize_selected_columns($settings['report_card_columns_json'], $rs_avail_cols)
+            : rc_default_custom_columns();
+        ?>
+        <div class="row mb-4 align-items-start">
+            <label class="col-sm-3 col-form-label text-end fw-bold">Custom Report Card Columns<br><small class="text-muted fw-normal">(চেকমার্ক অনুযায়ী কলাম নির্বাচন)</small></label>
+            <div class="col-sm-8">
+                <input type="hidden" name="rc_cols_present" value="1">
+                <div class="border rounded p-3 bg-light">
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        <button type="button" class="btn btn-sm btn-outline-primary fw-semibold" onclick="rsApplyRcColPreset(['formative','written','oral','monthly','total'])">
+                            School Preset (Formative, Written, Oral, Monthly, Total)
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-success fw-semibold" onclick="rsApplyRcColPreset(['formative','written','oral','monthly','total','letter_grade','grade_point'])">
+                            School Preset + Grade &amp; GP
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-dark fw-semibold" onclick="rsApplyRcColPreset(['written','mcq','practical','total','letter_grade','grade_point'])">
+                            NCTB Preset (Written, MCQ, Practical, Total, Grade, GP)
+                        </button>
+                    </div>
+                    <div class="mb-2 small fw-bold text-primary">Mark Components (নম্বরের অংশ)</div>
+                    <div class="row g-2 mb-3">
+                        <?php foreach ($rs_avail_cols as $ck => $cmeta): if ($cmeta['group'] !== 'component') continue; ?>
+                            <div class="col-6 col-md-4 col-lg-3">
+                                <div class="form-check">
+                                    <input class="form-check-input rs-rc-col-chk" type="checkbox" name="report_card_columns[]" id="rs_col_<?php echo rsv($ck); ?>" value="<?php echo rsv($ck); ?>" <?php echo in_array($ck, $rs_saved_cols, true) ? 'checked' : ''; ?>>
+                                    <label class="form-check-label small" for="rs_col_<?php echo rsv($ck); ?>"><?php echo rsv($cmeta['label']); ?></label>
+                                </div>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                    <div class="mb-2 small fw-bold text-primary">Summary &amp; Grading Columns</div>
+                    <div class="row g-2">
+                        <?php foreach ($rs_avail_cols as $ck => $cmeta): if ($cmeta['group'] !== 'summary') continue; ?>
+                            <div class="col-6 col-md-4 col-lg-3">
+                                <div class="form-check">
+                                    <input class="form-check-input rs-rc-col-chk" type="checkbox" name="report_card_columns[]" id="rs_col_<?php echo rsv($ck); ?>" value="<?php echo rsv($ck); ?>" <?php echo in_array($ck, $rs_saved_cols, true) ? 'checked' : ''; ?>>
+                                    <label class="form-check-label small" for="rs_col_<?php echo rsv($ck); ?>"><?php echo rsv($cmeta['label']); ?></label>
+                                </div>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                    <div class="form-text mt-2">Select <strong>Custom Column Breakdown</strong> above to use these columns as default on Admin Report Cards, Public Results &amp; Bulk PDF Export.</div>
+                </div>
+            </div>
+        </div>
+
         </div><!-- /templates -->
 
         <div class="rs-pane d-none" data-rs-pane="signatures">
         <h5 class="section-heading"><i class="fa-solid fa-signature"></i> Signatures Settings</h5>
+        <div class="row mb-3 align-items-center">
+            <label for="report_card_logo_position" class="col-sm-3 col-form-label text-end">Logo Position</label>
+            <div class="col-sm-6">
+                <?php $cur_logo_pos = in_array((string) ($settings['report_card_logo_position'] ?? 'left'), ['left', 'center', 'right'], true) ? (string) $settings['report_card_logo_position'] : 'left'; ?>
+                <select name="report_card_logo_position" id="report_card_logo_position" class="form-select">
+                    <option value="left" <?php echo $cur_logo_pos === 'left' ? 'selected' : ''; ?>>Left of Header — হেডার বরাবর বামে (Default)</option>
+                    <option value="center" <?php echo $cur_logo_pos === 'center' ? 'selected' : ''; ?>>Center Below Header — হেডারের নিচে মাঝখানে</option>
+                    <option value="right" <?php echo $cur_logo_pos === 'right' ? 'selected' : ''; ?>>Right of Header — হেডার বরাবর ডানে</option>
+                </select>
+            </div>
+        </div>
         <div class="row mb-3 align-items-center">
             <label class="col-sm-3 col-form-label text-end">Left Signature</label>
             <div class="col-sm-6"><input type="text" name="left_signature" class="form-control" value="<?php echo rsv($settings['left_signature']); ?>"></div>
@@ -658,13 +821,144 @@ function render_color(string $name, string $label, string $val): void
         </div>
         </div>
     </form>
+
+    <!-- ================= Separate Result Groups (Outside main form!) ================= -->
+    <div class="rs-pane d-none" data-rs-pane="sepgroups">
+        <h5 class="section-heading"><i class="fa-solid fa-layer-group"></i> Separate Result Groups (Custom Subject Groups)</h5>
+        <div class="alert alert-info py-2 small">
+            <i class="fa-solid fa-circle-info me-1"></i>
+            কোনো প্রতিষ্ঠানের যদি আরবি ছাড়াও অন্য কোনো সাবজেক্ট (যেমন <strong>English Special</strong>, <strong>Hifz / Nazera</strong>, বা <strong>Practical / Co-Curricular</strong>) আলাদাভাবে রিপোর্ট কার্ড, মেরিট লিস্ট ও ট্যাবুলেশন শিটে বের করতে হয়, তবে এখানে গ্রুপ তৈরি করে সাবজেক্টগুলো চেক করে দিন। পরে রিপোর্ট পিকারে <strong>আলাদা গ্রুপ: [নাম]</strong> অপশনটি সরাসরি দেখা যাবে।
+        </div>
+
+        <form method="POST" action="index.php?page=result_settings" class="border rounded p-3 mb-4 bg-light" id="sgForm">
+            <?php echo csrf_field(); ?>
+            <input type="hidden" name="sg_id" id="sg_id" value="0">
+            <div class="row g-2 mb-3">
+                <div class="col-md-4">
+                    <label class="form-label fw-bold small mb-1">Group Name *</label>
+                    <input type="text" name="sg_name" id="sg_name" class="form-control form-control-sm" placeholder="যেমন: English Special / Arabic Hifz" required>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label fw-bold small mb-1">Class Scope</label>
+                    <select name="sg_class_id" id="sg_class_id" class="form-select form-select-sm" onchange="sgFilterSubjects()">
+                        <option value="0">All Classes (সব ক্লাস)</option>
+                        <?php foreach ($tb_classes as $c): ?>
+                            <option value="<?php echo (int) $c['id']; ?>"><?php echo rsv($c['class_name']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label fw-bold small mb-1">Sort Order</label>
+                    <input type="number" name="sg_sort_order" id="sg_sort_order" class="form-control form-control-sm" min="1" value="1">
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label fw-bold small mb-1">Status</label>
+                    <select name="sg_status" id="sg_status" class="form-select form-select-sm">
+                        <option value="Active">Active</option>
+                        <option value="Inactive">Inactive</option>
+                    </select>
+                </div>
+            </div>
+            <div class="mb-3">
+                <label class="form-label fw-bold small mb-1">Select Subjects for this Separate Group *</label>
+                <div class="border rounded bg-white p-2" style="max-height:200px;overflow-y:auto;" id="sgSubjectBox">
+                    <div class="row g-1">
+                        <?php foreach ($rsg_all_subjects as $sb):
+                            $sg_sid = (int) $sb['id'];
+                            $sg_cid = (int) $sb['class_id'];
+                        ?>
+                            <div class="col-md-4 sg-sub-item" data-class-id="<?php echo $sg_cid; ?>">
+                                <label class="form-check small mb-1">
+                                    <input class="form-check-input sg-sub-chk" type="checkbox" name="sg_subject_ids[]" value="<?php echo $sg_sid; ?>">
+                                    <span class="form-check-label"><?php echo rsv($sb['subject_name']); ?> <span class="text-muted">(<?php echo rsv($rsg_class_names[$sg_cid] ?? ''); ?>)</span></span>
+                                </label>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            </div>
+            <div class="d-flex gap-2">
+                <button type="submit" name="save_sep_group" class="btn btn-sm btn-primary fw-bold px-3" style="background-color:#1e3a8a;border-color:#1e3a8a;">
+                    <i class="fa-solid fa-floppy-disk me-1"></i> Save Group
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="sgResetForm()">Reset</button>
+            </div>
+        </form>
+
+        <div class="table-responsive">
+            <table class="table table-bordered table-sm align-middle">
+                <thead class="table-light">
+                    <tr><th style="width:55px;">Order</th><th>Group Name</th><th>Class</th><th>Subjects</th><th style="width:80px;">Status</th><th style="width:110px;">Actions</th></tr>
+                </thead>
+                <tbody>
+                    <?php if (!$rsg_groups): ?>
+                        <tr><td colspan="6" class="text-center text-muted py-3">এখনো কোনো কাস্টম Separate Result Group তৈরি করা হয়নি।</td></tr>
+                    <?php else: foreach ($rsg_groups as $g):
+                        $g_sids = rsg_group_subject_ids($g);
+                        $g_labels = [];
+                        foreach ($g_sids as $gsid) {
+                            if (isset($rsg_sub_names[$gsid])) { $g_labels[] = $rsg_sub_names[$gsid]; }
+                        }
+                        $g_payload = json_encode([
+                            'id' => (int) $g['id'], 'name' => (string) $g['group_name'],
+                            'class_id' => (int) $g['class_id'], 'sort_order' => (int) $g['sort_order'],
+                            'status' => (string) $g['status'], 'subjects' => $g_sids,
+                        ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP);
+                    ?>
+                        <tr>
+                            <td><?php echo (int) $g['sort_order']; ?></td>
+                            <td class="fw-bold"><?php echo rsv($g['group_name']); ?></td>
+                            <td><?php echo (int) $g['class_id'] > 0 ? rsv($rsg_class_names[(int) $g['class_id']] ?? '—') : '<span class="badge bg-light text-dark border">All Classes</span>'; ?></td>
+                            <td class="small"><?php echo $g_labels ? rsv(implode(', ', $g_labels)) : '—'; ?></td>
+                            <td><span class="badge <?php echo $g['status'] === 'Active' ? 'bg-success' : 'bg-secondary'; ?>"><?php echo rsv($g['status']); ?></span></td>
+                            <td class="text-nowrap">
+                                <button type="button" class="btn btn-sm btn-outline-primary" onclick='sgEdit(<?php echo $g_payload; ?>)' title="Edit"><i class="fa-solid fa-pen"></i></button>
+                                <form method="POST" action="index.php?page=result_settings" class="d-inline" onsubmit="return confirm('এই গ্রুপটি মুছে ফেলবেন?');">
+                                    <?php echo csrf_field(); ?>
+                                    <input type="hidden" name="sg_id" value="<?php echo (int) $g['id']; ?>">
+                                    <button type="submit" name="delete_sep_group" class="btn btn-sm btn-outline-danger" title="Delete"><i class="fa-solid fa-trash"></i></button>
+                                </form>
+                            </td>
+                        </tr>
+                    <?php endforeach; endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
 </div>
 
 <script>
-// নিচের Update বার: শুধু "Copy Grade Points" ট্যাবে লুকানো
+// নিচের Update বার: শুধু "Copy Grade Points" এবং "Separate Result Groups" ট্যাবে লুকানো
 function rsRefreshBar() {
     var name = window.rsCurrentTab || 'copy';
-    document.getElementById('rsSaveBar').classList.toggle('d-none', name === 'copy');
+    document.getElementById('rsSaveBar').classList.toggle('d-none', name === 'copy' || name === 'sepgroups');
+}
+function sgFilterSubjects() {
+    var cid = document.getElementById('sg_class_id').value;
+    document.querySelectorAll('.sg-sub-item').forEach(function (el) {
+        var match = (cid === '0' || el.getAttribute('data-class-id') === cid);
+        el.style.display = match ? '' : 'none';
+    });
+}
+function sgResetForm() {
+    document.getElementById('sg_id').value = '0';
+    document.getElementById('sg_name').value = '';
+    document.getElementById('sg_class_id').value = '0';
+    document.getElementById('sg_sort_order').value = '1';
+    document.getElementById('sg_status').value = 'Active';
+    document.querySelectorAll('.sg-sub-chk').forEach(function (c) { c.checked = false; });
+    sgFilterSubjects();
+}
+function sgEdit(g) {
+    document.getElementById('sg_id').value = g.id;
+    document.getElementById('sg_name').value = g.name || '';
+    document.getElementById('sg_class_id').value = String(g.class_id || 0);
+    document.getElementById('sg_sort_order').value = String(g.sort_order || 1);
+    document.getElementById('sg_status').value = g.status || 'Active';
+    var set = {}; (g.subjects || []).forEach(function (s) { set[String(s)] = true; });
+    document.querySelectorAll('.sg-sub-chk').forEach(function (c) { c.checked = !!set[c.value]; });
+    sgFilterSubjects();
+    document.getElementById('sgForm').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 // Master Settings — navbar/tab টগল (সব ফিল্ড একই ফর্মে থাকে, তাই যেকোনো ট্যাব থেকে Update দিলে সব সেভ হয়)
@@ -703,6 +997,13 @@ function ynToggle(btn) {
     if (btn.getAttribute('data-target') === 'enable_merit_tiebreaker_h') {
         document.getElementById('tbPanel').style.display = isYes ? 'none' : '';
     }
+}
+function rsApplyRcColPreset(keys) {
+    var set = {};
+    keys.forEach(function (k) { set[k] = true; });
+    document.querySelectorAll('.rs-rc-col-chk').forEach(function (chk) {
+        chk.checked = !!set[chk.value];
+    });
 }
 
 // ---------------- শতকরা/গড় মডেল: সিলেক্ট করলে ব্যাখ্যা + টার্ম কাঠামোর অবস্থা দেখায় ----------------

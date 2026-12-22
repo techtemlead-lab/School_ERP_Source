@@ -261,7 +261,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $fr_stu_lbl = $fr_stu_row ? ($fr_stu_row['student_id'] . ' - ' . $fr_stu_row['name_en']) : ('#' . $student_id);
                     sec_log_activity($pdo, 'Finance', 'Update', "Due Collection (Re-collection পেজ থেকে, Folio: {$folio_no_this}): {$fr_stu_lbl}, {$row['ac_head']}, +৳" . fr_money($collect_amount) . " ({$collect_method})");
 
-                    fc_send_receipt_sms($pdo, $student_id, $folio_no_this, $folio_token, $collect_amount, [(string) ($row['ac_head'] ?: 'Fees')]);
+                    $fr_period_lbl = $PERIODS[$period] ?? ($period === 0 ? 'Admission' : (string) $period);
+                    $fr_due_after = max(0.0, round($due - $collect_amount, 2));
+                    fc_send_receipt_sms($pdo, $student_id, $folio_no_this, $folio_token, $collect_amount, [(string) ($row['ac_head'] ?: 'Fees')], [
+                        'MONTHS'         => $fr_period_lbl,
+                        'PERIOD'         => $fr_period_lbl,
+                        'DUE_AMOUNT'     => $fr_due_after,
+                        'PAYMENT_METHOD' => $collect_method,
+                        'DATE'           => date('d/m/Y'),
+                    ]);
 
                     $_SESSION['fr_msg'] = 'বাকি ৳' . fr_money($collect_amount) . ' (' . htmlspecialchars($collect_method) . ') Folio-তে (' . htmlspecialchars($folio_no_this) . ') যোগ হয়েছে।';
                 }

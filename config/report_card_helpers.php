@@ -16,14 +16,379 @@ require_once __DIR__ . '/document_templates.php';
 if (!function_exists('rc_ensure_result_block_column')) {
 function rc_ensure_result_block_column(PDO $pdo): void
 {
-    static $done = false;
-    if ($done) { return; }
-    $done = true;
+    static $done = null;
+    if (!$done) { $done = new SplObjectStorage(); }
+    if (isset($done[$pdo])) { return; }
+    $done[$pdo] = true;
     try {
-        if (!$pdo->query("SHOW COLUMNS FROM academic_subjects LIKE 'result_block'")->fetch()) {
+        $cols = rc_table_column_names($pdo, 'academic_subjects');
+        if ($cols && !in_array('result_block', $cols, true)) {
             $pdo->exec("ALTER TABLE academic_subjects ADD COLUMN result_block VARCHAR(10) NOT NULL DEFAULT 'main'");
         }
-    } catch (PDOException $e) { /* চেক ব্যর্থ হলে চুপচাপ এগোনো */ }
+    } catch (Throwable $e) { /* চেক ব্যর্থ হলে চুপচাপ এগোনো */ }
+}
+}
+
+if (!function_exists('rc_table_column_names')) {
+function rc_table_column_names(PDO $pdo, string $table): array
+{
+    if (!preg_match('/^[A-Za-z0-9_]+$/', $table)) { return []; }
+    try {
+        $driver = strtolower((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+        if ($driver === 'sqlite') {
+            $rows = $pdo->query("PRAGMA table_info(`{$table}`)")->fetchAll(PDO::FETCH_ASSOC);
+            return array_values(array_filter(array_map(static fn($r) => (string) ($r['name'] ?? ''), $rows)));
+        }
+        return $pdo->query("SHOW COLUMNS FROM `{$table}`")->fetchAll(PDO::FETCH_COLUMN) ?: [];
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+}
+
+if (!function_exists('rc_ensure_assign_pass_mark_column')) {
+/**
+ * Ensures exam_assign_subjects has pass_mark_subject (overall subject pass threshold on Full Marks).
+ */
+function rc_ensure_assign_pass_mark_column(PDO $pdo): void
+{
+    static $done_cache = null;
+    if (!$done_cache) { $done_cache = new SplObjectStorage(); }
+    if (isset($done_cache[$pdo])) { return; }
+    $done_cache[$pdo] = true;
+    try {
+        $cols = rc_table_column_names($pdo, 'exam_assign_subjects');
+        if (!$cols) {
+            unset($done_cache[$pdo]);
+            return;
+        }
+        if (!in_array('pass_mark_subject', $cols, true)) {
+            $driver = strtolower((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+            $after = ($driver !== 'sqlite' && in_array('full_mark_subject', $cols, true)) ? ' AFTER full_mark_subject' : '';
+            $pdo->exec("ALTER TABLE exam_assign_subjects ADD COLUMN pass_mark_subject DECIMAL(6,2) NULL DEFAULT NULL{$after}");
+        }
+    } catch (Throwable $e) {
+        unset($done_cache[$pdo]);
+    }
+}
+}
+
+if (!function_exists('rc_is_early_childhood_class')) {
+/**
+ * Returns true for target early-childhood classes: Play, Nursery, and KG (plus common variants).
+ */
+function rc_is_early_childhood_class(string $class_name, string $class_code = ''): bool
+{
+    foreach ([$class_name, $class_code] as $raw) {
+        $s = mb_strtolower(trim($raw), 'UTF-8');
+        if ($s === '') { continue; }
+        if (str_contains($s, 'নার্সারি') || str_contains($s, 'নার্সারী') || str_contains($s, 'প্লে') || str_contains($s, 'কেজি') || str_contains($s, 'কে.জি')) {
+            return true;
+        }
+        $norm = preg_replace('/[^a-z0-9]+/', ' ', $s);
+        $norm = trim((string) $norm);
+        if ($norm === '') { continue; }
+        if (preg_match('/\b(play|playgroup|nursery|kg|kg1|kg2|k\s+g|kindergarten)\b/', $norm)) {
+            return true;
+        }
+    }
+    return false;
+}
+}
+
+if (!function_exists('rc_class_is_early_childhood')) {
+function rc_class_is_early_childhood(PDO $pdo, int $class_id): bool
+{
+    if ($class_id <= 0) { return false; }
+    static $cache = null;
+    if (!$cache) { $cache = new SplObjectStorage(); }
+    $map = isset($cache[$pdo]) ? $cache[$pdo] : [];
+    if (array_key_exists($class_id, $map)) { return $map[$class_id]; }
+    $res = false;
+    try {
+        $cols = rc_table_column_names($pdo, 'academic_classes');
+        $sel = in_array('class_code', $cols, true) ? 'class_name, class_code' : "class_name, '' AS class_code";
+        $st = $pdo->prepare("SELECT {$sel} FROM academic_classes WHERE id = ? LIMIT 1");
+        $st->execute([$class_id]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if ($row) {
+            $res = rc_is_early_childhood_class((string) ($row['class_name'] ?? ''), (string) ($row['class_code'] ?? ''));
+        }
+    } catch (Throwable $e) {
+        $res = false;
+    }
+    $map[$class_id] = $res;
+    $cache[$pdo] = $map;
+    return $res;
+}
+}
+
+if (!function_exists('rc_is_monthly_term_name')) {
+function rc_is_monthly_term_name(string $term_name): bool
+{
+    $s = mb_strtolower(trim($term_name), 'UTF-8');
+    if ($s === '') { return false; }
+    return str_contains($s, 'monthly') || str_contains($s, 'মাসিক');
+}
+}
+
+if (!function_exists('rc_term_is_monthly')) {
+function rc_term_is_monthly(PDO $pdo, int $term_id): bool
+{
+    if ($term_id <= 0) { return false; }
+    static $cache = null;
+    if (!$cache) { $cache = new SplObjectStorage(); }
+    $map = isset($cache[$pdo]) ? $cache[$pdo] : [];
+    if (array_key_exists($term_id, $map)) { return $map[$term_id]; }
+    $res = false;
+    try {
+        rc_pct_ensure_term_columns($pdo);
+        $cols = rc_table_column_names($pdo, 'exam_terms');
+        $has_parent = in_array('parent_term_id', $cols, true);
+        $sql = $has_parent
+            ? 'SELECT term_name, COALESCE(parent_term_id, 0) AS parent_term_id FROM exam_terms WHERE id = ? LIMIT 1'
+            : 'SELECT term_name, 0 AS parent_term_id FROM exam_terms WHERE id = ? LIMIT 1';
+        $st = $pdo->prepare($sql);
+        $st->execute([$term_id]);
+        $row = $st->fetch(PDO::FETCH_ASSOC);
+        if ($row) {
+            $res = ((int) ($row['parent_term_id'] ?? 0) > 0) || rc_is_monthly_term_name((string) ($row['term_name'] ?? ''));
+        }
+    } catch (Throwable $e) {
+        $res = false;
+    }
+    $map[$term_id] = $res;
+    $cache[$pdo] = $map;
+    return $res;
+}
+}
+
+if (!function_exists('rc_discover_monthly_source_terms')) {
+/**
+ * Finds Monthly Exam term(s) feeding a main term:
+ *   1) Explicit active sub-terms with parent_term_id = $term_id
+ *   2) Standalone active Monthly Exam term(s) in the same session (matching "Monthly" / "মাসিক"),
+ *      preferring Monthly term(s) positioned before this main term (after any earlier main term)
+ *      or holding assigned subjects / marks for $class_id.
+ */
+function rc_discover_monthly_source_terms(PDO $pdo, int $term_id, int $class_id = 0): array
+{
+    if ($term_id <= 0 || rc_term_is_monthly($pdo, $term_id)) {
+        return [];
+    }
+    rc_pct_ensure_term_columns($pdo);
+    try {
+        $cols = rc_table_column_names($pdo, 'exam_terms');
+        $has_parent = in_array('parent_term_id', $cols, true);
+        $has_weight = in_array('weight_pct', $cols, true);
+        $sel_parent = $has_parent ? 'COALESCE(parent_term_id, 0)' : '0';
+        $sel_weight = $has_weight ? 'COALESCE(weight_pct, 0)' : '0';
+
+        $mt = $pdo->prepare("SELECT id, session_id, term_name, rank, {$sel_parent} AS parent_term_id FROM exam_terms WHERE id = ? AND status = 'Active' LIMIT 1");
+        $mt->execute([$term_id]);
+        $main = $mt->fetch(PDO::FETCH_ASSOC);
+        if (!$main || (int) ($main['parent_term_id'] ?? 0) > 0) {
+            return [];
+        }
+        $session_id = (int) ($main['session_id'] ?? 0);
+        $main_rank  = (int) ($main['rank'] ?? 0);
+
+        if ($has_parent) {
+            $sq = $pdo->prepare(
+                "SELECT id, term_name, rank, {$sel_weight} AS weight_pct
+                 FROM exam_terms
+                 WHERE parent_term_id = ? AND status = 'Active'
+                 ORDER BY rank ASC, id ASC"
+            );
+            $sq->execute([$term_id]);
+            $linked = [];
+            foreach ($sq->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $linked[] = [
+                    'id'     => (int) $r['id'],
+                    'name'   => (string) $r['term_name'],
+                    'weight' => (float) ($r['weight_pct'] ?? 0),
+                    'linked' => true,
+                ];
+            }
+            if ($linked) {
+                return $linked;
+            }
+        }
+
+        if ($session_id <= 0) {
+            return [];
+        }
+        $aq = $pdo->prepare(
+            "SELECT id, term_name, rank, {$sel_parent} AS parent_term_id, {$sel_weight} AS weight_pct
+             FROM exam_terms
+             WHERE session_id = ? AND status = 'Active'
+             ORDER BY rank ASC, id ASC"
+        );
+        $aq->execute([$session_id]);
+        $all_terms = $aq->fetchAll(PDO::FETCH_ASSOC);
+
+        $monthly_cands = [];
+        $prev_main_rank = -999999;
+        foreach ($all_terms as $tr) {
+            $tid = (int) $tr['id'];
+            if ($tid === $term_id || (int) ($tr['parent_term_id'] ?? 0) > 0) {
+                continue;
+            }
+            $tr_rank = (int) ($tr['rank'] ?? 0);
+            if (rc_is_monthly_term_name((string) ($tr['term_name'] ?? ''))) {
+                $monthly_cands[] = $tr;
+            } elseif ($tr_rank < $main_rank || ($tr_rank === $main_rank && $tid < $term_id)) {
+                if ($tr_rank > $prev_main_rank) {
+                    $prev_main_rank = $tr_rank;
+                }
+            }
+        }
+        if (!$monthly_cands) {
+            return [];
+        }
+
+        // Check which candidate Monthly terms have assigned subjects or marks for $class_id
+        $has_data_ids = [];
+        if ($class_id > 0) {
+            $cand_ids = array_map(static fn($r) => (int) $r['id'], $monthly_cands);
+            $in_c = implode(',', array_fill(0, count($cand_ids), '?'));
+            try {
+                $st1 = $pdo->prepare("SELECT DISTINCT term_id FROM exam_assign_subjects WHERE class_id = ? AND status = 'Active' AND full_mark_exam > 0 AND term_id IN ($in_c)");
+                $st1->execute(array_merge([$class_id], $cand_ids));
+                foreach ($st1->fetchAll(PDO::FETCH_COLUMN) as $x) { $has_data_ids[(int) $x] = true; }
+            } catch (Throwable $e) {}
+            try {
+                $st2 = $pdo->prepare("SELECT DISTINCT term_id FROM exam_marks WHERE class_id = ? AND marks_obtained IS NOT NULL AND term_id IN ($in_c)");
+                $st2->execute(array_merge([$class_id], $cand_ids));
+                foreach ($st2->fetchAll(PDO::FETCH_COLUMN) as $x) { $has_data_ids[(int) $x] = true; }
+            } catch (Throwable $e) {}
+        }
+
+        $window = [];
+        foreach ($monthly_cands as $mc) {
+            $mr = (int) ($mc['rank'] ?? 0);
+            $mid = (int) $mc['id'];
+            $before_or_eq = ($mr < $main_rank) || ($mr === $main_rank && $mid < $term_id);
+            $after_prev   = ($prev_main_rank === -999999) || ($mr > $prev_main_rank);
+            if ($before_or_eq && $after_prev) {
+                $window[] = $mc;
+            }
+        }
+
+        $pool = $window ?: $monthly_cands;
+        if ($has_data_ids) {
+            $with_data = array_values(array_filter($pool, static fn($r) => isset($has_data_ids[(int) $r['id']])));
+            if ($with_data) {
+                $pool = $with_data;
+            } else {
+                $any_with_data = array_values(array_filter($monthly_cands, static fn($r) => isset($has_data_ids[(int) $r['id']])));
+                if ($any_with_data) {
+                    $pool = [end($any_with_data)];
+                }
+            }
+        }
+        // Pick the closest Monthly Exam term for standalone mode so multi-monthly sessions don't double-count
+        $picked = count($pool) > 1 ? [end($pool)] : $pool;
+        $out = [];
+        foreach ($picked as $p) {
+            $out[] = [
+                'id'     => (int) $p['id'],
+                'name'   => (string) $p['term_name'],
+                'weight' => (float) ($p['weight_pct'] ?? 0),
+                'linked' => false,
+            ];
+        }
+        return $out;
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+}
+
+if (!function_exists('rc_filter_assignable_parts')) {
+/**
+ * Filters an exam_parts list so:
+ *   1) Manual 'Monthly' parts are hidden in non-Monthly terms (Monthly is fetched automatically).
+ *   2) When $require_assigned = true for ($class_id, $term_id[, $subject_id]), hides Oral (and any
+ *      unassigned part) if not active with full_mark_exam > 0 in exam_assign_subjects.
+ */
+function rc_filter_assignable_parts(
+    PDO $pdo,
+    array $parts,
+    int $term_id = 0,
+    int $class_id = 0,
+    int $subject_id = 0,
+    bool $require_assigned = false
+): array {
+    if (!$parts) { return []; }
+    $is_monthly_term = $term_id > 0 ? rc_term_is_monthly($pdo, $term_id) : false;
+
+    $non_monthly = [];
+    foreach ($parts as $p) {
+        $ck = rc_match_component_key((string) ($p['part_name'] ?? ''), (string) ($p['part_short_name'] ?? ''));
+        if ($ck === 'monthly' && !$is_monthly_term) {
+            continue;
+        }
+        $non_monthly[] = $p;
+    }
+    if ($non_monthly || !$is_monthly_term) {
+        $parts = $non_monthly;
+    }
+
+    if ($require_assigned && $class_id > 0 && $term_id > 0 && $parts) {
+        try {
+            $sql = "SELECT DISTINCT part_id FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND status = 'Active' AND full_mark_exam > 0";
+            $params = [$class_id, $term_id];
+            if ($subject_id > 0) {
+                $sql .= ' AND subject_id = ?';
+                $params[] = $subject_id;
+            }
+            $st = $pdo->prepare($sql);
+            $st->execute($params);
+            $assigned_ids = array_flip(array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN)));
+            if ($assigned_ids) {
+                $parts = array_values(array_filter($parts, static fn($p) => isset($assigned_ids[(int) ($p['id'] ?? 0)])));
+            }
+        } catch (Throwable $e) {}
+    }
+
+    return array_values($parts);
+}
+}
+
+if (!function_exists('rc_ensure_arabic_student_columns')) {
+/**
+ * students টেবিলে আলাদা আরবি রেজাল্টের জন্য arabic_department (নুরানি/নাজেরা/হিফজ)
+ * ও arabic_class কলাম নিরাপদে একবার যোগ করে (idempotent, প্রতি PDO-তে ক্যাশড)।
+ */
+function rc_ensure_arabic_student_columns(PDO $pdo): void
+{
+    static $done_cache = null;
+    if (!$done_cache) { $done_cache = new SplObjectStorage(); }
+    if (isset($done_cache[$pdo])) { return; }
+    $done_cache[$pdo] = true;
+    try {
+        $cols = $pdo->query("SHOW COLUMNS FROM students")->fetchAll(PDO::FETCH_COLUMN);
+        if ($cols) {
+            if (!in_array('arabic_department', $cols, true)) {
+                $after = in_array('group_id', $cols, true) ? ' AFTER group_id' : '';
+                $pdo->exec("ALTER TABLE students ADD COLUMN arabic_department VARCHAR(50) NULL{$after}");
+            }
+            if (!in_array('arabic_class', $cols, true)) {
+                $after = in_array('arabic_department', $cols, true) ? ' AFTER arabic_department' : '';
+                $pdo->exec("ALTER TABLE students ADD COLUMN arabic_class VARCHAR(60) NULL{$after}");
+            }
+        }
+    } catch (Throwable $e) {
+        unset($done_cache[$pdo]);
+    }
+}
+}
+
+if (!function_exists('rc_arabic_department_options')) {
+function rc_arabic_department_options(): array
+{
+    return ['নুরানি', 'নাজেরা', 'হিফজ'];
 }
 }
 
@@ -70,11 +435,25 @@ function rc_get_subject_defs(PDO $pdo, int $class_id, int $term_id, int $part_id
 {
     require_once __DIR__ . '/subject_rank.php'; subject_rank_ensure($pdo);
     rc_ensure_result_block_column($pdo);
-    $sql = "SELECT eas.part_id, eas.subject_id, eas.full_mark_exam, eas.pass_mark_exam, eas.pass_individual, eas.fail_on_absent,
+    rc_ensure_assign_pass_mark_column($pdo);
+
+    $eas_cols = rc_table_column_names($pdo, 'exam_assign_subjects');
+    $sel_fms  = in_array('full_mark_subject', $eas_cols, true) ? 'eas.full_mark_subject' : 'eas.full_mark_exam AS full_mark_subject';
+    $sel_pms  = in_array('pass_mark_subject', $eas_cols, true) ? 'eas.pass_mark_subject' : 'NULL AS pass_mark_subject';
+    $has_ep   = (bool) rc_table_column_names($pdo, 'exam_parts');
+    $ep_cols  = $has_ep ? rc_table_column_names($pdo, 'exam_parts') : [];
+    $ep_join  = $has_ep ? 'LEFT JOIN exam_parts ep ON ep.id = eas.part_id' : '';
+    $sel_ep   = $has_ep
+        ? ('ep.part_name, ' . (in_array('part_short_name', $ep_cols, true) ? "COALESCE(ep.part_short_name, '') AS part_short_name" : "'' AS part_short_name"))
+        : "'' AS part_name, '' AS part_short_name";
+
+    $sql = "SELECT eas.part_id, eas.subject_id, {$sel_fms}, {$sel_pms}, eas.full_mark_exam, eas.pass_mark_exam, eas.pass_individual, eas.fail_on_absent,
+                   {$sel_ep},
                    asub.subject_name, asub.subject_code, asub.subject_type, asub.optional_count, asub.group_id AS subject_group_id, asub.result_block
             FROM exam_assign_subjects eas
             INNER JOIN academic_subjects asub ON asub.id = eas.subject_id
-            WHERE eas.class_id = ? AND eas.term_id = ? AND eas.status = 'Active'";
+            {$ep_join}
+            WHERE eas.class_id = ? AND eas.term_id = ? AND eas.status = 'Active' AND eas.full_mark_exam > 0";
     // INNER JOIN: Subject মুছে ফেলার পরেও exam_assign_subjects-এ পড়ে থাকা "এতিম" রেকর্ড (নামহীন ব্ল্যাংক সাবজেক্ট) রিপোর্ট কার্ডে আসবে না
     $params = [$class_id, $term_id];
     if ($part_id) { $sql .= " AND eas.part_id = ?"; $params[] = $part_id; }
@@ -82,12 +461,23 @@ function rc_get_subject_defs(PDO $pdo, int $class_id, int $term_id, int $part_id
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
 
+    $is_early_class  = rc_class_is_early_childhood($pdo, $class_id);
+    $is_monthly_term = rc_term_is_monthly($pdo, $term_id);
+
     // subject_id => ['subject_id'=>, 'name'=>, 'parts'=>[part_id => row]]
     // Part ফিল্টার না থাকলে (Combined mode) একটা সাবজেক্টের সব Part এখানে জমা হয়,
     // ফলে সব Part-এর মার্ক যোগ হয়ে Term-এর মোট রেজাল্ট বের হয়।
     $defs = [];
     foreach ($stmt->fetchAll() as $r) {
+        $comp_key = rc_match_component_key((string) ($r['part_name'] ?? ''), (string) ($r['part_short_name'] ?? ''));
+        if (!$is_monthly_term && $part_id === 0 && $comp_key === 'monthly') {
+            // Manual Monthly parts in non-monthly terms are ignored in favor of automatic Monthly Exam fetching
+            continue;
+        }
+        $r['component_key'] = $comp_key;
         $sid = (int) $r['subject_id'];
+        $fms = (float) ($r['full_mark_subject'] ?? 0);
+        $pms = ($r['pass_mark_subject'] !== null && $r['pass_mark_subject'] !== '') ? (float) $r['pass_mark_subject'] : null;
         if (!isset($defs[$sid])) {
             $defs[$sid] = [
                 'subject_id' => $sid, 'name' => $r['subject_name'], 'code' => trim((string) ($r['subject_code'] ?? '')), 'parts' => [],
@@ -96,7 +486,17 @@ function rc_get_subject_defs(PDO $pdo, int $class_id, int $term_id, int $part_id
                 'result_block' => ($r['result_block'] ?? 'main') === 'arabic' ? 'arabic' : 'main',
                 // Optional subject-এ GP থেকে যত বাদ যাবে (ডিফল্ট ২ — বাংলাদেশের নিয়ম)
                 'optional_deduct' => $r['optional_count'] !== null ? (float) $r['optional_count'] : 2.0,
+                'full_mark_subject' => $fms,
+                'pass_mark_subject' => $pms,
+                'is_early_class' => $is_early_class,
             ];
+        } else {
+            if ($fms > (float) ($defs[$sid]['full_mark_subject'] ?? 0)) {
+                $defs[$sid]['full_mark_subject'] = $fms;
+            }
+            if ($pms !== null && $defs[$sid]['pass_mark_subject'] === null) {
+                $defs[$sid]['pass_mark_subject'] = $pms;
+            }
         }
         $defs[$sid]['parts'][(int) $r['part_id']] = $r;
     }
@@ -104,28 +504,51 @@ function rc_get_subject_defs(PDO $pdo, int $class_id, int $term_id, int $part_id
 }
 }
 
+if (!function_exists('rc_lowest_passing_grade_band')) {
+function rc_lowest_passing_grade_band(array $grade_bands): ?array
+{
+    $lowest = null;
+    foreach ($grade_bands as $band) {
+        $gl = strtoupper(trim((string) ($band['grade_letter'] ?? '')));
+        $gp = (float) ($band['gpa'] ?? 0.0);
+        if ($gl === 'F' || $gp <= 0.0) { continue; }
+        if ($lowest === null || (float) ($band['mark_from'] ?? 0) < (float) ($lowest['mark_from'] ?? 0)) {
+            $lowest = $band;
+        }
+    }
+    return $lowest;
+}
+}
+
+if (!function_exists('rc_default_pass_mark_for_full')) {
+function rc_default_pass_mark_for_full(float $full_marks, array $grade_bands): float
+{
+    if ($full_marks <= 0) { return 0.0; }
+    $lowest = rc_lowest_passing_grade_band($grade_bands);
+    $pct = $lowest !== null ? (float) ($lowest['mark_from'] ?? 33.0) : 33.0;
+    return round($full_marks * ($pct / 100.0), 2);
+}
+}
+
 if (!function_exists('rc_calc_subject_totals')) {
-function rc_calc_subject_totals(array $parts_def, array $marks_by_part, array $att_by_part): array
+function rc_calc_subject_totals(array $parts_def, array $marks_by_part, array $att_by_part, array $subj_def = []): array
 {
     $full = 0.0; $obtained = 0.0; $fail = false;
+
     foreach ($parts_def as $pid => $pinfo) {
-        $pfull = (float) $pinfo['full_mark_exam'];
-        if ($pfull <= 0) { continue; } // Full Mark 0 মানে এই Part এই সাবজেক্টে নেই (যেমন MCQ 0) — Fail/Total এ ধরা হবে না
+        $pfull = (float) ($pinfo['full_mark_exam'] ?? 0);
+        if ($pfull <= 0) { continue; } // Full Mark 0 মানে এই Part এই সাবজেক্টে নেই (যেমন MCQ/Oral 0) — Fail/Total এ ধরা হবে না
         $full += $pfull;
+        $is_auto_monthly = !empty($pinfo['is_auto_monthly']) || ((int) $pid <= -1000);
+
         $mark = $marks_by_part[$pid] ?? null;
+        if ($mark === '') { $mark = null; }
         $att_status = $att_by_part[$pid] ?? 'Present';
-        $absent = ($att_status === 'Absent');
-        if (!empty($att_by_part['__ind_fail_' . $pid])) {
-            $fail = true;
-        }
-        if ($absent && (int) $pinfo['fail_on_absent'] === 1) {
-            $fail = true;
-        } elseif ($mark === null) {
-            $fail = true;
-        } elseif ((int) $pinfo['pass_individual'] === 1 && (float) $mark < (float) $pinfo['pass_mark_exam']) {
-            $fail = true;
-        }
-        $obtained += $absent ? 0 : ($mark !== null ? (float) $mark : 0);
+        $absent = ($att_status === 'Absent') && !$is_auto_monthly;
+
+        // Pass/Fail is determined strictly by comparing subject Total Marks against Full Marks Pass Marks in rc_student_result()
+        // (no component-level Written/part pass mark failure; missing/pending components contribute 0)
+        $obtained += $absent ? 0.0 : ($mark !== null ? (float) $mark : 0.0);
     }
     return [$full, $obtained, $fail];
 }
@@ -255,6 +678,7 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
     $comp_count = 0;          // মূল (non-optional) subject সংখ্যা
     $opt_gp_sum = 0.0;        // Σ max(0, Optional GP − deduct)
     $opt_full = 0.0; $opt_obt = 0.0;
+    $any_strict_pass_rule = false;
 
     foreach ($defs as $sid => $def) {
         if (!empty($exclude[$sid])) { continue; } // অন্য Group-এর / Not Eligible Subject রেজাল্টে আসবে না
@@ -264,6 +688,7 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
         if ($is_opt) {
             $taken = false;
             foreach ($def['parts'] as $pid => $pinfo) {
+                if (!empty($pinfo['is_auto_monthly']) || (int) $pid <= -1000) { continue; }
                 if (($marks_map[$sid][$pid] ?? null) !== null || (($att_map[$sid][$pid] ?? 'Present') === 'Absent')) { $taken = true; break; }
             }
             if (!$taken) {
@@ -276,7 +701,16 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
             }
         }
 
-        [$sfull, $sobt, $sfail] = rc_calc_subject_totals($def['parts'], $marks_map[$sid] ?? [], $att_map[$sid] ?? []);
+        [$sfull, $sobt, $sfail] = rc_calc_subject_totals($def['parts'], $marks_map[$sid] ?? [], $att_map[$sid] ?? [], $def);
+
+        $has_subj_pass = array_key_exists('pass_mark_subject', $def) && $def['pass_mark_subject'] !== null;
+        if (!$is_opt) { $any_strict_pass_rule = true; }
+        $pass_threshold = $has_subj_pass
+            ? (float) $def['pass_mark_subject']
+            : rc_default_pass_mark_for_full($sfull, $grade_bands);
+        if ($pass_threshold > 0 && ($sobt + 0.0001) < $pass_threshold) {
+            $sfail = true;
+        }
 
         $subj_percentage = $sfull > 0 ? ($sobt / $sfull) * 100 : 0;
         $subj_gl = 'F'; $subj_gp = 0.00;
@@ -285,7 +719,16 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
             if ($matched) {
                 $subj_gl = $matched['grade_letter']; $subj_gp = (float) $matched['gpa'];
             }
-            if ($subj_gl === 'F') { $sfail = true; }
+            if ($subj_gl === 'F') {
+                $low_pass = rc_lowest_passing_grade_band($grade_bands);
+                if ($low_pass) {
+                    $subj_gl = (string) $low_pass['grade_letter'];
+                    $subj_gp = (float) $low_pass['gpa'];
+                } else {
+                    $subj_gl = 'D';
+                    $subj_gp = 1.00;
+                }
+            }
         }
 
         $opt_add = 0.0;
@@ -303,6 +746,7 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
         $subject_rows[] = [
             'sl' => $srl++, 'subject_id' => (int) $sid, 'name' => $def['name'], 'gl' => $subj_gl, 'gp' => $subj_gp,
             'fail' => $sfail, 'absent' => false, 'obtained' => $sobt, 'full' => $sfull,
+            'pass_mark' => $has_subj_pass ? (float) $def['pass_mark_subject'] : null,
             'optional' => $is_opt, 'not_taken' => false, 'opt_gp_add' => $opt_add,
         ];
     }
@@ -316,7 +760,21 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
             $overall_gl = $matched['grade_letter']; $overall_gpa = (float) $matched['gpa'];
             $overall_remarks = trim((string) ($matched['remarks'] ?? ''));
         }
-        if ($overall_gl === 'F') { $overall_fail = true; }
+        if ($overall_gl === 'F') {
+            if ($any_strict_pass_rule && $comp_count > 0) {
+                $low_pass = rc_lowest_passing_grade_band($grade_bands);
+                if ($low_pass) {
+                    $overall_gl = (string) $low_pass['grade_letter'];
+                    $overall_gpa = (float) $low_pass['gpa'];
+                    $overall_remarks = trim((string) ($low_pass['remarks'] ?? ''));
+                } else {
+                    $overall_gl = 'D';
+                    $overall_gpa = 1.00;
+                }
+            } else {
+                $overall_fail = true;
+            }
+        }
     }
     if (!$overall_fail) {
         [$overall_gpa, $overall_gl, $overall_remarks] = rc_apply_optional_bonus($overall_gpa, $opt_gpa_add, $grade_bands, $overall_gl, $overall_remarks);
@@ -454,10 +912,65 @@ function rc_term_composition(PDO $pdo, int $term_id, int $class_id): ?array
 }
 }
 
+if (!function_exists('rc_subject_full_marks_map')) {
+/**
+ * academic_subjects.full_marks নিরাপদে লোড করে [subject_id => float|null]।
+ */
+function rc_subject_full_marks_map(PDO $pdo, array $subject_ids): array
+{
+    $subject_ids = array_values(array_unique(array_filter(array_map('intval', $subject_ids))));
+    if (!$subject_ids) { return []; }
+    static $has_col_cache = null;
+    if (!$has_col_cache) { $has_col_cache = new SplObjectStorage(); }
+    if (!isset($has_col_cache[$pdo])) {
+        try {
+            $has_col_cache[$pdo] = (bool) $pdo->query("SHOW COLUMNS FROM academic_subjects LIKE 'full_marks'")->fetch();
+        } catch (Throwable $e) {
+            $has_col_cache[$pdo] = false;
+        }
+    }
+    $out = [];
+    if (!$has_col_cache[$pdo]) { return $out; }
+    try {
+        $in = implode(',', array_fill(0, count($subject_ids), '?'));
+        $st = $pdo->prepare("SELECT id, full_marks FROM academic_subjects WHERE id IN ($in)");
+        $st->execute($subject_ids);
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $fm = $r['full_marks'] !== null ? (float) $r['full_marks'] : 0.0;
+            $out[(int) $r['id']] = $fm > 0 ? $fm : null;
+        }
+    } catch (Throwable $e) {}
+    return $out;
+}
+}
+
+if (!function_exists('rc_compose_subject_scale')) {
+/**
+ * প্রতিটা সাবজেক্টের টার্গেট পূর্ণমান অনুযায়ী স্কেল বের করে (যেমন ১০০-মার্ক → ১.০, ৫০-মার্ক → ০.৫)।
+ */
+function rc_compose_subject_scale(?float $explicit_full_marks, array $t_parts, array $f_parts, float $own_w, float $formative_w): float
+{
+    if ($explicit_full_marks !== null && $explicit_full_marks > 0) {
+        return $explicit_full_marks / 100.0;
+    }
+    $raw_own_formative = 0.0;
+    foreach ($t_parts as $p) { $raw_own_formative += (float) ($p['full_mark_exam'] ?? 0); }
+    foreach ($f_parts as $p) { $raw_own_formative += (float) ($p['full_mark_exam'] ?? 0); }
+    $eff_fw = $f_parts ? $formative_w : 0.0;
+    $share_pct = $own_w + $eff_fw;
+    if ($raw_own_formative > 0 && $share_pct > 0) {
+        $inferred = round($raw_own_formative / ($share_pct / 100.0));
+        $target_full = ($inferred <= 55.0) ? 50.0 : 100.0;
+        return $target_full / 100.0;
+    }
+    return 1.0;
+}
+}
+
 if (!function_exists('rc_compose_term')) {
 /**
  * $defs/$marks_all[student][subject][part]/$att_all-কে Monthly+Term+Formative কৃত্রিম Part-এ (নেগেটিভ id) ভেঙে দেয়।
- * ফেরত: [$defs, $marks_all, $att_all]। rc_student_result ও rc_calc_subject_totals এগুলো সরাসরি ব্যবহার করে — মোট ১০০ হয়ে যায়।
+ * ফেরত: [$defs, $marks_all, $att_all]। সাবজেক্টের full_marks (যেমন ৫০ বা ১০০) অনুযায়ী স্কেল করা হয়।
  */
 function rc_compose_term(PDO $pdo, array $comp, int $class_id, array $defs, array $marks_all, array $att_all, array $student_ids): array
 {
@@ -477,6 +990,8 @@ function rc_compose_term(PDO $pdo, array $comp, int $class_id, array $defs, arra
         foreach ($st->fetchAll() as $r) { $sub_obt[$r['student_id']][$r['subject_id']][$r['term_id']] = (float) $r['m']; }
     }
 
+    $sub_full_marks_map = rc_subject_full_marks_map($pdo, array_keys($defs));
+
     $new_defs = []; $new_marks = []; $new_att = [];
     foreach ($defs as $sid => $def) {
         $fpid = $comp['fpart'][$sid] ?? ($comp['fpart'][0] ?? 0);
@@ -494,22 +1009,24 @@ function rc_compose_term(PDO $pdo, array $comp, int $class_id, array $defs, arra
         if (!$has_f) { $missing_w += $comp['formative_w']; }
         $own_w = $comp['own_w'] + $missing_w;
 
+        $scale = rc_compose_subject_scale($sub_full_marks_map[(int) $sid] ?? null, $t_parts, $f_parts, $own_w, (float) $comp['formative_w']);
+        $scaled_sub_w = [];
+        foreach ($month_keys as $s) {
+            $scaled_sub_w[$s['id']] = round($s['weight'] * $scale, 2);
+        }
+        $scaled_own_w = round($own_w * $scale, 2);
+        $scaled_fw    = round($comp['formative_w'] * $scale, 2);
+
         $mk = function (array $row, float $full, float $pass, int $pass_ind, int $foa) {
             return array_merge($row, ['full_mark_exam' => $full, 'pass_mark_exam' => $pass, 'pass_individual' => $pass_ind, 'fail_on_absent' => $foa]);
         };
         $base = $def['parts'] ? reset($def['parts']) : [];
-        foreach ($month_keys as $s) { $parts[-(1000 + $s['id'])] = $mk($base, $s['weight'], 0.0, 0, 0); }
-        if ($t_parts && $own_w > 0) {
-            $pf = 0.0; $pp = 0.0; $foa = 0; $pind = 0;
-            foreach ($t_parts as $p) {
-                $pf += (float) $p['full_mark_exam'];
-                if ((int) $p['pass_individual'] === 1) { $pind = 1; $pp += (float) $p['pass_mark_exam']; }
-                if ((int) $p['fail_on_absent'] === 1) { $foa = 1; }
-            }
-            $parts[-1] = $mk($base, $own_w, $pind && $pf > 0 ? $pp / $pf * $own_w : 0.0, $pind, $foa);
+        foreach ($month_keys as $s) { $parts[-(1000 + $s['id'])] = $mk($base, $scaled_sub_w[$s['id']], 0.0, 0, 0); }
+        if ($t_parts && $scaled_own_w > 0) {
+            $parts[-1] = $mk($base, $scaled_own_w, 0.0, 0, 0);
         }
-        if ($has_f && $comp['formative_w'] > 0) {
-            $parts[-2] = $mk($base, $comp['formative_w'], 0.0, 0, 0);
+        if ($has_f && $scaled_fw > 0) {
+            $parts[-2] = $mk($base, $scaled_fw, 0.0, 0, 0);
         }
         $order = array_values(array_intersect($comp['order'], array_keys($parts)));
         $sorted = []; foreach ($order as $k) { $sorted[$k] = $parts[$k]; }
@@ -520,41 +1037,266 @@ function rc_compose_term(PDO $pdo, array $comp, int $class_id, array $defs, arra
             $out = []; $oat = [];
             foreach ($month_keys as $s) {
                 $o = $sub_obt[$stu][$sid][$s['id']] ?? 0.0;
-                $out[-(1000 + $s['id'])] = round($o / $sub_full[$sid][$s['id']] * $s['weight'], 2);
+                $out[-(1000 + $s['id'])] = round($o / $sub_full[$sid][$s['id']] * $scaled_sub_w[$s['id']], 2);
             }
-            if ($t_parts && $own_w > 0) {
-                $o = 0.0; $f = 0.0; $null = false; $abs = false; $ind_fail = false;
+            if ($t_parts && $scaled_own_w > 0) {
+                $o = 0.0; $f = 0.0; $any_val = false; $abs = false;
                 foreach ($t_parts as $pid => $p) {
                     $p_full = (float) $p['full_mark_exam'];
                     if ($p_full <= 0) { continue; }
                     $f += $p_full;
                     $isabs = (($aa[$pid] ?? 'Present') === 'Absent');
                     $v = $mm[$pid] ?? null;
-                    if ((int) $p['pass_individual'] === 1) {
-                        if ($isabs || $v === null || (float) $v < (float) $p['pass_mark_exam']) {
-                            $ind_fail = true;
-                        }
-                    }
-                    if ($isabs) { if ((int) $p['fail_on_absent'] === 1) { $abs = true; } continue; }
-                    if ($v === null) { $null = true; } else { $o += (float) $v; }
+                    if ($isabs) { $abs = true; continue; }
+                    if ($v !== null && $v !== '') { $o += (float) $v; $any_val = true; }
                 }
-                $out[-1] = ($null || $f <= 0) ? null : round($o / $f * $own_w, 2);
-                $oat[-1] = $abs ? 'Absent' : 'Present';
-                if ($ind_fail) { $oat['__ind_fail_-1'] = true; }
+                $out[-1] = (!$any_val || $f <= 0) ? 0.0 : round($o / $f * $scaled_own_w, 2);
+                $oat[-1] = ($abs && !$any_val) ? 'Absent' : 'Present';
             }
-            if ($has_f && $comp['formative_w'] > 0) {
-                $o = 0.0; $f = 0.0; $null = false;
+            if ($has_f && $scaled_fw > 0) {
+                $o = 0.0; $f = 0.0; $any_val = false;
                 foreach ($f_parts as $pid => $p) {
                     $f += (float) $p['full_mark_exam'];
                     $v = $mm[$pid] ?? null;
-                    if ($v === null) { $null = true; } else { $o += (float) $v; }
+                    if ($v !== null && $v !== '') { $o += (float) $v; $any_val = true; }
                 }
-                $out[-2] = $null ? null : round($o / $f * $comp['formative_w'], 2);
+                $out[-2] = (!$any_val || $f <= 0) ? 0.0 : round($o / $f * $scaled_fw, 2);
             }
             $new_marks[$stu][$sid] = $out; $new_att[$stu][$sid] = $oat;
         }
     }
     return [$new_defs, $new_marks, $new_att];
+}
+}
+
+if (!function_exists('rc_apply_term_monthly_and_composition')) {
+/**
+ * Unified term preparation for Marks Entry & Result Reports when $part_id === 0:
+ *   1) Direct Additive Mode (Full Marks > Sum of Assigned Parts, e.g. Full 50, Written 40 -> Monthly 10):
+ *      keeps Written / Oral (if set) / Formative (if set) intact and attaches a read-only Monthly Exam
+ *      part fetched automatically from the Monthly Exam term (with fallback 0 / pending = true if not entered yet).
+ *   2) Legacy Percentage Sub-Term Composition Mode (when Full Marks == Sum of Assigned Parts and
+ *      rc_term_composition() is configured with weight_pct > 0): delegates to rc_compose_term().
+ *
+ * Returns ['defs' => array, 'marks' => array, 'att' => array, 'comp' => ?array, 'part_labels' => array, 'monthly_meta' => array].
+ */
+function rc_apply_term_monthly_and_composition(
+    PDO $pdo,
+    int $class_id,
+    int $term_id,
+    int $part_id,
+    array $defs_orig,
+    array $marks_orig,
+    array $att_orig,
+    array $student_ids
+): array {
+    $student_ids = array_values(array_unique(array_filter(array_map('intval', $student_ids))));
+    $noop = [
+        'defs'         => $defs_orig,
+        'marks'        => $marks_orig,
+        'att'          => $att_orig,
+        'comp'         => null,
+        'part_labels'  => [],
+        'monthly_meta' => [],
+    ];
+    if ($part_id !== 0 || $class_id <= 0 || $term_id <= 0 || !$defs_orig || rc_term_is_monthly($pdo, $term_id)) {
+        return $noop;
+    }
+
+    // Check which subjects have a direct Monthly share (Full Marks > sum of assigned parts)
+    $gaps = [];
+    foreach ($defs_orig as $sid => $def) {
+        $fms = (float) ($def['full_mark_subject'] ?? 0);
+        $psum = 0.0;
+        foreach (($def['parts'] ?? []) as $pinfo) {
+            $psum += (float) ($pinfo['full_mark_exam'] ?? 0);
+        }
+        $gap = ($fms > $psum + 0.009) ? round($fms - $psum, 2) : 0.0;
+        if ($gap > 0) {
+            $gaps[(int) $sid] = $gap;
+        }
+    }
+
+    if ($gaps) {
+        $m_terms = rc_discover_monthly_source_terms($pdo, $term_id, $class_id);
+        $m_tids  = array_map(static fn($r) => (int) $r['id'], $m_terms);
+        $first_mtid = $m_tids ? (int) $m_tids[0] : 0;
+        $mpid = $first_mtid > 0 ? -(1000 + $first_mtid) : -1000;
+        $mlabel = (count($m_terms) === 1 && trim((string) $m_terms[0]['name']) !== '')
+            ? (string) $m_terms[0]['name']
+            : 'Monthly';
+
+        // Assigned full mark per subject across discovered Monthly Exam term(s)
+        $src_full = []; // [sid => float]
+        foreach ($m_tids as $mtid) {
+            foreach (rc_get_subject_defs($pdo, $class_id, $mtid, 0, 0) as $sid0 => $md) {
+                $mf = 0.0;
+                foreach (($md['parts'] ?? []) as $mp) {
+                    $mf += (float) ($mp['full_mark_exam'] ?? 0);
+                }
+                if ($mf > 0) {
+                    $src_full[(int) $sid0] = ($src_full[(int) $sid0] ?? 0.0) + $mf;
+                }
+            }
+        }
+
+        // Student obtained marks in discovered Monthly Exam term(s)
+        $src_obt = []; // [stu_id => [sid => float]]
+        if ($m_tids && $student_ids) {
+            $in_t = implode(',', array_fill(0, count($m_tids), '?'));
+            $in_s = implode(',', array_fill(0, count($student_ids), '?'));
+            $in_sub = implode(',', array_fill(0, count($gaps), '?'));
+            try {
+                $st = $pdo->prepare(
+                    "SELECT student_id, subject_id, SUM(marks_obtained) AS total_m, COUNT(marks_obtained) AS cnt
+                     FROM exam_marks
+                     WHERE term_id IN ($in_t) AND student_id IN ($in_s) AND subject_id IN ($in_sub)
+                     GROUP BY student_id, subject_id"
+                );
+                $st->execute(array_merge($m_tids, $student_ids, array_keys($gaps)));
+                foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    if ((int) ($r['cnt'] ?? 0) > 0 && $r['total_m'] !== null) {
+                        $src_obt[(int) $r['student_id']][(int) $r['subject_id']] = (float) $r['total_m'];
+                    }
+                }
+            } catch (Throwable $e) {}
+        }
+
+        $new_defs = $defs_orig;
+        $new_marks = $marks_orig;
+        $new_att = $att_orig;
+        $monthly_meta = [];
+
+        foreach ($gaps as $sid => $gap_full) {
+            $base = !empty($new_defs[$sid]['parts']) ? reset($new_defs[$sid]['parts']) : [];
+            $new_defs[$sid]['parts'][$mpid] = array_merge($base, [
+                'part_id'         => $mpid,
+                'subject_id'      => $sid,
+                'part_name'       => 'Monthly',
+                'part_short_name' => 'Monthly',
+                'component_key'   => 'monthly',
+                'is_auto_monthly' => true,
+                'full_mark_exam'  => $gap_full,
+                'pass_mark_exam'  => 0.0,
+                'pass_individual' => 0,
+                'fail_on_absent'  => 0,
+            ]);
+
+            $raw_f = (float) ($src_full[$sid] ?? 0.0);
+            foreach ($student_ids as $stu_id) {
+                $has_m = isset($src_obt[$stu_id]) && array_key_exists($sid, $src_obt[$stu_id]);
+                if ($has_m) {
+                    $raw_o = (float) $src_obt[$stu_id][$sid];
+                    if ($raw_f > 0 && abs($raw_f - $gap_full) > 0.009) {
+                        $val = round(($raw_o / $raw_f) * $gap_full, 2);
+                    } else {
+                        $val = min($gap_full, max(0.0, round($raw_o, 2)));
+                    }
+                    $new_marks[$stu_id][$sid][$mpid] = $val;
+                    $monthly_meta[$stu_id][$sid] = [
+                        'obtained' => $val,
+                        'full'     => $gap_full,
+                        'absent'   => false,
+                        'pending'  => false,
+                        'source'   => $mlabel,
+                    ];
+                } else {
+                    // Fallback 0 (Pending) when Monthly Exam marks are not entered yet
+                    $new_marks[$stu_id][$sid][$mpid] = 0.0;
+                    $monthly_meta[$stu_id][$sid] = [
+                        'obtained' => 0.0,
+                        'full'     => $gap_full,
+                        'absent'   => false,
+                        'pending'  => true,
+                        'source'   => $mlabel,
+                    ];
+                }
+                $new_att[$stu_id][$sid][$mpid] = 'Present';
+            }
+        }
+
+        return [
+            'defs'         => $new_defs,
+            'marks'        => $new_marks,
+            'att'          => $new_att,
+            'comp'         => null,
+            'part_labels'  => [$mpid => 'Monthly'],
+            'monthly_meta' => $monthly_meta,
+        ];
+    }
+
+    $rc_comp = rc_term_composition($pdo, $term_id, $class_id);
+    if ($rc_comp) {
+        [$c_defs, $c_marks, $c_att] = rc_compose_term($pdo, $rc_comp, $class_id, $defs_orig, $marks_orig, $att_orig, $student_ids);
+        $labels = [];
+        foreach (($rc_comp['labels'] ?? []) as $lk => $ll) {
+            $lk = (int) $lk;
+            $labels[$lk] = ($lk === -1) ? 'Exam' : (($lk === -2) ? 'Formative' : (string) $ll);
+        }
+        return [
+            'defs'         => $c_defs,
+            'marks'        => $c_marks,
+            'att'          => $c_att,
+            'comp'         => $rc_comp,
+            'part_labels'  => $labels,
+            'monthly_meta' => [],
+        ];
+    }
+
+    return $noop;
+}
+}
+
+if (!function_exists('rc_filter_visible_result_columns')) {
+/**
+ * Hides unset 'oral' (and unset oral part_<id>) columns in Result sheets across ALL classes
+ * whenever Oral is NOT set in Assign Exam for that Class + Term.
+ */
+function rc_filter_visible_result_columns(
+    PDO $pdo,
+    int $class_id,
+    int $term_id,
+    array $defs_orig,
+    array $selected_cols,
+    array $parts_meta = []
+): array {
+    if (!$selected_cols || !$defs_orig) {
+        return $selected_cols;
+    }
+
+    $has_oral = false;
+    foreach ($defs_orig as $def) {
+        foreach (($def['parts'] ?? []) as $pid => $pinfo) {
+            if ((float) ($pinfo['full_mark_exam'] ?? 0) <= 0) {
+                continue;
+            }
+            $ck = $pinfo['component_key'] ?? null;
+            if ($ck === null) {
+                $pm = $parts_meta[(int) $pid] ?? [];
+                $ck = rc_match_component_key(
+                    (string) ($pinfo['part_name'] ?? $pm['part_name'] ?? ''),
+                    (string) ($pinfo['part_short_name'] ?? $pm['part_short_name'] ?? '')
+                );
+            }
+            if ($ck === 'oral') {
+                $has_oral = true;
+                break 2;
+            }
+        }
+    }
+    if ($has_oral) {
+        return $selected_cols;
+    }
+
+    $oral_part_keys = ['oral' => true];
+    foreach ($parts_meta as $pid => $pm) {
+        if (rc_match_component_key((string) ($pm['part_name'] ?? ''), (string) ($pm['part_short_name'] ?? '')) === 'oral') {
+            $oral_part_keys['part_' . (int) $pid] = true;
+        }
+    }
+
+    $filtered = array_values(array_filter($selected_cols, static fn($k) => !isset($oral_part_keys[(string) $k])));
+    return $filtered ?: ['total'];
 }
 }
 
@@ -672,12 +1414,45 @@ function rc_get_attendance_percent_map(PDO $pdo, array $student_ids): array
 }
 }
 
-// দুইজন স্টুডেন্ট Total + সবগুলো Tie-Breaker ক্রাইটেরিয়াতেও হুবহু সমান কিনা — সমান হলে তারা
+if (!function_exists('rc_merit_rank_by_marks')) {
+/**
+ * exam_result_settings.calculate_merit_position_by_marks পড়ে (ডিফল্ট false = GPA আগে, তারপর Total)।
+ */
+function rc_merit_rank_by_marks(PDO $pdo): bool
+{
+    static $cache = null;
+    if (!$cache) { $cache = new SplObjectStorage(); }
+    if (isset($cache[$pdo])) { return $cache[$pdo]; }
+    $val = false;
+    try {
+        $exists = $pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch();
+        if ($exists) {
+            $cols = $pdo->query("SHOW COLUMNS FROM exam_result_settings")->fetchAll(PDO::FETCH_COLUMN);
+            if (!in_array('calculate_merit_position_by_marks', $cols, true)) {
+                $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN calculate_merit_position_by_marks TINYINT(1) NOT NULL DEFAULT 0");
+            } else {
+                $v = $pdo->query("SELECT calculate_merit_position_by_marks FROM exam_result_settings WHERE id = 1")->fetchColumn();
+                $val = ($v !== false && (int) $v === 1);
+            }
+        }
+    } catch (Throwable $e) {
+        $val = false;
+    }
+    $cache[$pdo] = $val;
+    return $val;
+}
+}
+
+// দুইজন স্টুডেন্ট GPA + Total + সবগুলো Tie-Breaker ক্রাইটেরিয়াতেও হুবহু সমান কিনা — সমান হলে তারা
 // একই Merit Position পাবে (Competition ranking: 1,2,2,4 — পুরনো আচরণের সাথে সামঞ্জস্যপূর্ণ)
 if (!function_exists('rc_students_fully_tied')) {
 function rc_students_fully_tied(array $a, array $b, array $criteria, array $attendance_map, array $dob_map): bool
 {
-    if ((float) $a['total'] !== (float) $b['total']) { return false; }
+    $ag = round((float) ($a['gpa'] ?? 0.0), 4);
+    $bg = round((float) ($b['gpa'] ?? 0.0), 4);
+    $at = round((float) ($a['total'] ?? 0.0), 4);
+    $bt = round((float) ($b['total'] ?? 0.0), 4);
+    if ($ag !== $bg || $at !== $bt) { return false; }
     foreach ($criteria as $c) {
         if ($c['criterion_type'] === 'subject') {
             $sid = (int) $c['subject_id'];
@@ -697,16 +1472,20 @@ function rc_students_fully_tied(array $a, array $b, array $criteria, array $atte
 }
 }
 
-// Pass করা স্টুডেন্টদের Merit Position বের করা — Total মার্ক অনুযায়ী Descending, সমান Total হলে
-// Admin-এর সাজানো ক্রাইটেরিয়া (Subject মার্ক > Attendance % > বয়স, Priority ক্রমে) দিয়ে কাটাকাটি,
-// সবগুলোতেই সমান থাকলে তবেই যৌথ Merit Position।
-// $students: প্রতিটা এন্ট্রি ['id'=>student_id, 'total'=>obtained_total, 'subject_marks'=>[subject_id=>obtained মার্ক]]
+// Pass করা স্টুডেন্টদের Merit Position বের করা — Master Settings অনুযায়ী GPA → Total অথবা
+// Total → GPA (Descending), সমান হলে Admin-এর সাজানো ক্রাইটেরিয়া (Subject মার্ক > Attendance % > বয়স,
+// Priority ক্রমে) দিয়ে কাটাকাটি, সবগুলোতেই সমান থাকলে তবেই যৌথ Merit Position।
+// $students: প্রতিটা এন্ট্রি ['id'=>student_id, 'gpa'=>overall_gpa (ঐচ্ছিক), 'total'=>obtained_total, 'subject_marks'=>[subject_id=>obtained মার্ক]]
 // রিটার্ন করে: [student_id => 'merit position (string)']
 if (!function_exists('rc_build_merit_map')) {
 function rc_build_merit_map(PDO $pdo, array $students, int $session_id, int $class_id): array
 {
     if (!$students) { return []; }
     $criteria = rc_get_tiebreak_criteria($pdo, $session_id, $class_id);
+    if (!$criteria && $class_id > 0) {
+        $criteria = rc_get_tiebreak_criteria($pdo, $session_id, 0);
+    }
+    $by_marks = rc_merit_rank_by_marks($pdo);
 
     $attendance_map = [];
     $dob_map = [];
@@ -725,8 +1504,18 @@ function rc_build_merit_map(PDO $pdo, array $students, int $session_id, int $cla
         }
     }
 
-    usort($students, function ($a, $b) use ($criteria, $attendance_map, $dob_map) {
-        if ((float) $a['total'] !== (float) $b['total']) { return (float) $b['total'] <=> (float) $a['total']; }
+    usort($students, function ($a, $b) use ($criteria, $attendance_map, $dob_map, $by_marks) {
+        $ag = round((float) ($a['gpa'] ?? 0.0), 4);
+        $bg = round((float) ($b['gpa'] ?? 0.0), 4);
+        $at = round((float) ($a['total'] ?? 0.0), 4);
+        $bt = round((float) ($b['total'] ?? 0.0), 4);
+        if ($by_marks) {
+            if ($at !== $bt) { return $bt <=> $at; }
+            if ($ag !== $bg) { return $bg <=> $ag; }
+        } else {
+            if ($ag !== $bg) { return $bg <=> $ag; }
+            if ($at !== $bt) { return $bt <=> $at; }
+        }
         foreach ($criteria as $c) {
             if ($c['criterion_type'] === 'subject') {
                 $sid = (int) $c['subject_id'];
@@ -803,6 +1592,20 @@ function rc_aggregate_terms_result(PDO $pdo, int $student_id, array $term_ids, i
         $at->execute(array_merge([$term_id, $student_id], $subject_ids));
         $att_map = [];
         foreach ($at->fetchAll() as $r) { $att_map[$r['subject_id']][$r['part_id']] = $r['status']; }
+
+        $prep_agg = rc_apply_term_monthly_and_composition(
+            $pdo,
+            $class_id,
+            (int) $term_id,
+            0,
+            $defs,
+            [$student_id => $marks_map],
+            [$student_id => $att_map],
+            [$student_id]
+        );
+        $defs      = $prep_agg['defs'];
+        $marks_map = $prep_agg['marks'][$student_id] ?? [];
+        $att_map   = $prep_agg['att'][$student_id] ?? [];
 
         $res = rc_student_result($defs, $marks_map, $att_map, $grade_bands, rc_excluded_subjects($pdo, $defs, (int) $term_id, (int) $student_id));
 
@@ -945,6 +1748,7 @@ function rc_pct_models(): array
         'Percentage Model 3' => ['type' => 'standalone'],
         'Percentage Model 4' => ['type' => 'flat'],
         'Average Model 1'    => ['type' => 'avg_group'],
+        'Custom Model'       => ['type' => 'standalone'],
     ];
 }
 }
@@ -955,6 +1759,7 @@ function rc_pct_model_label(string $key): string
 {
     $l = [
         'Percentage Model 1' => 'শতকরা মডেল ১ — টার্ম ওয়েট',
+        'Custom Model'       => 'কাস্টম মডেল — নিজের মতো ক্লাস ও % ওয়েট বিল্ডার',
         'Percentage Model 2' => 'শতকরা মডেল ২ — মাসিক + টার্ম মিলিত, তারপর টার্ম ওয়েট',
         'Percentage Model 3' => 'শতকরা মডেল ৩ — প্রতি টার্ম আলাদা রেজাল্ট',
         'Percentage Model 4' => 'শতকরা মডেল ৪ — সব পরীক্ষার সরাসরি ওয়েট',
@@ -1153,14 +1958,18 @@ function rc_term_weight_cell_html(array $row, array $names, string $model_type):
 {
     $e = fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
     $w = ($row['weight_pct'] ?? null) === null || $row['weight_pct'] === '' ? null : rc_pct_fmt($row['weight_pct']);
+    $fw = ($row['formative_weight_pct'] ?? null) === null || $row['formative_weight_pct'] === '' ? null : rc_pct_fmt($row['formative_weight_pct']);
     $pid = (int) ($row['parent_term_id'] ?? 0);
     if ($pid > 0) {
         $h = '<span class="badge bg-info text-dark">Sub</span> <span class="small text-muted">' . $e($names[$pid] ?? '?') . '-এর</span>';
-        if (in_array($model_type, ['nested', 'standalone'], true)) { $h .= ' ' . ($w !== null ? '<strong>ভেতরে ' . $e($w) . '%</strong>' : '<span class="text-danger small">ওয়েট নেই</span>'); }
+        if ($w !== null || in_array($model_type, ['nested', 'standalone'], true)) {
+            $h .= ' ' . ($w !== null ? '<strong>ভেতরে ' . $e($w) . '%</strong>' : '<span class="text-danger small">ওয়েট নেই</span>');
+        }
         return $h;
     }
     $h = '<span class="badge bg-primary">Main</span>';
     if (in_array($model_type, ['flat', 'nested'], true)) { $h .= ' ' . ($w !== null ? '<strong>মোটে ' . $e($w) . '%</strong>' : '<span class="text-muted small">ওয়েট নেই</span>'); }
+    if ($fw !== null && (float) $fw > 0) { $h .= ' <span class="badge bg-secondary">Formative ' . $e($fw) . '%</span>'; }
     return $h;
 }
 }
@@ -1264,6 +2073,20 @@ function rc_aggregate_pct_model(PDO $pdo, int $student_id, array $term_ids, int 
         $at->execute(array_merge([$term_id, $student_id], $subject_ids));
         $att_map = [];
         foreach ($at->fetchAll() as $r) { $att_map[$r['subject_id']][$r['part_id']] = $r['status']; }
+
+        $prep_agg = rc_apply_term_monthly_and_composition(
+            $pdo,
+            $class_id,
+            (int) $term_id,
+            0,
+            $defs,
+            [$student_id => $marks_map],
+            [$student_id => $att_map],
+            [$student_id]
+        );
+        $defs      = $prep_agg['defs'];
+        $marks_map = $prep_agg['marks'][$student_id] ?? [];
+        $att_map   = $prep_agg['att'][$student_id] ?? [];
 
         $res = rc_student_result($defs, $marks_map, $att_map, $grade_bands, rc_excluded_subjects($pdo, $defs, (int) $term_id, (int) $student_id));
         $per_term[$term_id] = [
@@ -1506,6 +2329,11 @@ function rc_report_card_templates(): array
         'Multi-Term Grand Final'         => 'Landscape multi-term marksheet with term comparison & grand final',
         'International (IB / Cambridge)' => 'Portrait corporate navy/slate transcript with progress bars & QR verification',
         'Madrasah Bilingual Crest'       => 'Emerald & gold Islamic arch border, Arabic Bismillah calligraphy, subject highest marks, attendance & triple signatures.',
+        'Custom Column Breakdown'        => 'Dynamic marksheet with selectable mark components (Formative, Written, Oral, Monthly, etc.) & custom columns',
+        'Modern Emerald & Gold'          => 'Portrait sage/emerald & gold marksheet with pill marks, 1st+2nd paper GP merge, optional GPA note, progress checkboxes & QR',
+        'Bangladesh Board Transcript'    => 'Portrait official Bangladesh Education Board double-bordered Academic Transcript with Additional Subject GP Above 2',
+        'Modern Emerald Multi-Term'      => 'Landscape emerald & gold multi-term marksheet with per-term comparison, weighted final & QR',
+        'Classic Boxed Progress Report'  => 'Portrait bordered monochrome Progress Report with Full/Highest/Monthly/Formative/Exam/Total/LG/GP, Result & Attendance boxes, QR & large Teacher Comment box',
     ];
 }
 }
@@ -1532,9 +2360,542 @@ function rc_ensure_result_settings_schema(PDO $pdo): void
         if (!isset($by_name['enable_merit_tiebreaker'])) {
             $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN enable_merit_tiebreaker TINYINT(1) NOT NULL DEFAULT 1 AFTER calculate_merit_position_by_marks");
         }
+        if (!isset($by_name['report_card_columns_json'])) {
+            $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN report_card_columns_json TEXT NULL AFTER report_card_template");
+        }
+        if (!isset($by_name['report_card_logo_position'])) {
+            $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN report_card_logo_position VARCHAR(20) NOT NULL DEFAULT 'left' AFTER report_card_columns_json");
+        }
+        if (!isset($by_name['show_powered_by'])) {
+            $pdo->exec("ALTER TABLE exam_result_settings ADD COLUMN show_powered_by TINYINT(1) NOT NULL DEFAULT 1 AFTER fail_part_marks_color");
+        }
     } catch (Throwable $e) {
         $done = false;
     }
+}
+}
+
+if (!function_exists('rc_match_component_key')) {
+/**
+ * Maps an exam_parts name / short name (case-insensitive) to a canonical component key, or null if custom.
+ */
+function rc_match_component_key(string $part_name, string $short_name = ''): ?string
+{
+    $candidates = [];
+    foreach ([$part_name, $short_name] as $raw) {
+        $s = strtolower(trim(preg_replace('/\s+/', ' ', $raw)));
+        if ($s !== '') {
+            $candidates[] = $s;
+        }
+    }
+    if (!$candidates) {
+        return null;
+    }
+    foreach ($candidates as $s) {
+        if ($s === 'formative' || str_contains($s, 'formative') || $s === 'ca' || $s === 'sba' || str_contains($s, 'continuous assessment')) {
+            return 'formative';
+        }
+        if ($s === 'written' || str_contains($s, 'written') || $s === 'cq' || str_contains($s, 'subjective') || str_contains($s, 'theory') || str_contains($s, 'creative')) {
+            return 'written';
+        }
+        if ($s === 'oral' || str_contains($s, 'oral') || str_contains($s, 'viva')) {
+            return 'oral';
+        }
+        if ($s === 'monthly' || str_contains($s, 'monthly')) {
+            return 'monthly';
+        }
+        if ($s === 'mcq' || str_contains($s, 'mcq') || str_contains($s, 'objective') || str_contains($s, 'multiple choice')) {
+            return 'mcq';
+        }
+        if ($s === 'practical' || str_contains($s, 'practical') || $s === 'prac' || str_contains($s, 'lab')) {
+            return 'practical';
+        }
+        if (preg_match('/\bct\b/', $s) || str_contains($s, 'tutorial') || str_contains($s, 'class test') || str_contains($s, 'assignment') || str_contains($s, 'quiz')) {
+            return 'ct';
+        }
+    }
+    return null;
+}
+}
+
+if (!function_exists('rc_available_result_columns')) {
+/**
+ * Returns catalog of selectable result columns: [key => ['label' => ..., 'group' => 'component'|'summary']].
+ */
+function rc_available_result_columns(PDO $pdo, int $session_id = 0, int $class_id = 0, int $term_id = 0): array
+{
+    $cols = [
+        'formative' => ['label' => 'Formative',     'group' => 'component'],
+        'written'   => ['label' => 'Written',       'group' => 'component'],
+        'oral'      => ['label' => 'Oral',          'group' => 'component'],
+        'monthly'   => ['label' => 'Monthly',       'group' => 'component'],
+        'mcq'       => ['label' => 'MCQ',           'group' => 'component'],
+        'practical' => ['label' => 'Practical',     'group' => 'component'],
+        'ct'        => ['label' => 'CT / Tutorial', 'group' => 'component'],
+    ];
+
+    try {
+        $sid = $session_id;
+        if ($sid <= 0) {
+            $sid = (int) ($pdo->query("SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetchColumn() ?: 0);
+        }
+        if ($sid > 0) {
+            $st = $pdo->prepare(
+                "SELECT id, part_name, COALESCE(NULLIF(part_short_name, ''), part_name) AS short_name
+                 FROM exam_parts
+                 WHERE session_id = ? AND status = 'Active'
+                 ORDER BY rank ASC, id ASC"
+            );
+            $st->execute([$sid]);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $ep) {
+                $pname = trim((string) ($ep['part_name'] ?? ''));
+                $pshort = trim((string) ($ep['short_name'] ?? ''));
+                if ($pname === '') { continue; }
+                if (rc_match_component_key($pname, $pshort) === null) {
+                    $cols['part_' . (int) $ep['id']] = ['label' => $pname, 'group' => 'component'];
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        // Fallback silently to standard columns if exam_parts not ready
+    }
+
+    $cols['full_marks']    = ['label' => 'Full Marks',       'group' => 'summary'];
+    $cols['highest_marks'] = ['label' => 'Highest Marks',    'group' => 'summary'];
+    $cols['total']         = ['label' => 'Total',            'group' => 'summary'];
+    $cols['percentage']    = ['label' => '%',                'group' => 'summary'];
+    $cols['letter_grade']  = ['label' => 'Letter Grade',     'group' => 'summary'];
+    $cols['grade_point']   = ['label' => 'Grade Point (GP)', 'group' => 'summary'];
+    $cols['gpa']           = ['label' => 'GPA',              'group' => 'summary'];
+    $cols['remarks']       = ['label' => 'Remarks',          'group' => 'summary'];
+
+    return $cols;
+}
+}
+
+if (!function_exists('rc_default_custom_columns')) {
+function rc_default_custom_columns(): array
+{
+    return ['formative', 'written', 'oral', 'monthly', 'total', 'letter_grade', 'grade_point'];
+}
+}
+
+if (!function_exists('rc_normalize_selected_columns')) {
+/**
+ * Normalizes JSON or array column selections against $available, preserving order, falling back to ['total'].
+ */
+function rc_normalize_selected_columns($raw, array $available): array
+{
+    $list = [];
+    if (is_string($raw)) {
+        $trim = trim($raw);
+        if ($trim !== '') {
+            $dec = json_decode($trim, true);
+            if (is_array($dec)) {
+                $list = $dec;
+            }
+        }
+    } elseif (is_array($raw)) {
+        $list = $raw;
+    }
+
+    $out = [];
+    $seen = [];
+    foreach ($list as $k) {
+        $key = trim((string) $k);
+        if ($key !== '' && isset($available[$key]) && !isset($seen[$key])) {
+            $seen[$key] = true;
+            $out[] = $key;
+        }
+    }
+    if (!$out) {
+        return isset($available['total']) ? ['total'] : array_slice(array_keys($available), 0, 1);
+    }
+    return $out;
+}
+}
+
+if (!function_exists('rc_load_subterm_monthly_marks')) {
+/**
+ * Loads raw sub-term / auto-discovered Monthly Exam marks & attendance for a main term and student list.
+ * Supports both explicit linked sub-terms (parent_term_id) AND standalone Monthly Exam terms / Full-Marks gap share,
+ * falling back to obtained = 0.0 (pending = true) when Monthly marks are not entered yet.
+ * Returns [student_id => [subject_id => ['obtained' => float|null, 'full' => float, 'absent' => bool, 'pending' => bool, 'subs' => [...]]]].
+ */
+function rc_load_subterm_monthly_marks(PDO $pdo, int $term_id, int $class_id, array $student_ids): array
+{
+    $student_ids = array_values(array_unique(array_filter(array_map('intval', $student_ids))));
+    if ($term_id <= 0 || $class_id <= 0 || !$student_ids || rc_term_is_monthly($pdo, $term_id)) {
+        return [];
+    }
+    rc_pct_ensure_term_columns($pdo);
+    try {
+        // Compute direct Monthly gap share per subject on main term (Full Marks - Sum of Assigned Parts)
+        $main_defs = rc_get_subject_defs($pdo, $class_id, $term_id, 0, 0);
+        $gaps = [];
+        foreach ($main_defs as $sid0 => $mdef) {
+            $fms = (float) ($mdef['full_mark_subject'] ?? 0);
+            $psum = 0.0;
+            foreach (($mdef['parts'] ?? []) as $mp) {
+                $psum += (float) ($mp['full_mark_exam'] ?? 0);
+            }
+            if ($fms > $psum + 0.009) {
+                $gaps[(int) $sid0] = round($fms - $psum, 2);
+            }
+        }
+
+        $subs = rc_discover_monthly_source_terms($pdo, $term_id, $class_id);
+        if (!$subs && !$gaps) {
+            return [];
+        }
+
+        $sub_ids = array_map(static fn($r) => (int) $r['id'], $subs);
+        $sub_full = []; // [subject_id => [sub_id => float]]
+        foreach ($sub_ids as $sub_id) {
+            foreach (rc_get_subject_defs($pdo, $class_id, $sub_id, 0, 0) as $sid => $d) {
+                $f = 0.0;
+                foreach ($d['parts'] as $p) {
+                    $f += (float) ($p['full_mark_exam'] ?? 0);
+                }
+                if ($f > 0) {
+                    $sub_full[(int) $sid][$sub_id] = $f;
+                }
+            }
+        }
+        if (!$sub_full && !$gaps) {
+            return [];
+        }
+
+        $raw_marks = [];
+        $raw_att   = [];
+        if ($sub_ids) {
+            $ti = implode(',', array_fill(0, count($sub_ids), '?'));
+            $si = implode(',', array_fill(0, count($student_ids), '?'));
+
+            $mk = $pdo->prepare(
+                "SELECT student_id, subject_id, term_id, SUM(marks_obtained) AS m, COUNT(marks_obtained) AS cnt
+                 FROM exam_marks
+                 WHERE term_id IN ($ti) AND student_id IN ($si)
+                 GROUP BY student_id, subject_id, term_id"
+            );
+            $mk->execute(array_merge($sub_ids, $student_ids));
+            foreach ($mk->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                if ((int) ($r['cnt'] ?? 0) > 0 && $r['m'] !== null) {
+                    $raw_marks[(int) $r['student_id']][(int) $r['subject_id']][(int) $r['term_id']] = (float) $r['m'];
+                }
+            }
+
+            try {
+                $at = $pdo->prepare(
+                    "SELECT student_id, subject_id, term_id,
+                            SUM(CASE WHEN status = 'Absent' THEN 1 ELSE 0 END) AS abs_cnt,
+                            SUM(CASE WHEN status = 'Present' THEN 1 ELSE 0 END) AS prs_cnt
+                     FROM exam_attendance_subject
+                     WHERE term_id IN ($ti) AND student_id IN ($si)
+                     GROUP BY student_id, subject_id, term_id"
+                );
+                $at->execute(array_merge($sub_ids, $student_ids));
+                foreach ($at->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    $raw_att[(int) $r['student_id']][(int) $r['subject_id']][(int) $r['term_id']] = [
+                        'absent'  => ((int) ($r['abs_cnt'] ?? 0)) > 0 && ((int) ($r['prs_cnt'] ?? 0)) === 0,
+                        'any_abs' => ((int) ($r['abs_cnt'] ?? 0)) > 0,
+                    ];
+                }
+            } catch (Throwable $e) {
+                $raw_att = [];
+            }
+        }
+
+        $all_sids = array_values(array_unique(array_merge(array_keys($sub_full), array_keys($gaps))));
+        $out = [];
+        foreach ($student_ids as $stu_id) {
+            foreach ($all_sids as $sid) {
+                $by_sub = $sub_full[$sid] ?? [];
+                $gap_f  = $gaps[$sid] ?? 0.0;
+                $tot_full = 0.0;
+                $tot_obt = 0.0;
+                $has_any_mark = false;
+                $all_absent = !empty($by_sub);
+                $any_absent = false;
+                $sub_entries = [];
+                foreach ($by_sub as $sub_id => $sf) {
+                    $tot_full += $sf;
+                    $m = $raw_marks[$stu_id][$sid][$sub_id] ?? null;
+                    $att_info = $raw_att[$stu_id][$sid][$sub_id] ?? ['absent' => false, 'any_abs' => false];
+                    $is_abs = !empty($att_info['absent']) && $m === null;
+                    if (!empty($att_info['any_abs'])) {
+                        $any_absent = true;
+                    }
+                    if (!$is_abs) {
+                        $all_absent = false;
+                    }
+                    if ($m !== null) {
+                        $has_any_mark = true;
+                        $tot_obt += $m;
+                    }
+                    $sub_entries[$sub_id] = [
+                        'obtained' => $m,
+                        'full'     => $sf,
+                        'absent'   => $is_abs,
+                    ];
+                }
+                if (!$by_sub && $sub_ids && $gap_f > 0) {
+                    foreach ($sub_ids as $sub_id) {
+                        if (isset($raw_marks[$stu_id][$sid][$sub_id])) {
+                            $has_any_mark = true;
+                            $tot_obt += (float) $raw_marks[$stu_id][$sid][$sub_id];
+                        }
+                    }
+                }
+
+                if ($gap_f > 0) {
+                    $scaled_obt = 0.0;
+                    if ($has_any_mark) {
+                        if ($tot_full > 0 && abs($tot_full - $gap_f) > 0.009) {
+                            $scaled_obt = round(($tot_obt / $tot_full) * $gap_f, 2);
+                        } else {
+                            $scaled_obt = min($gap_f, max(0.0, round($tot_obt, 2)));
+                        }
+                    }
+                    $out[$stu_id][$sid] = [
+                        'obtained' => $scaled_obt,
+                        'full'     => $gap_f,
+                        'absent'   => false,
+                        'pending'  => !$has_any_mark,
+                        'subs'     => $sub_entries,
+                    ];
+                } elseif ($tot_full > 0) {
+                    $out[$stu_id][$sid] = [
+                        'obtained' => $has_any_mark ? $tot_obt : 0.0,
+                        'full'     => $tot_full,
+                        'absent'   => ($all_absent && $any_absent && !$has_any_mark),
+                        'pending'  => !$has_any_mark && !($all_absent && $any_absent),
+                        'subs'     => $sub_entries,
+                    ];
+                }
+            }
+        }
+        return $out;
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+}
+
+if (!function_exists('rc_resolve_subject_component_cells')) {
+/**
+ * Resolves component columns (formative, written, oral, monthly, mcq, practical, ct, part_<id>) per subject.
+ * Returns ['cells' => [sid => [col_key => ['value'=>float|null,'absent'=>bool,'applicable'=>bool,'full'=>float]]], 'col_full' => [col_key => float|null]].
+ */
+function rc_resolve_subject_component_cells(
+    PDO $pdo,
+    int $session_id,
+    int $class_id,
+    int $term_id,
+    array $defs_orig,
+    array $marks_orig_stu,
+    array $att_orig_stu,
+    ?array $rc_comp,
+    array $comp_marks_stu,
+    array $subterm_monthly_stu,
+    array $selected_cols,
+    array $parts_meta = []
+): array {
+    static $parts_cache = [];
+
+    if (!$parts_meta) {
+        $sid = $session_id;
+        if ($sid <= 0) {
+            try {
+                $sid = (int) ($pdo->query("SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetchColumn() ?: 0);
+            } catch (Throwable $e) {
+                $sid = 0;
+            }
+        }
+        $ck = spl_object_id($pdo) . ':' . $sid;
+        if (!isset($parts_cache[$ck])) {
+            $parts_cache[$ck] = [];
+            try {
+                if ($sid > 0) {
+                    $st = $pdo->prepare(
+                        "SELECT id, part_name, COALESCE(NULLIF(part_short_name, ''), part_name) AS part_short_name
+                         FROM exam_parts WHERE session_id = ?"
+                    );
+                    $st->execute([$sid]);
+                } else {
+                    $st = $pdo->query("SELECT id, part_name, COALESCE(NULLIF(part_short_name, ''), part_name) AS part_short_name FROM exam_parts");
+                }
+                foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    $parts_cache[$ck][(int) $r['id']] = $r;
+                }
+            } catch (Throwable $e) {
+                $parts_cache[$ck] = [];
+            }
+        }
+        $parts_meta = $parts_cache[$ck];
+    }
+
+    $summary_keys = ['full_marks', 'highest_marks', 'total', 'percentage', 'letter_grade', 'grade_point', 'gpa', 'remarks'];
+    $comp_cols = array_values(array_filter($selected_cols, static fn($k) => !in_array($k, $summary_keys, true)));
+    $sub_full_marks_map = $rc_comp ? rc_subject_full_marks_map($pdo, array_keys($defs_orig)) : [];
+
+    $cells = [];
+    $full_samples = []; // col_key => [string_val => float]
+
+    foreach ($defs_orig as $sid => $def) {
+        $sid = (int) $sid;
+        $def_parts = is_array($def['parts'] ?? null) ? $def['parts'] : [];
+        $stu_m = $marks_orig_stu[$sid] ?? [];
+        $stu_a = $att_orig_stu[$sid] ?? [];
+        $stu_comp = $comp_marks_stu[$sid] ?? [];
+        $stu_subm = $subterm_monthly_stu[$sid] ?? null;
+
+        $comp_scale = 1.0;
+        if ($rc_comp) {
+            $fpid_c = (int) ($rc_comp['fpart'][$sid] ?? ($rc_comp['fpart'][0] ?? 0));
+            $tp_c = []; $fp_c = [];
+            foreach ($def_parts as $pid_c => $p_c) {
+                if ((float) ($p_c['full_mark_exam'] ?? 0) <= 0) { continue; }
+                if ((float) ($rc_comp['formative_w'] ?? 0) > 0 && $fpid_c && (int) $pid_c === $fpid_c) { $fp_c[$pid_c] = $p_c; } else { $tp_c[$pid_c] = $p_c; }
+            }
+            $miss_c = 0.0;
+            foreach ((array) ($rc_comp['subs'] ?? []) as $s_c) {
+                $sk_c = -(1000 + (int) $s_c['id']);
+                if (!array_key_exists($sk_c, $stu_comp) && !isset($stu_subm['subs'][(int) $s_c['id']])) {
+                    $miss_c += (float) $s_c['weight'];
+                }
+            }
+            if (!$fp_c) { $miss_c += (float) ($rc_comp['formative_w'] ?? 0); }
+            $comp_scale = rc_compose_subject_scale(
+                $sub_full_marks_map[$sid] ?? null,
+                $tp_c,
+                $fp_c,
+                (float) ($rc_comp['own_w'] ?? 0) + $miss_c,
+                (float) ($rc_comp['formative_w'] ?? 0)
+            );
+        }
+
+        // Pre-index original parts by canonical key and by part_<id>
+        $by_key_pids = [];
+        foreach ($def_parts as $pid => $pinfo) {
+            $pid = (int) $pid;
+            $pfull = (float) ($pinfo['full_mark_exam'] ?? 0);
+            if ($pfull <= 0) { continue; }
+            $pm = $parts_meta[$pid] ?? [];
+            $mkey = rc_match_component_key((string) ($pm['part_name'] ?? ''), (string) ($pm['part_short_name'] ?? ''));
+            if ($mkey !== null) {
+                $by_key_pids[$mkey][] = $pid;
+            }
+            $by_key_pids['part_' . $pid][] = $pid;
+        }
+
+        foreach ($comp_cols as $ck) {
+            $cell = ['value' => null, 'absent' => false, 'applicable' => false, 'full' => 0.0];
+
+            if ($ck === 'formative' && $rc_comp && (float) ($rc_comp['formative_w'] ?? 0) > 0) {
+                $fpid = (int) ($rc_comp['fpart'][$sid] ?? ($rc_comp['fpart'][0] ?? 0));
+                $has_fpart = $fpid > 0 && isset($def_parts[$fpid]) && (float) ($def_parts[$fpid]['full_mark_exam'] ?? 0) > 0;
+                if ($has_fpart || array_key_exists(-2, $stu_comp)) {
+                    $ffull = round((float) $rc_comp['formative_w'] * $comp_scale, 2);
+                    $fval = $stu_comp[-2] ?? null;
+                    $fabs = $fpid > 0 && (($stu_a[$fpid] ?? 'Present') === 'Absent') && $fval === null;
+                    $cell = [
+                        'value'      => $fval !== null ? (float) $fval : null,
+                        'absent'     => $fabs,
+                        'applicable' => ($ffull > 0),
+                        'full'       => $ffull,
+                    ];
+                    $cells[$sid][$ck] = $cell;
+                    if ($cell['applicable'] && $cell['full'] > 0) {
+                        $full_samples[$ck][(string) round($cell['full'], 2)] = $cell['full'];
+                    }
+                    continue;
+                }
+            }
+
+            if ($ck === 'monthly') {
+                if ($rc_comp && !empty($rc_comp['subs'])) {
+                    $m_full = 0.0;
+                    $m_obt = 0.0;
+                    $m_has = false;
+                    $m_any_sub = false;
+                    foreach ($rc_comp['subs'] as $sub_meta) {
+                        $sub_key = -(1000 + (int) $sub_meta['id']);
+                        if (array_key_exists($sub_key, $stu_comp) || isset($stu_subm['subs'][(int) $sub_meta['id']])) {
+                            $m_any_sub = true;
+                            $m_full += round((float) $sub_meta['weight'] * $comp_scale, 2);
+                            if (isset($stu_comp[$sub_key]) && $stu_comp[$sub_key] !== null) {
+                                $m_has = true;
+                                $m_obt += (float) $stu_comp[$sub_key];
+                            }
+                        }
+                    }
+                    if ($m_any_sub && $m_full > 0) {
+                        $is_abs = !empty($stu_subm['absent']) && !$m_has;
+                        $cell = [
+                            'value'      => $m_has ? $m_obt : null,
+                            'absent'     => $is_abs,
+                            'applicable' => true,
+                            'full'       => $m_full,
+                        ];
+                        $cells[$sid][$ck] = $cell;
+                        $full_samples[$ck][(string) round($cell['full'], 2)] = $cell['full'];
+                        continue;
+                    }
+                }
+                if (is_array($stu_subm) && (float) ($stu_subm['full'] ?? 0) > 0) {
+                    $cell = [
+                        'value'      => $stu_subm['obtained'] !== null ? (float) $stu_subm['obtained'] : null,
+                        'absent'     => !empty($stu_subm['absent']),
+                        'applicable' => true,
+                        'full'       => (float) $stu_subm['full'],
+                    ];
+                    $cells[$sid][$ck] = $cell;
+                    $full_samples[$ck][(string) round($cell['full'], 2)] = $cell['full'];
+                    continue;
+                }
+            }
+
+            // Standard exam_parts resolution
+            $pids = $by_key_pids[$ck] ?? [];
+            if ($pids) {
+                $p_full = 0.0;
+                $p_obt = 0.0;
+                $has_mark = false;
+                $all_absent = true;
+                $any_absent = false;
+                foreach ($pids as $pid) {
+                    $p_full += (float) ($def_parts[$pid]['full_mark_exam'] ?? 0);
+                    $is_abs = (($stu_a[$pid] ?? 'Present') === 'Absent');
+                    $m = $stu_m[$pid] ?? null;
+                    if ($is_abs) { $any_absent = true; } else { $all_absent = false; }
+                    if ($m !== null && $m !== '' && !$is_abs) {
+                        $has_mark = true;
+                        $p_obt += (float) $m;
+                    }
+                }
+                $cell = [
+                    'value'      => $has_mark ? $p_obt : null,
+                    'absent'     => ($any_absent && $all_absent && !$has_mark),
+                    'applicable' => ($p_full > 0),
+                    'full'       => $p_full,
+                ];
+            }
+
+            $cells[$sid][$ck] = $cell;
+            if ($cell['applicable'] && $cell['full'] > 0) {
+                $full_samples[$ck][(string) round($cell['full'], 2)] = $cell['full'];
+            }
+        }
+    }
+
+    $col_full = [];
+    foreach ($comp_cols as $ck) {
+        $samples = $full_samples[$ck] ?? [];
+        $col_full[$ck] = (count($samples) === 1) ? (float) reset($samples) : null;
+    }
+
+    return ['cells' => $cells, 'col_full' => $col_full];
 }
 }
 
@@ -1593,6 +2954,26 @@ function rc_build_multiterm_sheet_data(PDO $pdo, int $session_id, int $class_id,
             $at = $pdo->prepare("SELECT subject_id, part_id, status FROM exam_attendance_subject WHERE term_id = ? AND student_id = ? AND subject_id IN ($in_s)");
             $at->execute(array_merge([$tid, $student_id], $sids));
             foreach ($at->fetchAll(PDO::FETCH_ASSOC) as $r) { $att_map[(int) $r['subject_id']][(int) $r['part_id']] = $r['status']; }
+        }
+
+        $prep_mt = rc_apply_term_monthly_and_composition(
+            $pdo,
+            $class_id,
+            $tid,
+            0,
+            $defs_use,
+            [$student_id => $marks_map],
+            [$student_id => $att_map],
+            [$student_id]
+        );
+        $defs_use  = $prep_mt['defs'];
+        $marks_map = $prep_mt['marks'][$student_id] ?? [];
+        $att_map   = $prep_mt['att'][$student_id] ?? [];
+        foreach (($prep_mt['part_labels'] ?? []) as $pl_k => $pl_v) {
+            $part_labels[(int) $pl_k] = (string) $pl_v;
+            if (!isset($part_order[(int) $pl_k])) {
+                $part_order[(int) $pl_k] = count($part_order);
+            }
         }
 
         $res = rc_student_result($defs_use, $marks_map, $att_map, $grade_bands);

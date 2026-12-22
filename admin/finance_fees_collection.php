@@ -6,6 +6,7 @@
 
 require_once __DIR__ . '/../config/fee_collection_sms.php';    // fc_send_receipt_sms() — কালেকশনের পর Money Receipt লিংকসহ SMS
 require_once __DIR__ . '/../config/fees_period_resolver.php';  // sfc_resolve_period() — ajax/fees_dues_preview_ajax.php-এর সাথে শেয়ার করা
+require_once __DIR__ . '/../config/branding_policy.php';       // erp_render_powered_by_block()
 
 function sfcv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 function sfc_money($n): string { return number_format((float) $n, 2); }
@@ -140,8 +141,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_collection'])) {
     // instant_waiver শুধু তখনই প্রসেস হবে যখন Money Receipt Settings থেকে টগলটা চালু আছে —
     // টগল বন্ধ থাকা অবস্থায় কেউ ফর্ম ম্যানুপুলেট করে পাঠালেও যাতে ওয়েভার তৈরি না হয়
     $instant_waiver = $sfc_allow_instant_waiver ? (array) ($_POST['instant_waiver'] ?? []) : []; // [period][ac_head_id] => amount
+    $waive_late_fee = (array) ($_POST['waive_late_fee'] ?? []); // [period][ac_head_id] => 1 (overdue late fee waive checkbox)
 
-    $fee_heads = $pdo->query("SELECT id, ac_code, ac_head FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll();
+    fc_ensure_late_fee_schema($pdo);
+    $fee_heads = $pdo->query("SELECT id, ac_code, ac_head, is_late_fee FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll();
 
     $periods_qs = implode(',', $periods);
     if (!$student_id || !$session_id || !$periods || !branch_student_ok($pdo, $student_id)) {
@@ -160,6 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_collection'])) {
     $waived_total = 0.0;
     $collected_head_names = [];
     $collected_period_names = [];
+    $collected_periods = [];
     $sfc_stu = null;
 
     $pdo->beginTransaction();
@@ -200,6 +204,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_collection'])) {
                     }
                 }
 
+                // Overdue Late Fee মওকুফ চেকবক্স টিক দিলে বাকি বকেয়া Late Fee Waiver হিসেবে সেভ হয়
+                if ($period > 0 && !empty($it['is_late_fee']) && !empty($waive_late_fee[$period][$it['ac_head_id']]) && $dues_left > 0) {
+                    $lw_amt = round($dues_left, 2);
+                    $waiver_ins->execute([$student_id, $session_id, $class_id, $period, $it['ac_head_id'], $lw_amt, $folio_no]);
+                    $dues_left = 0.0;
+                    $waived_total += $lw_amt;
+                }
+
                 $amt = (float) ($pay_now[$period][$it['ac_head_id']] ?? 0);
                 if ($amt <= 0) { continue; }
                 $amt = min($amt, $dues_left);
@@ -214,7 +226,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_collection'])) {
                 $collected_head_names[] = $sfc_head_name_map[$it['ac_head_id']] ?? $it['name'];
                 $period_had_collection = true;
             }
-            if ($period_had_collection) { $collected_period_names[] = $PERIODS[$period]; }
+            if ($period_had_collection) {
+                $collected_period_names[] = $PERIODS[$period];
+                $collected_periods[] = $period;
+            }
         }
         $pdo->commit();
     } catch (Throwable $e) {
@@ -230,8 +245,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_collection'])) {
 
     if ($count > 0) {
         $sfc_stu_lbl = $sfc_stu['student_id'] . ' - ' . $sfc_stu['name_en'];
-        sec_log_activity($pdo, 'Finance', 'Create', "Student Fees Collection: {$sfc_stu_lbl}, Period: " . implode(', ', $collected_period_names) . ", পরিমাণ ৳" . sfc_money($collected_total) . " (Folio: {$folio_no})");
-        fc_send_receipt_sms($pdo, $student_id, $folio_no, $receipt_token, $collected_total, $collected_head_names);
+        $sfc_period_lbl = implode(', ', $collected_period_names);
+        sec_log_activity($pdo, 'Finance', 'Create', "Student Fees Collection: {$sfc_stu_lbl}, Period: {$sfc_period_lbl}, পরিমাণ ৳" . sfc_money($collected_total) . " (Folio: {$folio_no})");
+        $sfc_remaining_due = 0.0;
+        foreach (($collected_periods ?: $periods) as $dp) {
+            foreach (sfc_resolve_period($pdo, $student_id, $session_id, $class_id, $dp, $fee_heads) as $dit) {
+                $sfc_remaining_due += (float) ($dit['dues'] ?? 0);
+            }
+        }
+        $sfc_remaining_due = round($sfc_remaining_due, 2);
+        fc_send_receipt_sms($pdo, $student_id, $folio_no, $receipt_token, $collected_total, $collected_head_names, [
+            'MONTHS'         => $sfc_period_lbl,
+            'PERIOD'         => $sfc_period_lbl,
+            'DUE_AMOUNT'     => $sfc_remaining_due,
+            'PAYMENT_METHOD' => $method,
+            'DATE'           => date('d/m/Y'),
+        ]);
     }
 
     $sfc_waiver_note = $waived_total > 0 ? ' এবং ৳' . sfc_money($waived_total) . ' Waiver দেওয়া হয়েছে।' : '';
@@ -248,9 +277,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_collection'])) {
 // -----------------------------------------------------------
 // Filters (GET)
 // -----------------------------------------------------------
+fc_ensure_late_fee_schema($pdo);
 $sessions  = $pdo->query("SELECT id, session_name FROM academic_sessions ORDER BY id DESC")->fetchAll();
 $classes   = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
-$fee_heads = $pdo->query("SELECT id, ac_code, ac_head FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll();
+$fee_heads = $pdo->query("SELECT id, ac_code, ac_head, is_late_fee FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll();
 
 $session_id = (int) ($_GET['session_id'] ?? $current_session_id);
 $class_id   = (int) ($_GET['class_id'] ?? 0);
@@ -546,9 +576,18 @@ if ($student && $periods) {
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($p_items as $it): ?>
+                            <?php foreach ($p_items as $it): $is_late_item = !empty($it['is_late_fee']); ?>
                                 <tr>
-                                    <td><?php echo sfcv($it['name']); ?></td>
+                                    <td>
+                                        <?php echo sfcv($it['name']); ?>
+                                        <?php if ($is_late_item && $p > 0 && $it['dues'] > 0): ?>
+                                            <?php $sfc_due_day = fc_late_fee_due_day($pdo, $session_id, (int) $student['class_id']); ?>
+                                            <span class="badge bg-warning text-dark ms-1">Late Fee (Overdue)</span>
+                                            <div class="small text-muted">নির্ধারিত তারিখ (<?php echo $sfc_due_day; ?> তারিখ) পার হওয়ায় প্রযোজ্য — চাইলে মওকুফ করুন অথবা একসাথে কালেক্ট করুন।</div>
+                                        <?php elseif ($is_late_item): ?>
+                                            <span class="badge bg-warning text-dark ms-1">Late Fee</span>
+                                        <?php endif; ?>
+                                    </td>
                                     <td class="fw-bold sfc-dues"><?php echo sfc_money($it['dues']); ?></td>
                                     <td class="text-warning"><?php echo sfc_money($it['waived']); ?></td>
                                     <td class="text-success"><?php echo sfc_money($it['paid']); ?></td>
@@ -564,11 +603,20 @@ if ($student && $periods) {
                                         </td>
                                     <?php endif; ?>
                                     <td class="fw-bold text-danger sfc-payable" data-base="<?php echo $it['payable']; ?>"><?php echo sfc_money($it['payable']); ?></td>
-                                    <td style="width:160px;">
+                                    <td style="width:180px;">
                                         <?php if ($it['ac_head_id'] > 0 && $it['dues'] > 0): ?>
                                             <input type="number" step="0.01" min="0" max="<?php echo $it['dues']; ?>"
                                                 name="pay_now[<?php echo (int) $p; ?>][<?php echo (int) $it['ac_head_id']; ?>]" class="form-control sfc-pay-now"
                                                 data-max="<?php echo $it['dues']; ?>" value="0">
+                                            <?php if ($is_late_item && $p > 0): ?>
+                                                <div class="form-check mt-1">
+                                                    <input class="form-check-input sfc-waive-late-fee" type="checkbox"
+                                                        name="waive_late_fee[<?php echo (int) $p; ?>][<?php echo (int) $it['ac_head_id']; ?>]"
+                                                        value="1" id="sfcWaiveLate_<?php echo (int) $p; ?>_<?php echo (int) $it['ac_head_id']; ?>"
+                                                        data-dues="<?php echo $it['dues']; ?>">
+                                                    <label class="form-check-label small text-warning fw-semibold" for="sfcWaiveLate_<?php echo (int) $p; ?>_<?php echo (int) $it['ac_head_id']; ?>">মওকুফ (Waive)</label>
+                                                </div>
+                                            <?php endif; ?>
                                         <?php elseif ($it['ac_head_id'] > 0 && round($it['paid'] - $it['payable'], 2) > 0): ?>
                                             <?php // Payable-এর চেয়ে বেশি আগেই Paid (যেমন Collection-এর পরে Waiver দেওয়া হয়েছে) — কেন ঘর নেই সেটা বোঝানো ?>
                                             <span class="badge bg-info text-dark" title="Payable-এর চেয়ে বেশি আগেই Paid — নতুন Collection লাগবে না">Excess <?php echo sfc_money($it['paid'] - $it['payable']); ?></span>
@@ -803,14 +851,27 @@ try { $sfc_inst_name = (string) ($pdo->query("SELECT institute_name FROM institu
     }
 
     // বর্তমান ভিউ (Summary বা Details) প্রিন্ট
+    var sfcPowHtml = <?php echo json_encode(erp_render_powered_by_block(['surface' => 'money_receipt', 'size' => 'full', 'border_top' => true]), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE); ?>;
     function sfcDuePrint() {
         if (!sfcDueState.ok) { return; }
         var w = window.open('', '_blank', 'width=800,height=900');
         if (!w) { alert('পপআপ ব্লক করা আছে — অনুমতি দিন।'); return; }
-        var css = 'body{font-family:Arial,Helvetica,sans-serif;font-size:13px;margin:24px;color:#000}table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:5px 8px}table.table-borderless td,table.table-borderless th{border:0;padding:2px 6px}th{background:#f0f0f0}.text-end{text-align:right}.text-center{text-align:center}.fw-bold{font-weight:bold}.text-danger{color:#c00}.text-success{color:#070}.fs-5{font-size:18px}.sig{margin-top:50px;display:flex;justify-content:space-between}.sig div{border-top:1px solid #000;padding-top:4px;width:30%;text-align:center}';
-        w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Due Statement</title><style>' + css + '</style></head><body>'
-            + sfcDueState.header + (sfcDueState.view === 'details' ? sfcDueState.detailsHtml : sfcDueState.summaryHtml)
-            + '<div class="sig"><div>Guardian</div><div>Accounts</div><div>Principal</div></div></body></html>');
+        var baseHref = window.location.href.split('#')[0].split('?')[0].replace(/[^/]*$/, '');
+        var css = '@page{size:A4 portrait;margin:10mm;}'
+            + '*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}'
+            + 'html,body{font-family:Arial,Helvetica,sans-serif;font-size:13px;margin:0;padding:0;color:#000;}'
+            + '.sfc-print-wrap{min-height:274mm;display:flex;flex-direction:column;}'
+            + 'table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:5px 8px}'
+            + 'table.table-borderless td,table.table-borderless th{border:0;padding:2px 6px}'
+            + 'th{background:#f0f0f0}.text-end{text-align:right}.text-center{text-align:center}.fw-bold{font-weight:bold}.text-danger{color:#c00}.text-success{color:#070}.fs-5{font-size:18px}'
+            + '.sfc-bottom-dock{margin-top:auto;width:100%;break-inside:avoid;page-break-inside:avoid;}'
+            + '.sig{margin-top:auto;padding-top:56px;display:flex;justify-content:space-between;break-inside:avoid;page-break-inside:avoid;}'
+            + '.sig div{border-top:1px solid #000;padding-top:4px;width:30%;text-align:center}';
+        w.document.write('<!doctype html><html><head><meta charset="utf-8"><base href="' + sfcEsc(baseHref) + '"><title>Due Statement</title><style>' + css + '</style></head><body>'
+            + '<div class="sfc-print-wrap">'
+            + '<div>' + sfcDueState.header + (sfcDueState.view === 'details' ? sfcDueState.detailsHtml : sfcDueState.summaryHtml) + '</div>'
+            + '<div class="sfc-bottom-dock"><div class="sig"><div>Guardian</div><div>Accounts</div><div>Principal</div></div>' + sfcPowHtml + '</div>'
+            + '</div></body></html>');
         w.document.close(); w.focus();
         setTimeout(function () { w.print(); }, 300);
     }
@@ -929,15 +990,51 @@ try { $sfc_inst_name = (string) ($pdo->query("SELECT institute_name FROM institu
         if (totalEl) { totalEl.textContent = total.toFixed(2); }
         let wtotal = 0;
         document.querySelectorAll('.sfc-instant-waiver').forEach(inp => { wtotal += parseFloat(inp.value || '0') || 0; });
+        let lateWaiveExtra = 0;
+        document.querySelectorAll('.sfc-waive-late-fee:checked').forEach(chk => {
+            const row = chk.closest('tr');
+            if (!row || row.querySelector('.sfc-instant-waiver')) { return; }
+            lateWaiveExtra += parseFloat(chk.dataset.dues || '0') || 0;
+        });
         const wtotalEl = document.getElementById('sfcWaiverTotal');
         if (wtotalEl) { wtotalEl.textContent = wtotal.toFixed(2); }
         // Waiver দেওয়ার পর Total Payable কত থাকবে সেটাও লাইভ দেখানো হচ্ছে (base payable - সব Waiver)
         const payableTotalEl = document.querySelector('.sfc-payable-total');
         if (payableTotalEl) {
             const basePayableTotal = parseFloat(payableTotalEl.dataset.base || '0');
-            payableTotalEl.textContent = Math.max(0, basePayableTotal - wtotal).toFixed(2);
+            payableTotalEl.textContent = Math.max(0, basePayableTotal - wtotal - lateWaiveExtra).toFixed(2);
         }
     }
+
+    document.addEventListener('change', function (e) {
+        if (!e.target.classList.contains('sfc-waive-late-fee')) { return; }
+        const row = e.target.closest('tr');
+        if (!row) { return; }
+        const dues = parseFloat(e.target.dataset.dues || '0') || 0;
+        const iwInp = row.querySelector('.sfc-instant-waiver');
+        const payInp = row.querySelector('.sfc-pay-now');
+        const payableCell = row.querySelector('.sfc-payable');
+        if (iwInp) {
+            iwInp.value = e.target.checked ? dues.toFixed(2) : '0';
+            iwInp.dispatchEvent(new Event('input', { bubbles: true }));
+            return;
+        }
+        if (payInp) {
+            if (e.target.checked) {
+                payInp.value = '0';
+                payInp.readOnly = true;
+                payInp.classList.add('bg-light');
+            } else {
+                payInp.readOnly = false;
+                payInp.classList.remove('bg-light');
+            }
+        }
+        if (payableCell) {
+            const basePayable = parseFloat(payableCell.dataset.base || '0') || 0;
+            payableCell.textContent = Math.max(0, basePayable - (e.target.checked ? dues : 0)).toFixed(2);
+        }
+        sfcRecalcTotals();
+    });
 
     document.addEventListener('input', function (e) {
         // Waiver ঘরে টাইপ করলে dues থেকে সেই অংশ বাদ দিয়ে Pay Now-এর max/value আপডেট হয়,

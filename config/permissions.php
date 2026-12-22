@@ -72,6 +72,19 @@ function perm_ensure_tables(PDO $pdo): void
         } catch (Throwable $e) { /* পরের রিকোয়েস্টে আবার চেষ্টা */ }
     }
 
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS system_roles (
+            role_name VARCHAR(30) NOT NULL PRIMARY KEY,
+            description VARCHAR(150) NULL,
+            is_system TINYINT(1) NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+    $seed_role = $pdo->prepare("INSERT IGNORE INTO system_roles (role_name, is_system) VALUES (?, 1)");
+    foreach (['Accountant', 'Admin', 'Canteen Staff', 'Data Entry Operator', 'Demo', 'Human Resource', 'Student', 'Teacher'] as $br) {
+        $seed_role->execute([$br]);
+    }
+
     // system_users.permissions_restricted কলাম না থাকলে যোগ করা (পুরনো ডাটাবেজ)
     $chk = $pdo->prepare(
         "SELECT COLUMN_NAME FROM information_schema.COLUMNS
@@ -100,6 +113,102 @@ function perm_is_super_admin(): bool
 function perm_is_privileged_role(?string $user_type): bool
 {
     return in_array(trim((string) ($user_type ?? '')), ['Admin', 'Demo'], true);
+}
+
+// সিস্টেমের সব Role (system_roles + system_users.user_type মার্জ করে) নির্ধারিত ক্রমে রিটার্ন করে
+function perm_all_roles(PDO $pdo): array
+{
+    perm_ensure_tables($pdo);
+    $roles = [];
+    foreach ($pdo->query("SELECT role_name FROM system_roles")->fetchAll(PDO::FETCH_COLUMN) as $r) {
+        $r = trim((string) $r);
+        if ($r !== '') {
+            $roles[$r] = true;
+        }
+    }
+    try {
+        foreach ($pdo->query("SELECT DISTINCT user_type FROM system_users WHERE user_type IS NOT NULL AND TRIM(user_type) != ''")->fetchAll(PDO::FETCH_COLUMN) as $r) {
+            $r = trim((string) $r);
+            if ($r !== '') {
+                $roles[$r] = true;
+            }
+        }
+    } catch (Throwable $e) {
+        // system_users টেবিল এখনো তৈরি না হয়ে থাকলে উপেক্ষা
+    }
+    $list = array_keys($roles);
+    usort($list, static function (string $a, string $b): int {
+        if ($a === $b) return 0;
+        if ($a === 'Admin') return -1;
+        if ($b === 'Admin') return 1;
+        if ($a === 'Demo') return 1;
+        if ($b === 'Demo') return -1;
+        return strnatcasecmp($a, $b);
+    });
+    return $list;
+}
+
+// menu_permissions_tree.php থেকে বৈধ সব leaf page_key রিটার্ন করে
+function perm_valid_page_keys(?array $menu_tree = null): array
+{
+    if ($menu_tree === null) {
+        $tree_file = __DIR__ . '/../admin/inc/menu_permissions_tree.php';
+        $menu_tree = is_file($tree_file) ? (require $tree_file) : [];
+    }
+    $valid = [];
+    foreach ($menu_tree as $module) {
+        foreach (($module['children'] ?? []) as $child) {
+            if (($child['type'] ?? '') === 'leaf') {
+                $valid[(string) $child['key']] = true;
+            } else {
+                foreach (($child['children'] ?? []) as $leaf) {
+                    $valid[(string) $leaf['key']] = true;
+                }
+            }
+        }
+    }
+    return array_keys($valid);
+}
+
+// ইউজারের কাস্টম মেনু পারমিশন (View + Add/Edit/Delete) সেভ বা রিসেট করার কেন্দ্রীয় হেল্পার
+function perm_save_user_permissions(PDO $pdo, int $user_id, int $restricted, array $perm_keys, array $perm_add, array $perm_edit, array $perm_del): void
+{
+    perm_ensure_tables($pdo);
+    $restricted = $restricted ? 1 : 0;
+    $valid_keys = perm_valid_page_keys();
+    $keys = array_values(array_unique(array_intersect(array_map('strval', $perm_keys), $valid_keys)));
+    $p_add  = array_flip(array_map('strval', $perm_add));
+    $p_edit = array_flip(array_map('strval', $perm_edit));
+    $p_del  = array_flip(array_map('strval', $perm_del));
+
+    $own_tx = !$pdo->inTransaction();
+    if ($own_tx) {
+        $pdo->beginTransaction();
+    }
+    try {
+        $pdo->prepare("UPDATE system_users SET permissions_restricted = ? WHERE id = ?")->execute([$restricted, $user_id]);
+        $pdo->prepare("DELETE FROM user_menu_permissions WHERE system_user_id = ?")->execute([$user_id]);
+        if ($restricted && $keys) {
+            $ins = $pdo->prepare("INSERT INTO user_menu_permissions (system_user_id, page_key, can_add, can_edit, can_delete) VALUES (?, ?, ?, ?, ?)");
+            foreach ($keys as $k) {
+                $ins->execute([
+                    $user_id,
+                    $k,
+                    isset($p_add[$k]) ? 1 : 0,
+                    isset($p_edit[$k]) ? 1 : 0,
+                    isset($p_del[$k]) ? 1 : 0,
+                ]);
+            }
+        }
+        if ($own_tx) {
+            $pdo->commit();
+        }
+    } catch (Throwable $e) {
+        if ($own_tx && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
 }
 
 // একটা Role (user_type) এর পারমিশন: restricted না হলে null (মানে Role-এ কোনো সীমা নেই), হলে allowed page_key-এর তালিকা
@@ -192,6 +301,7 @@ function perm_child_page_map(): array
         'student_promote'                  => 'student_migration',
         'transport_stops'                  => 'transport_routes',
         'result_merit_tiebreaker'          => 'result_settings',
+        'website_directory'                => 'website_settings',
     ];
     return $map;
 }
@@ -302,7 +412,7 @@ function perm_classify_request(): ?string
 
     $del_re  = '/(^|_)(delete|del|remove|destroy|trash)(_|$)/';
     $edit_re = '/(^|_)(update|edit|modify|toggle|change|approve|reject|activate|deactivate|disconnect)(_|$)/';
-    $add_re  = '/(^|_)(save|add|create|insert|store|new|submit|publish)(_|$)/';
+    $add_re  = '/(^|_)(save|add|create|insert|store|new|submit|publish|import|assign)(_|$)/';
     $skip_re = '/^(search|filter|show|view|load|export|print|download|report|page|csrf_token|f_.*|p_.*|do_search|month|year|session_id|class_id|section_id|shift_id|branch_id)$/';
 
     // GET-এ ডিলিট বা স্টেট-চেঞ্জ লিংক (?delete=ID / ?action=delete / ?toggle=...)
@@ -367,4 +477,270 @@ if (!function_exists('perm_write_guard')) {
             exit();
         }
     }
+}
+
+// Module -> Sub-module -> Page (View | Add | Edit | Delete) পারমিশন ম্যাট্রিক্স রেন্ডারার
+function perm_render_tree_matrix(array $menu_tree, array $allowed_lookup = [], array $action_lookup = [], string $prefix = 'up'): void
+{
+    $esc = static function ($v): string {
+        return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8', false);
+    };
+    static $css_printed = false;
+    if (!$css_printed) {
+        $css_printed = true;
+        ?>
+        <style>
+            .perm-tree-box .perm-mod-head {
+                background: #f8fafc;
+                border: 1px solid #e2e8f0;
+                border-radius: 6px;
+                padding: 6px 10px;
+            }
+            .perm-tree-box .perm-grp-head {
+                background: #f1f5f9;
+                border-left: 3px solid #1e3a8a;
+                border-radius: 4px;
+                padding: 5px 10px;
+                margin-top: 8px;
+                margin-bottom: 4px;
+            }
+            .perm-tree-box .perm-leaf-row {
+                border-bottom: 1px dashed #e2e8f0;
+                padding: 5px 8px;
+                font-size: 13px;
+            }
+            .perm-tree-box .perm-leaf-row:last-child { border-bottom: none; }
+            .perm-tree-box .perm-leaf-row.perm-in-grp { padding-left: 20px; }
+            .perm-tree-box .perm-act-cols { min-width: 195px; justify-content: flex-end; }
+            .perm-tree-box .perm-act-lbl { cursor: pointer; user-select: none; font-size: 12px; }
+        </style>
+        <?php
+    }
+
+    $render_leaf = static function (array $leaf, int $mi, string $gid) use ($allowed_lookup, $action_lookup, $prefix, $esc): void {
+        $k = (string) $leaf['key'];
+        $act = $action_lookup[$k] ?? ['add' => true, 'edit' => true, 'delete' => true];
+        $checked = isset($allowed_lookup[$k]) ? ' checked' : '';
+        $in_grp = $gid !== '' ? ' perm-in-grp' : '';
+        $id_attr = $esc($prefix . 'k_' . $k);
+        ?>
+        <div class="perm-leaf-row d-flex align-items-center justify-content-between gap-2<?php echo $in_grp; ?>">
+            <div class="form-check mb-0 flex-grow-1">
+                <input class="form-check-input perm-leaf" type="checkbox" name="perm_keys[]" value="<?php echo $esc($k); ?>" id="<?php echo $id_attr; ?>" data-mod="<?php echo $mi; ?>" data-grp="<?php echo $esc($gid); ?>"<?php echo $checked; ?>>
+                <label class="form-check-label" for="<?php echo $id_attr; ?>"><?php echo $esc($leaf['label']); ?></label>
+            </div>
+            <div class="d-flex align-items-center gap-2 text-nowrap perm-act-cols">
+                <?php foreach (['add' => ['perm_add[]', 'Add'], 'edit' => ['perm_edit[]', 'Edit'], 'delete' => ['perm_del[]', 'Delete']] as $ak => $ad): ?>
+                    <label class="perm-act-lbl mb-0 text-nowrap" title="<?php echo $ad[1]; ?>">
+                        <input type="checkbox" class="form-check-input me-1 perm-act" name="<?php echo $ad[0]; ?>" value="<?php echo $esc($k); ?>" data-act="<?php echo $ak; ?>" data-mod="<?php echo $mi; ?>" data-grp="<?php echo $esc($gid); ?>"<?php echo !empty($act[$ak]) ? ' checked' : ''; ?>><?php echo $ad[1]; ?>
+                    </label>
+                <?php endforeach; ?>
+            </div>
+        </div>
+        <?php
+    };
+
+    $gi = 0;
+    $render_module = static function (int $mi, array $module) use ($prefix, $esc, $render_leaf, &$gi): void {
+        $acc_id = $esc($prefix . 'Accordion');
+        $col_id = $esc($prefix . 'Mod' . $mi);
+        $mv_id  = $esc($prefix . 'ModView' . $mi);
+        ?>
+        <div class="accordion-item mb-2">
+            <h2 class="accordion-header">
+                <button class="accordion-button collapsed py-2" type="button" data-bs-toggle="collapse" data-bs-target="#<?php echo $col_id; ?>">
+                    <span class="fw-bold"><?php echo $esc($module['label']); ?></span>
+                    <span class="badge bg-light text-dark border ms-2 perm-mod-count" data-mod="<?php echo $mi; ?>">0/0</span>
+                </button>
+            </h2>
+            <div id="<?php echo $col_id; ?>" class="accordion-collapse collapse" data-bs-parent="#<?php echo $acc_id; ?>">
+                <div class="accordion-body p-2">
+                    <div class="perm-mod-head d-flex align-items-center justify-content-between gap-2 mb-2">
+                        <div class="form-check mb-0">
+                            <input class="form-check-input perm-mod-view" type="checkbox" id="<?php echo $mv_id; ?>" data-mod="<?php echo $mi; ?>">
+                            <label class="form-check-label fw-semibold small" for="<?php echo $mv_id; ?>">View — সম্পূর্ণ মডিউল</label>
+                        </div>
+                        <div class="d-flex align-items-center gap-2 text-nowrap perm-act-cols">
+                            <label class="perm-act-lbl fw-semibold mb-0"><input type="checkbox" class="form-check-input me-1 perm-mod-act" data-mod="<?php echo $mi; ?>" data-act="add">Add</label>
+                            <label class="perm-act-lbl fw-semibold mb-0"><input type="checkbox" class="form-check-input me-1 perm-mod-act" data-mod="<?php echo $mi; ?>" data-act="edit">Edit</label>
+                            <label class="perm-act-lbl fw-semibold mb-0"><input type="checkbox" class="form-check-input me-1 perm-mod-act" data-mod="<?php echo $mi; ?>" data-act="delete">Delete</label>
+                        </div>
+                    </div>
+                    <div>
+                        <?php foreach (($module['children'] ?? []) as $child): ?>
+                            <?php if (($child['type'] ?? '') === 'leaf'): ?>
+                                <?php $render_leaf($child, $mi, ''); ?>
+                            <?php else: ?>
+                                <?php $gid = $mi . '_' . (++$gi); $gv_id = $esc($prefix . 'GrpView' . $gid); ?>
+                                <div class="perm-grp-head d-flex align-items-center justify-content-between gap-2">
+                                    <div class="form-check mb-0">
+                                        <input class="form-check-input perm-grp-view" type="checkbox" id="<?php echo $gv_id; ?>" data-mod="<?php echo $mi; ?>" data-grp="<?php echo $esc($gid); ?>">
+                                        <label class="form-check-label fw-semibold small" for="<?php echo $gv_id; ?>"><?php echo $esc($child['label']); ?> <span class="text-muted fw-normal">(View)</span></label>
+                                    </div>
+                                    <div class="d-flex align-items-center gap-2 text-nowrap perm-act-cols">
+                                        <label class="perm-act-lbl mb-0"><input type="checkbox" class="form-check-input me-1 perm-grp-act" data-mod="<?php echo $mi; ?>" data-grp="<?php echo $esc($gid); ?>" data-act="add">Add</label>
+                                        <label class="perm-act-lbl mb-0"><input type="checkbox" class="form-check-input me-1 perm-grp-act" data-mod="<?php echo $mi; ?>" data-grp="<?php echo $esc($gid); ?>" data-act="edit">Edit</label>
+                                        <label class="perm-act-lbl mb-0"><input type="checkbox" class="form-check-input me-1 perm-grp-act" data-mod="<?php echo $mi; ?>" data-grp="<?php echo $esc($gid); ?>" data-act="delete">Delete</label>
+                                    </div>
+                                </div>
+                                <?php foreach (($child['children'] ?? []) as $leaf): ?>
+                                    <?php $render_leaf($leaf, $mi, $gid); ?>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <?php
+    };
+
+    $modules_indexed = [];
+    $mi = 0;
+    foreach ($menu_tree as $module) {
+        $mi++;
+        $modules_indexed[] = [$mi, $module];
+    }
+    $box_id = $esc($prefix . 'TreeBox');
+    $acc_id = $esc($prefix . 'Accordion');
+    ?>
+    <div class="perm-tree-box" id="<?php echo $box_id; ?>">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <div>
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="permTreeToggleAll('<?php echo $esc($prefix); ?>', true)">সব সিলেক্ট</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="permTreeToggleAll('<?php echo $esc($prefix); ?>', false)">সব আনসিলেক্ট</button>
+            </div>
+            <div class="small text-muted">
+                <span class="badge bg-light text-dark border">View</span> পেজ দেখা &nbsp;|&nbsp;
+                <span class="badge bg-light text-dark border">Add</span> নতুন যোগ &nbsp;|&nbsp;
+                <span class="badge bg-light text-dark border">Edit</span> এডিট &nbsp;|&nbsp;
+                <span class="badge bg-light text-dark border">Delete</span> ডিলিট
+            </div>
+        </div>
+        <div class="accordion" id="<?php echo $acc_id; ?>">
+            <div class="row g-2">
+                <div class="col-lg-6">
+                    <?php foreach ($modules_indexed as $idx => $pair): if ($idx % 2 === 0) $render_module($pair[0], $pair[1]); endforeach; ?>
+                </div>
+                <div class="col-lg-6">
+                    <?php foreach ($modules_indexed as $idx => $pair): if ($idx % 2 === 1) $render_module($pair[0], $pair[1]); endforeach; ?>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script>
+        (function () {
+            if (!window.permTreeSync) {
+                window.permTreeSync = function (prefix) {
+                    var box = document.getElementById(prefix + 'TreeBox');
+                    if (!box) return;
+                    box.querySelectorAll('.perm-leaf').forEach(function (leaf) {
+                        var row = leaf.closest('.perm-leaf-row');
+                        if (!row) return;
+                        row.querySelectorAll('.perm-act').forEach(function (a) {
+                            a.disabled = !leaf.checked;
+                            var lbl = a.closest('label');
+                            if (lbl) lbl.style.opacity = leaf.checked ? '1' : '0.38';
+                        });
+                    });
+                    box.querySelectorAll('.perm-grp-view').forEach(function (gv) {
+                        var gid = gv.getAttribute('data-grp');
+                        var leaves = box.querySelectorAll('.perm-leaf[data-grp="' + gid + '"]');
+                        var total = leaves.length, checked = 0;
+                        leaves.forEach(function (l) { if (l.checked) checked++; });
+                        gv.checked = total > 0 && checked === total;
+                        gv.indeterminate = checked > 0 && checked < total;
+                    });
+                    box.querySelectorAll('.perm-grp-act').forEach(function (ga) {
+                        var gid = ga.getAttribute('data-grp'), act = ga.getAttribute('data-act');
+                        var acts = Array.prototype.filter.call(
+                            box.querySelectorAll('.perm-act[data-grp="' + gid + '"][data-act="' + act + '"]'),
+                            function (a) { return !a.disabled; }
+                        );
+                        var total = acts.length, checked = 0;
+                        acts.forEach(function (a) { if (a.checked) checked++; });
+                        ga.disabled = total === 0;
+                        ga.checked = total > 0 && checked === total;
+                        ga.indeterminate = checked > 0 && checked < total;
+                    });
+                    box.querySelectorAll('.perm-mod-count').forEach(function (badge) {
+                        var mi = badge.getAttribute('data-mod');
+                        var leaves = box.querySelectorAll('.perm-leaf[data-mod="' + mi + '"]');
+                        var total = leaves.length, checked = 0;
+                        leaves.forEach(function (l) { if (l.checked) checked++; });
+                        badge.textContent = checked + '/' + total;
+                        var mv = box.querySelector('.perm-mod-view[data-mod="' + mi + '"]');
+                        if (mv) {
+                            mv.checked = total > 0 && checked === total;
+                            mv.indeterminate = checked > 0 && checked < total;
+                        }
+                    });
+                    box.querySelectorAll('.perm-mod-act').forEach(function (ma) {
+                        var mi = ma.getAttribute('data-mod'), act = ma.getAttribute('data-act');
+                        var acts = Array.prototype.filter.call(
+                            box.querySelectorAll('.perm-act[data-mod="' + mi + '"][data-act="' + act + '"]'),
+                            function (a) { return !a.disabled; }
+                        );
+                        var total = acts.length, checked = 0;
+                        acts.forEach(function (a) { if (a.checked) checked++; });
+                        ma.disabled = total === 0;
+                        ma.checked = total > 0 && checked === total;
+                        ma.indeterminate = checked > 0 && checked < total;
+                    });
+                };
+                window.permTreeToggleAll = function (prefix, state) {
+                    var box = document.getElementById(prefix + 'TreeBox');
+                    if (!box) return;
+                    box.querySelectorAll('.perm-leaf').forEach(function (cb) { cb.checked = !!state; });
+                    window.permTreeSync(prefix);
+                };
+                window.permTreeApplyRows = function (prefix, rowsMap) {
+                    var box = document.getElementById(prefix + 'TreeBox');
+                    if (!box) return;
+                    rowsMap = rowsMap || {};
+                    box.querySelectorAll('.perm-leaf').forEach(function (leaf) {
+                        var r = rowsMap[leaf.value];
+                        leaf.checked = !!r;
+                        var row = leaf.closest('.perm-leaf-row');
+                        if (!row) return;
+                        row.querySelectorAll('.perm-act').forEach(function (a) {
+                            var ak = a.getAttribute('data-act');
+                            a.checked = r ? !!r[ak] : true;
+                        });
+                    });
+                    window.permTreeSync(prefix);
+                };
+                window.permTreeInit = function (prefix) {
+                    var box = document.getElementById(prefix + 'TreeBox');
+                    if (!box || box.getAttribute('data-perm-init')) return;
+                    box.setAttribute('data-perm-init', '1');
+                    box.addEventListener('change', function (e) {
+                        var t = e.target;
+                        if (!t) return;
+                        if (t.classList.contains('perm-mod-view')) {
+                            var mi = t.getAttribute('data-mod');
+                            box.querySelectorAll('.perm-leaf[data-mod="' + mi + '"]').forEach(function (l) { l.checked = t.checked; });
+                        } else if (t.classList.contains('perm-grp-view')) {
+                            var gid = t.getAttribute('data-grp');
+                            box.querySelectorAll('.perm-leaf[data-grp="' + gid + '"]').forEach(function (l) { l.checked = t.checked; });
+                        } else if (t.classList.contains('perm-mod-act')) {
+                            var mi2 = t.getAttribute('data-mod'), act = t.getAttribute('data-act');
+                            box.querySelectorAll('.perm-act[data-mod="' + mi2 + '"][data-act="' + act + '"]').forEach(function (a) {
+                                if (!a.disabled) a.checked = t.checked;
+                            });
+                        } else if (t.classList.contains('perm-grp-act')) {
+                            var gid2 = t.getAttribute('data-grp'), act2 = t.getAttribute('data-act');
+                            box.querySelectorAll('.perm-act[data-grp="' + gid2 + '"][data-act="' + act2 + '"]').forEach(function (a) {
+                                if (!a.disabled) a.checked = t.checked;
+                            });
+                        }
+                        window.permTreeSync(prefix);
+                    });
+                    window.permTreeSync(prefix);
+                };
+            }
+            window.permTreeInit('<?php echo $esc($prefix); ?>');
+        })();
+    </script>
+    <?php
 }
