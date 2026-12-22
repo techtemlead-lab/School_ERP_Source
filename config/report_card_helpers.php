@@ -980,18 +980,66 @@ function rc_excluded_subjects(PDO $pdo, array $defs, int $term_id, int $student_
 if (!function_exists('rc_match_grade_band')) {
 function rc_match_grade_band(float $pct, array $grade_bands): ?array
 {
+    if (!$grade_bands) {
+        return null;
+    }
     foreach ($grade_bands as $band) {
-        if ($pct >= (float) $band['mark_from'] && $pct <= (float) $band['mark_to']) {
+        if ($pct + 0.000001 >= (float) $band['mark_from'] && $pct - 0.000001 <= (float) $band['mark_to']) {
             return $band;
         }
     }
-    $rounded = (float) round($pct);
+
+    // Fractional gap between integer bands (e.g. 79.5 between 70–79 and 80–100):
+    // match via unrounded lower threshold (>= mark_from, i.e. Bangladesh Board / IFS(pct>=80,...,pct>=70,...))
+    // so 79.5 maps to 70–79 (A / 4.00) rather than rounding up to 80 (A+ / 5.00).
+    $max_to_band = null;
+    $min_from_band = null;
+    $best_threshold_band = null;
     foreach ($grade_bands as $band) {
-        if ($rounded >= (float) $band['mark_from'] && $rounded <= (float) $band['mark_to']) {
-            return $band;
+        $from = (float) $band['mark_from'];
+        $to   = (float) $band['mark_to'];
+        if ($max_to_band === null || $to > (float) $max_to_band['mark_to']) {
+            $max_to_band = $band;
+        }
+        if ($min_from_band === null || $from < (float) $min_from_band['mark_from']) {
+            $min_from_band = $band;
+        }
+        if ($pct + 0.000001 >= $from) {
+            if ($best_threshold_band === null || $from > (float) $best_threshold_band['mark_from']) {
+                $best_threshold_band = $band;
+            }
         }
     }
-    return null;
+
+    if ($max_to_band !== null && $pct > (float) $max_to_band['mark_to'] + 0.000001) {
+        return $max_to_band;
+    }
+    return $best_threshold_band ?? $min_from_band;
+}
+}
+
+if (!function_exists('rc_match_grade_band_by_gpa')) {
+/**
+ * Subject GP গড় (GPA) থেকে চূড়ান্ত Grade Letter ও Remarks নির্ধারণ করে
+ * (যেমন GPA >= 5.00 -> A+, >= 4.00 -> A, >= 3.50 -> A-, >= 3.00 -> B, >= 2.00 -> C, >= 1.00 -> D)।
+ */
+function rc_match_grade_band_by_gpa(float $gpa, array $grade_bands): ?array
+{
+    $pick = null;
+    foreach ($grade_bands as $band) {
+        $gl = strtoupper(trim((string) ($band['grade_letter'] ?? '')));
+        $bgpa = (float) ($band['gpa'] ?? 0.0);
+        if ($gl === 'F' || $bgpa <= 0.0) {
+            continue;
+        }
+        if ($bgpa <= $gpa + 0.00001 && ($pick === null || $bgpa > (float) $pick['gpa'])) {
+            $pick = $band;
+        }
+    }
+    if ($pick === null && $gpa > 0.0) {
+        return rc_lowest_passing_grade_band($grade_bands);
+    }
+    return $pick;
 }
 }
 
@@ -1004,6 +1052,7 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
     $full_total = 0.0; $obtained_total = 0.0; $overall_fail = false;
     $subject_rows = []; $srl = 1;
     $comp_count = 0;          // মূল (non-optional) subject সংখ্যা
+    $comp_gp_sum = 0.0;       // মূল (non-optional) subject-গুলোর GP যোগফল
     $opt_gp_sum = 0.0;        // Σ max(0, Optional GP − deduct)
     $opt_full = 0.0; $opt_obt = 0.0;
     $any_strict_pass_rule = false;
@@ -1068,6 +1117,7 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
             $full_total += $sfull;
             $obtained_total += $sobt;
             $comp_count++;
+            $comp_gp_sum += $subj_gp;
             if ($sfail) { $overall_fail = true; }
         }
 
@@ -1082,30 +1132,33 @@ function rc_student_result(array $defs, array $marks_map, array $att_map, array 
     $overall_gl = 'F'; $overall_gpa = 0.00; $overall_remarks = '';
     $percentage = $full_total > 0 ? ($obtained_total / $full_total) * 100 : 0;
     $opt_gpa_add = ($comp_count > 0) ? ($opt_gp_sum / $comp_count) : 0.0; // মূল GPA-তে আসলে যত যোগ হবে
-    if (!$overall_fail) {
-        $matched = rc_match_grade_band($percentage, $grade_bands);
+    if ($comp_count <= 0) {
+        $overall_fail = true;
+    } elseif (!$overall_fail) {
+        $max_gp = 0.0;
+        foreach ($grade_bands as $band) {
+            $max_gp = max($max_gp, (float) ($band['gpa'] ?? 0.0));
+        }
+        if ($max_gp <= 0.0) {
+            $max_gp = 5.0;
+        }
+
+        $raw_base_gpa  = $comp_gp_sum / $comp_count;
+        $raw_final_gpa = min($max_gp, $raw_base_gpa + $opt_gpa_add);
+        $overall_gpa   = round($raw_final_gpa, 2);
+        if ($raw_final_gpa + 0.00001 < $max_gp && $overall_gpa >= $max_gp) {
+            $overall_gpa = round($max_gp - 0.01, 2);
+        }
+
+        $matched = rc_match_grade_band_by_gpa($raw_final_gpa, $grade_bands);
         if ($matched) {
-            $overall_gl = $matched['grade_letter']; $overall_gpa = (float) $matched['gpa'];
+            $overall_gl = (string) $matched['grade_letter'];
             $overall_remarks = trim((string) ($matched['remarks'] ?? ''));
+        } elseif ($raw_final_gpa > 0.0) {
+            $overall_gl = 'D';
+        } else {
+            $overall_fail = true;
         }
-        if ($overall_gl === 'F') {
-            if ($any_strict_pass_rule && $comp_count > 0) {
-                $low_pass = rc_lowest_passing_grade_band($grade_bands);
-                if ($low_pass) {
-                    $overall_gl = (string) $low_pass['grade_letter'];
-                    $overall_gpa = (float) $low_pass['gpa'];
-                    $overall_remarks = trim((string) ($low_pass['remarks'] ?? ''));
-                } else {
-                    $overall_gl = 'D';
-                    $overall_gpa = 1.00;
-                }
-            } else {
-                $overall_fail = true;
-            }
-        }
-    }
-    if (!$overall_fail) {
-        [$overall_gpa, $overall_gl, $overall_remarks] = rc_apply_optional_bonus($overall_gpa, $opt_gpa_add, $grade_bands, $overall_gl, $overall_remarks);
     }
 
     $fail_subject_count = 0;

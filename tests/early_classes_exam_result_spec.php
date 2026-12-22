@@ -1982,6 +1982,62 @@ spec_check(
     'Capacity-bounded multi-part proportional rounding (>=4 parts: [1x4]=0.02, [1x6]=0.04/5.96, [1x7]=0.04) preserves 0 <= part <= pf and exact sum'
 );
 
+// 10. Subject GP Average GPA, unrounded .5% grade threshold, and multi-student report card partial isolation
+$stdBands10 = [
+    ['mark_from' => 80, 'mark_to' => 100, 'grade_letter' => 'A+', 'gpa' => 5.00, 'remarks' => 'Outstanding'],
+    ['mark_from' => 70, 'mark_to' => 79,  'grade_letter' => 'A',  'gpa' => 4.00, 'remarks' => 'Very Good'],
+    ['mark_from' => 60, 'mark_to' => 69,  'grade_letter' => 'A-', 'gpa' => 3.50, 'remarks' => 'Good'],
+    ['mark_from' => 50, 'mark_to' => 59,  'grade_letter' => 'B',  'gpa' => 3.00, 'remarks' => 'Satisfactory'],
+    ['mark_from' => 40, 'mark_to' => 49,  'grade_letter' => 'C',  'gpa' => 2.00, 'remarks' => 'Average'],
+    ['mark_from' => 33, 'mark_to' => 39,  'grade_letter' => 'D',  'gpa' => 1.00, 'remarks' => 'Pass'],
+    ['mark_from' => 0,  'mark_to' => 32,  'grade_letter' => 'F',  'gpa' => 0.00, 'remarks' => 'Fail'],
+];
+
+$b795 = rc_match_grade_band(79.5, $stdBands10);
+$b695 = rc_match_grade_band(69.5, $stdBands10);
+$b595 = rc_match_grade_band(59.5, $stdBands10);
+$b495 = rc_match_grade_band(49.5, $stdBands10);
+$b395 = rc_match_grade_band(39.5, $stdBands10);
+$b800 = rc_match_grade_band(80.0, $stdBands10);
+spec_check(
+    ($b795['grade_letter'] ?? '') === 'A' && (float) ($b795['gpa'] ?? -1) === 4.0
+    && ($b695['grade_letter'] ?? '') === 'A-' && (float) ($b695['gpa'] ?? -1) === 3.5
+    && ($b595['grade_letter'] ?? '') === 'B' && (float) ($b595['gpa'] ?? -1) === 3.0
+    && ($b495['grade_letter'] ?? '') === 'C' && (float) ($b495['gpa'] ?? -1) === 2.0
+    && ($b395['grade_letter'] ?? '') === 'D' && (float) ($b395['gpa'] ?? -1) === 1.0
+    && ($b800['grade_letter'] ?? '') === 'A+' && (float) ($b800['gpa'] ?? -1) === 5.0,
+    'Unrounded .5% gap percentages (79.5, 69.5, 59.5, 49.5, 39.5) map to lower integer band threshold while 80.0 maps to A+'
+);
+
+$defs10 = [];
+$marks10 = [];
+$att10 = [];
+// 6 compulsory subjects: 5 subjects at 90/100 (A+ = 5.0) + 1 subject at 79.5/100 (A = 4.0)
+// Total = 529.5/600 (88.25% >= 80%), yet GP average = (5*5 + 4)/6 = 29/6 = 4.83 -> Grade 'A' (not 'A+')
+$scores10 = [90.0, 90.0, 90.0, 90.0, 90.0, 79.5];
+foreach ($scores10 as $idx10 => $sc10) {
+    $sid10 = 500 + $idx10;
+    $defs10[$sid10] = [
+        'name' => 'Subj' . $idx10,
+        'full_mark_subject' => 100.0,
+        'pass_mark_subject' => 33.0,
+        'subject_type' => 'Compulsory',
+        'parts' => [1 => ['full_mark_exam' => 100.0, 'pass_mark_exam' => 0.0, 'part_name' => 'Written']],
+    ];
+    $marks10[$sid10] = [1 => $sc10];
+    $att10[$sid10] = [1 => 'Present'];
+}
+$res10 = rc_student_result($defs10, $marks10, $att10, $stdBands10);
+spec_check(
+    !$res10['overall_fail']
+    && abs((float) $res10['obtained_total'] - 529.5) < 0.001
+    && abs((float) $res10['overall_gpa'] - 4.83) < 0.001
+    && $res10['overall_gl'] === 'A'
+    && ($res10['subject_rows'][5]['gl'] ?? '') === 'A'
+    && (float) ($res10['subject_rows'][5]['gp'] ?? -1) === 4.0,
+    'Overall GPA uses compulsory Subject GP average (29/6 = 4.83 -> Grade A) even when mark percentage is 88.25%'
+);
+
 if ($failures) {
     fwrite(STDERR, "\nFAILED (" . count($failures) . "):\n - " . implode("\n - ", $failures) . "\n");
     exit(1);

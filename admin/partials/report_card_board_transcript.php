@@ -266,8 +266,8 @@ $bt_use_detailed = !empty($rc_settings['report_card_columns_json']) || !empty($r
                 if ($v === null) { return '—'; }
                 return rtrim(rtrim(number_format($v, 2, '.', ''), '0'), '.');
             };
-            $bt_full_tot = (float) ($result['full_total'] ?? 0);
-            $bt_obt_tot  = (float) ($result['obtained_total'] ?? 0);
+            $bt_full_tot = (float) ($rep['full_total'] ?? ($full_total ?? ($result['full_total'] ?? 0)));
+            $bt_obt_tot  = (float) ($rep['obtained_total'] ?? ($obtained_total ?? ($result['obtained_total'] ?? 0)));
             $bt_pct      = $bt_full_tot > 0 ? round(($bt_obt_tot / $bt_full_tot) * 100) : 0;
             $bt_att_pct  = $working_days > 0 ? round(($present_days / $working_days) * 100) : 0;
             $bt_term_clean = trim((string) ($term_name ?? '')) ?: 'Annual Examination';
@@ -285,10 +285,10 @@ $bt_use_detailed = !empty($rc_settings['report_card_columns_json']) || !empty($r
             $bt_logo_pos = in_array((string) ($rc_settings['report_card_logo_position'] ?? 'left'), ['left', 'center', 'right'], true)
                 ? (string) $rc_settings['report_card_logo_position']
                 : 'left';
-            $bt_rows_src = !empty($result['subject_rows']) ? $result['subject_rows'] : $subject_rows;
+            $bt_rows_src = !empty($rep['subject_rows']) ? $rep['subject_rows'] : (!empty($subject_rows) ? $subject_rows : ($result['subject_rows'] ?? []));
             $bt_fail_cnt = 0;
             foreach ($bt_rows_src as $fchk) {
-                if (empty($fchk['not_taken']) && !empty($fchk['fail'])) { $bt_fail_cnt++; }
+                if (empty($fchk['not_taken']) && empty($fchk['optional']) && !empty($fchk['fail'])) { $bt_fail_cnt++; }
             }
             $bt_tot_span = 1;
             foreach ($bt_active_cols as $ck) {
@@ -417,9 +417,9 @@ $bt_use_detailed = !empty($rc_settings['report_card_columns_json']) || !empty($r
                             <?php if ($ck === 'total'): ?>
                                 <td><?php echo $bt_fmt_opt($bt_obt_tot); ?></td>
                             <?php elseif ($ck === 'letter_grade' || $ck === 'grade'): ?>
-                                <td><?php echo $bt_e($result['overall_gl'] ?? ($overall_fail ? 'F' : '—')); ?></td>
+                                <td><?php echo $bt_e($rep['overall_gl'] ?? ($overall_gl ?? ($result['overall_gl'] ?? ($overall_fail ? 'F' : '—')))); ?></td>
                             <?php elseif ($ck === 'grade_point' || $ck === 'gpa'): ?>
-                                <td><?php echo number_format((float) ($result['overall_gpa'] ?? $overall_gpa), 2); ?></td>
+                                <td><?php echo number_format((float) ($rep['overall_gpa'] ?? ($overall_gpa ?? ($result['overall_gpa'] ?? 0))), 2); ?></td>
                             <?php else: ?>
                                 <td>—</td>
                             <?php endif; ?>
@@ -433,7 +433,7 @@ $bt_use_detailed = !empty($rc_settings['report_card_columns_json']) || !empty($r
                 <table class="bt-det-box">
                     <thead><tr><th colspan="2">Result</th></tr></thead>
                     <tbody>
-                        <tr><th>Result Status</th><td><?php echo !empty($result['overall_fail']) ? 'Failed' : 'Passed'; ?></td></tr>
+                        <tr><th>Result Status</th><td><?php echo !empty($rep['overall_fail'] ?? ($overall_fail ?? ($result['overall_fail'] ?? false))) ? 'Failed' : 'Passed'; ?></td></tr>
                         <tr><th>Section Position</th><td><?php echo $class_position !== null ? (int) $class_position : '—'; ?></td></tr>
                         <tr><th>Failed Subject(s)</th><td><?php echo $bt_fail_cnt; ?></td></tr>
                         <tr><th>Mark Percentage</th><td><?php echo (int) $bt_pct; ?>%</td></tr>
