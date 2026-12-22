@@ -1321,4 +1321,141 @@ class TeacherController
         }
         api_ok(['items' => $items]);
     }
+
+    public static function examDutyPlan(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, 'teacher');
+        $teacherId = (int) $auth['teacher']['id'];
+        require_once __DIR__ . '/../../../config/exam_duty_helper.php';
+        edp_ensure_schema($pdo);
+
+        $sessionRow = $pdo->query('SELECT id, session_name FROM academic_sessions WHERE is_current_session = 1 LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+        $sessionId = $sessionRow ? (int) $sessionRow['id'] : 0;
+        $sessionName = (string) ($sessionRow['session_name'] ?? '—');
+
+        $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
+        $tSt->execute([$sessionId]);
+        $terms = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name']], $tSt->fetchAll(PDO::FETCH_ASSOC));
+        $fTerm = (int) ($_GET['term_id'] ?? 0);
+
+        $dw = ['dp.session_id = ?', 'dp.employee_id = ?', "dp.status = 'Active'"];
+        $dp = [$sessionId, $teacherId];
+        if ($fTerm > 0) {
+            $dw[] = 'dp.term_id = ?';
+            $dp[] = $fTerm;
+        }
+        $duties = [];
+        try {
+            $dSt = $pdo->prepare(
+                'SELECT dp.*, t.term_name, p.part_name, c.class_name, sub.subject_name
+                 FROM exam_duty_plans dp
+                 LEFT JOIN exam_terms t ON t.id = dp.term_id
+                 LEFT JOIN exam_parts p ON p.id = dp.part_id
+                 LEFT JOIN academic_classes c ON c.id = dp.class_id
+                 LEFT JOIN academic_subjects sub ON sub.id = dp.subject_id
+                 WHERE ' . implode(' AND ', $dw) . '
+                 ORDER BY dp.exam_date ASC, dp.start_time ASC'
+            );
+            $dSt->execute($dp);
+            foreach ($dSt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $duties[] = [
+                    'id' => (int) $r['id'],
+                    'exam_date' => (string) ($r['exam_date'] ?? ''),
+                    'start_time' => edp_fmt_time($r['start_time'] ?? null),
+                    'end_time' => edp_fmt_time($r['end_time'] ?? null),
+                    'room_no' => (string) ($r['room_no'] ?? ''),
+                    'duty_role' => (string) ($r['duty_role'] ?? ''),
+                    'term_name' => (string) ($r['term_name'] ?? ''),
+                    'class_name' => (string) ($r['class_name'] ?? ''),
+                    'subject_name' => (string) ($r['subject_name'] ?? ''),
+                    'remarks' => (string) ($r['remarks'] ?? ''),
+                ];
+            }
+        } catch (Throwable $e) {
+        }
+
+        $routine = [];
+        try {
+            foreach (edp_teacher_exam_routine($pdo, $sessionId, $teacherId, $fTerm) as $rr) {
+                $routine[] = [
+                    'exam_date' => (string) ($rr['exam_date'] ?? ''),
+                    'start_time' => edp_fmt_time($rr['start_time'] ?? null),
+                    'end_time' => edp_fmt_time($rr['end_time'] ?? null),
+                    'class_name' => (string) ($rr['class_name'] ?? ''),
+                    'section_name' => (string) ($rr['section_name'] ?? ''),
+                    'subject_name' => (string) ($rr['subject_name'] ?? ''),
+                    'term_name' => (string) ($rr['term_name'] ?? ''),
+                    'part_name' => (string) ($rr['part_name'] ?? ''),
+                ];
+            }
+        } catch (Throwable $e) {
+        }
+
+        api_ok([
+            'session_name' => $sessionName,
+            'terms' => $terms,
+            'selected_term_id' => $fTerm,
+            'duties' => $duties,
+            'exam_routine' => $routine,
+        ]);
+    }
+
+    public static function formativeReport(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, 'teacher');
+        $t = $auth['teacher'];
+        $tid = (int) $t['id'];
+        $allowed = self::teacherAllowedMap($pdo, $tid);
+
+        $classId = (int) ($_GET['class_id'] ?? 0);
+        $shiftId = (int) ($_GET['shift_id'] ?? 0);
+        $sectionId = (int) ($_GET['section_id'] ?? 0);
+        $termId = (int) ($_GET['term_id'] ?? 0);
+        $subjectId = (int) ($_GET['subject_id'] ?? 0);
+        if (!$classId || !$shiftId || !$sectionId || !$termId || !$subjectId) {
+            api_err('Class, Shift, Section, Term ও Subject নির্বাচন করুন।', 422, 'VALIDATION_ERROR');
+        }
+        if (!isset($allowed[$classId][$subjectId])) {
+            api_err('এই Class/Subject আপনাকে অ্যাসাইন করা হয়নি।', 403, 'NOT_ASSIGNED');
+        }
+
+        $items = [];
+        $fullMark = 10.0;
+        try {
+            $sessionId = (int) ($pdo->query('SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1')->fetchColumn() ?: 0);
+            $fm = $pdo->prepare('SELECT full_mark FROM formative_settings WHERE session_id = ? AND class_id = ? AND (subject_id = ? OR subject_id = 0) AND (term_id = ? OR term_id = 0) ORDER BY (subject_id > 0) DESC, (term_id > 0) DESC LIMIT 1');
+            $fm->execute([$sessionId, $classId, $subjectId, $termId]);
+            $v = $fm->fetchColumn();
+            if ($v !== false && (float) $v > 0) {
+                $fullMark = (float) $v;
+            }
+
+            $sSt = $pdo->prepare("SELECT id, student_id, roll_no, name_en FROM students WHERE class_id = ? AND shift_id = ? AND section_id = ? AND status = 'Active' AND COALESCE(is_current, 1) = 1 ORDER BY CAST(roll_no AS UNSIGNED) ASC, id ASC");
+            $sSt->execute([$classId, $shiftId, $sectionId]);
+            $students = $sSt->fetchAll(PDO::FETCH_ASSOC);
+
+            $scores = [];
+            $scSt = $pdo->prepare("SELECT student_id, score FROM formative_scores WHERE term_id = ? AND subject_id = ? AND kind = 'direct' AND ref_id = 0");
+            $scSt->execute([$termId, $subjectId]);
+            foreach ($scSt->fetchAll(PDO::FETCH_ASSOC) as $sr) {
+                $scores[(int) $sr['student_id']] = (float) $sr['score'];
+            }
+
+            foreach ($students as $s) {
+                $sid = (int) $s['id'];
+                $sc = $scores[$sid] ?? null;
+                $items[] = [
+                    'id' => $sid,
+                    'student_id' => (string) $s['student_id'],
+                    'roll_no' => (string) $s['roll_no'],
+                    'name_en' => (string) $s['name_en'],
+                    'score' => $sc,
+                    'percentage' => $sc !== null && $fullMark > 0 ? round(($sc / $fullMark) * 100, 1) : null,
+                ];
+            }
+        } catch (Throwable $e) {
+        }
+
+        api_ok(['full_mark' => $fullMark, 'items' => $items]);
+    }
 }

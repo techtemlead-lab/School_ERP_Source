@@ -1235,4 +1235,443 @@ class StudentController
         }
         api_ok(['items' => $items, 'page' => $page]);
     }
+
+    private static function instituteBrief(PDO $pdo, array $stu): array
+    {
+        $inst = [
+            'institute_name' => (string) ($GLOBALS['tenant']['school_name'] ?? 'School ERP'),
+            'address' => '',
+            'phone' => '',
+            'email' => '',
+            'logo_url' => null,
+        ];
+        try {
+            $row = $pdo->query('SELECT institute_name, address, phone, email, logo_path FROM institute_settings WHERE id = 1 LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+            if ($row) {
+                $inst['institute_name'] = (string) ($row['institute_name'] ?? $inst['institute_name']);
+                $inst['address'] = (string) ($row['address'] ?? '');
+                $inst['phone'] = (string) ($row['phone'] ?? '');
+                $inst['email'] = (string) ($row['email'] ?? '');
+                $lp = trim((string) ($row['logo_path'] ?? ''));
+                if ($lp !== '' && is_file(__DIR__ . '/../../../' . ltrim($lp, '/'))) {
+                    $inst['logo_url'] = api_abs_url($lp);
+                }
+            }
+            if (!empty($stu['branch_id'])) {
+                $bSt = $pdo->prepare('SELECT branch_name, address, phone FROM branches WHERE id = ? LIMIT 1');
+                $bSt->execute([(int) $stu['branch_id']]);
+                $br = $bSt->fetch(PDO::FETCH_ASSOC);
+                if ($br) {
+                    $inst['branch_name'] = (string) ($br['branch_name'] ?? '');
+                    if (!empty($br['address'])) {
+                        $inst['address'] = (string) $br['address'];
+                    }
+                    if (!empty($br['phone'])) {
+                        $inst['phone'] = (string) $br['phone'];
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+        }
+        return $inst;
+    }
+
+    public static function admitCard(PDO $pdo): never
+    {
+        self::requireModule('result');
+        $auth = api_require_auth($pdo, 'student');
+        $stu = $auth['student'];
+        require_once __DIR__ . '/../../../config/exam_fee_helpers.php';
+        ef_ensure_tables($pdo);
+
+        $sessionId = (int) ($stu['session_id'] ?? 0);
+        if ($sessionId <= 0) {
+            $sessionId = (int) ($pdo->query('SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1')->fetchColumn() ?: 0);
+        }
+        $terms = [];
+        $parts = [];
+        $selTerm = (int) ($_GET['term_id'] ?? 0);
+        $selPart = (int) ($_GET['part_id'] ?? 0);
+        try {
+            $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+            $tSt->execute([$sessionId]);
+            $terms = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name']], $tSt->fetchAll(PDO::FETCH_ASSOC));
+            $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+            $pSt->execute([$sessionId]);
+            $parts = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['part_name']], $pSt->fetchAll(PDO::FETCH_ASSOC));
+        } catch (Throwable $e) {
+        }
+        if ($selTerm <= 0 && !empty($terms)) {
+            $selTerm = $terms[0]['id'];
+        }
+        if ($selPart <= 0 && !empty($parts)) {
+            $selPart = $parts[0]['id'];
+        }
+
+        $elig = $selTerm > 0
+            ? ef_is_eligible($pdo, $sessionId, $selTerm, (int) ($stu['class_id'] ?? 0), (int) $stu['id'])
+            : ['eligible' => false, 'dues' => 0, 'amount' => 0];
+        $schedule = [];
+        if (!empty($elig['eligible']) && $selTerm > 0) {
+            try {
+                $sql = "SELECT er.exam_date, er.start_time, er.end_time, er.room_no, sub.subject_name
+                        FROM exam_routines er
+                        LEFT JOIN academic_subjects sub ON sub.id = er.subject_id
+                        WHERE er.class_id = ? AND er.section_id = ? AND er.term_id = ? AND er.status = 'Active'";
+                $params = [(int) $stu['class_id'], (int) $stu['section_id'], $selTerm];
+                if ($selPart > 0) {
+                    $sql .= ' AND er.part_id = ?';
+                    $params[] = $selPart;
+                }
+                $sql .= ' ORDER BY er.exam_date ASC, er.start_time ASC';
+                $eSt = $pdo->prepare($sql);
+                $eSt->execute($params);
+                foreach ($eSt->fetchAll(PDO::FETCH_ASSOC) as $er) {
+                    $schedule[] = [
+                        'subject_name' => (string) ($er['subject_name'] ?? ''),
+                        'exam_date' => (string) ($er['exam_date'] ?? ''),
+                        'start_time' => !empty($er['start_time']) ? date('h:i A', strtotime((string) $er['start_time'])) : '',
+                        'end_time' => !empty($er['end_time']) ? date('h:i A', strtotime((string) $er['end_time'])) : '',
+                        'room_no' => (string) ($er['room_no'] ?? ''),
+                    ];
+                }
+            } catch (Throwable $e) {
+            }
+        }
+
+        $termName = '';
+        foreach ($terms as $tm) {
+            if ($tm['id'] === $selTerm) {
+                $termName = $tm['name'];
+                break;
+            }
+        }
+        $partName = '';
+        foreach ($parts as $pt) {
+            if ($pt['id'] === $selPart) {
+                $partName = $pt['name'];
+                break;
+            }
+        }
+
+        api_ok([
+            'terms' => $terms,
+            'parts' => $parts,
+            'selected_term_id' => $selTerm,
+            'selected_part_id' => $selPart,
+            'term_name' => $termName,
+            'part_name' => $partName,
+            'eligible' => !empty($elig['eligible']),
+            'dues' => (float) ($elig['dues'] ?? 0),
+            'institute' => self::instituteBrief($pdo, $stu),
+            'student' => AuthController::studentSummaryPayload($pdo, $stu),
+            'schedule' => $schedule,
+        ]);
+    }
+
+    public static function seatPlan(PDO $pdo): never
+    {
+        self::requireModule('result');
+        $auth = api_require_auth($pdo, 'student');
+        $stu = $auth['student'];
+        require_once __DIR__ . '/../../../config/exam_fee_helpers.php';
+        ef_ensure_tables($pdo);
+
+        $sessionId = (int) ($stu['session_id'] ?? 0);
+        if ($sessionId <= 0) {
+            $sessionId = (int) ($pdo->query('SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1')->fetchColumn() ?: 0);
+        }
+        $terms = [];
+        $parts = [];
+        $selTerm = (int) ($_GET['term_id'] ?? 0);
+        $selPart = (int) ($_GET['part_id'] ?? 0);
+        try {
+            $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+            $tSt->execute([$sessionId]);
+            $terms = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name']], $tSt->fetchAll(PDO::FETCH_ASSOC));
+            $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+            $pSt->execute([$sessionId]);
+            $parts = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['part_name']], $pSt->fetchAll(PDO::FETCH_ASSOC));
+        } catch (Throwable $e) {
+        }
+        if ($selTerm <= 0 && !empty($terms)) {
+            $selTerm = $terms[0]['id'];
+        }
+        $elig = $selTerm > 0
+            ? ef_is_eligible($pdo, $sessionId, $selTerm, (int) ($stu['class_id'] ?? 0), (int) $stu['id'])
+            : ['eligible' => false, 'dues' => 0];
+        $room = '';
+        if (!empty($elig['eligible']) && $selTerm > 0) {
+            try {
+                $rSt = $pdo->prepare(
+                    'SELECT room FROM exam_seat_rooms
+                     WHERE session_id = ? AND term_id = ? AND part_id = ? AND class_id = ?
+                       AND (shift_id = 0 OR shift_id = ?) AND (section_id = 0 OR section_id = ?)
+                     ORDER BY (shift_id > 0) DESC, (section_id > 0) DESC LIMIT 1'
+                );
+                $rSt->execute([$sessionId, $selTerm, $selPart, (int) ($stu['class_id'] ?? 0), (int) ($stu['shift_id'] ?? 0), (int) ($stu['section_id'] ?? 0)]);
+                $room = (string) ($rSt->fetchColumn() ?: '');
+            } catch (Throwable $e) {
+            }
+        }
+        $termName = '';
+        foreach ($terms as $tm) {
+            if ($tm['id'] === $selTerm) {
+                $termName = $tm['name'];
+                break;
+            }
+        }
+        api_ok([
+            'terms' => $terms,
+            'parts' => $parts,
+            'selected_term_id' => $selTerm,
+            'selected_part_id' => $selPart,
+            'term_name' => $termName,
+            'eligible' => !empty($elig['eligible']),
+            'dues' => (float) ($elig['dues'] ?? 0),
+            'room' => $room,
+            'institute' => self::instituteBrief($pdo, $stu),
+            'student' => AuthController::studentSummaryPayload($pdo, $stu),
+        ]);
+    }
+
+    public static function receipt(PDO $pdo): never
+    {
+        self::requireModule('finance');
+        $auth = api_require_auth($pdo, 'student');
+        $stu = $auth['student'];
+        $receiptNo = trim((string) ($_GET['receipt_no'] ?? ''));
+        if ($receiptNo === '') {
+            api_err('Receipt number required.', 422, 'VALIDATION_ERROR');
+        }
+        $siblings = array_map('intval', (array) ($auth['siblings'] ?? [(int) $stu['id']]));
+        $ph = implode(',', array_fill(0, count($siblings), '?'));
+        $items = [];
+        $totalPaid = 0.0;
+        $paymentDate = '';
+        $paymentMethod = '';
+        try {
+            $sql = "SELECT fc.*, ah.head_name
+                    FROM finance_fee_collections fc
+                    LEFT JOIN finance_ac_heads ah ON ah.id = fc.ac_head_id
+                    WHERE fc.receipt_no = ? AND fc.student_id IN ($ph) AND fc.status = 'Paid'
+                    ORDER BY fc.month ASC, fc.id ASC";
+            $st = $pdo->prepare($sql);
+            $st->execute(array_merge([$receiptNo], $siblings));
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $amt = (float) ($r['paid_amount'] ?? $r['amount'] ?? 0);
+                $totalPaid += $amt;
+                if ($paymentDate === '') {
+                    $paymentDate = (string) ($r['payment_date'] ?? $r['created_at'] ?? '');
+                }
+                if ($paymentMethod === '') {
+                    $paymentMethod = (string) ($r['payment_method'] ?? $r['method'] ?? 'Cash/Online');
+                }
+                $items[] = [
+                    'title' => (string) ($r['head_name'] ?? 'School Fee'),
+                    'month' => (int) ($r['month'] ?? 0),
+                    'amount' => $amt,
+                ];
+            }
+        } catch (Throwable $e) {
+        }
+        if (empty($items)) {
+            api_err('রসিদ খুঁজে পাওয়া যায়নি।', 404, 'RECEIPT_NOT_FOUND');
+        }
+        api_ok([
+            'receipt_no' => $receiptNo,
+            'payment_date' => $paymentDate,
+            'payment_method' => $paymentMethod,
+            'total_paid' => $totalPaid,
+            'items' => $items,
+            'institute' => self::instituteBrief($pdo, $stu),
+            'student' => AuthController::studentSummaryPayload($pdo, $stu),
+        ]);
+    }
+
+    public static function hostel(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, 'student');
+        $stu = $auth['student'];
+        $stuPk = (int) $stu['id'];
+        require_once __DIR__ . '/../../../config/hostel_helpers.php';
+        hostel_ensure_tables($pdo);
+
+        $stAlloc = $pdo->prepare(
+            "SELECT a.*, b.name AS building_name, b.hostel_type, b.warden_name, b.warden_phone, b.curfew_time,
+                    r.room_no, r.floor_label, r.room_type, bd.bed_label
+             FROM hostel_allocations a
+             LEFT JOIN hostel_buildings b ON b.id = a.building_id
+             LEFT JOIN hostel_rooms r ON r.id = a.room_id
+             LEFT JOIN hostel_beds bd ON bd.id = a.bed_id
+             WHERE a.student_id = ? AND a.status = 'Active' LIMIT 1"
+        );
+        $stAlloc->execute([$stuPk]);
+        $alloc = $stAlloc->fetch(PDO::FETCH_ASSOC) ?: null;
+
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+            if (!$alloc) {
+                api_err('আপনি বর্তমানে কোনো হোস্টেল সিটে নিবন্ধিত নন।', 403, 'NO_HOSTEL_ALLOCATION');
+            }
+            $body = api_read_json_body();
+            $action = trim((string) ($body['action'] ?? ''));
+            if ($action === 'request_gatepass') {
+                $passType = trim((string) ($body['pass_type'] ?? 'Home Visit'));
+                if (!in_array($passType, hostel_pass_types(), true)) {
+                    $passType = 'Home Visit';
+                }
+                $outDt = str_replace('T', ' ', trim((string) ($body['out_datetime'] ?? date('Y-m-d H:i'))));
+                $retDt = str_replace('T', ' ', trim((string) ($body['expected_return'] ?? date('Y-m-d 18:00'))));
+                $escName = trim((string) ($body['escort_name'] ?? ''));
+                $escPhone = trim((string) ($body['escort_phone'] ?? ''));
+                $reason = trim((string) ($body['reason'] ?? ''));
+                if ($reason === '') {
+                    api_err('গেট পাসের কারণ লিখুন।', 422, 'VALIDATION_ERROR');
+                }
+                $passNo = hostel_generate_pass_no($pdo);
+                $pdo->prepare(
+                    "INSERT INTO hostel_gate_passes
+                     (branch_id, pass_no, student_id, allocation_id, pass_type, out_datetime, expected_return, escort_name, escort_phone, reason, status, requested_by)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?)"
+                )->execute([
+                    $alloc['branch_id'], $passNo, $stuPk, (int) $alloc['id'], $passType, $outDt, $retDt,
+                    ($escName ?: null), ($escPhone ?: null), mb_substr($reason, 0, 255),
+                    (string) ($stu['name_en'] ?? 'Student'),
+                ]);
+                api_ok(['pass_no' => $passNo], "গেট পাস আবেদন ({$passNo}) জমা হয়েছে।", 201);
+            }
+            if ($action === 'submit_complaint') {
+                $cat = trim((string) ($body['category'] ?? 'Electrical'));
+                $priority = trim((string) ($body['priority'] ?? 'Normal'));
+                if (!in_array($priority, hostel_complaint_priorities(), true)) {
+                    $priority = 'Normal';
+                }
+                $subject = trim((string) ($body['subject'] ?? ''));
+                $desc = trim((string) ($body['description'] ?? ''));
+                if ($subject === '') {
+                    api_err('অভিযোগ/সমস্যার বিষয় লিখুন।', 422, 'VALIDATION_ERROR');
+                }
+                $ticketNo = hostel_generate_ticket_no($pdo);
+                $pdo->prepare(
+                    "INSERT INTO hostel_complaints
+                     (branch_id, ticket_no, student_id, allocation_id, building_id, room_id, category, priority, subject, description, status, created_by)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Open', ?)"
+                )->execute([
+                    $alloc['branch_id'], $ticketNo, $stuPk, (int) $alloc['id'],
+                    (int) $alloc['building_id'], (int) $alloc['room_id'],
+                    mb_substr($cat, 0, 60), $priority, mb_substr($subject, 0, 160),
+                    ($desc !== '' ? $desc : null), (string) ($stu['name_en'] ?? 'Student'),
+                ]);
+                api_ok(['ticket_no' => $ticketNo], "অভিযোগ ({$ticketNo}) ওয়ার্ডেনের কাছে পাঠানো হয়েছে।", 201);
+            }
+            api_err('Invalid hostel action.', 422, 'INVALID_ACTION');
+        }
+
+        $menuRows = [];
+        $invoices = [];
+        $passes = [];
+        $complaints = [];
+        try {
+            $menuRows = $pdo->query('SELECT * FROM hostel_mess_menu ORDER BY day_of_week ASC')->fetchAll(PDO::FETCH_ASSOC);
+            $stInv = $pdo->prepare('SELECT * FROM hostel_fee_invoices WHERE student_id = ? ORDER BY month_year DESC LIMIT 12');
+            $stInv->execute([$stuPk]);
+            $invoices = $stInv->fetchAll(PDO::FETCH_ASSOC);
+            $stGp = $pdo->prepare('SELECT * FROM hostel_gate_passes WHERE student_id = ? ORDER BY id DESC LIMIT 12');
+            $stGp->execute([$stuPk]);
+            $passes = $stGp->fetchAll(PDO::FETCH_ASSOC);
+            $stCmp = $pdo->prepare('SELECT * FROM hostel_complaints WHERE student_id = ? ORDER BY id DESC LIMIT 10');
+            $stCmp->execute([$stuPk]);
+            $complaints = $stCmp->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
+
+        api_ok([
+            'allocation' => $alloc,
+            'mess_menu' => $menuRows,
+            'invoices' => $invoices,
+            'gate_passes' => $passes,
+            'complaints' => $complaints,
+            'pass_types' => hostel_pass_types(),
+            'priorities' => hostel_complaint_priorities(),
+            'days' => hostel_days_of_week(),
+        ]);
+    }
+
+    public static function scholarships(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, 'student');
+        $stu = $auth['student'];
+        $stuPk = (int) $stu['id'];
+        require_once __DIR__ . '/../../../config/scholarship_application_helpers.php';
+        sa_ensure_tables($pdo);
+
+        $sessionId = !empty($stu['session_id']) ? (int) $stu['session_id'] : 0;
+        if ($sessionId <= 0) {
+            $sessionId = (int) ($pdo->query('SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1')->fetchColumn() ?: 0);
+        }
+
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+            $body = api_read_json_body();
+            $action = trim((string) ($body['action'] ?? 'apply'));
+            if ($action === 'withdraw') {
+                $appId = (int) ($body['app_id'] ?? 0);
+                $st = $pdo->prepare("DELETE FROM scholarship_applications WHERE id = ? AND student_id = ? AND status = 'Pending'");
+                $st->execute([$appId, $stuPk]);
+                if ($st->rowCount() > 0) {
+                    api_ok([], 'আবেদন প্রত্যাহার করা হয়েছে।');
+                }
+                api_err('আবেদনটি প্রত্যাহার করা যায়নি।', 400, 'CANNOT_WITHDRAW');
+            }
+
+            $name = mb_substr(trim((string) ($body['applicant_name'] ?? '')), 0, 150);
+            $relation = in_array((string) ($body['applicant_relation'] ?? ''), ['Father', 'Mother', 'Guardian'], true)
+                ? (string) $body['applicant_relation'] : 'Father';
+            $order = max(1, min(4, (int) ($body['child_order'] ?? 1)));
+            $occupation = mb_substr(trim((string) ($body['occupation'] ?? '')), 0, 150);
+            $income = (float) ($body['monthly_income'] ?? -1);
+            $members = (int) ($body['family_members'] ?? 0);
+            $earning = (int) ($body['earning_members'] ?? -1);
+            $present = mb_substr(trim((string) ($body['present_address'] ?? '')), 0, 500);
+            $permanent = mb_substr(trim((string) ($body['permanent_address'] ?? '')), 0, 500);
+            $mobile = (string) preg_replace('/[^0-9+]/', '', (string) ($body['mobile'] ?? ''));
+            $whatsapp = (string) preg_replace('/[^0-9+]/', '', (string) ($body['whatsapp'] ?? ''));
+            $email = trim((string) ($body['email'] ?? ''));
+            $reason = mb_substr(trim((string) ($body['reason'] ?? '')), 0, 2000);
+
+            if ($name === '' || $income < 0 || $members < 1 || $earning < 0 || $earning > $members || $present === '' || $permanent === '' || strlen($mobile) < 10) {
+                api_err('প্রয়োজনীয় সব তথ্য সঠিকভাবে পূরণ করুন।', 422, 'VALIDATION_ERROR');
+            }
+            if (sa_has_active_application($pdo, $stuPk, $sessionId ?: null)) {
+                api_err('এই শিক্ষাবর্ষে আপনার একটি আবেদন ইতিমধ্যে চলমান বা অনুমোদিত আছে।', 409, 'ALREADY_EXISTS');
+            }
+            $pdo->prepare(
+                "INSERT INTO scholarship_applications
+                 (student_id, session_id, class_id, applicant_name, applicant_relation, child_order, occupation, monthly_income,
+                  family_members, earning_members, present_address, permanent_address, mobile, whatsapp, email, reason, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending')"
+            )->execute([
+                $stuPk, $sessionId ?: null, $stu['class_id'] ?: null, $name, $relation, $order, $occupation ?: null, $income,
+                $members, $earning, $present, $permanent, $mobile, $whatsapp ?: null, $email ?: null, $reason ?: null,
+            ]);
+            api_ok([], 'আপনার শিক্ষাবৃত্তির আবেদন জমা হয়েছে।', 201);
+        }
+
+        $apps = [];
+        try {
+            $st = $pdo->prepare(
+                'SELECT a.*, s.session_name
+                 FROM scholarship_applications a
+                 LEFT JOIN academic_sessions s ON s.id = a.session_id
+                 WHERE a.student_id = ?
+                 ORDER BY a.id DESC'
+            );
+            $st->execute([$stuPk]);
+            $apps = $st->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
+        api_ok([
+            'items' => $apps,
+            'has_active' => sa_has_active_application($pdo, $stuPk, $sessionId ?: null),
+        ]);
+    }
 }

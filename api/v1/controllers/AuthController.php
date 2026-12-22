@@ -736,6 +736,8 @@ class AuthController
                 'report_card' => 'result',
                 'my_dues' => 'finance',
                 'transport' => 'transport',
+                'my_hostel' => 'hostel',
+                'scholarship_apply' => 'scholarship',
             ];
             foreach ($studentModMap as $pk => $mk) {
                 $pages[$pk] = sp_module_enabled($mk);
@@ -791,6 +793,8 @@ class AuthController
             'result_exam_routine' => sp_page_enabled('result_exam_routine'),
             'result_marks_entry_subject' => sp_page_enabled('result_marks_entry_subject'),
             'result_formative_entry' => sp_page_enabled('result_formative_entry'),
+            'result_formative_report' => sp_page_enabled('result_formative_report'),
+            'teacher_exam_duty_plan' => sp_page_enabled('teacher_exam_duty_plan'),
             'homework' => sp_page_enabled('homework'),
             'lesson_plan' => sp_page_enabled('lesson_plan'),
             'teacher_questions' => sp_page_enabled('teacher_questions'),
