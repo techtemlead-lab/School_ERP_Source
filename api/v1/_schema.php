@@ -134,16 +134,21 @@ function api_ensure_tables(PDO $pdo): void
             KEY idx_last_msg (last_message_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
-    try {
-        $chkCt = $pdo->prepare(
-            "SELECT COLUMN_NAME FROM information_schema.COLUMNS
-             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'comm_threads' AND COLUMN_NAME = 'broadcast_audience'"
-        );
-        $chkCt->execute();
-        if (!$chkCt->fetch()) {
-            $pdo->exec("ALTER TABLE comm_threads ADD COLUMN broadcast_audience VARCHAR(30) NULL AFTER admin_user_id");
+    foreach ([
+        'broadcast_audience' => 'VARCHAR(30) NULL AFTER admin_user_id',
+        'auto_expire_hours' => 'INT NOT NULL DEFAULT 0 AFTER broadcast_audience',
+    ] as $ctCol => $ctDef) {
+        try {
+            $chkCt = $pdo->prepare(
+                "SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'comm_threads' AND COLUMN_NAME = ?"
+            );
+            $chkCt->execute([$ctCol]);
+            if (!$chkCt->fetch()) {
+                $pdo->exec("ALTER TABLE comm_threads ADD COLUMN `$ctCol` $ctDef");
+            }
+        } catch (Throwable $e) {
         }
-    } catch (Throwable $e) {
     }
 
     $pdo->exec(
@@ -176,6 +181,7 @@ function api_ensure_tables(PDO $pdo): void
         'edited_at' => 'DATETIME NULL AFTER is_edited',
         'forwarded_from_id' => 'BIGINT NULL AFTER edited_at',
         'card_json' => 'TEXT NULL AFTER forwarded_from_id',
+        'expires_at' => 'DATETIME NULL AFTER card_json',
     ] as $cmCol => $cmDef) {
         try {
             $chkCm = $pdo->prepare(

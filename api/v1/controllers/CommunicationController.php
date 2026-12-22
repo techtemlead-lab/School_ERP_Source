@@ -350,7 +350,7 @@ class CommunicationController
                 $rdSt = $pdo->prepare('SELECT last_read_message_id FROM comm_thread_reads WHERE thread_id = ? AND actor_portal = ? AND actor_id = ? LIMIT 1');
                 $rdSt->execute([$tid, $actor['portal'], $actor['id']]);
                 $lastRead = (int) ($rdSt->fetchColumn() ?: 0);
-                $uSt = $pdo->prepare('SELECT COUNT(*) FROM comm_messages WHERE thread_id = ? AND id > ? AND NOT (sender_portal = ? AND sender_id = ?)');
+                $uSt = $pdo->prepare('SELECT COUNT(*) FROM comm_messages WHERE thread_id = ? AND id > ? AND NOT (sender_portal = ? AND sender_id = ?) AND (expires_at IS NULL OR expires_at > NOW() OR is_pinned = 1)');
                 $uSt->execute([$tid, $lastRead, $actor['portal'], $actor['id']]);
                 $unreadCount = (int) $uSt->fetchColumn();
             } catch (Throwable $e) {
@@ -361,7 +361,7 @@ class CommunicationController
         try {
             $mSt = $pdo->prepare(
                 'SELECT sender_name, sender_role_title, sender_portal, message_type, body, is_deleted, created_at
-                 FROM comm_messages WHERE thread_id = ? ORDER BY id DESC LIMIT 1'
+                 FROM comm_messages WHERE thread_id = ? AND (expires_at IS NULL OR expires_at > NOW() OR is_pinned = 1) ORDER BY id DESC LIMIT 1'
             );
             $mSt->execute([$tid]);
             $lr = $mSt->fetch(PDO::FETCH_ASSOC);
@@ -448,6 +448,7 @@ class CommunicationController
             'subtitle' => $subtitle,
             'subject' => (string) ($r['subject'] ?? ''),
             'broadcast_audience' => api_str_or_null($r['broadcast_audience'] ?? null),
+            'auto_expire_hours' => (int) ($r['auto_expire_hours'] ?? 0),
             'unread_count' => $unreadCount,
             'member_count' => $memberCount > 0 ? $memberCount : null,
             'dedicated_teacher_ids' => $dedicatedIds,
@@ -860,10 +861,10 @@ class CommunicationController
 
         $afterId = (int) ($_GET['after_id'] ?? 0);
         if ($afterId > 0) {
-            $mSt = $pdo->prepare('SELECT * FROM comm_messages WHERE thread_id = ? AND id > ? ORDER BY id ASC LIMIT 200');
+            $mSt = $pdo->prepare('SELECT * FROM comm_messages WHERE thread_id = ? AND id > ? AND (expires_at IS NULL OR expires_at > NOW() OR is_pinned = 1) ORDER BY id ASC LIMIT 200');
             $mSt->execute([$threadId, $afterId]);
         } else {
-            $mSt = $pdo->prepare('SELECT * FROM comm_messages WHERE thread_id = ? ORDER BY id ASC LIMIT 300');
+            $mSt = $pdo->prepare('SELECT * FROM comm_messages WHERE thread_id = ? AND (expires_at IS NULL OR expires_at > NOW() OR is_pinned = 1) ORDER BY id ASC LIMIT 300');
             $mSt->execute([$threadId]);
         }
         $rawMsgs = $mSt->fetchAll(PDO::FETCH_ASSOC);
@@ -939,7 +940,7 @@ class CommunicationController
 
         $pinnedMessages = [];
         try {
-            $pinSt = $pdo->prepare('SELECT id, sender_name, body, message_type FROM comm_messages WHERE thread_id = ? AND is_pinned = 1 AND is_deleted = 0 ORDER BY id DESC LIMIT 5');
+            $pinSt = $pdo->prepare('SELECT id, sender_name, body, message_type FROM comm_messages WHERE thread_id = ? AND is_pinned = 1 AND is_deleted = 0 AND (expires_at IS NULL OR expires_at > NOW() OR is_pinned = 1) ORDER BY id DESC LIMIT 5');
             $pinSt->execute([$threadId]);
             foreach ($pinSt->fetchAll(PDO::FETCH_ASSOC) as $pr) {
                 $pinnedMessages[] = [
@@ -1019,6 +1020,7 @@ class CommunicationController
                 'card_data' => $cardData,
                 'poll' => !$isDeleted && isset($pollsMap[$mid]) ? $pollsMap[$mid] : null,
                 'seen_by_other' => ($mid <= $maxOtherRead),
+                'expires_at' => $isDeleted ? null : api_str_or_null($m['expires_at'] ?? null),
                 'created_at' => (string) $m['created_at'],
             ];
         }
@@ -1218,9 +1220,17 @@ class CommunicationController
         ?array $cardData = null
     ): array {
         $cardJson = $cardData !== null ? json_encode($cardData, JSON_UNESCAPED_UNICODE) : null;
+        $expireHours = 0;
+        try {
+            $exSt = $pdo->prepare('SELECT auto_expire_hours FROM comm_threads WHERE id = ? LIMIT 1');
+            $exSt->execute([$threadId]);
+            $expireHours = max(0, (int) ($exSt->fetchColumn() ?: 0));
+        } catch (Throwable $e) {
+        }
+        $expiresAtExpr = $expireHours > 0 ? 'DATE_ADD(NOW(), INTERVAL ' . $expireHours . ' HOUR)' : 'NULL';
         $ins = $pdo->prepare(
-            'INSERT INTO comm_messages (thread_id, sender_portal, sender_id, sender_name, sender_role_title, message_type, body, meeting_url, attachment_url, attachment_name, attachment_mime, attachment_size, reply_to_message_id, forwarded_from_id, card_json)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            "INSERT INTO comm_messages (thread_id, sender_portal, sender_id, sender_name, sender_role_title, message_type, body, meeting_url, attachment_url, attachment_name, attachment_mime, attachment_size, reply_to_message_id, forwarded_from_id, card_json, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {$expiresAtExpr})"
         );
         $ins->execute([
             $threadId,
@@ -1270,6 +1280,7 @@ class CommunicationController
             'card_data' => $cardData,
             'poll' => null,
             'seen_by_other' => false,
+            'expires_at' => api_str_or_null($m['expires_at'] ?? null),
             'created_at' => (string) $m['created_at'],
         ];
     }
@@ -1824,5 +1835,167 @@ class CommunicationController
              ON DUPLICATE KEY UPDATE actor_name = VALUES(actor_name), updated_at = NOW()'
         )->execute([$threadId, $actor['portal'], $actor['id'], mb_substr($actor['name'], 0, 150)]);
         api_ok(['ok' => true]);
+    }
+
+    public static function setAutoExpire(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, null, true);
+        $actor = self::actorIdentity($pdo, $auth);
+        if ($actor['portal'] === 'student') {
+            api_err('শুধুমাত্র অ্যাডমিন বা শিক্ষক অটো-এক্সপায়ার সেট করতে পারবেন।', 403, 'FORBIDDEN');
+        }
+        $body = api_read_json_body();
+        $threadId = (int) ($body['thread_id'] ?? 0);
+        $hours = (int) ($body['auto_expire_hours'] ?? 0);
+        if ($threadId <= 0 || !in_array($hours, [0, 24, 168, 720], true)) {
+            api_err('সঠিক থ্রেড ও অটো-এক্সপায়ার সময় (0, 24, 168, 720 ঘণ্টা) দিন।', 422, 'VALIDATION_ERROR');
+        }
+        $tSt = $pdo->prepare('SELECT * FROM comm_threads WHERE id = ? LIMIT 1');
+        $tSt->execute([$threadId]);
+        $thread = $tSt->fetch(PDO::FETCH_ASSOC);
+        if (!$thread) {
+            api_err('থ্রেড খুঁজে পাওয়া যায়নি।', 404, 'THREAD_NOT_FOUND');
+        }
+        self::assertCanReadThread($pdo, $auth, $actor, $thread);
+        if ((string) $thread['channel_type'] === 'broadcast' && $actor['portal'] !== 'admin') {
+            api_err('ঘোষণা চ্যানেলে শুধুমাত্র অ্যাডমিন অটো-এক্সপায়ার পরিবর্তন করতে পারবেন।', 403, 'BROADCAST_READ_ONLY');
+        }
+        $pdo->prepare('UPDATE comm_threads SET auto_expire_hours = ? WHERE id = ?')->execute([$hours, $threadId]);
+        api_ok(['thread' => self::loadFormattedThread($pdo, $threadId)], $hours > 0 ? 'অটো-এক্সপায়ার চালু হয়েছে' : 'অটো-এক্সপায়ার বন্ধ করা হয়েছে');
+    }
+
+    public static function closePoll(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, null, true);
+        $actor = self::actorIdentity($pdo, $auth);
+        $body = api_read_json_body();
+        $pollId = (int) ($body['poll_id'] ?? 0);
+        if ($pollId <= 0) {
+            api_err('poll_id আবশ্যক।', 422, 'VALIDATION_ERROR');
+        }
+        $pSt = $pdo->prepare('SELECT * FROM comm_polls WHERE id = ? LIMIT 1');
+        $pSt->execute([$pollId]);
+        $pollRow = $pSt->fetch(PDO::FETCH_ASSOC);
+        if (!$pollRow) {
+            api_err('পোল পাওয়া যায়নি।', 404, 'POLL_NOT_FOUND');
+        }
+        $mSt = $pdo->prepare('SELECT sender_portal, sender_id FROM comm_messages WHERE id = ? LIMIT 1');
+        $mSt->execute([(int) $pollRow['message_id']]);
+        $parentMsg = $mSt->fetch(PDO::FETCH_ASSOC);
+        $tSt = $pdo->prepare('SELECT * FROM comm_threads WHERE id = ? LIMIT 1');
+        $tSt->execute([(int) $pollRow['thread_id']]);
+        $thread = $tSt->fetch(PDO::FETCH_ASSOC);
+        if (!$thread) {
+            api_err('থ্রেড খুঁজে পাওয়া যায়নি।', 404, 'THREAD_NOT_FOUND');
+        }
+        self::assertCanReadThread($pdo, $auth, $actor, $thread);
+
+        $isOwner = $parentMsg && (string) $parentMsg['sender_portal'] === $actor['portal'] && (int) $parentMsg['sender_id'] === $actor['id'];
+        if ($actor['portal'] !== 'admin' && !$isOwner) {
+            api_err('শুধুমাত্র অ্যাডমিন বা পোল নির্মাতা পোল বন্ধ/চালু করতে পারবেন।', 403, 'FORBIDDEN');
+        }
+
+        $nextClosed = array_key_exists('closed', $body) ? ($body['closed'] ? 1 : 0) : (!empty($pollRow['is_closed']) ? 0 : 1);
+        $pdo->prepare('UPDATE comm_polls SET is_closed = ? WHERE id = ?')->execute([$nextClosed, $pollId]);
+        $pollRow['is_closed'] = $nextClosed;
+
+        $vSt = $pdo->prepare('SELECT poll_id, option_index, actor_portal, actor_id FROM comm_poll_votes WHERE poll_id = ?');
+        $vSt->execute([$pollId]);
+        api_ok(
+            ['poll' => self::formatPollRow($pollRow, $vSt->fetchAll(PDO::FETCH_ASSOC), $actor)],
+            $nextClosed === 1 ? 'পোল বন্ধ করা হয়েছে' : 'পোল পুনরায় চালু হয়েছে'
+        );
+    }
+
+    public static function streamThread(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, null, true);
+        $actor = self::actorIdentity($pdo, $auth);
+        $threadId = (int) ($_GET['thread_id'] ?? 0);
+        if ($threadId <= 0) {
+            api_err('thread_id আবশ্যক।', 422, 'VALIDATION_ERROR');
+        }
+        $tSt = $pdo->prepare('SELECT * FROM comm_threads WHERE id = ? LIMIT 1');
+        $tSt->execute([$threadId]);
+        $thread = $tSt->fetch(PDO::FETCH_ASSOC);
+        if (!$thread) {
+            api_err('থ্রেড খুঁজে পাওয়া যায়নি।', 404, 'THREAD_NOT_FOUND');
+        }
+        self::assertCanReadThread($pdo, $auth, $actor, $thread);
+        $lastId = max(0, (int) ($_GET['after_id'] ?? 0));
+
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+        @set_time_limit(35);
+        header('Content-Type: text/event-stream; charset=utf-8');
+        header('Cache-Control: no-cache, no-transform');
+        header('Connection: keep-alive');
+        header('X-Accel-Buffering: no');
+        while (ob_get_level() > 0) {
+            @ob_end_flush();
+        }
+
+        $msgStmt = $pdo->prepare(
+            'SELECT MAX(id) FROM comm_messages
+             WHERE thread_id = ? AND id > ? AND (expires_at IS NULL OR expires_at > NOW() OR is_pinned = 1)'
+        );
+        $tyStmt = $pdo->prepare(
+            'SELECT actor_name FROM comm_typing_status
+             WHERE thread_id = ?
+               AND updated_at >= (NOW() - INTERVAL 6 SECOND)
+               AND NOT (actor_portal = ? AND actor_id = ?)
+             ORDER BY updated_at DESC LIMIT 5'
+        );
+
+        echo "retry: 1500\n\n";
+        @flush();
+
+        $deadline = time() + 25;
+        $lastPing = time();
+        $lastTypingJson = '';
+
+        while (time() < $deadline) {
+            if (connection_aborted()) {
+                exit;
+            }
+            try {
+                $msgStmt->execute([$threadId, $lastId]);
+                $maxNewId = (int) ($msgStmt->fetchColumn() ?: 0);
+                if ($maxNewId > $lastId) {
+                    $lastId = $maxNewId;
+                    echo "event: messages\ndata: " . json_encode(['has_new' => true, 'last_id' => $lastId]) . "\n\n";
+                    @flush();
+                }
+
+                $tyStmt->execute([$threadId, $actor['portal'], $actor['id']]);
+                $typing = [];
+                foreach ($tyStmt->fetchAll(PDO::FETCH_COLUMN) as $tn) {
+                    $name = trim((string) $tn);
+                    if ($name !== '') {
+                        $typing[] = $name;
+                    }
+                }
+                $typingJson = json_encode(['typing_users' => $typing], JSON_UNESCAPED_UNICODE);
+                if ($typingJson !== $lastTypingJson) {
+                    $lastTypingJson = $typingJson;
+                    echo "event: typing\ndata: {$typingJson}\n\n";
+                    @flush();
+                }
+            } catch (Throwable $e) {
+                break;
+            }
+
+            if (time() - $lastPing >= 10) {
+                $lastPing = time();
+                echo ": ping\n\n";
+                @flush();
+            }
+            usleep(800000);
+        }
+
+        echo "event: reconnect\ndata: " . json_encode(['last_id' => $lastId]) . "\n\n";
+        @flush();
+        exit;
     }
 }

@@ -322,6 +322,12 @@ switch ($key) {
         CommunicationController::votePoll($pdo);
     case 'POST comm/typing':
         CommunicationController::setTyping($pdo);
+    case 'GET comm/stream':
+        CommunicationController::streamThread($pdo);
+    case 'POST comm/auto-expire':
+        CommunicationController::setAutoExpire($pdo);
+    case 'POST comm/polls/close':
+        CommunicationController::closePoll($pdo);
 
     default:
         api_err('API endpoint খুঁজে পাওয়া যায়নি।', 404, 'ENDPOINT_NOT_FOUND');
