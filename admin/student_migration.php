@@ -152,17 +152,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_migration']))
         exit();
     }
 
+    $from_session = (int) ($_POST['from_session_id'] ?? ($_SESSION['mg_criteria']['from_session_id'] ?? 0));
     $to_session = (int) ($_POST['to_session_id'] ?? 0);
     $to_class   = (int) ($_POST['to_class_id'] ?? 0);
     $to_shift   = (int) ($_POST['to_shift_id'] ?? 0);
     $to_section = (int) ($_POST['to_section_id'] ?? 0);
-    $student_ids = $_POST['student_id'] ?? [];
-    $roll_nos    = $_POST['roll_no'] ?? [];
+    $student_ids  = (array) ($_POST['student_id'] ?? []);
+    $selected_ids = array_flip(array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['selected_ids'] ?? [])), static fn(int $v): bool => $v > 0))));
+    $roll_nos     = (array) ($_POST['roll_no'] ?? []);
 
     if (!$to_session || !$to_class || !$to_shift || !$to_section || !$student_ids) {
         $_SESSION['mg_err'] = 'মাইগ্রেশনের তথ্য অসম্পূর্ণ, আবার চেষ্টা করুন।';
         header('Location: index.php?page=student_migration');
         exit();
+    }
+    if (!$selected_ids) {
+        $_SESSION['mg_err'] = 'মাইগ্রেট করার জন্য অন্তত ১ জন শিক্ষার্থীর চেকবক্স সিলেক্ট করুন।';
+        header('Location: index.php?page=student_migration&view=review');
+        exit();
+    }
+
+    // Ensure every checked student has a non-empty roll_no before starting transaction
+    foreach ($student_ids as $idx => $chk_old_id) {
+        $chk_old_id = (int) $chk_old_id;
+        if ($chk_old_id > 0 && isset($selected_ids[$chk_old_id])) {
+            $chk_roll = is_array($roll_nos) && array_key_exists($chk_old_id, $roll_nos)
+                ? trim((string) $roll_nos[$chk_old_id])
+                : trim((string) ($roll_nos[$idx] ?? ''));
+            if ($chk_roll === '') {
+                $_SESSION['mg_err'] = 'সিলেক্ট করা সব শিক্ষার্থীর নতুন Roll No দেওয়া আবশ্যক।';
+                header('Location: index.php?page=student_migration&view=review');
+                exit();
+            }
+        }
     }
 
     // Check target class has_group & prepare group lookup maps
@@ -191,16 +213,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_migration']))
 
         foreach ($student_ids as $idx => $old_id) {
             $old_id = (int) $old_id;
-            $new_roll = trim($roll_nos[$idx] ?? '');
-            if (!$old_id || $new_roll === '') continue;
+            if (!$old_id || !isset($selected_ids[$old_id])) {
+                continue;
+            }
+            $new_roll = array_key_exists($old_id, $roll_nos)
+                ? trim((string) $roll_nos[$old_id])
+                : trim((string) ($roll_nos[$idx] ?? ''));
+            if ($new_roll === '') continue;
 
             if (!branch_student_ok($pdo, $old_id)) { $skipped_count++; continue; }
-            $stmt = $pdo->prepare("SELECT * FROM students WHERE id = ? AND is_current = 1");
-            $stmt->execute([$old_id]);
-            $old = $stmt->fetch();
+            $stmt = $pdo->prepare(
+                $from_session > 0
+                    ? "SELECT * FROM students WHERE id = ? AND session_id = ? LIMIT 1"
+                    : "SELECT * FROM students WHERE id = ? LIMIT 1"
+            );
+            $stmt->execute($from_session > 0 ? [$old_id, $from_session] : [$old_id]);
+            $old = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!$old) { $skipped_count++; continue; }
 
-            $chk = $pdo->prepare("SELECT id FROM students WHERE student_id = ? AND session_id = ?");
+            $chk = $pdo->prepare("SELECT id FROM students WHERE student_id = ? AND session_id = ? LIMIT 1");
             $chk->execute([$old['student_id'], $to_session]);
             if ($chk->fetch()) { $skipped_count++; continue; }
 
@@ -214,7 +245,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_migration']))
                 $target_groups_by_name
             );
 
-            $pdo->prepare("UPDATE students SET is_current = 0 WHERE id = ?")->execute([$old_id]);
+            // Copy (never cut/delete): keep previous session record intact in DB as Inactive + Archive (is_current = 0),
+            // and insert a brand-new Active + Current (is_current = 1) copy in the target session.
+            $pdo->prepare("UPDATE students SET status = 'Inactive', is_current = 0 WHERE id = ?")->execute([$old_id]);
 
             $new_data = $old;
             unset($new_data['id'], $new_data['created_at'], $new_data['updated_at']);
@@ -225,6 +258,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['confirm_migration']))
             $new_data['group_id']            = $resolved_group_id;
             $new_data['optional_subject_id'] = $resolved_opt_id;
             $new_data['roll_no']             = $new_roll;
+            $new_data['status']              = 'Active';
             $new_data['is_current']          = 1;
             $new_data['promoted_from_id']    = $old_id;
 
@@ -256,28 +290,42 @@ $view = $_GET['view'] ?? 'config';
     <?php
     $cr = $_SESSION['mg_criteria'];
 
-    $mg_rw = ['students.is_current = 1', 'students.session_id = ?', 'students.class_id = ?', 'students.shift_id = ?', 'students.section_id = ?'];
+    $mg_rw = ['students.session_id = ?', 'students.class_id = ?', 'students.shift_id = ?', 'students.section_id = ?'];
     $mg_rp = [$cr['from_session_id'], $cr['from_class_id'], $cr['from_shift_id'], $cr['from_section_id']];
     branch_apply_filter($mg_rw, $mg_rp, 'students.branch_id');
     $stmt = $pdo->prepare(
-        "SELECT students.*, academic_classes.class_name, academic_groups.group_name FROM students
+        "SELECT students.*, academic_classes.class_name, academic_groups.group_name,
+                EXISTS (
+                    SELECT 1 FROM students s2
+                    WHERE s2.student_id = students.student_id AND s2.session_id = ?
+                ) AS already_migrated
+         FROM students
          LEFT JOIN academic_classes ON academic_classes.id = students.class_id
          LEFT JOIN academic_groups ON academic_groups.id = students.group_id
          WHERE " . implode(' AND ', $mg_rw) . "
          ORDER BY (students.roll_no + 0) ASC, students.roll_no ASC, students.name_en ASC"
     );
-    $stmt->execute($mg_rp);
+    $stmt->execute(array_merge([(int) $cr['to_session_id']], $mg_rp));
     $students = $stmt->fetchAll();
 
+    $from_session_row = array_values(array_filter($sessions, fn($s) => (int) $s['id'] === (int) $cr['from_session_id']))[0] ?? null;
     $to_session_row = array_values(array_filter($sessions, fn($s) => (int) $s['id'] === (int) $cr['to_session_id']))[0] ?? null;
     $to_class_row   = array_values(array_filter($classes, fn($c) => (int) $c['id'] === (int) $cr['to_class_id']))[0] ?? null;
     ?>
     <div class="card-custom">
-        <h5 class="fw-bold mb-3">Review Migration</h5>
-        <p class="text-muted small">
+        <?php if ($mg_msg): ?><div class="alert alert-success py-2"><?php echo htmlspecialchars($mg_msg); ?></div><?php endif; ?>
+        <?php if ($mg_err): ?><div class="alert alert-danger py-2"><?php echo htmlspecialchars($mg_err); ?></div><?php endif; ?>
+
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <h5 class="fw-bold mb-0">Review &amp; Select Students for Migration</h5>
+            <span class="badge bg-info-subtle text-dark border">
+                Copy Mode: পূর্বের সেশন (<?php echo mgv($from_session_row['session_name'] ?? ''); ?>)-এ <b>Inactive</b> থাকবে &rarr; নতুন সেশন (<?php echo mgv($to_session_row['session_name'] ?? ''); ?>)-এ <b>Active</b> কপি তৈরি হবে
+            </span>
+        </div>
+        <p class="text-muted small mb-3">
             গন্তব্য: <strong><?php echo mgv($to_session_row['session_name'] ?? ''); ?></strong> সেশনের
             <strong><?php echo mgv($to_class_row['class_name'] ?? ''); ?></strong> ক্লাসে —
-            মোট <strong><?php echo count($students); ?></strong> জন শিক্ষার্থী পাওয়া গেছে।
+            মোট <strong><?php echo count($students); ?></strong> জন শিক্ষার্থী পাওয়া গেছে। যেসব শিক্ষার্থীর পাশে চেকবক্স টিক দেওয়া থাকবে শুধু তারাই মাইগ্রেট হবে (পূর্বের সেশনের সব রেজাল্ট ও তথ্য অক্ষুণ্ণ থাকবে)।
             <?php if (!empty($to_class_row['has_group'])): ?>
                 (নতুন ক্লাসের Group স্বয়ংক্রিয়ভাবে নাম অনুযায়ী ম্যাপ হবে)
             <?php else: ?>
@@ -286,32 +334,85 @@ $view = $_GET['view'] ?? 'config';
         </p>
 
         <?php if (!$students): ?>
-            <div class="alert alert-warning">এই Session/Class/Shift/Section-এ কোনো active শিক্ষার্থী পাওয়া যায়নি।</div>
+            <div class="alert alert-warning">এই Session/Class/Shift/Section-এ কোনো শিক্ষার্থী পাওয়া যায়নি।</div>
             <a href="index.php?page=student_migration" class="btn btn-secondary">Back</a>
         <?php else: ?>
-            <form method="POST" action="index.php?page=student_migration">
+            <form method="POST" action="index.php?page=student_migration" id="mgConfirmForm" onsubmit="return mgValidateConfirm()">
                 <?php echo csrf_field(); ?>
+                <input type="hidden" name="from_session_id" value="<?php echo (int) $cr['from_session_id']; ?>">
                 <input type="hidden" name="to_session_id" value="<?php echo (int) $cr['to_session_id']; ?>">
                 <input type="hidden" name="to_class_id" value="<?php echo (int) $cr['to_class_id']; ?>">
                 <input type="hidden" name="to_shift_id" value="<?php echo (int) $cr['to_shift_id']; ?>">
                 <input type="hidden" name="to_section_id" value="<?php echo (int) $cr['to_section_id']; ?>">
 
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2 p-2 bg-light border rounded">
+                    <div class="d-flex align-items-center gap-3 flex-wrap">
+                        <label class="form-check-label fw-bold d-flex align-items-center gap-2 mb-0" style="cursor:pointer;">
+                            <input type="checkbox" class="form-check-input mt-0" id="mgCheckAll" checked onchange="mgToggleAll(this.checked)">
+                            <span>সবাই সিলেক্ট / আনসিলেক্ট</span>
+                        </label>
+                        <span class="badge bg-primary" id="mgSelectedBadge">সিলেক্টেড: 0 জন</span>
+                    </div>
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <label class="small fw-bold mb-0">শুরুর রোল:</label>
+                        <input type="number" id="mgSerialStart" class="form-control form-control-sm text-center" value="1" min="1" style="width:75px;">
+                        <button type="button" class="btn btn-sm btn-outline-primary fw-bold" onclick="mgFillSerialRolls()">
+                            <i class="fa-solid fa-list-ol me-1"></i> সিলেক্টেডদের সিরিয়ালি রোল বসান
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="mgKeepCurrentRolls()">
+                            পূর্বের রোল বহাল রাখুন
+                        </button>
+                    </div>
+                </div>
+
                 <div class="table-responsive">
-                    <table class="table table-bordered align-middle">
+                    <table class="table table-bordered table-hover align-middle" id="mgReviewTable">
                         <thead class="table-dark">
-                            <tr><th>Student ID</th><th>Name</th><th>Current Class</th><th>Current Group</th><th>Current Roll</th><th>নতুন Roll No</th></tr>
+                            <tr>
+                                <th style="width:48px;" class="text-center">
+                                    <input type="checkbox" class="form-check-input" id="mgCheckAllHead" checked onchange="mgToggleAll(this.checked)" title="Select All">
+                                </th>
+                                <th style="width:55px;" class="text-center">SL</th>
+                                <th>Student ID</th>
+                                <th>Name</th>
+                                <th>Current Class</th>
+                                <th>Current Group</th>
+                                <th class="text-center">Current Status</th>
+                                <th class="text-center">Current Roll</th>
+                                <th style="width:150px;">নতুন Roll No</th>
+                            </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($students as $i => $st): ?>
-                                <tr>
-                                    <td><?php echo mgv($st['student_id']); ?></td>
-                                    <td><?php echo mgv($st['name_en']); ?></td>
+                            <?php $elig_roll = 1; foreach ($students as $i => $st):
+                                $sid_row = (int) $st['id'];
+                                $is_already = !empty($st['already_migrated']);
+                                $default_new_roll = $is_already ? (string) $st['roll_no'] : (string) ($elig_roll++);
+                            ?>
+                                <tr class="<?php echo $is_already ? 'table-secondary text-muted' : ''; ?>" data-old-roll="<?php echo mgv($st['roll_no']); ?>">
+                                    <td class="text-center">
+                                        <input type="hidden" name="student_id[]" value="<?php echo $sid_row; ?>">
+                                        <?php if ($is_already): ?>
+                                            <input type="checkbox" class="form-check-input" disabled title="ইতিমধ্যে এই সেশনে মাইগ্রেট করা হয়েছে">
+                                        <?php else: ?>
+                                            <input type="checkbox" name="selected_ids[]" value="<?php echo $sid_row; ?>" class="form-check-input mg-row-chk" checked onchange="mgSyncSelection()">
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="text-center"><?php echo $i + 1; ?></td>
+                                    <td class="fw-bold"><?php echo mgv($st['student_id']); ?></td>
+                                    <td>
+                                        <?php echo mgv($st['name_en']); ?>
+                                        <?php if ($is_already): ?>
+                                            <span class="badge bg-success ms-1">ইতিমধ্যে Migrated</span>
+                                        <?php endif; ?>
+                                    </td>
                                     <td><?php echo mgv($st['class_name'] ?? '-'); ?></td>
                                     <td><?php echo mgv($st['group_name'] ?? 'N/A'); ?></td>
-                                    <td><?php echo mgv($st['roll_no']); ?></td>
-                                    <td style="max-width:120px;">
-                                        <input type="hidden" name="student_id[]" value="<?php echo (int) $st['id']; ?>">
-                                        <input type="text" name="roll_no[]" class="form-control form-control-sm" value="<?php echo $i + 1; ?>" required>
+                                    <td class="text-center">
+                                        <span class="badge bg-<?php echo ($st['status'] ?? '') === 'Active' ? 'success' : 'secondary'; ?>"><?php echo mgv($st['status'] ?? '-'); ?></span>
+                                    </td>
+                                    <td class="text-center fw-bold"><?php echo mgv($st['roll_no']); ?></td>
+                                    <td style="max-width:150px;">
+                                        <input type="text" name="roll_no[<?php echo $sid_row; ?>]" class="form-control form-control-sm mg-roll-input text-center fw-bold" value="<?php echo mgv($default_new_roll); ?>" <?php echo $is_already ? 'disabled' : ''; ?>>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
@@ -321,11 +422,95 @@ $view = $_GET['view'] ?? 'config';
 
                 <div class="text-center mt-3">
                     <?php if ($mg_can_edit || $mg_can_add): ?>
-                        <button type="submit" name="confirm_migration" class="btn btn-success px-5 fw-bold" onclick="return confirm('নিশ্চিত? এই সবাইকে migrate করা হবে।');">Confirm Migration</button>
+                        <button type="submit" name="confirm_migration" id="mgSubmitBtn" class="btn btn-success px-5 fw-bold">
+                            <i class="fa-solid fa-copy me-1"></i> Confirm Migration (Selected Only)
+                        </button>
                     <?php endif; ?>
                     <a href="index.php?page=student_migration" class="btn btn-secondary px-4 ms-2">Cancel</a>
                 </div>
             </form>
+            <script>
+            function mgToggleAll(checked) {
+                document.querySelectorAll('.mg-row-chk').forEach(function (cb) {
+                    cb.checked = checked;
+                });
+                mgSyncSelection();
+            }
+            function mgSyncSelection() {
+                var boxes = Array.from(document.querySelectorAll('.mg-row-chk'));
+                var checkedCount = 0;
+                boxes.forEach(function (cb) {
+                    var tr = cb.closest('tr');
+                    var inp = tr ? tr.querySelector('.mg-roll-input') : null;
+                    if (cb.checked) {
+                        checkedCount++;
+                        if (inp) { inp.disabled = false; inp.required = true; }
+                        if (tr) { tr.classList.remove('opacity-50'); }
+                    } else {
+                        if (inp) { inp.disabled = true; inp.required = false; }
+                        if (tr) { tr.classList.add('opacity-50'); }
+                    }
+                });
+                var allChecked = boxes.length > 0 && checkedCount === boxes.length;
+                var c1 = document.getElementById('mgCheckAll');
+                var c2 = document.getElementById('mgCheckAllHead');
+                if (c1) c1.checked = allChecked;
+                if (c2) c2.checked = allChecked;
+                var badge = document.getElementById('mgSelectedBadge');
+                if (badge) badge.textContent = 'সিলেক্টেড: ' + checkedCount + ' জন';
+                var btn = document.getElementById('mgSubmitBtn');
+                if (btn) btn.disabled = (checkedCount === 0);
+            }
+            function mgFillSerialRolls() {
+                var startEl = document.getElementById('mgSerialStart');
+                var nextRoll = Math.max(1, parseInt(startEl && startEl.value ? startEl.value : '1', 10) || 1);
+                document.querySelectorAll('.mg-row-chk').forEach(function (cb) {
+                    if (!cb.checked) return;
+                    var tr = cb.closest('tr');
+                    var inp = tr ? tr.querySelector('.mg-roll-input') : null;
+                    if (inp) { inp.value = String(nextRoll++); }
+                });
+            }
+            function mgKeepCurrentRolls() {
+                document.querySelectorAll('.mg-row-chk').forEach(function (cb) {
+                    if (!cb.checked) return;
+                    var tr = cb.closest('tr');
+                    var inp = tr ? tr.querySelector('.mg-roll-input') : null;
+                    if (tr && inp && tr.dataset.oldRoll) {
+                        inp.value = tr.dataset.oldRoll;
+                    }
+                });
+            }
+            function mgValidateConfirm() {
+                var checked = Array.from(document.querySelectorAll('.mg-row-chk')).filter(function (cb) { return cb.checked; });
+                if (checked.length === 0) {
+                    alert('মাইগ্রেট করার জন্য অন্তত ১ জন শিক্ষার্থীর চেকবক্স সিলেক্ট করুন।');
+                    return false;
+                }
+                for (var i = 0; i < checked.length; i++) {
+                    var tr = checked[i].closest('tr');
+                    var inp = tr ? tr.querySelector('.mg-roll-input') : null;
+                    if (!inp || inp.value.trim() === '') {
+                        alert('সিলেক্ট করা সব শিক্ষার্থীর নতুন Roll No দিন।');
+                        if (inp) inp.focus();
+                        return false;
+                    }
+                }
+                return confirm('নিশ্চিত? সিলেক্ট করা ' + checked.length + ' জন শিক্ষার্থীকে নতুন সেশনে কপি করে Active করা হবে এবং পূর্বের সেশনে তারা Inactive হিসেবে সংরক্ষিত থাকবে।');
+            }
+            // Enter key moves to next roll box cleanly without prematurely submitting form
+            document.querySelectorAll('.mg-roll-input').forEach(function (inp, idx, list) {
+                inp.addEventListener('keydown', function (e) {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        for (var j = idx + 1; j < list.length; j++) {
+                            if (!list[j].disabled) { list[j].focus(); list[j].select(); break; }
+                        }
+                    }
+                });
+            });
+            mgSyncSelection();
+            </script>
         <?php endif; ?>
     </div>
 

@@ -167,9 +167,9 @@ if ($ready) {
         ];
     }
 
-    // Active students in (class, shift, section)
-    $stu_w = ['class_id=?', 'shift_id=?', 'section_id=?', "status='Active'"];
-    $stu_p = [$f_class_id, $f_shift_id, $f_section_id];
+    // Active (or promoted-archive) students in (session, class, shift, section)
+    $stu_w = ['session_id=?', 'class_id=?', 'shift_id=?', 'section_id=?', rc_student_active_or_promoted_sql()];
+    $stu_p = [$f_session_id, $f_class_id, $f_shift_id, $f_section_id];
     if (function_exists('branch_apply_filter')) {
         branch_apply_filter($stu_w, $stu_p);
     }

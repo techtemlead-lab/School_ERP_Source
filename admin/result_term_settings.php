@@ -40,32 +40,38 @@ $publish_fields = [
 // POST Handler - সব টার্মের সব টগল একসাথে সেভ
 // -----------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $redir_sid = (int) ($_POST['session_id'] ?? ($_GET['session_id'] ?? 0));
+    $redir_url = 'index.php?page=result_term_settings' . ($redir_sid > 0 ? '&session_id=' . $redir_sid : '');
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['ts_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
-        header('Location: index.php?page=result_term_settings');
+        header('Location: ' . $redir_url);
         exit();
     }
 
     if (isset($_POST['save_publish_settings'])) {
-        $term_ids = $_POST['term_id'] ?? [];
-        $stmt = $pdo->prepare(
-            "UPDATE exam_terms SET admit_card_with_routine=?, admit_card_with_instruction=?,
-             exam_routine_with_instruction=?, website_result_publish=? WHERE id=?"
-        );
-        foreach ($term_ids as $tid) {
-            $tid = (int) $tid;
-            $vals = [];
-            foreach ($publish_fields as $key => $label) {
-                $vals[] = (isset($_POST[$key][$tid]) && $_POST[$key][$tid] === '1') ? 1 : 0;
+        if (!perm_can_edit($pdo, 'result_term_settings')) {
+            $_SESSION['ts_err'] = 'আপনার এডিট করার অনুমতি নেই।';
+        } else {
+            $term_ids = $_POST['term_id'] ?? [];
+            $stmt = $pdo->prepare(
+                "UPDATE exam_terms SET admit_card_with_routine=?, admit_card_with_instruction=?,
+                 exam_routine_with_instruction=?, website_result_publish=? WHERE id=?"
+            );
+            foreach ($term_ids as $tid) {
+                $tid = (int) $tid;
+                $vals = [];
+                foreach ($publish_fields as $key => $label) {
+                    $vals[] = (isset($_POST[$key][$tid]) && $_POST[$key][$tid] === '1') ? 1 : 0;
+                }
+                $vals[] = $tid;
+                $stmt->execute($vals);
             }
-            $vals[] = $tid;
-            $stmt->execute($vals);
+            sec_log_activity($pdo, 'Result', 'Update', 'Term Publish Settings আপডেট করা হয়েছে');
+            $_SESSION['ts_msg'] = 'Term Publish Settings সফলভাবে সেভ হয়েছে।';
         }
-        sec_log_activity($pdo, 'Result', 'Update', 'Term Publish Settings আপডেট করা হয়েছে');
-        $_SESSION['ts_msg'] = 'Term Publish Settings সফলভাবে সেভ হয়েছে।';
     }
 
-    header('Location: index.php?page=result_term_settings');
+    header('Location: ' . $redir_url);
     exit();
 }
 
@@ -117,8 +123,10 @@ $terms = $stmt->fetchAll();
             <a href="index.php?page=result_exam_terms&view=add">Exam Term</a> তৈরি করুন।
         </div>
     <?php else: ?>
-        <form method="POST" action="index.php?page=result_term_settings">
+        <form method="POST" action="index.php?page=result_term_settings<?php echo $f_session > 0 ? '&session_id=' . (int) $f_session : ''; ?>">
             <?php echo csrf_field(); ?>
+            <input type="hidden" name="update_publish_settings" value="1">
+            <input type="hidden" name="session_id" value="<?php echo (int) $f_session; ?>">
             <div class="table-responsive">
                 <table class="table table-bordered align-middle">
                     <thead class="table-light">

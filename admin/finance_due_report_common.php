@@ -213,7 +213,7 @@ if (!function_exists('dr_dues_by_class')) {
 
         $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
 
-        $stu_where = ['session_id = ?', "status = 'Active'"];
+        $stu_where = ['session_id = ?', "(status = 'Active' OR (is_current = 0 AND EXISTS (SELECT 1 FROM students s_prom WHERE s_prom.promoted_from_id = students.id)))"];
         $stu_params = [$session_id];
         branch_apply_filter($stu_where, $stu_params);
         $stmt = $pdo->prepare("SELECT id, class_id FROM students WHERE " . implode(' AND ', $stu_where));

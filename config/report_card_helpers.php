@@ -832,6 +832,19 @@ function rc_get_subject_defs(PDO $pdo, int $class_id, int $term_id, int $part_id
 }
 }
 
+if (!function_exists('rc_student_active_or_promoted_sql')) {
+/**
+ * মাইগ্রেশন/প্রমোশনের পর পুরনো সেশনের স্টুডেন্ট রো-তে status = 'Inactive', is_current = 0 সেট হয়,
+ * কিন্তু নতুন সেশনে তার promoted_from_id দিয়ে লিংক থাকে। পুরনো সেশনের সব রেজাল্ট শিট ও রিপোর্ট কার্ড
+ * যাতে অক্ষুণ্ণ থাকে (এবং ড্রপ-আউট বা সাধারণ Inactive স্টুডেন্ট বাদ থাকে), তাই এই শর্ত ব্যবহার হয়।
+ */
+function rc_student_active_or_promoted_sql(string $alias = ''): string
+{
+    $p = $alias !== '' ? rtrim($alias, '.') . '.' : '';
+    return "({$p}status = 'Active' OR ({$p}is_current = 0 AND EXISTS (SELECT 1 FROM students s_prom WHERE s_prom.promoted_from_id = {$p}id)))";
+}
+}
+
 if (!function_exists('rc_lowest_passing_grade_band')) {
 function rc_lowest_passing_grade_band(array $grade_bands): ?array
 {
@@ -1824,21 +1837,86 @@ function rc_merit_rank_by_marks(PDO $pdo): bool
 }
 }
 
+if (!function_exists('rc_compare_roll_asc')) {
+function rc_compare_roll_asc(string $ra, string $rb, int $ida = 0, int $idb = 0): int
+{
+    $ra = trim($ra);
+    $rb = trim($rb);
+    if ($ra === '' && $rb === '') {
+        return $ida <=> $idb;
+    }
+    if ($ra === '') {
+        return 1;
+    }
+    if ($rb === '') {
+        return -1;
+    }
+    if (preg_match('/^\d+/', $ra, $ma) && preg_match('/^\d+/', $rb, $mb)) {
+        $za = ltrim($ma[0], '0');
+        $zb = ltrim($mb[0], '0');
+        $za = ($za === '') ? '0' : $za;
+        $zb = ($zb === '') ? '0' : $zb;
+        if (strlen($za) !== strlen($zb)) {
+            return strlen($za) <=> strlen($zb);
+        }
+        if ($za !== $zb) {
+            return strcmp($za, $zb);
+        }
+    }
+    $cmp = strnatcasecmp($ra, $rb);
+    if ($cmp !== 0) {
+        return $cmp;
+    }
+    return $ida <=> $idb;
+}
+}
+
+if (!function_exists('rc_merit_extract_gpa')) {
+function rc_merit_extract_gpa(array $student): float
+{
+    return round((float) ($student['gpa'] ?? ($student['gp'] ?? 0.0)), 4);
+}
+}
+
+if (!function_exists('rc_merit_extract_subject_mark')) {
+function rc_merit_extract_subject_mark(array $student, int $subject_id): float
+{
+    if ($subject_id <= 0) {
+        return -1.0;
+    }
+    $raw = null;
+    if (isset($student['tie_subject_marks']) && is_array($student['tie_subject_marks'])) {
+        $raw = $student['tie_subject_marks'][$subject_id] ?? null;
+    } elseif (isset($student['subject_marks']) && is_array($student['subject_marks'])) {
+        $entry = $student['subject_marks'][$subject_id] ?? null;
+        if (is_array($entry)) {
+            $raw = !empty($entry['absent']) ? null : ($entry['mark'] ?? null);
+        } else {
+            $raw = $entry;
+        }
+    }
+    if ($raw === null || $raw === '') {
+        return -1.0;
+    }
+    return (float) $raw;
+}
+}
+
 // দুইজন স্টুডেন্ট GPA + Total + সবগুলো Tie-Breaker ক্রাইটেরিয়াতেও হুবহু সমান কিনা — সমান হলে তারা
 // একই Merit Position পাবে (Competition ranking: 1,2,2,4 — পুরনো আচরণের সাথে সামঞ্জস্যপূর্ণ)
 if (!function_exists('rc_students_fully_tied')) {
 function rc_students_fully_tied(array $a, array $b, array $criteria, array $attendance_map, array $dob_map): bool
 {
-    $ag = round((float) ($a['gpa'] ?? 0.0), 4);
-    $bg = round((float) ($b['gpa'] ?? 0.0), 4);
+    $ag = rc_merit_extract_gpa($a);
+    $bg = rc_merit_extract_gpa($b);
     $at = round((float) ($a['total'] ?? 0.0), 4);
     $bt = round((float) ($b['total'] ?? 0.0), 4);
     if ($ag !== $bg || $at !== $bt) { return false; }
     foreach ($criteria as $c) {
         if ($c['criterion_type'] === 'subject') {
             $sid = (int) $c['subject_id'];
-            $av = (float) ($a['subject_marks'][$sid] ?? -1);
-            $bv = (float) ($b['subject_marks'][$sid] ?? -1);
+            $av = rc_merit_extract_subject_mark($a, $sid);
+            $bv = rc_merit_extract_subject_mark($b, $sid);
             if ($av !== $bv) { return false; }
         } elseif ($c['criterion_type'] === 'attendance') {
             $av = (float) ($attendance_map[$a['id']] ?? -1);
@@ -1853,78 +1931,289 @@ function rc_students_fully_tied(array $a, array $b, array $criteria, array $atte
 }
 }
 
-// Pass করা স্টুডেন্টদের Merit Position বের করা — Master Settings অনুযায়ী GPA → Total অথবা
-// Total → GPA (Descending), সমান হলে Admin-এর সাজানো ক্রাইটেরিয়া (Subject মার্ক > Attendance % > বয়স,
-// Priority ক্রমে) দিয়ে কাটাকাটি, সবগুলোতেই সমান থাকলে তবেই যৌথ Merit Position।
-// $students: প্রতিটা এন্ট্রি ['id'=>student_id, 'gpa'=>overall_gpa (ঐচ্ছিক), 'total'=>obtained_total, 'subject_marks'=>[subject_id=>obtained মার্ক]]
-// রিটার্ন করে: [student_id => 'merit position (string)']
-if (!function_exists('rc_build_merit_map')) {
-function rc_build_merit_map(PDO $pdo, array $students, int $session_id, int $class_id): array
+if (!function_exists('rc_prepare_merit_context')) {
+function rc_prepare_merit_context(PDO $pdo, array $students, int $session_id, int $class_id, array $options = []): array
 {
-    if (!$students) { return []; }
-    $criteria = rc_get_tiebreak_criteria($pdo, $session_id, $class_id);
-    if (!$criteria && $class_id > 0) {
-        $criteria = rc_get_tiebreak_criteria($pdo, $session_id, 0);
+    $valid_modes = ['joint', 'unique_roll', 'subject_mark', 'gpa_first', 'attendance', 'master_settings'];
+    $mode = isset($options['mode']) ? (string) $options['mode'] : 'master_settings';
+    if (!in_array($mode, $valid_modes, true)) {
+        $mode = 'master_settings';
     }
-    $by_marks = rc_merit_rank_by_marks($pdo);
+
+    $explicit_rank_style = isset($options['rank_style']) && in_array((string) $options['rank_style'], ['dense', 'competition'], true)
+        ? (string) $options['rank_style']
+        : '';
+    if ($mode === 'unique_roll') {
+        $rank_style = 'unique';
+    } elseif ($explicit_rank_style !== '') {
+        $rank_style = $explicit_rank_style;
+    } elseif ($mode === 'master_settings') {
+        $rank_style = 'competition';
+    } else {
+        $rank_style = 'dense';
+    }
+
+    $tie_subject_id = (int) ($options['tie_subject_id'] ?? 0);
+    $term_id = (int) ($options['term_id'] ?? 0);
+
+    $criteria = [];
+    $by_marks = false;
+    $need_attendance = ($mode === 'attendance');
+    $need_age = false;
+
+    if ($mode === 'master_settings') {
+        $criteria = rc_get_tiebreak_criteria($pdo, $session_id, $class_id);
+        if (!$criteria && $class_id > 0) {
+            $criteria = rc_get_tiebreak_criteria($pdo, $session_id, 0);
+        }
+        $by_marks = rc_merit_rank_by_marks($pdo);
+        foreach ($criteria as $c) {
+            if (($c['criterion_type'] ?? '') === 'attendance') {
+                $need_attendance = true;
+            } elseif (($c['criterion_type'] ?? '') === 'age') {
+                $need_age = true;
+            }
+        }
+    }
+
+    $ids = [];
+    foreach ($students as $stu) {
+        $sid = (int) ($stu['id'] ?? 0);
+        if ($sid > 0) {
+            $ids[$sid] = $sid;
+        }
+    }
+    $ids = array_values($ids);
 
     $attendance_map = [];
-    $dob_map = [];
-    if ($criteria) {
-        $ids = array_column($students, 'id');
-        foreach ($criteria as $c) {
-            if ($c['criterion_type'] === 'attendance') { $attendance_map = rc_get_attendance_percent_map($pdo, $ids); }
+    if ($need_attendance && $ids) {
+        if ($term_id > 0) {
+            $resolved_att = rc_resolve_students_attendance_map($pdo, $ids, $term_id, $class_id);
+            foreach ($resolved_att as $sid_a => $arow) {
+                if (($arow['source'] ?? 'none') === 'none') {
+                    $attendance_map[(int) $sid_a] = -1.0;
+                } else {
+                    $attendance_map[(int) $sid_a] = (float) ($arow['percentage'] ?? 0.0);
+                }
+            }
+        } else {
+            $attendance_map = rc_get_attendance_percent_map($pdo, $ids);
         }
-        $need_age = false;
-        foreach ($criteria as $c) { if ($c['criterion_type'] === 'age') { $need_age = true; break; } }
-        if ($need_age) {
+    }
+
+    $dob_map = [];
+    if ($need_age && $ids) {
+        try {
             $in = implode(',', array_fill(0, count($ids), '?'));
             $stmt = $pdo->prepare("SELECT id, dob FROM students WHERE id IN ($in)");
             $stmt->execute($ids);
-            foreach ($stmt->fetchAll() as $r) { $dob_map[(int) $r['id']] = $r['dob']; }
+            foreach ($stmt->fetchAll() as $r) {
+                $dob_map[(int) $r['id']] = $r['dob'];
+            }
+        } catch (Throwable $e) {
+            $dob_map = [];
         }
     }
 
-    usort($students, function ($a, $b) use ($criteria, $attendance_map, $dob_map, $by_marks) {
-        $ag = round((float) ($a['gpa'] ?? 0.0), 4);
-        $bg = round((float) ($b['gpa'] ?? 0.0), 4);
-        $at = round((float) ($a['total'] ?? 0.0), 4);
-        $bt = round((float) ($b['total'] ?? 0.0), 4);
-        if ($by_marks) {
-            if ($at !== $bt) { return $bt <=> $at; }
-            if ($ag !== $bg) { return $bg <=> $ag; }
-        } else {
-            if ($ag !== $bg) { return $bg <=> $ag; }
-            if ($at !== $bt) { return $bt <=> $at; }
+    return [
+        'mode'           => $mode,
+        'rank_style'     => $rank_style,
+        'tie_subject_id' => $tie_subject_id,
+        'term_id'        => $term_id,
+        'by_marks'       => $by_marks,
+        'criteria'       => $criteria,
+        'attendance_map' => $attendance_map,
+        'dob_map'        => $dob_map,
+    ];
+}
+}
+
+if (!function_exists('rc_merit_compare_students')) {
+function rc_merit_compare_students(array $a, array $b, array $ctx): int
+{
+    $mode = (string) ($ctx['mode'] ?? 'master_settings');
+    $ag = rc_merit_extract_gpa($a);
+    $bg = rc_merit_extract_gpa($b);
+    $at = round((float) ($a['total'] ?? 0.0), 4);
+    $bt = round((float) ($b['total'] ?? 0.0), 4);
+    $ra = (string) ($a['roll_no'] ?? '');
+    $rb = (string) ($b['roll_no'] ?? '');
+    $ida = (int) ($a['id'] ?? 0);
+    $idb = (int) ($b['id'] ?? 0);
+
+    if ($mode === 'joint' || $mode === 'unique_roll') {
+        if ($at !== $bt) {
+            return $bt <=> $at;
         }
-        foreach ($criteria as $c) {
-            if ($c['criterion_type'] === 'subject') {
-                $sid = (int) $c['subject_id'];
-                $av = (float) ($a['subject_marks'][$sid] ?? -1);
-                $bv = (float) ($b['subject_marks'][$sid] ?? -1);
-                if ($av !== $bv) { return $bv <=> $av; }
-            } elseif ($c['criterion_type'] === 'attendance') {
-                $av = (float) ($attendance_map[$a['id']] ?? -1);
-                $bv = (float) ($attendance_map[$b['id']] ?? -1);
-                if ($av !== $bv) { return $bv <=> $av; }
-            } elseif ($c['criterion_type'] === 'age') {
-                $ad = ($dob_map[$a['id']] ?? null) ?: null; $bd = ($dob_map[$b['id']] ?? null) ?: null;
-                $at = ($ad && ($tsA = strtotime($ad)) !== false) ? $tsA : PHP_INT_MIN;
-                $bt = ($bd && ($tsB = strtotime($bd)) !== false) ? $tsB : PHP_INT_MIN;
-                // বয়স কম = জন্মতারিখ পরে (বেশি recent) = আগে বসবে; null সবসময় নিচে থাকবে
-                if ($at !== $bt) { return $bt <=> $at; }
+        return rc_compare_roll_asc($ra, $rb, $ida, $idb);
+    }
+
+    if ($mode === 'subject_mark') {
+        if ($at !== $bt) {
+            return $bt <=> $at;
+        }
+        $tie_subject_id = (int) ($ctx['tie_subject_id'] ?? 0);
+        if ($tie_subject_id > 0) {
+            $av = round(rc_merit_extract_subject_mark($a, $tie_subject_id), 4);
+            $bv = round(rc_merit_extract_subject_mark($b, $tie_subject_id), 4);
+            if ($av !== $bv) {
+                return $bv <=> $av;
             }
         }
-        return 0;
-    });
+        return rc_compare_roll_asc($ra, $rb, $ida, $idb);
+    }
+
+    if ($mode === 'gpa_first') {
+        if ($ag !== $bg) {
+            return $bg <=> $ag;
+        }
+        if ($at !== $bt) {
+            return $bt <=> $at;
+        }
+        return rc_compare_roll_asc($ra, $rb, $ida, $idb);
+    }
+
+    if ($mode === 'attendance') {
+        if ($at !== $bt) {
+            return $bt <=> $at;
+        }
+        $attendance_map = (array) ($ctx['attendance_map'] ?? []);
+        $av = round((float) ($attendance_map[$ida] ?? -1.0), 4);
+        $bv = round((float) ($attendance_map[$idb] ?? -1.0), 4);
+        if ($av !== $bv) {
+            return $bv <=> $av;
+        }
+        return rc_compare_roll_asc($ra, $rb, $ida, $idb);
+    }
+
+    // 'master_settings'
+    $by_marks = !empty($ctx['by_marks']);
+    if ($by_marks) {
+        if ($at !== $bt) { return $bt <=> $at; }
+        if ($ag !== $bg) { return $bg <=> $ag; }
+    } else {
+        if ($ag !== $bg) { return $bg <=> $ag; }
+        if ($at !== $bt) { return $bt <=> $at; }
+    }
+
+    $criteria = (array) ($ctx['criteria'] ?? []);
+    $attendance_map = (array) ($ctx['attendance_map'] ?? []);
+    $dob_map = (array) ($ctx['dob_map'] ?? []);
+    foreach ($criteria as $c) {
+        if ($c['criterion_type'] === 'subject') {
+            $sid = (int) $c['subject_id'];
+            $av = rc_merit_extract_subject_mark($a, $sid);
+            $bv = rc_merit_extract_subject_mark($b, $sid);
+            if ($av !== $bv) { return $bv <=> $av; }
+        } elseif ($c['criterion_type'] === 'attendance') {
+            $av = (float) ($attendance_map[$ida] ?? -1);
+            $bv = (float) ($attendance_map[$idb] ?? -1);
+            if ($av !== $bv) { return $bv <=> $av; }
+        } elseif ($c['criterion_type'] === 'age') {
+            $ad = ($dob_map[$ida] ?? null) ?: null;
+            $bd = ($dob_map[$idb] ?? null) ?: null;
+            $ats = ($ad && ($tsA = strtotime($ad)) !== false) ? $tsA : PHP_INT_MIN;
+            $bts = ($bd && ($tsB = strtotime($bd)) !== false) ? $tsB : PHP_INT_MIN;
+            // বয়স কম = জন্মতারিখ পরে (বেশি recent) = আগে বসবে; null সবসময় নিচে থাকবে
+            if ($ats !== $bts) { return $bts <=> $ats; }
+        }
+    }
+
+    return rc_compare_roll_asc($ra, $rb, $ida, $idb);
+}
+}
+
+if (!function_exists('rc_students_tied_for_mode')) {
+function rc_students_tied_for_mode(array $a, array $b, string $mode, array $ctx): bool
+{
+    if ($mode === 'unique_roll') {
+        return false;
+    }
+
+    $at = round((float) ($a['total'] ?? 0.0), 4);
+    $bt = round((float) ($b['total'] ?? 0.0), 4);
+
+    if ($mode === 'joint') {
+        return $at === $bt;
+    }
+
+    if ($mode === 'subject_mark') {
+        if ($at !== $bt) {
+            return false;
+        }
+        $tie_subject_id = (int) ($ctx['tie_subject_id'] ?? 0);
+        if ($tie_subject_id > 0) {
+            $av = round(rc_merit_extract_subject_mark($a, $tie_subject_id), 4);
+            $bv = round(rc_merit_extract_subject_mark($b, $tie_subject_id), 4);
+            if ($av !== $bv) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    if ($mode === 'attendance') {
+        if ($at !== $bt) {
+            return false;
+        }
+        $attendance_map = (array) ($ctx['attendance_map'] ?? []);
+        $av = round((float) ($attendance_map[(int) ($a['id'] ?? 0)] ?? -1.0), 4);
+        $bv = round((float) ($attendance_map[(int) ($b['id'] ?? 0)] ?? -1.0), 4);
+        return $av === $bv;
+    }
+
+    if ($mode === 'gpa_first') {
+        return rc_merit_extract_gpa($a) === rc_merit_extract_gpa($b) && $at === $bt;
+    }
+
+    return rc_students_fully_tied(
+        $a,
+        $b,
+        (array) ($ctx['criteria'] ?? []),
+        (array) ($ctx['attendance_map'] ?? []),
+        (array) ($ctx['dob_map'] ?? [])
+    );
+}
+}
+
+// Pass করা স্টুডেন্টদের Merit Position বের করা — ডিফল্টভাবে Master Settings অনুযায়ী GPA → Total অথবা
+// Total → GPA (Descending), সমান হলে Admin-এর সাজানো ক্রাইটেরিয়া (Subject মার্ক > Attendance % > বয়স,
+// Priority ক্রমে) দিয়ে কাটাকাটি, অথবা $options['mode'] অনুযায়ী ('joint', 'unique_roll', 'subject_mark',
+// 'gpa_first', 'attendance', 'master_settings') পজিশন নির্ধারণ।
+// $students: প্রতিটা এন্ট্রি ['id'=>student_id, 'roll_no'=>রোল (ঐচ্ছিক), 'gpa'=>overall_gpa (ঐচ্ছিক), 'total'=>obtained_total, 'subject_marks'=>[subject_id=>obtained মার্ক]]
+// রিটার্ন করে: [student_id => 'merit position (string)']
+if (!function_exists('rc_build_merit_map')) {
+function rc_build_merit_map(PDO $pdo, array $students, int $session_id, int $class_id, array $options = []): array
+{
+    if (!$students) { return []; }
+    $ctx = rc_prepare_merit_context($pdo, $students, $session_id, $class_id, $options);
+    $mode = (string) ($ctx['mode'] ?? 'master_settings');
+    $rank_style = (string) ($ctx['rank_style'] ?? 'competition');
+
+    $students = array_values($students);
+    usort($students, static fn(array $a, array $b): int => rc_merit_compare_students($a, $b, $ctx));
 
     $merit_map = [];
     $count = count($students);
+    $dense_rank = 1;
     for ($i = 0; $i < $count; $i++) {
-        if ($i > 0 && rc_students_fully_tied($students[$i - 1], $students[$i], $criteria, $attendance_map, $dob_map)) {
-            $merit_map[$students[$i]['id']] = $merit_map[$students[$i - 1]['id']];
+        $sid = $students[$i]['id'];
+        if ($mode === 'unique_roll') {
+            $merit_map[$sid] = (string) ($i + 1);
+            continue;
+        }
+        $is_tied = ($i > 0) && rc_students_tied_for_mode($students[$i - 1], $students[$i], $mode, $ctx);
+        if ($rank_style === 'dense') {
+            if ($i > 0 && !$is_tied) {
+                $dense_rank++;
+            }
+            $merit_map[$sid] = (string) $dense_rank;
         } else {
-            $merit_map[$students[$i]['id']] = (string) ($i + 1);
+            if ($is_tied) {
+                $merit_map[$sid] = $merit_map[$students[$i - 1]['id']];
+            } else {
+                $merit_map[$sid] = (string) ($i + 1);
+            }
         }
     }
     return $merit_map;

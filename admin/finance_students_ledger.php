@@ -43,7 +43,7 @@ if ($searched && $f_session > 0 && $f_class > 0) {
     if ($f_section > 0) { foreach ($sections as $se) { if ((int) $se['id'] === $f_section) { $section_name = $se['section_name']; break; } } }
     foreach ($sessions as $ss) { if ((int) $ss['id'] === $f_session) { $session_name = $ss['session_name']; break; } }
 
-    $where = ['s.session_id = ?', 's.class_id = ?', "s.status = 'Active'"];
+    $where = ['s.session_id = ?', 's.class_id = ?', "(s.status = 'Active' OR (s.is_current = 0 AND EXISTS (SELECT 1 FROM students s_prom WHERE s_prom.promoted_from_id = s.id)))"];
     $params = [$f_session, $f_class];
     if ($f_shift > 0) { $where[] = 's.shift_id = ?'; $params[] = $f_shift; }
     if ($f_section > 0) { $where[] = 's.section_id = ?'; $params[] = $f_section; }
