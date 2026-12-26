@@ -63,7 +63,7 @@ if ($searched && $f_class_id && $f_term_id) {
     $grade_bands = $gs->fetchAll();
 
     // এই ক্লাসে যে Section-গুলোতে সক্রিয় স্টুডেন্ট আছে সেগুলোই তুলনায় আসবে
-    $sec_where = ["s.status = 'Active'", 's.session_id = ?', 's.class_id = ?'];
+    $sec_where = [rc_student_active_or_promoted_sql('s'), 's.session_id = ?', 's.class_id = ?'];
     $sec_params = [$f_session_id, $f_class_id];
     branch_apply_filter($sec_where, $sec_params, 's.branch_id');
     $sec_q = $pdo->prepare(
@@ -86,7 +86,7 @@ if ($searched && $f_class_id && $f_term_id) {
                 'sum_pct' => 0.0, 'sum_gpa' => 0.0,
             ];
 
-            $where = ["s.status = 'Active'", 's.session_id = ?', 's.class_id = ?', 's.section_id = ?'];
+            $where = [rc_student_active_or_promoted_sql('s'), 's.session_id = ?', 's.class_id = ?', 's.section_id = ?'];
             $params = [$f_session_id, $f_class_id, $sec_id];
             branch_apply_filter($where, $params, 's.branch_id');
             $st = $pdo->prepare("SELECT s.id FROM students s WHERE " . implode(' AND ', $where));

@@ -73,6 +73,58 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_student'])) {
     exit();
 }
 
+// Batch Update Rolls Handler (Inline editable Roll No + Auto Serial Roll on Student List)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_bulk_rolls'])) {
+    if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+        $_SESSION['stl_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+    } elseif (!$stl_can_edit) {
+        $_SESSION['stl_err'] = 'আপনার শিক্ষার্থীর রোল পরিবর্তন করার অনুমতি নেই।';
+    } else {
+        $posted_rolls = (array) ($_POST['rolls'] ?? []);
+        $updated_rolls = 0;
+        if ($posted_rolls) {
+            try {
+                $pdo->beginTransaction();
+                $upd_roll_st = $pdo->prepare("UPDATE students SET roll_no = ? WHERE id = ?");
+                foreach ($posted_rolls as $sid_raw => $rval) {
+                    $sid = (int) $sid_raw;
+                    $roll_clean = trim((string) $rval);
+                    if ($sid <= 0 || $roll_clean === '' || !branch_student_ok($pdo, $sid)) {
+                        continue;
+                    }
+                    $upd_roll_st->execute([mb_substr($roll_clean, 0, 20), $sid]);
+                    $updated_rolls++;
+                }
+                $pdo->commit();
+                if ($updated_rolls > 0) {
+                    $_SESSION['stl_msg'] = "{$updated_rolls} জন শিক্ষার্থীর রোল সফলভাবে আপডেট করা হয়েছে।";
+                    sec_log_activity($pdo, 'Student', 'Update', "Student List থেকে {$updated_rolls} জন শিক্ষার্থীর Roll No বাল্ক আপডেট করা হয়েছে।");
+                } else {
+                    $_SESSION['stl_err'] = 'কোনো রোল আপডেট করা হয়নি (রোল ঘর খালি রাখা যাবে না)।';
+                }
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                error_log('[student_list update_bulk_rolls] ' . $e->getMessage());
+                $_SESSION['stl_err'] = 'রোল আপডেট করতে সমস্যা হয়েছে, আবার চেষ্টা করুন।';
+            }
+        }
+    }
+    $redir = 'index.php?page=' . $list_page_slug;
+    $return_qs = trim((string) ($_POST['return_qs'] ?? ''));
+    if ($return_qs !== '' && strpos($return_qs, 'page=' . $list_page_slug) !== false) {
+        $redir = 'index.php?' . ltrim($return_qs, '?');
+    } elseif (!empty($_SERVER['HTTP_REFERER'])) {
+        $refQuery = parse_url((string) $_SERVER['HTTP_REFERER'], PHP_URL_QUERY);
+        if (is_string($refQuery) && strpos($refQuery, 'page=' . $list_page_slug) !== false) {
+            $redir = 'index.php?' . $refQuery;
+        }
+    }
+    header('Location: ' . $redir);
+    exit();
+}
+
 // Toggle Hostel Student Mark Handler
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['toggle_hostel_student'])) {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
@@ -390,6 +442,29 @@ function stl_page_url(int $pg): string {
         return false;
     }
     </script>
+    <form method="POST" id="stlBulkRollForm" action="index.php?page=<?php echo $list_page_slug; ?>" style="display:none">
+        <?php echo csrf_field(); ?>
+        <input type="hidden" name="update_bulk_rolls" value="1">
+        <input type="hidden" name="return_qs" value="<?php echo slv(http_build_query($_GET)); ?>">
+    </form>
+    <?php if ($stl_can_edit && $rows && !$is_print_all): ?>
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2 p-2 bg-light border rounded no-print">
+        <div class="small text-muted">
+            <i class="fa-solid fa-pen-to-square text-primary me-1"></i>
+            <strong>Quick Roll Update:</strong> যেকোনো সময় নিচের <b>Roll No.</b> ঘরে রোল পরিবর্তন করুন অথবা এক ক্লিকে সিরিয়ালি বসিয়ে <b>Update Rolls</b> চাপুন।
+        </div>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <label class="small fw-bold mb-0">শুরুর রোল:</label>
+            <input type="number" id="stlSerialStart" class="form-control form-control-sm text-center" value="<?php echo (int) ($offset + 1); ?>" min="1" style="width:72px;">
+            <button type="button" class="btn btn-sm btn-outline-primary fw-bold" onclick="stlFillSerialRolls()">
+                <i class="fa-solid fa-list-ol me-1"></i> সিরিয়ালি রোল বসান
+            </button>
+            <button type="button" class="btn btn-sm btn-success fw-bold" onclick="stlSubmitBulkRolls()">
+                <i class="fa-solid fa-floppy-disk me-1"></i> Update Rolls
+            </button>
+        </div>
+    </div>
+    <?php endif; ?>
 <form method="GET" action="index.php">
         <input type="hidden" name="page" value="<?php echo $list_page_slug; ?>">
         <div class="table-responsive">
@@ -502,7 +577,17 @@ function stl_page_url(int $pg): string {
                                 </div>
                             </td>
                             <td><?php echo slv($row['student_id']); ?></td>
-                            <td><?php echo slv($row['roll_no']); ?></td>
+                            <td>
+                                <?php if ($stl_can_edit && !$is_print_all): ?>
+                                    <span class="d-none d-print-inline"><?php echo slv($row['roll_no']); ?></span>
+                                    <input type="text" class="form-control form-control-sm text-center fw-bold stl-roll-input no-print"
+                                           data-sid="<?php echo (int) $row['id']; ?>"
+                                           value="<?php echo slv($row['roll_no']); ?>"
+                                           style="min-width:64px;max-width:82px;">
+                                <?php else: ?>
+                                    <?php echo slv($row['roll_no']); ?>
+                                <?php endif; ?>
+                            </td>
                             <td><?php echo slv($row['device_serial']); ?></td>
                             <td><?php echo $row['tracking_id'] ? slv($row['tracking_id']) : '<span class="text-danger fst-italic">(not set)</span>'; ?></td>
                             <td><?php echo slv($row['guardian_phone']); ?></td>
@@ -633,5 +718,52 @@ document.querySelectorAll('.phone-11').forEach(function (input) {
     }
     input.addEventListener('input', checkPhone11);
     input.addEventListener('blur', checkPhone11);
+});
+
+function stlFillSerialRolls() {
+    var startEl = document.getElementById('stlSerialStart');
+    var nextRoll = Math.max(1, parseInt(startEl && startEl.value ? startEl.value : '1', 10) || 1);
+    document.querySelectorAll('.stl-roll-input').forEach(function (inp) {
+        inp.value = String(nextRoll++);
+        inp.classList.add('border-primary');
+    });
+}
+
+function stlSubmitBulkRolls() {
+    var form = document.getElementById('stlBulkRollForm');
+    if (!form) return;
+    var inputs = Array.from(document.querySelectorAll('.stl-roll-input'));
+    if (!inputs.length) return;
+    form.querySelectorAll('input[data-roll-clone]').forEach(function (el) { el.remove(); });
+    for (var i = 0; i < inputs.length; i++) {
+        var val = inputs[i].value.trim();
+        if (val === '') {
+            alert('রোল নম্বর খালি রাখা যাবে না। অনুগ্রহ করে সব শিক্ষার্থীর রোল দিন।');
+            inputs[i].focus();
+            return;
+        }
+        var sid = inputs[i].getAttribute('data-sid');
+        var hid = document.createElement('input');
+        hid.type = 'hidden';
+        hid.name = 'rolls[' + sid + ']';
+        hid.value = val;
+        hid.setAttribute('data-roll-clone', '1');
+        form.appendChild(hid);
+    }
+    form.submit();
+}
+
+document.querySelectorAll('.stl-roll-input').forEach(function (inp, idx, list) {
+    inp.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (idx + 1 < list.length) {
+                list[idx + 1].focus();
+                list[idx + 1].select();
+            } else {
+                stlSubmitBulkRolls();
+            }
+        }
+    });
 });
 </script>

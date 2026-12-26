@@ -146,7 +146,7 @@ $classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes 
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
 $sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
 $groups   = $pdo->query("SELECT id, group_name, class_id FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
-$asr_where = ["status = 'Active'"]; $asr_params = [];
+$asr_where = [rc_student_active_or_promoted_sql()]; $asr_params = [];
 branch_apply_filter($asr_where, $asr_params);
 if (function_exists('ct_scope_active') && ct_scope_active()) { ct_scope_apply_where($asr_where); }
 $asr_stmt = $pdo->prepare("SELECT id, student_id, roll_no, name_en, session_id, class_id, shift_id, section_id, COALESCE(group_id, 0) AS group_id FROM students WHERE " . implode(' AND ', $asr_where) . " ORDER BY name_en ASC");
@@ -249,8 +249,8 @@ if ($searched && $f_class_id && $f_term_id) {
         if ($f_student_id) {
             $target_student_ids = [$f_student_id];
         } else {
-            $sql = "SELECT id FROM students WHERE status = 'Active' AND class_id = ?";
-            $params = [$f_class_id];
+            $sql = "SELECT id FROM students WHERE " . rc_student_active_or_promoted_sql() . " AND session_id = ? AND class_id = ?";
+            $params = [$f_session_id, $f_class_id];
             if ($f_shift_id)   { $sql .= " AND shift_id = ?";   $params[] = $f_shift_id; }
             if ($f_section_id) { $sql .= " AND section_id = ?"; $params[] = $f_section_id; }
             if ($f_group_id)   { $sql .= " AND group_id = ?";   $params[] = $f_group_id; }
@@ -357,7 +357,7 @@ if ($searched && $f_class_id && $f_term_id) {
                     $cls_stu_stmt = $pdo->prepare(
                         "SELECT id, COALESCE(NULLIF(TRIM(arabic_department), ''), '') AS arabic_department,
                                 COALESCE(NULLIF(TRIM(arabic_class), ''), '') AS arabic_class
-                         FROM students WHERE status='Active' AND session_id=? AND class_id=? AND shift_id=? AND section_id=?" .
+                         FROM students WHERE " . rc_student_active_or_promoted_sql() . " AND session_id=? AND class_id=? AND shift_id=? AND section_id=?" .
                         ($stu_group_id ? " AND group_id=?" : '') .
                         (branch_current_id() !== null ? " AND (branch_id = ?)" : '')
                     );

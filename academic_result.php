@@ -71,6 +71,14 @@ $f_session    = (int) ($_GET['session_id'] ?? 0);
 if ($f_session <= 0 && count($sessions) === 1) {
     $f_session = (int) $sessions[0]['id'];
 }
+if ($f_session <= 0 && $sessions) {
+    foreach ($sessions as $s_row) {
+        if (!empty($s_row['is_current_session'])) {
+            $f_session = (int) $s_row['id'];
+            break;
+        }
+    }
+}
 $f_class      = (int) ($_GET['class_id'] ?? 0);
 if ($f_class <= 0 && count($classes) === 1) {
     $f_class = (int) $classes[0]['id'];
@@ -404,6 +412,7 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
                                 $ar_stu_id   = (int) ($stu['id'] ?? 0);
                                 $ar_group_id = (int) ($stu['group_id'] ?? 0);
                                 $ar_defs_orig = rc_get_subject_defs($pdo, $f_class, $f_term, $f_part, $ar_group_id);
+                                $ar_custom_cols = rc_filter_visible_result_columns($pdo, $f_class, $f_term, $ar_defs_orig, $ar_custom_cols);
                                 $ar_sids = array_keys($ar_defs_orig);
                                 $ar_marks_orig = [];
                                 $ar_att_orig = [];

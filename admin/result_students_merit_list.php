@@ -9,6 +9,9 @@ require_once __DIR__ . '/../config/sms.php';
 require_once __DIR__ . '/../config/report_card_helpers.php';
 require_once __DIR__ . '/../config/class_scope_filter.php';
 require_once __DIR__ . '/../config/result_separate_groups_helper.php';
+if (!function_exists('perm_can_edit')) {
+    require_once __DIR__ . '/../config/permissions.php';
+}
 sms_ensure_schema($pdo);
 rc_ensure_arabic_student_columns($pdo);
 rsg_ensure_schema($pdo);
@@ -50,7 +53,9 @@ $pdo->exec(
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
 
-function mlv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+if (!function_exists('mlv')) {
+    function mlv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+}
 
 $ml_err = $_SESSION['ml_err'] ?? '';
 $ml_msg = $_SESSION['ml_msg'] ?? '';
@@ -78,15 +83,22 @@ $inst_phone = $branch['phone'] ?? ($institute['phone_number'] ?? '');
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_result_sms'])) {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['ml_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+    } elseif (!perm_can_edit($pdo, 'result_students_merit_list')) {
+        $_SESSION['ml_err'] = 'আপনার রেজাল্ট SMS পাঠানোর অনুমতি নেই।';
+    } elseif (!sms_template_enabled($pdo, 'result')) {
+        $_SESSION['ml_err'] = 'Exam Result SMS বন্ধ আছে — SMS Settings > SMS Template Settings থেকে চালু করুন।';
     } else {
-        $ids = array_filter(array_map('intval', (array) ($_POST['student_ids'] ?? [])));
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['student_ids'] ?? [])), static fn(int $id): bool => $id > 0)));
         if (!$ids) {
             $_SESSION['ml_err'] = 'কোনো শিক্ষার্থী সিলেক্ট করা হয়নি।';
         } else {
             $school = $inst_display_name;
             $in = implode(',', array_fill(0, count($ids), '?'));
-            $stmt = $pdo->prepare("SELECT id, name_en, guardian_phone FROM students WHERE id IN ($in)");
-            $stmt->execute($ids);
+            $stu_w = ["id IN ($in)", rc_student_active_or_promoted_sql()];
+            $stu_p = $ids;
+            branch_apply_filter($stu_w, $stu_p, 'branch_id');
+            $stmt = $pdo->prepare("SELECT id, name_en, guardian_phone FROM students WHERE " . implode(' AND ', $stu_w));
+            $stmt->execute($stu_p);
             $target_students = $stmt->fetchAll();
 
             $log_stmt = $pdo->prepare(
@@ -118,7 +130,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_result_sms'])) {
             }
         }
     }
-    header('Location: index.php?page=result_students_merit_list' . (isset($_GET['class_id']) ? '&' . http_build_query($_GET) : ''));
+    $redir_qs = $_GET;
+    unset($redir_qs['page']);
+    header('Location: index.php?page=result_students_merit_list' . ($redir_qs ? '&' . http_build_query($redir_qs) : ''));
     exit();
 }
 
@@ -169,6 +183,36 @@ try {
 $show_merit   = isset($_GET['search_result']) ? isset($_GET['show_merit']) : true;
 $searched     = isset($_GET['search_result']);
 
+$mrl_merit_mode_labels = [
+    'joint'           => 'Joint Position on Equal Total (Smaller Roll First — Default)',
+    'unique_roll'     => 'Unique Position on Equal Total (By Roll)',
+    'subject_mark'    => 'Tie-Break by Selected Subject Mark (Higher First)',
+    'gpa_first'       => 'GPA Priority (GPA -> Total -> Roll)',
+    'attendance'      => 'Tie-Break by Attendance % (Higher First)',
+    'master_settings' => 'Master Settings / Tie-Breaker Criteria',
+];
+$merit_mode_raw = (string) ($_GET['merit_mode'] ?? 'joint');
+$merit_mode = array_key_exists($merit_mode_raw, $mrl_merit_mode_labels) ? $merit_mode_raw : 'joint';
+$f_tie_subject_id = (int) ($_GET['tie_subject_id'] ?? 0);
+$merit_options = [
+    'mode'           => $merit_mode,
+    'tie_subject_id' => $f_tie_subject_id,
+    'term_id'        => $f_term_id,
+];
+$mrl_tie_subject_name = '';
+if ($f_tie_subject_id > 0) {
+    foreach ($subjects_all as $sub_item) {
+        if ((int) $sub_item['id'] === $f_tie_subject_id) {
+            $mrl_tie_subject_name = (string) $sub_item['subject_name'];
+            break;
+        }
+    }
+}
+$mrl_criteria_label = $mrl_merit_mode_labels[$merit_mode];
+if ($merit_mode === 'subject_mark' && $mrl_tie_subject_name !== '') {
+    $mrl_criteria_label .= ' — ' . $mrl_tie_subject_name;
+}
+
 $class_name = $shift_name = $section_name = $group_name = $term_name = $part_name = $sheet_session_name = '';
 $students_report = [];
 $subject_cols = [];
@@ -206,7 +250,7 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
     $grade_bands = $grade_stmt->fetchAll();
 
     if ($defs) {
-        $where = ["students.status = 'Active'", 'students.session_id = ?', 'students.class_id = ?', 'students.shift_id = ?', 'students.section_id = ?'];
+        $where = [rc_student_active_or_promoted_sql('students'), 'students.session_id = ?', 'students.class_id = ?', 'students.shift_id = ?', 'students.section_id = ?'];
         $params = [$f_session_id, $f_class_id, $f_shift_id, $f_section_id];
         if ($f_group_id) { $where[] = 'students.group_id = ?'; $params[] = $f_group_id; }
         if ($arabic_mode === 'arabic_only') {
@@ -285,15 +329,20 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
             foreach ($defs as $subj_id => $def) {
                 $sr = $sr_map[$subj_id] ?? null;
                 if ($sr === null) { $subject_marks[$subj_id] = ['mark' => null, 'absent' => false, 'fail' => false]; continue; } // Group-এর নয় / Not Eligible
-                $absent = false;
+                $absent = !empty($sr['absent']);
                 foreach ((array) ($att_all[$sid][$subj_id] ?? []) as $ast) { if ($ast === 'Absent') { $absent = true; } }
                 $subject_marks[$subj_id] = ['mark' => $absent ? null : $sr['obtained'], 'absent' => $absent, 'fail' => $sr['fail']];
-                $tie_subject_marks[$subj_id] = (float) ($sr['obtained'] ?? 0);
+                if (empty($sr['not_taken']) && !$absent) {
+                    $tie_subject_marks[$subj_id] = (float) ($sr['obtained'] ?? 0);
+                }
             }
             if (!empty($res['arabic']['rows'])) {
                 foreach ($res['arabic']['rows'] as $ar_sr) {
-                    if (empty($ar_sr['not_taken'])) {
-                        $tie_subject_marks[(int) $ar_sr['subject_id']] = (float) ($ar_sr['obtained'] ?? 0);
+                    $ar_sid = (int) $ar_sr['subject_id'];
+                    $ar_absent = !empty($ar_sr['absent']);
+                    foreach ((array) ($att_all[$sid][$ar_sid] ?? []) as $ast) { if ($ast === 'Absent') { $ar_absent = true; } }
+                    if (empty($ar_sr['not_taken']) && !$ar_absent) {
+                        $tie_subject_marks[$ar_sid] = (float) ($ar_sr['obtained'] ?? 0);
                     }
                 }
             }
@@ -320,29 +369,104 @@ if ($searched && $f_class_id && $f_shift_id && $f_section_id && $f_term_id) {
             ];
         }
 
-        // Merit position: GPA -> Total -> Class-Specific Tie-Breakers (Report Card ও Tabulation Sheet-এর সাথে হুবহু এক)
-        if ($show_merit) {
-            $passed = array_filter($students_report, fn($r) => !$r['is_fail']);
+        // Merit position: নির্বাচিত Merit Criteria অনুযায়ী র‍্যাংক ও সারি সাজানো
+        $passed = array_values(array_filter($students_report, fn($r) => !$r['is_fail']));
+        if ($show_merit && $passed) {
             if ($arabic_mode === 'arabic_only') {
                 $ar_buckets = [];
                 foreach ($passed as $p) {
                     $bkey = (($p['arabic_class'] ?? '') !== '' ? $p['arabic_class'] : 'ALL') . '|' . (($p['arabic_department'] ?? '') !== '' ? $p['arabic_department'] : 'ALL');
-                    $ar_buckets[$bkey][] = ['id' => $p['id'], 'gpa' => (float) $p['gp'], 'total' => (float) $p['total'], 'subject_marks' => $p['tie_subject_marks']];
+                    $ar_buckets[$bkey][] = [
+                        'id'                => $p['id'],
+                        'roll_no'           => $p['roll_no'],
+                        'gpa'               => (float) $p['gp'],
+                        'total'             => (float) $p['total'],
+                        'subject_marks'     => $p['tie_subject_marks'],
+                        'tie_subject_marks' => $p['tie_subject_marks'],
+                    ];
                 }
                 $merit_map = [];
                 foreach ($ar_buckets as $bucket_students) {
-                    $merit_map += rc_build_merit_map($pdo, $bucket_students, $f_session_id, $f_class_id);
+                    $merit_map += rc_build_merit_map($pdo, $bucket_students, $f_session_id, $f_class_id, $merit_options);
                 }
             } else {
                 $students_for_merit = [];
                 foreach ($passed as $p) {
-                    $students_for_merit[] = ['id' => $p['id'], 'gpa' => (float) $p['gp'], 'total' => (float) $p['total'], 'subject_marks' => $p['tie_subject_marks']];
+                    $students_for_merit[] = [
+                        'id'                => $p['id'],
+                        'roll_no'           => $p['roll_no'],
+                        'gpa'               => (float) $p['gp'],
+                        'total'             => (float) $p['total'],
+                        'subject_marks'     => $p['tie_subject_marks'],
+                        'tie_subject_marks' => $p['tie_subject_marks'],
+                    ];
                 }
-                $merit_map = rc_build_merit_map($pdo, $students_for_merit, $f_session_id, $f_class_id);
+                $merit_map = rc_build_merit_map($pdo, $students_for_merit, $f_session_id, $f_class_id, $merit_options);
             }
-            foreach ($students_report as &$r) { if (isset($merit_map[$r['id']])) { $r['merit'] = $merit_map[$r['id']]; } }
+            foreach ($students_report as &$r) {
+                if (isset($merit_map[$r['id']])) {
+                    $r['merit'] = $merit_map[$r['id']];
+                }
+            }
             unset($r);
         }
+
+        $passed_for_ctx = [];
+        foreach ($passed as $p) {
+            $passed_for_ctx[] = [
+                'id'                => $p['id'],
+                'roll_no'           => $p['roll_no'],
+                'gpa'               => (float) $p['gp'],
+                'total'             => (float) $p['total'],
+                'subject_marks'     => $p['tie_subject_marks'],
+                'tie_subject_marks' => $p['tie_subject_marks'],
+            ];
+        }
+        $merit_ctx = rc_prepare_merit_context($pdo, $passed_for_ctx, $f_session_id, $f_class_id, $merit_options);
+        usort($students_report, static function (array $a, array $b) use ($merit_ctx, $arabic_mode, $show_merit): int {
+            if ($a['is_fail'] !== $b['is_fail']) {
+                return $a['is_fail'] ? 1 : -1;
+            }
+            if (!$a['is_fail']) {
+                if ($arabic_mode === 'arabic_only' && $show_merit) {
+                    $ma_rank = is_numeric($a['merit']) ? (int) $a['merit'] : PHP_INT_MAX;
+                    $mb_rank = is_numeric($b['merit']) ? (int) $b['merit'] : PHP_INT_MAX;
+                    if ($ma_rank !== $mb_rank) {
+                        return $ma_rank <=> $mb_rank;
+                    }
+                }
+                $ma = [
+                    'id'                => $a['id'],
+                    'roll_no'           => $a['roll_no'],
+                    'gpa'               => (float) $a['gp'],
+                    'total'             => (float) $a['total'],
+                    'subject_marks'     => $a['tie_subject_marks'],
+                    'tie_subject_marks' => $a['tie_subject_marks'],
+                ];
+                $mb = [
+                    'id'                => $b['id'],
+                    'roll_no'           => $b['roll_no'],
+                    'gpa'               => (float) $b['gp'],
+                    'total'             => (float) $b['total'],
+                    'subject_marks'     => $b['tie_subject_marks'],
+                    'tie_subject_marks' => $b['tie_subject_marks'],
+                ];
+                return rc_merit_compare_students($ma, $mb, $merit_ctx);
+            }
+            $fc = ((int) $a['fail_count']) <=> ((int) $b['fail_count']);
+            if ($fc !== 0) {
+                return $fc;
+            }
+            $gp_cmp = round((float) $b['gp'], 4) <=> round((float) $a['gp'], 4);
+            if ($gp_cmp !== 0) {
+                return $gp_cmp;
+            }
+            $tot_cmp = round((float) $b['total'], 4) <=> round((float) $a['total'], 4);
+            if ($tot_cmp !== 0) {
+                return $tot_cmp;
+            }
+            return rc_compare_roll_asc((string) $a['roll_no'], (string) $b['roll_no'], (int) $a['id'], (int) $b['id']);
+        });
     }
 }
 
@@ -357,7 +481,7 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
 <?php require_once __DIR__ . '/employee_attendance_common.php'; ea_print_css('landscape'); ?>
     <style>
     @media print {
-        @page { size: A4 landscape; margin: 8mm 8mm 14mm 8mm !important; }
+        @page { size: A4 landscape; margin: 8mm 8mm 14mm 8mm; }
         .card-custom { padding-bottom: 14mm !important; }
     }
     .mrl-header { text-align: center; margin-bottom: 10px; }
@@ -439,7 +563,7 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                 <div class="row mb-3 align-items-center">
                     <label class="col-sm-5 col-form-label fw-bold text-end">Group <span class="text-danger">*</span></label>
                     <div class="col-sm-7">
-                        <select name="group_id" id="mrlGroupSelect" class="form-select">
+                        <select name="group_id" id="mrlGroupSelect" class="form-select" onchange="filterMrlDependents()">
                             <option value="0">All Group</option>
                             <?php foreach ($groups as $g): ?><option value="<?php echo (int) $g['id']; ?>" data-class="<?php echo (int) $g['class_id']; ?>" <?php echo $f_group_id === (int) $g['id'] ? 'selected' : ''; ?>><?php echo mlv($g['group_name']); ?></option><?php endforeach; ?>
                         </select>
@@ -521,6 +645,32 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                     </div>
                 </div>
             </div>
+
+            <div class="col-md-6">
+                <div class="row mb-2 align-items-center">
+                    <label class="col-sm-4 col-form-label fw-bold text-end" for="mrlMeritMode">Merit Criteria</label>
+                    <div class="col-sm-8">
+                        <select name="merit_mode" id="mrlMeritMode" class="form-select" onchange="toggleMrlTieSubject()">
+                            <?php foreach ($mrl_merit_mode_labels as $mm_k => $mm_l): ?>
+                                <option value="<?php echo mlv($mm_k); ?>" <?php echo $merit_mode === $mm_k ? 'selected' : ''; ?>><?php echo mlv($mm_l); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-6" id="mrlTieSubjectWrap" style="<?php echo $merit_mode === 'subject_mark' ? '' : 'display:none;'; ?>">
+                <div class="row mb-2 align-items-center">
+                    <label class="col-sm-4 col-form-label fw-bold text-end" for="mrlTieSubject">Tie-Break Subject</label>
+                    <div class="col-sm-8">
+                        <select name="tie_subject_id" id="mrlTieSubject" class="form-select" <?php echo $merit_mode === 'subject_mark' ? '' : 'disabled'; ?>>
+                            <option value="0">Select Tie-Break Subject</option>
+                            <?php foreach ($subjects_all as $sub): ?>
+                                <option value="<?php echo (int) $sub['id']; ?>" data-class="<?php echo (int) $sub['class_id']; ?>" data-group="<?php echo (int) $sub['group_id']; ?>" <?php echo $f_tie_subject_id === (int) $sub['id'] ? 'selected' : ''; ?>><?php echo mlv($sub['subject_name']); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <hr>
@@ -545,6 +695,11 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
 <?php endif; ?>
 
 <?php if ($searched): ?>
+    <?php if ($merit_mode === 'subject_mark' && $f_tie_subject_id === 0): ?>
+        <div class="alert alert-warning mt-3 no-print">
+            <strong>নির্দেশনা:</strong> আপনি "Tie-Break by Selected Subject Mark" নির্বাচন করেছেন, কিন্তু কোনো Tie-Break Subject নির্বাচন করা হয়নি। অনুগ্রহ করে ফর্ম থেকে একটি বিষয় নির্বাচন করে আবার Search Result চাপুন।
+        </div>
+    <?php endif; ?>
     <?php if (!$subject_cols && $f_class_id && $f_term_id): ?>
         <div class="alert alert-warning mt-3 no-print">
             এই Class/Term/Part-এর জন্য কোনো Subject Assign করা নেই। আগে
@@ -557,7 +712,12 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
             <a href="index.php?page=result_grade_points">Grade Points</a> পেজ থেকে Grade Point (A+, A, A- ...) সেটআপ করুন।
         </div>
     <?php elseif ($students_report): ?>
-        <form method="POST" action="index.php?page=result_students_merit_list" id="mrlSmsForm">
+        <?php
+        $mrl_post_qs = $_GET;
+        $mrl_post_qs['page'] = 'result_students_merit_list';
+        $mrl_can_edit = perm_can_edit($pdo, 'result_students_merit_list');
+        ?>
+        <form method="POST" action="index.php?<?php echo mlv(http_build_query($mrl_post_qs)); ?>" id="mrlSmsForm">
             <?php echo csrf_field(); ?>
             <input type="hidden" name="result_map" value='<?php echo $result_map_json; ?>'>
 
@@ -566,6 +726,21 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
             $mrl_classic_qs = $mrl_emerald_qs = $_GET;
             unset($mrl_classic_qs['print_tpl']);
             $mrl_emerald_qs['print_tpl'] = 'modern_emerald';
+
+            $ml_show_pow = true;
+            $ml_left_sig = 'Class Teacher';
+            $ml_right_sig = 'Head Master / Principal';
+            try {
+                if ($pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch()) {
+                    rc_ensure_result_settings_schema($pdo);
+                    $ml_ers = $pdo->query("SELECT show_powered_by, left_signature, right_signature FROM exam_result_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
+                    if ($ml_ers) {
+                        $ml_show_pow = ((int) ($ml_ers['show_powered_by'] ?? 1) === 1);
+                        if (trim((string) ($ml_ers['left_signature'] ?? '')) !== '') { $ml_left_sig = trim((string) $ml_ers['left_signature']); }
+                        if (trim((string) ($ml_ers['right_signature'] ?? '')) !== '') { $ml_right_sig = trim((string) $ml_ers['right_signature']); }
+                    }
+                }
+            } catch (Throwable $e) {}
             ?>
             <div class="no-print d-flex justify-content-between align-items-center mb-3 mt-3 flex-wrap gap-2">
                 <div class="btn-group btn-group-sm" role="group" aria-label="Merit Template">
@@ -573,8 +748,10 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                     <a href="index.php?<?php echo mlv(http_build_query($mrl_emerald_qs)); ?>" class="btn <?php echo $mrl_print_tpl === 'modern_emerald' ? 'btn-success fw-bold' : 'btn-outline-success'; ?>">Modern Emerald</a>
                 </div>
                 <div class="d-flex gap-2">
-                    <button type="submit" name="send_result_sms" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;" onclick="return confirm('সিলেক্ট করা অভিভাবকদের রেজাল্ট SMS পাঠানো হবে, নিশ্চিত?');"><i class="fa-solid fa-paper-plane"></i> Send SMS (All)</button>
-                    <?php ea_print_controls($mrl_print_tpl === 'modern_emerald' ? 'portrait' : 'landscape', false); ?>
+                    <?php if ($mrl_can_edit): ?>
+                        <button type="submit" name="send_result_sms" class="btn btn-primary fw-bold" style="background-color:#1e3a8a;" onclick="return confirm('সিলেক্ট করা অভিভাবকদের রেজাল্ট SMS পাঠানো হবে, নিশ্চিত?');"><i class="fa-solid fa-paper-plane"></i> Send SMS (All)</button>
+                    <?php endif; ?>
+                    <?php ea_print_controls('landscape', false); ?>
                 </div>
             </div>
 
@@ -585,8 +762,9 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                 $mrl_code = mpk_verify_code('MRL', (string) ($f_session_id . '|' . $f_class_id . '|' . $f_term_id));
                 $mrl_sub = ($arabic_mode === 'arabic_only' ? 'Arabic Merit List — ' : '')
                     . $term_name . ($part_name !== '' ? ' (' . $part_name . ')' : '')
-                    . ' · ' . $class_name . ' (' . $shift_name . ' / ' . $section_name . ') · ' . $sheet_session_name;
-                echo mpk_css('portrait');
+                    . ' · ' . $class_name . ' (' . $shift_name . ' / ' . $section_name . ') · ' . $sheet_session_name
+                    . ' · Merit Criteria: ' . $mrl_criteria_label;
+                echo mpk_css('landscape');
                 ?>
                 <div class="mpk-sheet">
                     <?php echo mpk_header($mrl_inst, 'MERIT LIST', [
@@ -594,52 +772,63 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                         'qr_value'   => $mrl_code,
                         'qr_caption' => 'SCAN TO VERIFY',
                     ]); ?>
-                    <table class="mpk-table">
-                        <thead>
-                            <tr>
-                                <th class="no-print tc" style="width:28px;"><input type="checkbox" onclick="document.querySelectorAll('.mrl-stu-chk').forEach(c=>c.checked=this.checked)"></th>
-                                <th class="tc" style="width:50px;">Merit</th>
-                                <th>Name</th>
-                                <th class="tc" style="width:105px;">Total</th>
-                                <th class="tc" style="width:65px;">Failed</th>
-                                <th style="width:170px;">Failed Subjects</th>
-                                <th class="tc" style="width:65px;">Grade</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($students_report as $idx => $r):
-                                $gl_str = $r['is_fail'] ? 'F' : (string) ($r['gl'] ?? '-');
-                                $gl_pill = $r['is_fail']
-                                    ? '<span class="mpk-pill-red">F</span>'
-                                    : (in_array(strtoupper($gl_str), ['A+', 'A'], true)
-                                        ? '<span class="mpk-pill-emerald-solid">' . mpk_e($gl_str) . '</span>'
-                                        : (in_array(strtoupper($gl_str), ['A-', 'B'], true)
-                                            ? '<span class="mpk-pill-gold-solid">' . mpk_e($gl_str) . '</span>'
-                                            : '<span class="mpk-pill-slate">' . mpk_e($gl_str) . '</span>'));
-                                $f_list = $r['failed_subjects'] ?? [];
-                                $f_cnt = (int) ($r['fail_count'] ?? count($f_list));
-                            ?>
-                            <tr<?php echo ($idx % 2 === 1) ? ' class="mpk-row-soft"' : ''; ?>>
-                                <td class="no-print tc"><input type="checkbox" class="mrl-stu-chk" name="student_ids[]" value="<?php echo (int) $r['id']; ?>"></td>
-                                <td class="tc"><strong><?php echo mpk_e($r['merit']); ?></strong></td>
-                                <td>
-                                    <span class="mpk-pill-slate" style="margin-right:5px;"><?php echo mpk_e($r['roll_no']); ?></span>
-                                    <strong><?php echo mpk_e($r['name_en']); ?></strong>
-                                </td>
-                                <td class="tc"><strong><?php echo number_format((float) $r['total'], 0); ?>/<?php echo number_format((float) ($r['full_total'] ?? 0), 0); ?></strong></td>
-                                <td class="tc"><?php echo $f_cnt > 0 ? '<span class="mpk-pill-red">' . $f_cnt . '</span>' : '—'; ?></td>
-                                <td><?php echo $f_list ? mpk_e(implode(', ', $f_list)) : '—'; ?></td>
-                                <td class="tc"><?php echo $gl_pill; ?></td>
-                            </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
+                    <div class="table-responsive">
+                        <table class="mpk-table">
+                            <thead>
+                                <tr>
+                                    <th class="tc" style="width:55px;">Roll</th>
+                                    <th class="tc" style="width:55px;">Merit</th>
+                                    <th class="tc" style="width:95px;">Total</th>
+                                    <th class="tc" style="width:55px;">GP</th>
+                                    <th class="tc" style="width:75px;">Grade Letter</th>
+                                    <?php foreach ($subject_cols as $sc): ?>
+                                        <th class="tc"><?php echo mpk_e($sc['subject_name']); ?></th>
+                                    <?php endforeach; ?>
+                                    <th>Student Name</th>
+                                    <th class="tc" style="width:60px;">Failed</th>
+                                    <th style="width:150px;">Failed Subjects</th>
+                                    <th class="no-print tc" style="width:28px;"><input type="checkbox" onclick="document.querySelectorAll('.mrl-stu-chk').forEach(c=>c.checked=this.checked)"></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($students_report as $idx => $r):
+                                    $gl_str = $r['is_fail'] ? 'F' : (string) ($r['gl'] ?? '-');
+                                    $gl_pill = $r['is_fail']
+                                        ? '<span class="mpk-pill-red">F</span>'
+                                        : (in_array(strtoupper($gl_str), ['A+', 'A'], true)
+                                            ? '<span class="mpk-pill-emerald-solid">' . mpk_e($gl_str) . '</span>'
+                                            : (in_array(strtoupper($gl_str), ['A-', 'B'], true)
+                                                ? '<span class="mpk-pill-gold-solid">' . mpk_e($gl_str) . '</span>'
+                                                : '<span class="mpk-pill-slate">' . mpk_e($gl_str) . '</span>'));
+                                    $f_list = $r['failed_subjects'] ?? [];
+                                    $f_cnt = (int) ($r['fail_count'] ?? count($f_list));
+                                ?>
+                                <tr<?php echo ($idx % 2 === 1) ? ' class="mpk-row-soft"' : ''; ?>>
+                                    <td class="tc"><span class="mpk-pill-slate"><?php echo mpk_e($r['roll_no']); ?></span></td>
+                                    <td class="tc"><strong><?php echo mpk_e($show_merit ? $r['merit'] : '-'); ?></strong></td>
+                                    <td class="tc"><strong><?php echo number_format((float) $r['total'], 2); ?>/<?php echo number_format((float) ($r['full_total'] ?? 0), 0); ?></strong></td>
+                                    <td class="tc"><strong><?php echo number_format((float) $r['gp'], 2); ?></strong></td>
+                                    <td class="tc"><?php echo $gl_pill; ?></td>
+                                    <?php foreach ($subject_cols as $sc): ?>
+                                        <?php $sm = $r['subject_marks'][$sc['subject_id']] ?? ['mark' => null, 'absent' => false, 'fail' => true]; ?>
+                                        <td class="tc <?php echo $sm['fail'] ? 'text-danger fw-bold' : ''; ?>">
+                                            <?php echo $sm['absent'] ? '<span class="mpk-pill-red">Ab</span>' : number_format((float) ($sm['mark'] ?? 0), 2); ?>
+                                        </td>
+                                    <?php endforeach; ?>
+                                    <td><strong><?php echo mpk_e($r['name_en']); ?></strong></td>
+                                    <td class="tc"><?php echo $f_cnt > 0 ? '<span class="mpk-pill-red">' . $f_cnt . '</span>' : '—'; ?></td>
+                                    <td><?php echo $f_list ? mpk_e(implode(', ', $f_list)) : '—'; ?></td>
+                                    <td class="no-print tc"><input type="checkbox" class="mrl-stu-chk" name="student_ids[]" value="<?php echo (int) $r['id']; ?>"></td>
+                                </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
                     <?php echo mpk_signatures([
                         ['label' => 'Class Teacher'],
-                        ['label' => 'Exam Controller'],
                         ['label' => "Principal's Signature", 'img' => $mrl_inst['principal_sig'] ?? ''],
                     ]); ?>
-                    <?php echo mpk_footer('report_card', true, 'Merit List'); ?>
+                    <?php echo mpk_footer('report_card', $ml_show_pow, 'Merit List'); ?>
                 </div>
                 <?php echo mpk_qr_script(); ?>
             <?php else: ?>
@@ -651,6 +840,7 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                     <?php if (!empty($institute['website'])): ?><p class="web"><?php echo htmlspecialchars((string) $institute['website']); ?></p><?php endif; ?>
                     <p class="meta1"><?php echo $group_name !== '' ? mlv($group_name) : 'Combined'; ?> (<?php echo mlv($class_name); ?>)</p>
                     <p class="meta2">(Shift : <?php echo mlv($shift_name); ?>, Section : <?php echo mlv($section_name); ?><?php echo $arabic_mode === 'arabic_only' && $f_arabic_dept !== '' ? ', Arabic Dept : ' . mlv($f_arabic_dept) : ''; ?><?php echo $arabic_mode === 'arabic_only' && $f_arabic_class !== '' ? ', Arabic Class : ' . mlv($f_arabic_class) : ''; ?>)</p>
+                    <p class="meta2">Merit Criteria : <?php echo mlv($mrl_criteria_label); ?></p>
                     <p class="stats">
                         Total Student : <?php echo (int) $total_students; ?>,
                         <span class="pass">Total Pass : <?php echo (int) $total_pass; ?> (<?php echo $total_pass_pct; ?>%)</span>,
@@ -665,83 +855,61 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
                     <table class="table table-bordered align-middle m-0 text-center">
                         <thead class="table-light">
                             <tr>
-                                <th class="no-print" style="width:36px;"><input type="checkbox" onclick="document.querySelectorAll('.mrl-stu-chk').forEach(c=>c.checked=this.checked)"></th>
-                                <th style="width:55px;">SL. No.</th>
-                                <th style="text-align:left;">Name</th>
                                 <th style="width:70px;">Roll</th>
+                                <th style="width:70px;">Merit</th>
+                                <th style="width:80px;">Total</th>
+                                <th style="width:60px;">GP</th>
+                                <th style="width:85px;">Grade Letter</th>
+                                <?php if ($subject_cols): ?>
+                                    <th colspan="<?php echo count($subject_cols); ?>">Subjects</th>
+                                <?php endif; ?>
+                                <th style="text-align:left;">Student Name</th>
                                 <?php if ($arabic_mode === 'arabic_only'): ?>
                                     <th>Arabic Dept</th>
                                     <th>Arabic Class</th>
                                 <?php endif; ?>
-                                <?php if ($subject_cols): ?>
-                                    <th colspan="<?php echo count($subject_cols); ?>">Subjects</th>
-                                <?php endif; ?>
-                                <th style="width:80px;">Total</th>
-                                <th style="width:60px;">GP</th>
-                                <th style="width:60px;">GL</th>
-                                <?php if ($show_merit): ?><th style="width:70px;">Merit</th><?php endif; ?>
+                                <th class="no-print" style="width:36px;"><input type="checkbox" onclick="document.querySelectorAll('.mrl-stu-chk').forEach(c=>c.checked=this.checked)"></th>
                             </tr>
                             <tr>
-                                <th class="no-print"></th>
-                                <th></th>
-                                <th></th>
-                                <th></th>
-                                <?php if ($arabic_mode === 'arabic_only'): ?><th></th><th></th><?php endif; ?>
+                                <th></th><th></th><th></th><th></th><th></th>
                                 <?php foreach ($subject_cols as $sc): ?>
                                     <th class="mrl-vert-th"><?php echo mlv($sc['subject_name']); ?></th>
                                 <?php endforeach; ?>
-                                <th></th><th></th><th></th>
-                                <?php if ($show_merit): ?><th></th><?php endif; ?>
+                                <th></th>
+                                <?php if ($arabic_mode === 'arabic_only'): ?><th></th><th></th><?php endif; ?>
+                                <th class="no-print"></th>
                             </tr>
                         </thead>
                         <tbody>
-                            <?php $mrl_sl = 1; foreach ($students_report as $r): ?>
+                            <?php foreach ($students_report as $r): ?>
                                 <tr>
-                                    <td class="no-print"><input type="checkbox" class="mrl-stu-chk" name="student_ids[]" value="<?php echo (int) $r['id']; ?>"></td>
-                                    <td><?php echo $mrl_sl++; ?></td>
-                                    <td style="text-align:left;"><?php echo mlv($r['name_en']); ?></td>
                                     <td><?php echo mlv($r['roll_no']); ?></td>
-                                    <?php if ($arabic_mode === 'arabic_only'): ?>
-                                        <td><?php echo mlv($r['arabic_department'] !== '' ? $r['arabic_department'] : '-'); ?></td>
-                                        <td><?php echo mlv($r['arabic_class'] !== '' ? $r['arabic_class'] : '-'); ?></td>
-                                    <?php endif; ?>
+                                    <td class="fw-bold"><?php echo mlv($show_merit ? $r['merit'] : '-'); ?></td>
+                                    <td class="fw-bold"><?php echo number_format($r['total'], 2); ?></td>
+                                    <td><?php echo number_format($r['gp'], 2); ?></td>
+                                    <td class="<?php echo $r['is_fail'] ? 'mrl-gl-fail' : 'mrl-gl-pass'; ?>">
+                                        <?php echo $r['is_fail'] ? '(F)' : mlv($r['gl']); ?>
+                                    </td>
                                     <?php foreach ($subject_cols as $sc): ?>
                                         <?php $sm = $r['subject_marks'][$sc['subject_id']] ?? ['mark' => null, 'absent' => false, 'fail' => true]; ?>
                                         <td class="<?php echo $sm['fail'] ? 'mrl-mark-fail' : 'mrl-mark-pass'; ?>">
                                             <?php echo $sm['absent'] ? 'Ab' : number_format((float) ($sm['mark'] ?? 0), 2); ?>
                                         </td>
                                     <?php endforeach; ?>
-                                    <td class="fw-bold"><?php echo number_format($r['total'], 2); ?></td>
-                                    <td><?php echo number_format($r['gp'], 2); ?></td>
-                                    <td class="<?php echo $r['is_fail'] ? 'mrl-gl-fail' : 'mrl-gl-pass'; ?>">
-                                        <?php echo $r['is_fail'] ? '(F)' : mlv($r['gl']); ?>
-                                    </td>
-                                    <?php if ($show_merit): ?><td class="fw-bold"><?php echo mlv($r['merit']); ?></td><?php endif; ?>
+                                    <td style="text-align:left;"><?php echo mlv($r['name_en']); ?></td>
+                                    <?php if ($arabic_mode === 'arabic_only'): ?>
+                                        <td><?php echo mlv($r['arabic_department'] !== '' ? $r['arabic_department'] : '-'); ?></td>
+                                        <td><?php echo mlv($r['arabic_class'] !== '' ? $r['arabic_class'] : '-'); ?></td>
+                                    <?php endif; ?>
+                                    <td class="no-print"><input type="checkbox" class="mrl-stu-chk" name="student_ids[]" value="<?php echo (int) $r['id']; ?>"></td>
                                 </tr>
                             <?php endforeach; ?>
                         </tbody>
                     </table>
                 </div>
 
-                <?php
-                $ml_show_pow = true;
-                $ml_left_sig = 'Class Teacher';
-                $ml_right_sig = 'Head Master / Principal';
-                try {
-                    if ($pdo->query("SHOW TABLES LIKE 'exam_result_settings'")->fetch()) {
-                        rc_ensure_result_settings_schema($pdo);
-                        $ml_ers = $pdo->query("SELECT show_powered_by, left_signature, right_signature FROM exam_result_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
-                        if ($ml_ers) {
-                            $ml_show_pow = ((int) ($ml_ers['show_powered_by'] ?? 1) === 1);
-                            if (trim((string) ($ml_ers['left_signature'] ?? '')) !== '') { $ml_left_sig = trim((string) $ml_ers['left_signature']); }
-                            if (trim((string) ($ml_ers['right_signature'] ?? '')) !== '') { $ml_right_sig = trim((string) $ml_ers['right_signature']); }
-                        }
-                    }
-                } catch (Throwable $e) {}
-                ?>
                 <div class="mrl-sign">
                     <div><?php echo mlv($ml_left_sig); ?></div>
-                    <div>Exam Controller</div>
                     <div><?php echo mlv($ml_right_sig); ?></div>
                 </div>
                 <?php
@@ -758,11 +926,11 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
         </form>
         <script>
         if (typeof window.eaPrint === 'function') {
-            var _origEaPrintMrl = window.eaPrint;
             window.eaPrint = function () {
                 var o = (document.getElementById('eaOrient') || {}).value || 'landscape';
                 var s = document.getElementById('eaPageStyle');
-                if (!s) { s = document.createElement('style'); s.id = 'eaPageStyle'; document.head.appendChild(s); }
+                if (!s) { s = document.createElement('style'); s.id = 'eaPageStyle'; }
+                (document.body || document.head).appendChild(s);
                 s.textContent = '@page{size:A4 ' + o + ';margin:8mm 8mm 14mm 8mm;}';
                 window.print();
             };
@@ -808,12 +976,35 @@ $result_map_json = mlv(json_encode(array_reduce($students_report, function ($car
         if (subSelect.value && Array.from(subSelect.options).find(o => o.value === subSelect.value)?.hidden) {
             subSelect.value = '';
         }
+
+        const tieSelect = document.getElementById('mrlTieSubject');
+        if (tieSelect) {
+            const groupId = grpSelect ? grpSelect.value : '0';
+            Array.from(tieSelect.options).forEach(opt => {
+                if (!opt.value || opt.value === '0') { opt.hidden = false; return; }
+                const classOk = !classId || opt.dataset.class === classId;
+                const groupOk = opt.dataset.group === '0' || !groupId || groupId === '0' || opt.dataset.group === groupId;
+                opt.hidden = !(classOk && groupOk);
+            });
+            if (tieSelect.value && Array.from(tieSelect.options).find(o => o.value === tieSelect.value)?.hidden) {
+                tieSelect.value = '0';
+            }
+        }
     }
     function toggleMrlArabicFilters() {
         const mode = document.getElementById('mrlArabicMode')?.value || 'separate';
         const box = document.getElementById('mrlArabicSubFilters');
         if (box) { box.style.display = mode === 'arabic_only' ? '' : 'none'; }
     }
+    function toggleMrlTieSubject() {
+        const mode = document.getElementById('mrlMeritMode')?.value || 'joint';
+        const wrap = document.getElementById('mrlTieSubjectWrap');
+        const sel  = document.getElementById('mrlTieSubject');
+        const show = (mode === 'subject_mark');
+        if (wrap) { wrap.style.display = show ? '' : 'none'; }
+        if (sel) { sel.disabled = !show; }
+    }
     toggleMrlArabicFilters();
+    toggleMrlTieSubject();
     filterMrlDependents();
 </script>

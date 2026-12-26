@@ -179,7 +179,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['do_promote'])) {
     try {
         $pdo->beginTransaction();
 
-        $pdo->prepare("UPDATE students SET is_current = 0 WHERE id = ?")->execute([$old['id']]);
+        $pdo->prepare("UPDATE students SET status = 'Inactive', is_current = 0 WHERE id = ?")->execute([$old['id']]);
 
         $new_data = $old;
         unset($new_data['id'], $new_data['created_at'], $new_data['updated_at']);
@@ -190,6 +190,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['do_promote'])) {
         $new_data['group_id']            = $resolved_group_id;
         $new_data['optional_subject_id'] = $resolved_opt_id;
         $new_data['roll_no']             = $new_roll_no;
+        $new_data['status']              = 'Active';
         $new_data['is_current']          = 1;
         $new_data['promoted_from_id']    = $old['id'];
 

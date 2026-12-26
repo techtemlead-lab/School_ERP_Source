@@ -280,6 +280,10 @@ function bpe_build_html(array $student, array $result, string $inst_name, string
 // -----------------------------------------------------------------
 if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
     @set_time_limit(0);
+    $bpe_redir_url = 'index.php?page=result_bulk_pdf_export&session_id=' . (int) $f_session_id
+        . '&class_id=' . (int) $f_class_id
+        . '&term_id=' . (int) $f_term_id
+        . '&part_id=' . (int) $f_part_id;
     $class_row = $pdo->prepare("SELECT class_name FROM academic_classes WHERE id = ?");
     $class_row->execute([$f_class_id]);
     $class_name = $class_row->fetchColumn() ?: '';
@@ -291,7 +295,7 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
     $session_name = $sess_row->fetchColumn() ?: ($current_session['session_name'] ?? '');
 
     rc_ensure_arabic_student_columns($pdo);
-    $stu_where = ["status = 'Active'", "session_id = ?", "class_id = ?"];
+    $stu_where = [rc_student_active_or_promoted_sql('students'), "session_id = ?", "class_id = ?"];
     $stu_params = [$f_session_id, $f_class_id];
     if (function_exists('branch_apply_filter')) { branch_apply_filter($stu_where, $stu_params); }
     $stu_stmt = $pdo->prepare("SELECT id, student_id, name_en, roll_no, group_id, arabic_department, arabic_class, (SELECT group_name FROM academic_groups WHERE academic_groups.id = students.group_id) AS group_name FROM students WHERE " . implode(' AND ', $stu_where) . " ORDER BY CAST(roll_no AS UNSIGNED) ASC, name_en ASC");
@@ -300,14 +304,14 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
 
     if (!$students) {
         $_SESSION['bpe_err'] = 'এই ক্লাসে কোনো Active স্টুডেন্ট পাওয়া যায়নি।';
-        header('Location: index.php?page=result_bulk_pdf_export');
+        header('Location: ' . $bpe_redir_url);
         exit();
     }
 
     $defs = rc_get_subject_defs($pdo, $f_class_id, $f_term_id, $f_part_id);
     if (!$defs) {
         $_SESSION['bpe_err'] = 'এই Class/Term/Part-এ কোনো Subject Assign করা নেই।';
-        header('Location: index.php?page=result_bulk_pdf_export');
+        header('Location: ' . $bpe_redir_url);
         exit();
     }
     $subject_ids = array_keys($defs);
@@ -327,6 +331,24 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
         $marks_all[(int) $r['student_id']][(int) $r['subject_id']][(int) $r['part_id']] = $r['marks_obtained'];
     }
 
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS exam_attendance_subject (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            session_id INT NOT NULL,
+            term_id INT NOT NULL,
+            part_id INT NOT NULL,
+            subject_id INT NOT NULL,
+            class_id INT NOT NULL,
+            shift_id INT NOT NULL,
+            section_id INT NOT NULL,
+            student_id INT NOT NULL,
+            status ENUM('Present','Absent') NOT NULL DEFAULT 'Absent',
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_att (term_id, part_id, subject_id, student_id),
+            KEY idx_lookup (class_id, shift_id, section_id, term_id, part_id, subject_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+
     $att_all = [];
     $at_st = $pdo->prepare(
         "SELECT student_id, subject_id, part_id, status FROM exam_attendance_subject
@@ -341,7 +363,11 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
 
     $zip_path = sys_get_temp_dir() . '/result_pdf_export_' . bin2hex(random_bytes(8)) . '.zip';
     $zip = new ZipArchive();
-    $zip->open($zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE);
+    if ($zip->open($zip_path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+        $_SESSION['bpe_err'] = 'ZIP ফাইল তৈরি করা যায়নি।';
+        header('Location: ' . $bpe_redir_url);
+        exit();
+    }
 
     try {
         $rc_settings = [];
@@ -477,7 +503,8 @@ if ($do_export && $f_session_id && $f_class_id && $f_term_id) {
             $pdf_bytes = $mpdf->Output('', \Mpdf\Output\Destination::STRING_RETURN);
 
             $safe_name = preg_replace('/[^A-Za-z0-9\x{0980}-\x{09FF}\- ]/u', '', $student['name_en']);
-            $file_name = ($student['roll_no'] ?: $sid) . '_' . trim($safe_name) . '.pdf';
+            $safe_roll = preg_replace('/[^A-Za-z0-9\-_]/', '', (string) ($student['roll_no'] ?? ''));
+            $file_name = ($safe_roll !== '' ? $safe_roll : $sid) . '_' . trim($safe_name) . '.pdf';
             if (isset($used_names[$file_name])) {
                 $used_names[$file_name]++;
                 $file_name = pathinfo($file_name, PATHINFO_FILENAME) . '_' . $used_names[$file_name] . '.pdf';

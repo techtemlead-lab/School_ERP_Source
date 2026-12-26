@@ -176,11 +176,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif (isset($_POST['toggle_website_publish'])) {
-        $id = (int) ($_POST['id'] ?? 0);
-        if ($id > 0) {
-            $pdo->prepare("UPDATE exam_terms SET website_result_publish = NOT website_result_publish WHERE id = ?")->execute([$id]);
-            sec_log_activity($pdo, 'Result', 'Update', "Exam Term Website Publish টগল করা হয়েছে: আইডি {$id}");
-            $_SESSION['et_msg'] = 'Website Result Publish স্ট্যাটাস পরিবর্তন করা হয়েছে।';
+        if (!perm_can_edit($pdo, 'result_exam_terms')) {
+            $_SESSION['et_err'] = 'আপনার এডিট করার অনুমতি নেই।';
+        } else {
+            $id = (int) ($_POST['id'] ?? 0);
+            if ($id > 0) {
+                if ($current_session_id > 0) {
+                    $pdo->prepare("UPDATE exam_terms SET website_result_publish = NOT website_result_publish WHERE id = ? AND session_id = ?")->execute([$id, $current_session_id]);
+                } else {
+                    $pdo->prepare("UPDATE exam_terms SET website_result_publish = NOT website_result_publish WHERE id = ?")->execute([$id]);
+                }
+                sec_log_activity($pdo, 'Result', 'Update', "Exam Term Website Publish টগল করা হয়েছে: আইডি {$id}");
+                $_SESSION['et_msg'] = 'Website Result Publish স্ট্যাটাস পরিবর্তন করা হয়েছে।';
+            }
         }
     } elseif (isset($_POST['toggle_status'])) {
         $id = (int) ($_POST['id'] ?? 0);
@@ -597,9 +605,14 @@ $view = $_GET['view'] ?? 'list';
                                 <td><?php echo $row['is_aggregated_result'] ? '<span class="badge bg-primary">Yes</span>' : '<span class="text-muted">No</span>'; ?></td>
                                 <td><?php echo rc_term_weight_cell_html($row, $et_names, $et_model_type); ?></td>
                                 <td>
-                                    <button type="button" class="btn btn-sm <?php echo !empty($row['website_result_publish']) ? 'btn-success' : 'btn-outline-secondary'; ?>" onclick="return wcRowAction('index.php?page=result_exam_terms', 'toggle_website_publish', <?php echo (int) $row['id']; ?>);" title="ওয়েবসাইট পাবলিশ টগল করুন">
-                                        <?php echo !empty($row['website_result_publish']) ? 'Published' : 'Hidden'; ?>
+                                    <?php $wp_pub = !empty($row['website_result_publish']); ?>
+                                    <?php if (perm_can_edit($pdo, 'result_exam_terms')): ?>
+                                    <button type="button" class="btn btn-sm <?php echo $wp_pub ? 'btn-success' : 'btn-outline-secondary'; ?>" onclick="return wcRowAction('index.php?page=result_exam_terms', 'toggle_website_publish', <?php echo (int) $row['id']; ?>);" title="ওয়েবসাইট পাবলিশ টগল করুন">
+                                        <?php echo $wp_pub ? 'Published' : 'Hidden'; ?>
                                     </button>
+                                    <?php else: ?>
+                                    <span class="badge <?php echo $wp_pub ? 'bg-success' : 'bg-secondary'; ?>"><?php echo $wp_pub ? 'Published' : 'Hidden'; ?></span>
+                                    <?php endif; ?>
                                 </td>
                                 <td><?php
                                     $st_active = $row['status'] === 'Active';

@@ -165,7 +165,7 @@ if ($searched && $f_session_id > 0 && $f_term_id > 0) {
         $cid = (int) $cls['id'];
         $has_group = !empty($cls['has_group']);
 
-        $where  = ["s.status = 'Active'", 's.session_id = ?', 's.class_id = ?'];
+        $where  = [rc_student_active_or_promoted_sql('s'), 's.session_id = ?', 's.class_id = ?'];
         $params = [$f_session_id, $cid];
         if ($f_shift_id > 0) {
             $where[]  = 's.shift_id = ?';

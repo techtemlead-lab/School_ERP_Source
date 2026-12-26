@@ -63,7 +63,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_due_sms'])) {
         $bsec = (int) ($_POST['back_section'] ?? 0);
         $bsid = trim($_POST['back_student_id'] ?? '');
         if ($bc > 0) {
-            $bwhere = ['s.session_id = ?', 's.class_id = ?', "s.status = 'Active'"];
+            $bwhere = ['s.session_id = ?', 's.class_id = ?', "(s.status = 'Active' OR (s.is_current = 0 AND EXISTS (SELECT 1 FROM students s_prom WHERE s_prom.promoted_from_id = s.id)))"];
             $bparams = [$session_id, $bc];
             if ($bs > 0) { $bwhere[] = 's.shift_id = ?'; $bparams[] = $bs; }
             if ($bsec > 0) { $bwhere[] = 's.section_id = ?'; $bparams[] = $bsec; }
@@ -150,7 +150,7 @@ $view_mode  = (($_GET['view_mode'] ?? 'standard') === 'photo_matrix') ? 'photo_m
 
 $students = [];
 if ($searched && $f_session > 0 && $f_class > 0) {
-    $where = ['s.session_id = ?', 's.class_id = ?', "s.status = 'Active'"];
+    $where = ['s.session_id = ?', 's.class_id = ?', "(s.status = 'Active' OR (s.is_current = 0 AND EXISTS (SELECT 1 FROM students s_prom WHERE s_prom.promoted_from_id = s.id)))"];
     $params = [$f_session, $f_class];
     if ($f_shift > 0) { $where[] = 's.shift_id = ?'; $params[] = $f_shift; }
     if ($f_section > 0) { $where[] = 's.section_id = ?'; $params[] = $f_section; }

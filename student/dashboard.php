@@ -79,14 +79,26 @@ $result_percentage = 0.0;
 $result_fail = false;
 try {
     require_once __DIR__ . '/../config/report_card_helpers.php';
+    require_once __DIR__ . '/../config/public_result_helpers.php';
+    require_once __DIR__ . '/../config/exam_fee_helpers.php';
+    pr_ensure_result_tables($pdo);
+    ef_ensure_columns($pdo);
     $rterm_stmt = $pdo->prepare(
         "SELECT exam_terms.id, exam_terms.term_name FROM exam_terms
-         WHERE exam_terms.session_id = ? AND exam_terms.status = 'Active'
+         WHERE exam_terms.session_id = ? AND exam_terms.status = 'Active' AND exam_terms.website_result_publish = 1
            AND EXISTS (SELECT 1 FROM exam_marks WHERE exam_marks.term_id = exam_terms.id AND exam_marks.student_id = ?)
-         ORDER BY exam_terms.rank DESC LIMIT 1"
+         ORDER BY exam_terms.rank DESC, exam_terms.id DESC"
     );
     $rterm_stmt->execute([(int) $student['session_id'], (int) $student['id']]);
-    $rterm = $rterm_stmt->fetch();
+    $rterm_candidates = $rterm_stmt->fetchAll();
+    $rterm = null;
+    foreach ($rterm_candidates as $cand_term) {
+        $elig = ef_is_eligible($pdo, (int) $student['session_id'], (int) $cand_term['id'], (int) $student['class_id'], (int) $student['id']);
+        if (!empty($elig['eligible'])) {
+            $rterm = $cand_term;
+            break;
+        }
+    }
 
     if ($rterm) {
         $result_term_name = $rterm['term_name'];

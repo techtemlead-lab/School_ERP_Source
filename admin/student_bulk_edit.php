@@ -266,12 +266,19 @@ $religion_options = ['Islam', 'Hinduism', 'Christianity', 'Buddhism', 'Other'];
             <input type="hidden" name="f_class" value="<?php echo (int) $f_class; ?>">
             <input type="hidden" name="f_section" value="<?php echo (int) $f_section; ?>">
 
-            <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+            <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2 p-2 bg-light border rounded">
                 <span class="small text-muted">মোট <b><?php echo count($students); ?></b> জন শিক্ষার্থী</span>
                 <?php if ($sbe_can_edit): ?>
-                    <button type="submit" name="save_bulk_edit" class="btn btn-success btn-sm fw-bold">
-                        <i class="fa-solid fa-floppy-disk me-1"></i> Save All Changes
-                    </button>
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <label class="small fw-bold mb-0">শুরুর রোল:</label>
+                        <input type="number" id="sbeSerialStart" class="form-control form-control-sm text-center" value="1" min="1" style="width:72px;">
+                        <button type="button" class="btn btn-outline-primary btn-sm fw-bold" onclick="sbeFillSerialRolls()">
+                            <i class="fa-solid fa-list-ol me-1"></i> সিরিয়ালি রোল বসান (1, 2, 3...)
+                        </button>
+                        <button type="submit" name="save_bulk_edit" class="btn btn-success btn-sm fw-bold">
+                            <i class="fa-solid fa-floppy-disk me-1"></i> Save All Changes
+                        </button>
+                    </div>
                 <?php endif; ?>
             </div>
 
@@ -300,8 +307,8 @@ $religion_options = ['Islam', 'Hinduism', 'Christianity', 'Buddhism', 'Other'];
                             <td class="text-center text-muted"><?php echo $idx++; ?></td>
                             <td class="fw-bold text-nowrap"><?php echo sbe_esc($st['student_id']); ?></td>
                             <td>
-                                <input type="text" name="rows[<?php echo $sid; ?>][roll_no]" class="form-control form-control-sm"
-                                       value="<?php echo sbe_esc($st['roll_no']); ?>">
+                                <input type="text" name="rows[<?php echo $sid; ?>][roll_no]" class="form-control form-control-sm text-center fw-bold sbe-roll-input"
+                                       value="<?php echo sbe_esc($st['roll_no']); ?>" required>
                             </td>
                             <td>
                                 <input type="text" name="rows[<?php echo $sid; ?>][name_en]" class="form-control form-control-sm"
@@ -375,4 +382,24 @@ function sbeFilterSections() {
     }
 }
 sbeFilterSections();
+
+function sbeFillSerialRolls() {
+    var startEl = document.getElementById('sbeSerialStart');
+    var nextRoll = Math.max(1, parseInt(startEl && startEl.value ? startEl.value : '1', 10) || 1);
+    document.querySelectorAll('.sbe-roll-input').forEach(function (inp) {
+        inp.value = String(nextRoll++);
+    });
+}
+
+document.querySelectorAll('.sbe-roll-input').forEach(function (inp, idx, list) {
+    inp.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (idx + 1 < list.length) {
+                list[idx + 1].focus();
+                list[idx + 1].select();
+            }
+        }
+    });
+});
 </script>

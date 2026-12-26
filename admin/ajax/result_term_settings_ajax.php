@@ -87,8 +87,10 @@ $terms = $stmt->fetchAll();
         <a href="index.php?page=result_exam_terms&view=add">Exam Term</a> তৈরি করুন।
     </div>
 <?php else: ?>
-    <form method="POST" action="index.php?page=result_term_settings">
+    <form method="POST" action="index.php?page=result_term_settings<?php echo $f_session > 0 ? '&session_id=' . (int) $f_session : ''; ?>">
         <?php echo csrf_field(); ?>
+        <input type="hidden" name="update_publish_settings" value="1">
+        <input type="hidden" name="session_id" value="<?php echo (int) $f_session; ?>">
         <div class="table-responsive">
             <table class="table table-bordered align-middle">
                 <thead class="table-light">

@@ -216,7 +216,7 @@ if ($searched && $f_class_id && $f_term_id) {
     if (!$subject_ids) {
         $no_subjects_assigned = true;
     } else {
-        $where = ["s.status = 'Active'", 's.session_id = ?', 's.class_id = ?'];
+        $where = [rc_student_active_or_promoted_sql('s'), 's.session_id = ?', 's.class_id = ?'];
         $params = [$f_session_id, $f_class_id];
         if ($f_shift_id)   { $where[] = 's.shift_id = ?';   $params[] = $f_shift_id; }
         if ($f_section_id) { $where[] = 's.section_id = ?'; $params[] = $f_section_id; }

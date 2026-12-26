@@ -52,7 +52,11 @@ $pdo->exec(
 
 // Main/Sub টার্ম ও ওয়েট কলাম (result_exam_terms.php-এর সাথে একই লজিক)
 require_once __DIR__ . '/../../config/report_card_helpers.php';
+require_once __DIR__ . '/../../config/exam_models_helper.php';
 rc_pct_ensure_term_columns($pdo);
+rc_ensure_formative_weight_column($pdo);
+em_ensure_schema($pdo);
+em_ensure_term_column($pdo);
 $et_active_model = '';
 try { $et_active_model = (string) $pdo->query("SELECT aggregate_result_type FROM exam_result_settings WHERE id = 1")->fetchColumn(); } catch (Throwable $e) { $et_active_model = ''; }
 $et_model_on   = rc_pct_is_model($et_active_model);
@@ -61,6 +65,25 @@ $et_model_type = $et_model_on ? rc_pct_models()[$et_active_model]['type'] : '';
 $current_session = $pdo->query("SELECT * FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
 $current_session_id = $current_session ? (int) $current_session['id'] : 0;
 $current_session_name = $current_session['session_name'] ?? '—';
+
+$et_models_list = [];
+try {
+    $ems_q = $pdo->prepare(
+        "SELECT m.id, m.model_name, c.class_name
+         FROM exam_models m
+         LEFT JOIN academic_classes c ON c.id = m.class_id
+         WHERE m.session_id = ? AND m.status = 'Active'
+         ORDER BY c.rank ASC, m.model_name ASC"
+    );
+    $ems_q->execute([$current_session_id]);
+    $et_models_list = $ems_q->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $e) {
+    $et_models_list = [];
+}
+$et_model_names = [];
+foreach ($et_models_list as $em_r) {
+    $et_model_names[(int) $em_r['id']] = $em_r['model_name'] . (!empty($em_r['class_name']) ? ' (' . $em_r['class_name'] . ')' : '');
+}
 
 function etv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -83,7 +106,7 @@ $et_names = [];
 $nq = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ?");
 $nq->execute([$current_session_id]);
 foreach ($nq->fetchAll() as $nr) { $et_names[(int) $nr['id']] = $nr['term_name']; }
-if ($et_model_on) { $rows = rc_term_tree_order($rows); }
+$rows = rc_term_tree_order($rows);
 ?>
 <div class="d-flex justify-content-between align-items-center mb-3">
     <a href="index.php?page=result_exam_terms&view=add" class="btn btn-success"><i class="fa-solid fa-plus"></i></a>
@@ -127,7 +150,7 @@ if ($et_model_on) { $rows = rc_term_tree_order($rows); }
                     <th>Term Name</th>
                     <th>Final Term ?</th>
                     <th>Aggregated Result ?</th>
-                    <?php if ($et_model_on): ?><th>Type / Weight</th><?php endif; ?>
+                    <th>Type / Weight</th>
                     <th>Website Publish</th>
                     <th>Status</th>
                     <th>Actions</th>
@@ -144,7 +167,7 @@ if ($et_model_on) { $rows = rc_term_tree_order($rows); }
                         </select>
                     </th>
                     <th></th>
-                    <?php if ($et_model_on): ?><th></th><?php endif; ?>
+                    <th></th>
                     <th></th>
                     <th>
                         <select name="f_status" id="et_f_status" class="form-select form-select-sm">
@@ -161,14 +184,24 @@ if ($et_model_on) { $rows = rc_term_tree_order($rows); }
                     <tr>
                         <td><?php echo $srl++; ?></td>
                         <td><?php echo (int) $row['rank']; ?></td>
-                        <td<?php echo !empty($row['depth']) ? ' style="padding-left:28px;"' : ''; ?>><?php echo !empty($row['depth']) ? '<span class="text-muted">↳</span> ' : ''; ?><?php echo etv($row['term_name']); ?></td>
+                        <td<?php echo !empty($row['depth']) ? ' style="padding-left:28px;"' : ''; ?>>
+                            <?php echo !empty($row['depth']) ? '<span class="text-muted">↳</span> ' : ''; ?><?php echo etv($row['term_name']); ?>
+                            <?php $rmid = (int) ($row['exam_model_id'] ?? 0); if ($rmid > 0 && isset($et_model_names[$rmid])): ?>
+                                <div class="mt-1"><span class="badge bg-info-subtle text-dark border small"><i class="fa-solid fa-cubes me-1"></i><?php echo etv($et_model_names[$rmid]); ?></span></div>
+                            <?php endif; ?>
+                        </td>
                         <td><?php echo $row['is_final_term'] ? '<span class="badge bg-primary">Yes</span>' : '<span class="text-muted">No</span>'; ?></td>
                         <td><?php echo $row['is_aggregated_result'] ? '<span class="badge bg-primary">Yes</span>' : '<span class="text-muted">No</span>'; ?></td>
-                        <?php if ($et_model_on): ?><td><?php echo rc_term_weight_cell_html($row, $et_names, $et_model_type); ?></td><?php endif; ?>
+                        <td><?php echo rc_term_weight_cell_html($row, $et_names, $et_model_type); ?></td>
                         <td>
-                            <button type="button" class="btn btn-sm <?php echo !empty($row['website_result_publish']) ? 'btn-success' : 'btn-outline-secondary'; ?>" onclick="return wcRowAction('index.php?page=result_exam_terms', 'toggle_website_publish', <?php echo (int) $row['id']; ?>);" title="ওয়েবসাইট পাবলিশ টগল করুন">
-                                <?php echo !empty($row['website_result_publish']) ? 'Published' : 'Hidden'; ?>
+                            <?php $wp_pub = !empty($row['website_result_publish']); ?>
+                            <?php if (perm_can_edit($pdo, 'result_exam_terms')): ?>
+                            <button type="button" class="btn btn-sm <?php echo $wp_pub ? 'btn-success' : 'btn-outline-secondary'; ?>" onclick="return wcRowAction('index.php?page=result_exam_terms', 'toggle_website_publish', <?php echo (int) $row['id']; ?>);" title="ওয়েবসাইট পাবলিশ টগল করুন">
+                                <?php echo $wp_pub ? 'Published' : 'Hidden'; ?>
                             </button>
+                            <?php else: ?>
+                            <span class="badge <?php echo $wp_pub ? 'bg-success' : 'bg-secondary'; ?>"><?php echo $wp_pub ? 'Published' : 'Hidden'; ?></span>
+                            <?php endif; ?>
                         </td>
                         <td><?php
                             $st_active = $row['status'] === 'Active';
@@ -178,7 +211,7 @@ if ($et_model_on) { $rows = rc_term_tree_order($rows); }
                             <button type="button" class="badge border-0 <?php echo $st_cls; ?>" title="Click to make <?php echo $st_active ? 'Inactive' : 'Active'; ?>" onclick="return wcRowAction('index.php?page=result_exam_terms', 'toggle_status', <?php echo (int) $row['id']; ?>, 'স্ট্যাটাস <?php echo $st_active ? 'Inactive' : 'Active'; ?> করবেন?');"><?php echo $st_lbl; ?></button>
                             <?php else: ?><span class="badge <?php echo $st_cls; ?>"><?php echo $st_lbl; ?></span><?php endif; ?></td>
                         <td class="text-nowrap">
-                            <?php if ($et_model_on && empty($row['parent_term_id']) && in_array($et_model_type, ['nested', 'standalone', 'avg_group'], true)): ?>
+                            <?php if (empty($row['parent_term_id']) && $et_model_type !== 'flat'): ?>
                                 <a href="index.php?page=result_exam_terms&view=add&parent=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-success" title="এই Main টার্মের ভেতরে Sub (মাসিক/ক্লাস টেস্ট) যোগ করুন"><i class="fa-solid fa-plus"></i> Sub</a>
                             <?php endif; ?>
                             <a href="index.php?page=result_exam_terms&view=edit&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Edit"><i class="fa-solid fa-pen"></i></a>
@@ -186,7 +219,7 @@ if ($et_model_on) { $rows = rc_term_tree_order($rows); }
                         </td>
                     </tr>
                 <?php endforeach; else: ?>
-                    <tr><td colspan="<?php echo $et_model_on ? 9 : 8; ?>" class="text-center text-muted py-3">No data found</td></tr>
+                    <tr><td colspan="9" class="text-center text-muted py-3">No data found</td></tr>
                 <?php endif; ?>
             </tbody>
         </table>

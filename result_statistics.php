@@ -35,6 +35,14 @@ $f_session = (int) ($_GET['session_id'] ?? 0);
 if ($f_session <= 0 && count($sessions) === 1) {
     $f_session = (int) $sessions[0]['id'];
 }
+if ($f_session <= 0 && $sessions) {
+    foreach ($sessions as $s_row) {
+        if (!empty($s_row['is_current_session'])) {
+            $f_session = (int) $s_row['id'];
+            break;
+        }
+    }
+}
 $f_class   = (int) ($_GET['class_id'] ?? 0);
 $f_term    = (int) ($_GET['term_id'] ?? 0);
 if ($f_term <= 0 && count($terms) === 1) {
