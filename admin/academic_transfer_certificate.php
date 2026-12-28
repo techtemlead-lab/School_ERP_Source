@@ -303,6 +303,7 @@ if ($view === 'print') {
     }
 
     $autoprint = !empty($_GET['autoprint']);
+    echo '<link rel="preload" href="../assets/fonts/CloisterBlack.ttf" as="font" type="font/ttf" crossorigin>';
     echo '<style>' . tc_official_certificate_css(true) . '</style>';
     ?>
     <div class="no-print card-custom mb-3 py-2 px-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -339,7 +340,12 @@ if ($view === 'print') {
     <?php if ($autoprint): ?>
     <script>
         window.addEventListener('load', function () {
-            setTimeout(function () { window.print(); }, 350);
+            var triggerPrint = function () { setTimeout(function () { window.print(); }, 250); };
+            if (document.fonts && document.fonts.ready) {
+                document.fonts.ready.then(triggerPrint).catch(triggerPrint);
+            } else {
+                triggerPrint();
+            }
         });
     </script>
     <?php endif; ?>
@@ -683,6 +689,7 @@ else:
     $stu_dir_stmt->execute($sp);
     $stu_directory = $stu_dir_stmt->fetchAll(PDO::FETCH_ASSOC);
 
+    echo '<link rel="preload" href="../assets/fonts/CloisterBlack.ttf" as="font" type="font/ttf" crossorigin>';
     echo '<style>' . tc_official_certificate_css(false) . '
         .atc-preview-stage {
             background: #e2e8f0;

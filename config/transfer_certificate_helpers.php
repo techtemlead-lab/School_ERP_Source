@@ -504,7 +504,14 @@ if (!function_exists('tc_official_certificate_css')) {
     function tc_official_certificate_css(bool $forPrintPage = false): string
     {
         $css = <<<'CSS'
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&display=swap');
+@font-face {
+    font-family: 'CloisterBlack';
+    src: url('../assets/fonts/CloisterBlack.ttf') format('truetype'),
+         url('/assets/fonts/CloisterBlack.ttf') format('truetype');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
+}
 
 .atc-print-sheet {
     width: 210mm;
@@ -562,23 +569,27 @@ if (!function_exists('tc_official_certificate_css')) {
     padding-left: 4px;
 }
 .atc-school-l1 {
-    font-family: 'Times New Roman', Georgia, serif;
-    font-size: 28.5px;
-    font-weight: 500;
-    color: #1d6fa5;
+    font-family: 'CloisterBlack', 'Times New Roman', Georgia, serif;
+    font-size: 33px;
+    font-weight: 400;
+    font-synthesis: none;
+    color: #1673b8;
     line-height: 1.08;
-    letter-spacing: 0.2px;
+    letter-spacing: 0.5px;
+    word-spacing: 4px;
 }
 .atc-school-l2 {
-    font-family: 'Times New Roman', Georgia, serif;
-    font-size: 17px;
+    font-family: 'CloisterBlack', 'Times New Roman', Georgia, serif;
+    font-size: 19px;
     font-weight: 400;
-    color: #2b8a6c;
-    letter-spacing: 5.2px;
+    font-synthesis: none;
+    color: #1c7c4d;
+    letter-spacing: 6.5px;
+    word-spacing: 9px;
     text-transform: uppercase;
     line-height: 1.25;
-    margin-top: 2px;
-    margin-bottom: 4px;
+    margin-top: 3px;
+    margin-bottom: 5px;
 }
 .atc-school-contact {
     font-size: 12px;
@@ -620,13 +631,15 @@ if (!function_exists('tc_official_certificate_css')) {
     margin: 9px 0 13px;
 }
 .atc-main-title {
-    font-family: 'Playfair Display', 'Times New Roman', Georgia, serif;
-    font-size: 35px;
-    font-weight: 500;
-    color: #a52422;
+    font-family: 'CloisterBlack', 'Times New Roman', Georgia, serif;
+    font-size: 39px;
+    font-weight: 400;
+    font-synthesis: none;
+    color: #b51f1f;
     margin: 0;
-    line-height: 1.12;
-    letter-spacing: 0.3px;
+    line-height: 1.1;
+    letter-spacing: 0.8px;
+    word-spacing: 5px;
 }
 .atc-ornament {
     display: block;
