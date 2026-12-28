@@ -296,6 +296,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['generate_certificate'
         header('Location: index.php?page=print_transfer_certificate');
         exit();
     }
+    if ((int) ($_POST['student_row_id'] ?? 0) <= 0) {
+        $_SESSION['tc_err'] = 'টিসি বাল্ক আকারে জেনারেট হয় না — অনুগ্রহ করে একজন নির্দিষ্ট শিক্ষার্থী নির্বাচন করুন।';
+        header('Location: index.php?page=print_transfer_certificate');
+        exit();
+    }
     $_SESSION['tc_generate'] = $_POST;
     $_SESSION['tc_last_generate'] = $_POST;
     header('Location: index.php?page=print_transfer_certificate&view=output');
@@ -824,6 +829,16 @@ if ($view === 'output' && (!empty($_SESSION['tc_generate']) || $use_last_gen)):
     <div class="card-custom">
         <?php if ($tc_msg): ?><div class="alert alert-success py-2"><?php echo tcv($tc_msg); ?></div><?php endif; ?>
         <?php if ($tc_err): ?><div class="alert alert-danger py-2"><?php echo tcv($tc_err); ?></div><?php endif; ?>
+        <div class="alert alert-info d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 mb-3">
+            <div class="small">
+                <i class="fa-solid fa-file-pen me-1"></i>
+                <strong>১৮-পয়েন্ট এডিটেবল অফিশিয়াল TC ও টিসি প্রাপ্তদের সংরক্ষিত তালিকা:</strong> একজন করে শিক্ষার্থীর সকল তথ্য এডিট করে টিসি সেভ ও প্রিন্ট করতে Academic Module ব্যবহার করুন।
+            </div>
+            <div class="d-flex gap-2">
+                <a href="index.php?page=academic_transfer_certificate&view=create" class="btn btn-sm btn-success fw-bold"><i class="fa-solid fa-plus me-1"></i> নতুন এডিটেবল টিসি</a>
+                <a href="index.php?page=academic_transfer_certificate&view=list" class="btn btn-sm btn-primary fw-bold"><i class="fa-solid fa-table-list me-1"></i> টিসি প্রাপ্তদের তালিকা</a>
+            </div>
+        </div>
 
         <form method="POST" action="index.php?page=print_transfer_certificate" id="certConfigForm">
             <?php echo csrf_field(); ?>
@@ -857,9 +872,9 @@ if ($view === 'output' && (!empty($_SESSION['tc_generate']) || $use_last_gen)):
                     </select>
                 </div>
                 <div class="col-md-2">
-                    <label class="form-label small fw-bold">Student</label>
+                    <label class="form-label small fw-bold">Student <span class="text-danger">*</span></label>
                     <div class="position-relative">
-                        <input type="text" id="tcStudentSearch" class="form-control" placeholder="সবাই (Bulk) — ID/Name/Roll" autocomplete="off" value="সবাই (Bulk)">
+                        <input type="text" id="tcStudentSearch" class="form-control" placeholder="একজন সিলেক্ট করুন (ID/Name/Roll)" autocomplete="off" value="">
                         <input type="hidden" name="student_row_id" id="lpStudent" value="">
                         <div id="tcStudentDropdown" class="list-group position-absolute w-100" style="z-index:1000; max-height:240px; overflow-y:auto; display:none; top:100%;"></div>
                     </div>
@@ -1154,27 +1169,30 @@ if ($view === 'output' && (!empty($_SESSION['tc_generate']) || $use_last_gen)):
         function tcEsc(s) { const d = document.createElement('div'); d.textContent = s || ''; return d.innerHTML; }
         function tcMatchingStudents() {
             const cid = tcClassSelect.value, sid = tcSectionSelect.value, shid = tcShiftSelect.value;
-            const q = tcSearchInput.value.trim().toLowerCase(), bulk = tcSearchInput.value.trim() === 'সবাই (Bulk)';
+            const q = tcSearchInput.value.trim().toLowerCase();
             return tcAllStudents.filter(s => (!cid || String(s.class_id) === cid) && (!sid || String(s.section_id) === sid) && (!shid || String(s.shift_id) === shid)
-                && (q === '' || bulk || (s.name_en || '').toLowerCase().includes(q) || (s.name_bn || '').toLowerCase().includes(q) || (s.sid || '').toLowerCase().includes(q) || (s.roll || '').toLowerCase().includes(q)));
+                && (q === '' || (s.name_en || '').toLowerCase().includes(q) || (s.name_bn || '').toLowerCase().includes(q) || (s.sid || '').toLowerCase().includes(q) || (s.roll || '').toLowerCase().includes(q)));
         }
         function tcRenderDropdown() {
             const m = tcMatchingStudents().slice(0, 50);
-            let h = '<button type="button" class="list-group-item list-group-item-action fw-bold" data-id="">সবাই (Bulk)</button>';
+            let h = '';
+            if (!m.length) {
+                h = '<div class="list-group-item text-muted small">কোনো শিক্ষার্থী পাওয়া যায়নি</div>';
+            }
             m.forEach(s => {
                 const lbl = tcEsc(s.sid) + ' — ' + tcEsc(s.name_en);
                 h += '<button type="button" class="list-group-item list-group-item-action" data-id="' + s.id + '" data-label="' + lbl.replace(/"/g, '&quot;') + '">' + lbl + (s.roll ? ' (Roll: ' + tcEsc(s.roll) + ')' : '') + '</button>';
             });
             tcDropdown.innerHTML = h; tcDropdown.style.display = 'block';
         }
-        tcSearchInput.addEventListener('focus', () => { tcRenderDropdown(); if (tcSearchInput.value.trim() === 'সবাই (Bulk)') tcSearchInput.select(); });
+        tcSearchInput.addEventListener('focus', () => { tcRenderDropdown(); });
         tcSearchInput.addEventListener('input', tcRenderDropdown);
-        [tcClassSelect, tcSectionSelect, tcShiftSelect].forEach(el => el.addEventListener('change', () => { tcHiddenId.value = ''; tcSelectedStudent = null; tcSearchInput.value = 'সবাই (Bulk)'; updateLivePreview(); }));
+        [tcClassSelect, tcSectionSelect, tcShiftSelect].forEach(el => el.addEventListener('change', () => { tcHiddenId.value = ''; tcSelectedStudent = null; tcSearchInput.value = ''; updateLivePreview(); }));
         tcDropdown.addEventListener('click', e => {
             const btn = e.target.closest('button[data-id]'); if (!btn) return;
             const id = btn.dataset.id; tcHiddenId.value = id;
             tcSelectedStudent = id === '' ? null : (tcAllStudents.find(s => String(s.id) === id) || null);
-            tcSearchInput.value = id === '' ? 'সবাই (Bulk)' : btn.dataset.label;
+            tcSearchInput.value = id === '' ? '' : btn.dataset.label;
             tcDropdown.style.display = 'none'; updateLivePreview();
         });
         document.addEventListener('click', e => { if (!tcDropdown.contains(e.target) && e.target !== tcSearchInput) tcDropdown.style.display = 'none'; });

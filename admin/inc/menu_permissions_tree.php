@@ -32,6 +32,7 @@ return [
             ['type'=>'leaf','key'=>'academic_group','label'=>'All Group List'],
             ['type'=>'leaf','key'=>'academic_subject','label'=>'All Subject List'],
             ['type'=>'leaf','key'=>'academic_calendar','label'=>'Academic Calendar'],
+            ['type'=>'leaf','key'=>'academic_transfer_certificate','label'=>'Transfer Certificate (TC)'],
         ],
     ],
     'admission' => [
