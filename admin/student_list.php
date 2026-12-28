@@ -4,6 +4,7 @@
 // archive_student_list  => is_current = 0 (প্রমোশনের পর আগের ক্লাসের ইতিহাস)
 require_once __DIR__ . '/../config/table_print.php';
 require_once __DIR__ . '/../config/school_policy.php';
+require_once __DIR__ . '/../config/fees_period_resolver.php';
 if (!sp_module_enabled('student')) {
     echo '<div class="alert alert-warning">Student মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
     return;
@@ -27,6 +28,9 @@ $stl_can_delete = function_exists('perm_can_delete') ? perm_can_delete($pdo, $li
 $stl_cols = $pdo->query("SHOW COLUMNS FROM students")->fetchAll(PDO::FETCH_COLUMN);
 if (!in_array('is_current', $stl_cols, true)) {
     $pdo->exec("ALTER TABLE students ADD COLUMN is_current TINYINT(1) NOT NULL DEFAULT 1");
+}
+if (!in_array('promoted_from_id', $stl_cols, true)) {
+    $pdo->exec("ALTER TABLE students ADD COLUMN promoted_from_id INT NULL DEFAULT NULL AFTER is_current");
 }
 if (!in_array('group_id', $stl_cols, true)) {
     $pdo->exec("ALTER TABLE students ADD COLUMN group_id INT NULL AFTER section_id");
@@ -197,9 +201,11 @@ $f_roll    = trim($_GET['f_roll'] ?? '');
 $f_device  = trim($_GET['f_device'] ?? '');
 $f_finger  = trim($_GET['f_finger'] ?? '');
 $f_phone   = trim($_GET['f_phone'] ?? '');
-$f_dob     = trim($_GET['f_dob'] ?? '');
-$f_status  = $_GET['f_status'] ?? 'All';
-$f_hostel  = $_GET['f_hostel'] ?? 'All';
+$f_dob      = trim($_GET['f_dob'] ?? '');
+$f_status   = $_GET['f_status'] ?? 'All';
+$f_stu_type = $_GET['f_stu_type'] ?? 'All';
+if (!in_array($f_stu_type, ['All', 'New', 'Old'], true)) { $f_stu_type = 'All'; }
+$f_hostel   = $_GET['f_hostel'] ?? 'All';
 
 // Section ড্রপডাউন — academic_sections-এ প্রতিটা Class-এর জন্য আলাদা রো থাকে,
 // তাই একই নামের Section (যেমন "Tista") একাধিক Class-এ থাকলে আগে ড্রপডাউনে
@@ -260,7 +266,13 @@ if ($f_device !== '') { $where[] = 'students.device_serial LIKE ?'; $params[] = 
 if ($f_finger !== '') { $where[] = 'students.tracking_id LIKE ?'; $params[] = "%$f_finger%"; }
 if ($f_phone !== '')  { $where[] = 'students.guardian_phone LIKE ?'; $params[] = "%$f_phone%"; }
 if ($f_dob !== '')    { $where[] = 'students.dob = ?'; $params[] = $f_dob; }
+$stl_is_old_sql = fc_student_type_sql_expr('students');
 if ($f_status !== 'All') { $where[] = 'students.status = ?'; $params[] = $f_status; }
+if ($f_stu_type === 'New') {
+    $where[] = "NOT {$stl_is_old_sql}";
+} elseif ($f_stu_type === 'Old') {
+    $where[] = $stl_is_old_sql;
+}
 if ($sl_has_hostel && $f_hostel === 'Hostel') {
     $where[] = "(COALESCE(students.is_hostel_student, 0) = 1 OR EXISTS (SELECT 1 FROM hostel_allocations ha WHERE ha.student_id = students.id AND ha.status = 'Active'))";
 } elseif ($sl_has_hostel && $f_hostel === 'Non-Hostel') {
@@ -278,7 +290,8 @@ $hostelSelectCol = $sl_has_hostel
     : ", NULL AS hostel_seat_label";
 
 $sql = "SELECT students.*, academic_sessions.session_name, academic_classes.class_name, academic_groups.group_name,
-               academic_shifts.shift_name, academic_sections.section_name, opt_sub.subject_name AS optional_subject_name
+               academic_shifts.shift_name, academic_sections.section_name, opt_sub.subject_name AS optional_subject_name,
+               {$stl_is_old_sql} AS is_old_student
                $hostelSelectCol
         FROM students
         LEFT JOIN academic_sessions ON academic_sessions.id = students.session_id
@@ -308,6 +321,8 @@ $hostelCountExpr = $sl_has_hostel
 $count_sql = "SELECT
         SUM(CASE WHEN gender = 'Male' THEN 1 ELSE 0 END) AS male_count,
         SUM(CASE WHEN gender = 'Female' THEN 1 ELSE 0 END) AS female_count,
+        SUM(CASE WHEN {$stl_is_old_sql} THEN 1 ELSE 0 END) AS old_count,
+        SUM(CASE WHEN NOT {$stl_is_old_sql} THEN 1 ELSE 0 END) AS new_count,
         $hostelCountExpr
         COUNT(*) AS total_count
     FROM students";
@@ -371,7 +386,14 @@ if ($f_roll !== '')       { $stl_parts[] = 'Roll: ' . $f_roll; }
 if ($f_phone !== '')      { $stl_parts[] = 'Phone: ' . $f_phone; }
 if ($f_dob !== '')        { $stl_parts[] = 'DOB: ' . $f_dob; }
 if ($f_status !== 'All')  { $stl_parts[] = 'Status: ' . $f_status; }
-$stl_parts[] = 'Total: ' . $total_count . ' (Male: ' . (int) ($counts['male_count'] ?? 0) . ', Female: ' . (int) ($counts['female_count'] ?? 0) . ')';
+if ($f_stu_type === 'New') {
+    $stl_parts[] = 'Type: New Student (নতুন ভর্তি)';
+} elseif ($f_stu_type === 'Old') {
+    $stl_parts[] = 'Type: Old Student (পুরাতন)';
+}
+$stl_parts[] = 'Total: ' . $total_count
+    . ' (New: ' . (int) ($counts['new_count'] ?? 0) . ', Old: ' . (int) ($counts['old_count'] ?? 0)
+    . ' | Male: ' . (int) ($counts['male_count'] ?? 0) . ', Female: ' . (int) ($counts['female_count'] ?? 0) . ')';
 $stl_sub = implode(' | ', $stl_parts);
 
 // পেজ লিংকে বর্তমান ফিল্টারগুলো ধরে রাখা
@@ -379,6 +401,13 @@ function stl_page_url(int $pg): string {
     $q = $_GET;
     unset($q['print_all'], $q['print_orient']);
     $q['p'] = $pg;
+    return 'index.php?' . htmlspecialchars(http_build_query($q), ENT_QUOTES, 'UTF-8');
+}
+function stl_type_url(string $type): string {
+    $q = $_GET;
+    unset($q['print_all'], $q['print_orient'], $q['p']);
+    $q['page'] = $q['page'] ?? 'current_student_list';
+    $q['f_stu_type'] = $type;
     return 'index.php?' . htmlspecialchars(http_build_query($q), ENT_QUOTES, 'UTF-8');
 }
 ?>
@@ -395,7 +424,9 @@ function stl_page_url(int $pg): string {
         <?php else: ?>
             <span class="no-print"></span>
         <?php endif; ?>
-        <div class="d-flex gap-4 flex-wrap">
+        <div class="d-flex gap-3 flex-wrap align-items-center">
+            <span class="text-primary fw-bold"><i class="fa-solid fa-user-plus"></i> নতুন ভর্তি (New) : <?php echo (int) ($counts['new_count'] ?? 0); ?></span>
+            <span class="text-warning-emphasis fw-bold"><i class="fa-solid fa-user-clock"></i> পুরাতন (Old) : <?php echo (int) ($counts['old_count'] ?? 0); ?></span>
             <span class="text-info fw-bold"><i class="fa-solid fa-person"></i> Total Male : <?php echo (int) ($counts['male_count'] ?? 0); ?></span>
             <span class="text-success fw-bold"><i class="fa-solid fa-person-dress"></i> Total Female : <?php echo (int) ($counts['female_count'] ?? 0); ?></span>
             <?php if ($sl_has_hostel): ?>
@@ -447,6 +478,20 @@ function stl_page_url(int $pg): string {
         <input type="hidden" name="update_bulk_rolls" value="1">
         <input type="hidden" name="return_qs" value="<?php echo slv(http_build_query($_GET)); ?>">
     </form>
+    <?php if (!$is_archive): ?>
+    <div class="d-flex align-items-center flex-wrap gap-2 mb-2 no-print">
+        <span class="small fw-bold text-secondary"><i class="fa-solid fa-filter me-1"></i> শিক্ষার্থীর ধরন (Student Type):</span>
+        <a href="<?php echo stl_type_url('All'); ?>" class="btn btn-sm <?php echo $f_stu_type === 'All' ? 'btn-dark fw-bold' : 'btn-outline-secondary'; ?>">
+            সব শিক্ষার্থী (All)
+        </a>
+        <a href="<?php echo stl_type_url('New'); ?>" class="btn btn-sm <?php echo $f_stu_type === 'New' ? 'btn-primary fw-bold' : 'btn-outline-primary'; ?>">
+            <i class="fa-solid fa-user-plus me-1"></i> নতুন ভর্তি (New Student)
+        </a>
+        <a href="<?php echo stl_type_url('Old'); ?>" class="btn btn-sm <?php echo $f_stu_type === 'Old' ? 'btn-warning text-dark fw-bold' : 'btn-outline-warning text-dark'; ?>">
+            <i class="fa-solid fa-user-clock me-1"></i> পুরাতন / মাইগ্রেটেড (Old Student)
+        </a>
+    </div>
+    <?php endif; ?>
     <?php if ($stl_can_edit && $rows && !$is_print_all): ?>
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2 p-2 bg-light border rounded no-print">
         <div class="small text-muted">
@@ -485,6 +530,7 @@ function stl_page_url(int $pg): string {
                         <th>Finger ID</th>
                         <th>Guardian's Phone</th>
                         <th>Date of Birth</th>
+                        <th>Student Type</th>
                         <th>Status</th>
                         <?php if ($sl_has_hostel): ?><th>Hostel</th><?php endif; ?>
                         <th class="no-print">Actions</th>
@@ -529,6 +575,13 @@ function stl_page_url(int $pg): string {
                         <th><input type="text" name="f_finger" class="form-control form-control-sm" value="<?php echo slv($f_finger); ?>"></th>
                         <th><input type="tel" name="f_phone" class="form-control form-control-sm phone-11" inputmode="numeric" maxlength="11" value="<?php echo slv($f_phone); ?>"></th>
                         <th><input type="text" name="f_dob" id="listDobFilter" class="form-control form-control-sm" placeholder="yyyy-mm-dd" autocomplete="off" value="<?php echo slv($f_dob); ?>"></th>
+                        <th>
+                            <select name="f_stu_type" class="form-select form-select-sm" onchange="this.form.submit()">
+                                <option value="All" <?php echo $f_stu_type === 'All' ? 'selected' : ''; ?>>All</option>
+                                <option value="New" <?php echo $f_stu_type === 'New' ? 'selected' : ''; ?>>New (নতুন)</option>
+                                <option value="Old" <?php echo $f_stu_type === 'Old' ? 'selected' : ''; ?>>Old (পুরাতন)</option>
+                            </select>
+                        </th>
                         <th>
                             <select name="f_status" class="form-select form-select-sm" onchange="this.form.submit()">
                                 <option value="All" <?php echo $f_status === 'All' ? 'selected' : ''; ?>>All</option>
@@ -592,6 +645,13 @@ function stl_page_url(int $pg): string {
                             <td><?php echo $row['tracking_id'] ? slv($row['tracking_id']) : '<span class="text-danger fst-italic">(not set)</span>'; ?></td>
                             <td><?php echo slv($row['guardian_phone']); ?></td>
                             <td><?php echo slv($row['dob']); ?></td>
+                            <td class="text-nowrap"><?php
+                                if (!empty($row['is_old_student'])) {
+                                    echo '<span class="badge bg-warning-subtle text-dark border border-warning-subtle">Old (পুরাতন)</span>';
+                                } else {
+                                    echo '<span class="badge bg-primary-subtle text-primary border border-primary-subtle">New (নতুন)</span>';
+                                }
+                            ?></td>
                             <td><?php
                                 $status_badges = ['Active' => 'success', 'Pending' => 'warning', 'Transfer' => 'info', 'Inactive' => 'secondary'];
                                 $badge_class = $status_badges[$row['status']] ?? 'secondary';
@@ -634,7 +694,7 @@ function stl_page_url(int $pg): string {
                             </td>
                         </tr>
                     <?php endforeach; else: ?>
-                        <tr><td colspan="<?php echo $sl_has_hostel ? 17 : 16; ?>" class="text-center text-muted py-3">No students found</td></tr>
+                        <tr><td colspan="<?php echo $sl_has_hostel ? 18 : 17; ?>" class="text-center text-muted py-3">No students found</td></tr>
                     <?php endif; ?>
                 </tbody>
             </table>

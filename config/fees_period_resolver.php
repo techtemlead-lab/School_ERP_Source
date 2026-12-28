@@ -301,45 +301,323 @@ if (!function_exists('fc_apply_late_fee_policy')) {
  * একাধিক মিললে যেটা বেশি নির্দিষ্ট (Section > Shift > Gender) সেটা; সমান হলে Monthly-তে Applicability
  * (All > ExceptDiscount > New), তারপর ছোট id। কোনোটাই না মিললে আগের মতো প্রথম Setting-এ ফিরে যায় (কিছু ভাঙে না)।
  */
+if (!function_exists('fc_student_type_sql_expr')) {
+    /**
+     * SQL boolean expression identifying an Old / Migrated (promoted) student row:
+     *   - promoted_from_id > 0 (set by Student Migration / Student Promotion), OR
+     *   - an earlier/archived record with the same student_id exists from a previous session.
+     * First-time admitted students evaluate to FALSE (New Student).
+     */
+    function fc_student_type_sql_expr(string $alias = 'students'): string
+    {
+        return "(COALESCE({$alias}.promoted_from_id, 0) > 0 OR EXISTS ("
+            . "SELECT 1 FROM students sp_prev "
+            . "WHERE sp_prev.student_id = {$alias}.student_id "
+            . "AND sp_prev.id < {$alias}.id "
+            . "AND (COALESCE(sp_prev.is_current, 1) = 0 OR COALESCE(sp_prev.session_id, 0) <> COALESCE({$alias}.session_id, 0))"
+            . "))";
+    }
+}
+
+if (!function_exists('fc_student_profile')) {
+    /**
+     * Cached student lookup (scoped per PDO instance + student PK) including
+     * shift/section/gender and computed `_is_old` flag (New vs Old/Migrated).
+     */
+    function fc_student_profile(PDO $pdo, int $student_id): array
+    {
+        static $stu_cache = [];
+        $ckey = spl_object_id($pdo) . ':' . $student_id;
+        if (array_key_exists($ckey, $stu_cache)) {
+            return $stu_cache[$ckey];
+        }
+        if ($student_id <= 0) {
+            return $stu_cache[$ckey] = ['_is_old' => false];
+        }
+        $row = [];
+        try {
+            $st = $pdo->prepare("SELECT * FROM students WHERE id = ?");
+            $st->execute([$student_id]);
+            $row = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+        } catch (Throwable $e) {
+            $row = [];
+        }
+        $is_old = false;
+        if ($row) {
+            if ((int) ($row['promoted_from_id'] ?? 0) > 0) {
+                $is_old = true;
+            } elseif (!empty($row['student_id'])) {
+                try {
+                    $pst = $pdo->prepare("SELECT id, student_id, session_id, is_current FROM students WHERE student_id = ? AND id < ? LIMIT 20");
+                    $pst->execute([(string) $row['student_id'], (int) ($row['id'] ?? $student_id)]);
+                    foreach ($pst->fetchAll(PDO::FETCH_ASSOC) as $prev) {
+                        if (
+                            (string) ($prev['student_id'] ?? '') === (string) $row['student_id']
+                            && (int) ($prev['id'] ?? 0) > 0
+                            && (int) ($prev['id'] ?? 0) < (int) ($row['id'] ?? $student_id)
+                            && ((int) ($prev['is_current'] ?? 1) === 0 || (int) ($prev['session_id'] ?? 0) !== (int) ($row['session_id'] ?? 0))
+                        ) {
+                            $is_old = true;
+                            break;
+                        }
+                    }
+                } catch (Throwable $e) {
+                    $is_old = false;
+                }
+            }
+        }
+        $row['_is_old'] = $is_old;
+        return $stu_cache[$ckey] = $row;
+    }
+}
+
+if (!function_exists('fc_is_old_student')) {
+    function fc_is_old_student(PDO $pdo, int $student_id): bool
+    {
+        if ($student_id <= 0) {
+            return false;
+        }
+        $stu = fc_student_profile($pdo, $student_id);
+        return !empty($stu['_is_old']);
+    }
+}
+
+if (!function_exists('fc_period_zero_label')) {
+    /**
+     * Dynamic UI label for Period 0:
+     *   - Old / Migrated Student => 'Session Fee'
+     *   - Brand-New Student      => 'Admission Fee'
+     */
+    function fc_period_zero_label(PDO $pdo, int $student_id): string
+    {
+        return ($student_id > 0 && fc_is_old_student($pdo, $student_id)) ? 'Session Fee' : 'Admission Fee';
+    }
+}
+
+if (!function_exists('fc_is_admission_fee_head')) {
+    /**
+     * True for initial Admission Fee heads (e.g. "001 Admission fee", "Admission Fees", "ভর্তি ফি"),
+     * excluding Re-admission / পুনঃভর্তি heads meant for existing students.
+     */
+    function fc_is_admission_fee_head(array $head): bool
+    {
+        $name = trim((string) ($head['ac_head'] ?? $head['name'] ?? ''));
+        if ($name === '') {
+            return false;
+        }
+        if (preg_match('/re[\s\-]*admission|পুনঃ?\s*ভর্তি/iu', $name)) {
+            return false;
+        }
+        return (bool) preg_match('/\badmission\b|ভর্তি\s*ফি|^ভর্তি$/iu', $name);
+    }
+}
+
+if (!function_exists('fc_is_session_fee_head')) {
+    /**
+     * True for Session Fee / Re-admission heads (e.g. "003 Session fee", "সেশন ফি", "পুনঃভর্তি ফি").
+     */
+    function fc_is_session_fee_head(array $head): bool
+    {
+        $name = trim((string) ($head['ac_head'] ?? $head['name'] ?? ''));
+        if ($name === '') {
+            return false;
+        }
+        return (bool) preg_match('/\bsession(\s*(fee|fees|charge))?\b|re[\s\-]*admission|সেশন\s*(ফি|চার্জ)?|পুনঃ?\s*ভর্তি/iu', $name);
+    }
+}
+
 if (!function_exists('sfc_pick_fee_setting')) {
     function sfc_pick_fee_setting(PDO $pdo, string $table, int $student_id, int $session_id, int $class_id): int
     {
         if (!in_array($table, ['finance_monthly_fee_settings', 'finance_admission_fee_settings'], true)) { return 0; }
-        static $stu_cache = [];
-        if (!array_key_exists($student_id, $stu_cache)) {
-            try {
-                $st = $pdo->prepare("SELECT shift_id, section_id, gender FROM students WHERE id = ?");
-                $st->execute([$student_id]);
-                $stu_cache[$student_id] = $st->fetch() ?: [];
-            } catch (PDOException $e) {
-                $stu_cache[$student_id] = [];
-            }
-        }
-        $stu = $stu_cache[$student_id];
+        $stu = fc_student_profile($pdo, $student_id);
         $shift = (int) ($stu['shift_id'] ?? 0);
         $section = (int) ($stu['section_id'] ?? 0);
         $gender = (string) ($stu['gender'] ?? '');
+        $is_old = !empty($stu['_is_old']);
 
         $q = $pdo->prepare("SELECT * FROM `$table` WHERE session_id = ? AND class_id = ? ORDER BY id ASC");
         $q->execute([$session_id, $class_id]);
         $rows = $q->fetchAll();
         if (!$rows) { return 0; }
 
-        $app_rank = ['All' => 2, 'ExceptDiscount' => 1, 'New' => 0];
+        $monthly_rank = ['All' => 2, 'ExceptDiscount' => 1, 'New' => 0];
+        $adm_rank_old = ['Existing' => 30, 'All' => 20, 'ExceptDiscount' => 10, 'New' => 1];
+        $adm_rank_new = ['New' => 30, 'All' => 20, 'ExceptDiscount' => 10];
+
         $best_id = 0; $best_score = -1;
         foreach ($rows as $r) {
             $r_shift = (int) ($r['shift_id'] ?? 0);
             $r_sec = (int) ($r['section_id'] ?? 0);
             $r_gender = (string) ($r['gender'] ?? '');
+            $r_app = (string) ($r['applicability'] ?? 'New');
             if (($r['status'] ?? 'Active') === 'Inactive') { continue; }
             if ($r_shift !== 0 && $r_shift !== $shift) { continue; }
             if ($r_sec !== 0 && $r_sec !== $section) { continue; }
             if ($r_gender !== '' && strcasecmp($r_gender, $gender) !== 0) { continue; }
-            $score = ($r_sec ? 400 : 0) + ($r_shift ? 200 : 0) + ($r_gender !== '' ? 100 : 0);
-            if ($table === 'finance_monthly_fee_settings') { $score += $app_rank[$r['applicability'] ?? 'New'] ?? 0; }
+
+            if ($table === 'finance_admission_fee_settings') {
+                if (!$is_old && $r_app === 'Existing') {
+                    continue;
+                }
+                $app_bonus = $is_old ? ($adm_rank_old[$r_app] ?? 5) : ($adm_rank_new[$r_app] ?? 5);
+                $score = ($r_sec ? 4000 : 0) + ($r_shift ? 2000 : 0) + ($r_gender !== '' ? 1000 : 0) + $app_bonus;
+            } else {
+                if (!$is_old && $r_app === 'Existing') {
+                    continue;
+                }
+                $score = ($r_sec ? 400 : 0) + ($r_shift ? 200 : 0) + ($r_gender !== '' ? 100 : 0) + ($monthly_rank[$r_app] ?? 0);
+            }
             if ($score > $best_score) { $best_score = $score; $best_id = (int) $r['id']; } // সমান হলে ছোট id-ই থাকে (id ASC)
         }
         return $best_id; // ম্যাচ না হলে 0 (নিষ্ক্রিয় বা ভিন্ন শ্রেণি/জেন্ডার সেটিং ফলব্যাক করা হবে না)
+    }
+}
+
+if (!function_exists('fc_resolve_period_zero_base_map')) {
+    /**
+     * Resolves Period 0 (Admission Fee for New students / Session Fee for Old migrated students)
+     * head->amount map:
+     *   1. Explicit per-student override in `finance_student_admission_fees` wins as-is.
+     *   2. Otherwise picks best class-level `finance_admission_fee_settings` row and enforces
+     *      New vs Old applicability:
+     *      - Old/Migrated student: never charged initial Admission Fee heads (keeps Session Fee &
+     *        other yearly heads; preserves any head already paid > 0).
+     *      - Brand-New student: never picks `Existing`-only settings, and when a single combined
+     *        class setting contains BOTH Admission Fee and Session Fee heads without a separate
+     *        `Existing` setting, excludes old-student Session Fee heads (unless already paid > 0).
+     */
+    function fc_resolve_period_zero_base_map(PDO $pdo, int $student_id, int $session_id, int $class_id, array $fee_heads = [], array $paid_map = []): array
+    {
+        $a = $pdo->prepare("SELECT ac_head_id, amount FROM finance_student_admission_fees WHERE student_id = ? AND session_id = ?");
+        $a->execute([$student_id, $session_id]);
+        $override_rows = $a->fetchAll();
+        if ($override_rows) {
+            $override_map = [];
+            foreach ($override_rows as $r) {
+                $override_map[(int) $r['ac_head_id']] = (float) $r['amount'];
+            }
+            return $override_map;
+        }
+
+        $stu = fc_student_profile($pdo, $student_id);
+        $shift = (int) ($stu['shift_id'] ?? 0);
+        $section = (int) ($stu['section_id'] ?? 0);
+        $gender = (string) ($stu['gender'] ?? '');
+        $is_old = !empty($stu['_is_old']);
+
+        $q = $pdo->prepare("SELECT * FROM `finance_admission_fee_settings` WHERE session_id = ? AND class_id = ? ORDER BY id ASC");
+        $q->execute([$session_id, $class_id]);
+        $settings = $q->fetchAll();
+        if (!$settings) {
+            return [];
+        }
+
+        $adm_rank_old = ['Existing' => 30, 'All' => 20, 'ExceptDiscount' => 10, 'New' => 1];
+        $adm_rank_new = ['New' => 30, 'All' => 20, 'ExceptDiscount' => 10];
+
+        $has_existing_setting = false;
+        $picked_row = null;
+        $best_score = -1;
+        foreach ($settings as $r) {
+            $r_shift = (int) ($r['shift_id'] ?? 0);
+            $r_sec = (int) ($r['section_id'] ?? 0);
+            $r_gender = (string) ($r['gender'] ?? '');
+            $r_app = (string) ($r['applicability'] ?? 'New');
+            if (($r['status'] ?? 'Active') === 'Inactive') { continue; }
+            if ($r_shift !== 0 && $r_shift !== $shift) { continue; }
+            if ($r_sec !== 0 && $r_sec !== $section) { continue; }
+            if ($r_gender !== '' && strcasecmp($r_gender, $gender) !== 0) { continue; }
+
+            if ($r_app === 'Existing') {
+                $has_existing_setting = true;
+            }
+            if (!$is_old && $r_app === 'Existing') {
+                continue;
+            }
+            $app_bonus = $is_old ? ($adm_rank_old[$r_app] ?? 5) : ($adm_rank_new[$r_app] ?? 5);
+            $score = ($r_sec ? 4000 : 0) + ($r_shift ? 2000 : 0) + ($r_gender !== '' ? 1000 : 0) + $app_bonus;
+            if ($score > $best_score) {
+                $best_score = $score;
+                $picked_row = $r;
+            }
+        }
+
+        if (!$picked_row) {
+            return [];
+        }
+
+        $ci = $pdo->prepare("SELECT ac_head_id, amount FROM finance_admission_fee_items WHERE setting_id = ?");
+        $ci->execute([(int) $picked_row['id']]);
+        $raw_map = [];
+        foreach ($ci->fetchAll() as $r) {
+            $amt = (float) $r['amount'];
+            if ($amt > 0) {
+                $raw_map[(int) $r['ac_head_id']] = $amt;
+            }
+        }
+        if (!$raw_map) {
+            return [];
+        }
+
+        $heads_by_id = [];
+        foreach ($fee_heads as $fh) {
+            if (isset($fh['id'])) {
+                $heads_by_id[(int) $fh['id']] = $fh;
+            }
+        }
+        $missing_hids = array_values(array_diff(array_keys($raw_map), array_keys($heads_by_id)));
+        if ($missing_hids) {
+            try {
+                $in_ph = implode(',', array_fill(0, count($missing_hids), '?'));
+                $hst = $pdo->prepare("SELECT id, ac_code, ac_head FROM finance_account_heads WHERE id IN ($in_ph)");
+                $hst->execute($missing_hids);
+                foreach ($hst->fetchAll(PDO::FETCH_ASSOC) as $hr) {
+                    $heads_by_id[(int) $hr['id']] = $hr;
+                }
+            } catch (Throwable $e) {
+                // ignore if head metadata unavailable in mock test
+            }
+        }
+
+        $picked_app = (string) ($picked_row['applicability'] ?? 'New');
+        $has_adm_head = false;
+        $has_ses_head = false;
+        $has_non_adm_head = false;
+        foreach ($raw_map as $hid => $_amt) {
+            $hd = $heads_by_id[$hid] ?? [];
+            if (fc_is_admission_fee_head($hd)) {
+                $has_adm_head = true;
+            } else {
+                $has_non_adm_head = true;
+            }
+            if (fc_is_session_fee_head($hd)) {
+                $has_ses_head = true;
+            }
+        }
+
+        $filtered = [];
+        foreach ($raw_map as $hid => $amt) {
+            $hd = $heads_by_id[$hid] ?? [];
+            $already_paid = ((float) ($paid_map[$hid] ?? 0)) > 0;
+            if (!$already_paid) {
+                if ($is_old) {
+                    // Old / Migrated students NEVER pay initial Admission Fee
+                    // (except the rare case of a dedicated 'Existing'-only setting that has no other head)
+                    if (fc_is_admission_fee_head($hd) && !($picked_app === 'Existing' && !$has_non_adm_head)) {
+                        continue;
+                    }
+                } else {
+                    // Brand-new students do NOT pay old-student Session Fee when both Admission Fee &
+                    // Session Fee were configured together in a single unsplit class setting
+                    if (!$has_existing_setting && $has_adm_head && $has_ses_head && fc_is_session_fee_head($hd)) {
+                        continue;
+                    }
+                }
+            }
+            $filtered[$hid] = $amt;
+        }
+        return $filtered;
     }
 }
 
@@ -382,22 +660,20 @@ if (!function_exists('sfc_resolve_period')) {
     function sfc_resolve_period(PDO $pdo, int $student_id, int $session_id, int $class_id, int $period, array $fee_heads): array
     {
         fc_ensure_late_fee_schema($pdo);
+        $period_type = $period === 0 ? 'Admission' : 'Monthly';
+        $paid_map = [];
+        $p = $pdo->prepare("SELECT ac_head_id, COALESCE(SUM(amount),0) AS paid_amt FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? AND status = 'Paid' GROUP BY ac_head_id");
+        $p->execute([$student_id, $session_id, $period_type, $period]);
+        $lump_paid = 0.0;
+        foreach ($p->fetchAll() as $r) {
+            if ($r['ac_head_id'] === null) { $lump_paid += (float) $r['paid_amt']; continue; }
+            $paid_map[(int) $r['ac_head_id']] = (float) $r['paid_amt'];
+        }
+
         $base_map = [];
         $csid = 0;
         if ($period === 0) {
-            $a = $pdo->prepare("SELECT ac_head_id, amount FROM finance_student_admission_fees WHERE student_id = ? AND session_id = ?");
-            $a->execute([$student_id, $session_id]);
-            $rows = $a->fetchAll();
-            if ($rows) {
-                foreach ($rows as $r) { $base_map[(int) $r['ac_head_id']] = (float) $r['amount']; }
-            } else {
-                $csid = sfc_pick_fee_setting($pdo, 'finance_admission_fee_settings', $student_id, $session_id, $class_id);
-                if ($csid) {
-                    $ci = $pdo->prepare("SELECT ac_head_id, amount FROM finance_admission_fee_items WHERE setting_id = ?");
-                    $ci->execute([$csid]);
-                    foreach ($ci->fetchAll() as $r) { $base_map[(int) $r['ac_head_id']] = (float) $r['amount']; }
-                }
-            }
+            $base_map = fc_resolve_period_zero_base_map($pdo, $student_id, $session_id, $class_id, $fee_heads, $paid_map);
         } else {
             $m = $pdo->prepare("SELECT ac_head_id, amount FROM finance_student_monthly_fees WHERE student_id = ? AND session_id = ? AND month = ?");
             $m->execute([$student_id, $session_id, $period]);
@@ -414,23 +690,12 @@ if (!function_exists('sfc_resolve_period')) {
             }
         }
 
-        // period = 0 (Admission)-এর জন্যও ওয়েভার এপ্লাই হবে — আগে এখানে "if ($period > 0)" গার্ড
-        // থাকায় Admission Fee-এর উপর ওয়েভার দেওয়া থাকলেও এই পেজে সেটা কখনো দেখাতো/এপ্লাই হতো না।
+        // period = 0 (Admission / Session Fee)-এর জন্যও ওয়েভার এপ্লাই হবে
         $waiver_map = [];
         $w = $pdo->prepare("SELECT ac_head_id, waiver_type, waiver_value FROM finance_student_waivers WHERE student_id = ? AND session_id = ? AND month = ? AND status = 'Active'");
         $w->execute([$student_id, $session_id, $period]);
         foreach ($w->fetchAll() as $r) {
             $waiver_map[(int) $r['ac_head_id']][] = ['type' => $r['waiver_type'], 'value' => (float) $r['waiver_value']];
-        }
-
-        $period_type = $period === 0 ? 'Admission' : 'Monthly';
-        $paid_map = [];
-        $p = $pdo->prepare("SELECT ac_head_id, COALESCE(SUM(amount),0) AS paid_amt FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND period_type = ? AND month = ? AND status = 'Paid' GROUP BY ac_head_id");
-        $p->execute([$student_id, $session_id, $period_type, $period]);
-        $lump_paid = 0.0;
-        foreach ($p->fetchAll() as $r) {
-            if ($r['ac_head_id'] === null) { $lump_paid += (float) $r['paid_amt']; continue; }
-            $paid_map[(int) $r['ac_head_id']] = (float) $r['paid_amt'];
         }
 
         $db_late_ids = fc_late_fee_head_ids($pdo);

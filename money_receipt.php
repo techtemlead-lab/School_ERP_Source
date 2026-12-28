@@ -17,6 +17,7 @@ require_once __DIR__ . '/config/db.php';                     // $pdo (tenant res
 require_once __DIR__ . '/config/branch_scope.php';            // branch_current_id()
 require_once __DIR__ . '/config/money_receipt_render.php';    // mr_render_copy() / mr_receipt_css() — admin/print_money_receipt.php এর সাথে শেয়ার্ড
 require_once __DIR__ . '/config/fee_collection_sms.php';      // fc_ensure_receipt_token_column()
+require_once __DIR__ . '/config/fees_period_resolver.php';    // fc_period_zero_label() — Old vs New student Period-0 লেবেল
 
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
@@ -63,6 +64,9 @@ $MONTHS = [
 $PERIODS = [0 => 'Admission'] + $MONTHS;
 
 $first = $rows[0] ?? null;
+if ($first) {
+    $PERIODS[0] = fc_period_zero_label($pdo, (int) $first['student_id']);
+}
 $total_amount = 0.0;
 foreach ($rows as $r) { $total_amount += (float) $r['amount']; }
 

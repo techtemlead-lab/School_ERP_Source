@@ -106,7 +106,7 @@ $MONTHS = [
     1 => 'January', 2 => 'February', 3 => 'March', 4 => 'April', 5 => 'May', 6 => 'June',
     7 => 'July', 8 => 'August', 9 => 'September', 10 => 'October', 11 => 'November', 12 => 'December',
 ];
-$PERIODS = [0 => 'Admission'] + $MONTHS;
+$PERIODS = [0 => 'Admission Fee'] + $MONTHS;
 
 $current_session = $pdo->query("SELECT * FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
 $current_session_id = $current_session ? (int) $current_session['id'] : 0;
@@ -176,6 +176,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_collection'])) {
         }
         $class_id = (int) $sfc_stu['class_id'];
         $stu_branch_id = isset($sfc_stu['branch_id']) && $sfc_stu['branch_id'] !== null ? (int) $sfc_stu['branch_id'] : null;
+        $PERIODS[0] = fc_period_zero_label($pdo, $student_id);
 
         $ins = $pdo->prepare(
             "INSERT INTO finance_fee_collections (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, folio_no, receipt_token, collected_by, status)
@@ -306,7 +307,8 @@ $do_search  = isset($_GET['do_search']);
 
 $students = [];
 if ($session_id) {
-    $sql = "SELECT id, student_id, roll_no, name_en FROM students WHERE session_id = ? AND status = 'Active'";
+    $is_old_expr = fc_student_type_sql_expr('students');
+    $sql = "SELECT id, student_id, roll_no, name_en, {$is_old_expr} AS is_old FROM students WHERE session_id = ? AND status = 'Active'";
     $params = [$session_id];
     if ($class_id) { $sql .= " AND class_id = ?"; $params[] = $class_id; }
     $ffc_where = []; $ffc_params = [];
@@ -323,6 +325,9 @@ if ($student_id) {
     $stmt = $pdo->prepare("SELECT * FROM students WHERE id = ?");
     $stmt->execute([$student_id]);
     $student = $stmt->fetch() ?: null;
+}
+if ($student) {
+    $PERIODS[0] = fc_period_zero_label($pdo, (int) $student['id']);
 }
 
 // একাধিক Period সিলেক্ট করা থাকলে প্রতিটার items আলাদা করে রিসলভ করে "period" key সহ একসাথে জমা করা হয়
@@ -390,8 +395,8 @@ if ($student && $periods) {
                         <div class="col-sm-7 position-relative">
                             <select name="student_id" id="sfcStudentSelect" class="form-select d-none">
                                 <option value="">Select Student</option>
-                                <?php foreach ($students as $s): ?>
-                                    <option value="<?php echo (int) $s['id']; ?>" <?php echo $student_id === (int) $s['id'] ? 'selected' : ''; ?>>
+                                <?php foreach ($students as $s): $s_p0_lbl = !empty($s['is_old']) ? 'Session Fee' : 'Admission Fee'; ?>
+                                    <option value="<?php echo (int) $s['id']; ?>" data-p0-label="<?php echo sfcv($s_p0_lbl); ?>" <?php echo $student_id === (int) $s['id'] ? 'selected' : ''; ?>>
                                         <?php echo sfcv($s['student_id'] . ' - ' . $s['name_en'] . ' - ' . $s['roll_no']); ?>
                                     </option>
                                 <?php endforeach; ?>
@@ -421,7 +426,7 @@ if ($student && $periods) {
                                             <button type="button" class="btn btn-sm fw-bold text-white sfc-period-btn" data-period="<?php echo $p_num; ?>"
                                                 style="width:44px; background-color:<?php echo $is_sel ? '#1e3a8a' : '#e74c3c'; ?>;"
                                                 onclick="sfcTogglePeriod(<?php echo $p_num; ?>, this)"><?php echo $is_sel ? 'Yes' : 'No'; ?></button>
-                                            <span class="ms-2"><?php echo sfcv($p_name); ?></span>
+                                            <span class="ms-2"<?php echo $p_num === 0 ? ' id="sfcPeriodZeroLabel"' : ''; ?>><?php echo sfcv($p_name); ?></span>
                                         </div>
                                     </div>
                                 <?php endforeach; ?>
@@ -731,6 +736,13 @@ try { $sfc_inst_name = (string) ($pdo->query("SELECT institute_name FROM institu
     var sfcCache = {}; // "studentId|sessionId" => { data, promise }
     var SFC_PERIOD_NAMES = <?php echo json_encode($PERIODS, JSON_UNESCAPED_UNICODE); ?>;
 
+    function sfcUpdatePeriodZeroLabel(lbl) {
+        var nextLbl = lbl || 'Admission Fee';
+        SFC_PERIOD_NAMES[0] = nextLbl;
+        var el = document.getElementById('sfcPeriodZeroLabel');
+        if (el) { el.textContent = nextLbl; }
+    }
+
     function sfcEsc(s) {
         return String(s === null || s === undefined ? '' : s)
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -754,6 +766,12 @@ try { $sfc_inst_name = (string) ($pdo->query("SELECT institute_name FROM institu
             .then(function (r) { return r.json(); })
             .then(function (d) {
                 if (!d.success || !d.by_period) { throw new Error(d.message || 'Dues আনা যায়নি।'); }
+                if (d.p0_label) {
+                    var cur = sfcCurrentIds();
+                    if (String(cur.studentId) === String(studentId)) {
+                        sfcUpdatePeriodZeroLabel(d.p0_label);
+                    }
+                }
                 entry.data = d;
                 return d;
             })
@@ -764,6 +782,7 @@ try { $sfc_inst_name = (string) ($pdo->query("SELECT institute_name FROM institu
 
     // ক্যাশ করা ডাটা থেকে বেছে নেওয়া Period-গুলোর টেবিল বানানো (সার্ভার ছাড়াই)
     function sfcBuildFromCache(data, periodsArr) {
+        if (data && data.p0_label) { sfcUpdatePeriodZeroLabel(data.p0_label); }
         var nums = periodsArr.map(Number).sort(function (a, b) { return a - b; });
         var rows = [], t = { dues: 0, waived: 0, paid: 0, payable: 0 };
         nums.forEach(function (p) {
@@ -957,6 +976,7 @@ try { $sfc_inst_name = (string) ($pdo->query("SELECT institute_name FROM institu
         if (searchInput) { searchInput.value = ''; searchInput.placeholder = 'Student লোড হচ্ছে...'; }
         var hidden = document.getElementById('sfcStudentSelect');
         if (hidden) { hidden.value = ''; }
+        sfcUpdatePeriodZeroLabel('Admission Fee');
         sfcLoadDuesPreview();
 
         var reqId = ++sfcStudentsReq;
@@ -1074,6 +1094,7 @@ try { $sfc_inst_name = (string) ($pdo->query("SELECT institute_name FROM institu
             return [
                 'id' => (int) $s['id'],
                 'label' => $s['student_id'] . ' - ' . $s['name_en'] . ' - ' . $s['roll_no'],
+                'p0_label' => !empty($s['is_old']) ? 'Session Fee' : 'Admission Fee',
             ];
         }, $students), JSON_UNESCAPED_UNICODE); ?>;
 
@@ -1088,11 +1109,16 @@ try { $sfc_inst_name = (string) ($pdo->query("SELECT institute_name FROM institu
             hiddenSelect.innerHTML = '';
             var first = document.createElement('option'); first.value = ''; first.textContent = 'Select Student'; hiddenSelect.appendChild(first);
             list.forEach(function (s) {
-                var o = document.createElement('option'); o.value = s.id; o.textContent = s.label; hiddenSelect.appendChild(o);
+                var o = document.createElement('option');
+                o.value = s.id;
+                o.textContent = s.label;
+                if (s.p0_label) { o.setAttribute('data-p0-label', s.p0_label); }
+                hiddenSelect.appendChild(o);
             });
             hiddenSelect.value = '';
             searchInput.value = '';
             suggestBox.style.display = 'none';
+            sfcUpdatePeriodZeroLabel('Admission Fee');
         };
 
         function renderSuggestions(list) {
@@ -1111,6 +1137,7 @@ try { $sfc_inst_name = (string) ($pdo->query("SELECT institute_name FROM institu
                     hiddenSelect.value = s.id;
                     searchInput.value = s.label;
                     suggestBox.style.display = 'none';
+                    sfcUpdatePeriodZeroLabel(s.p0_label || 'Admission Fee');
                     // Student বদলালে ডানপাশের Dues Summary সাথে সাথেই আপডেট হবে
                     // (পেজ রিলোড ছাড়াই — মাস সিলেক্ট করা থাকলে সেগুলোও থেকে যাবে)
                     sfcLoadDuesPreview();
@@ -1131,6 +1158,7 @@ try { $sfc_inst_name = (string) ($pdo->query("SELECT institute_name FROM institu
 
         searchInput.addEventListener('input', function () {
             hiddenSelect.value = ''; // টাইপ করা শুরু করলে আগের সিলেকশন ক্লিয়ার
+            sfcUpdatePeriodZeroLabel('Admission Fee');
             showList();
         });
         searchInput.addEventListener('focus', showList);

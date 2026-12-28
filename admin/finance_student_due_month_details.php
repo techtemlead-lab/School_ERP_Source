@@ -13,7 +13,7 @@ $MONTHS = dr_months();
 $student_id = (int) ($_GET['student_id'] ?? 0);
 $session_id = (int) ($_GET['session_id'] ?? 0);
 $month      = (int) ($_GET['month'] ?? 0);
-$month_label = $month === 0 ? 'Admission' : ($MONTHS[$month] ?? '—');
+$month_label = $month === 0 ? fc_period_zero_label($pdo, $student_id) : ($MONTHS[$month] ?? '—');
 
 $stmt = $pdo->prepare(
     "SELECT s.*, c.class_name, sh.shift_name, sec.section_name

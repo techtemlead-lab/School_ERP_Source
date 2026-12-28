@@ -44,7 +44,7 @@ if ($student && $session_id > 0) {
     $adm_items = dr_resolve_period($pdo, $student_id, $session_id, $class_id, 0, $fee_heads);
     $adm_due = array_sum(array_column($adm_items, 'dues'));
     if ($adm_due > 0) {
-        $rows[] = ['period' => 0, 'label' => 'Admission', 'due' => $adm_due];
+        $rows[] = ['period' => 0, 'label' => fc_period_zero_label($pdo, $student_id), 'due' => $adm_due];
         $grand_total += $adm_due;
     }
 

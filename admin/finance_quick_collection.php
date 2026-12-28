@@ -147,108 +147,16 @@ $current_session_id = $current_session ? (int) $current_session['id'] : 0;
 function qc_resolve_payables(PDO $pdo, int $student_id, int $session_id, int $class_id, array $fee_heads, array $MONTHS): array
 {
     fc_ensure_late_fee_schema($pdo);
-    $admission_saved = [];
-    $monthly_saved   = [];
-    $monthly_setting_id = 0;
-
-    $a = $pdo->prepare("SELECT ac_head_id, amount FROM finance_student_admission_fees WHERE student_id = ? AND session_id = ?");
-    $a->execute([$student_id, $session_id]);
-    $arows = $a->fetchAll();
-    if ($arows) {
-        foreach ($arows as $r) { $admission_saved[(int) $r['ac_head_id']] = (float) $r['amount']; }
-    } else {
-        $csid = sfc_pick_fee_setting($pdo, 'finance_admission_fee_settings', $student_id, $session_id, $class_id);
-        if ($csid) {
-            $ci = $pdo->prepare("SELECT ac_head_id, amount FROM finance_admission_fee_items WHERE setting_id = ?");
-            $ci->execute([$csid]);
-            foreach ($ci->fetchAll() as $r) { $admission_saved[(int) $r['ac_head_id']] = (float) $r['amount']; }
-        }
-    }
-
-    $m = $pdo->prepare("SELECT month, ac_head_id, amount FROM finance_student_monthly_fees WHERE student_id = ? AND session_id = ?");
-    $m->execute([$student_id, $session_id]);
-    $mrows = $m->fetchAll();
-    if ($mrows) {
-        foreach ($mrows as $r) { $monthly_saved[(int) $r['month']][(int) $r['ac_head_id']] = (float) $r['amount']; }
-    } else {
-        $monthly_setting_id = sfc_pick_fee_setting($pdo, 'finance_monthly_fee_settings', $student_id, $session_id, $class_id);
-        if ($monthly_setting_id) {
-            $ci = $pdo->prepare("SELECT month, ac_head_id, amount FROM finance_monthly_fee_items WHERE setting_id = ?");
-            $ci->execute([$monthly_setting_id]);
-            foreach ($ci->fetchAll() as $r) { $monthly_saved[(int) $r['month']][(int) $r['ac_head_id']] = (float) $r['amount']; }
-        }
-    }
-
-    // Active waiver ম্যাপ [month][ac_head_id] => ['type'=>..,'value'=>..]
-    $waiver_map = [];
-    $w = $pdo->prepare("SELECT month, ac_head_id, waiver_type, waiver_value FROM finance_student_waivers WHERE student_id = ? AND session_id = ? AND status = 'Active'");
-    $w->execute([$student_id, $session_id]);
-    foreach ($w->fetchAll() as $r) {
-        $waiver_map[(int) $r['month']][(int) $r['ac_head_id']] = ['type' => $r['waiver_type'], 'value' => (float) $r['waiver_value']];
-    }
-
-    // ইতিমধ্যে পরিশোধিত টাকা (Late Fee নীতিতে core_dues এবং ঐতিহাসিক রসিদ যাচাইয়ের জন্য দরকার)
-    $paid_map = [];
-    $lump_map = [];
-    $pc = $pdo->prepare("SELECT period_type, month, ac_head_id, COALESCE(SUM(amount),0) AS paid_amt FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND status = 'Paid' GROUP BY period_type, month, ac_head_id");
-    $pc->execute([$student_id, $session_id]);
-    foreach ($pc->fetchAll() as $r) {
-        $pm = (int) $r['month'];
-        if ($r['ac_head_id'] === null) {
-            $lump_map[$pm] = ($lump_map[$pm] ?? 0.0) + (float) $r['paid_amt'];
-            continue;
-        }
-        $paid_map[$pm][(int) $r['ac_head_id']] = ($paid_map[$pm][(int) $r['ac_head_id']] ?? 0.0) + (float) $r['paid_amt'];
-    }
-
-    $db_late_ids = fc_late_fee_head_ids($pdo);
-    $periods = [0 => 'Admission'] + $MONTHS;
-    $breakdown = []; // [period] => [ [ac_head_id, name, base, waiver, net, is_late_fee], ... ]
-    $payable   = [];  // [period] => net total
+    $periods = [0 => fc_period_zero_label($pdo, $student_id)] + $MONTHS;
+    $breakdown = [];
+    $payable   = [];
 
     foreach ($periods as $p => $label) {
-        $heads_amt = $p === 0 ? $admission_saved : ($monthly_saved[$p] ?? []);
-        $items = [];
-        foreach ($fee_heads as $fh) {
-            $hid = (int) $fh['id'];
-            if (!isset($heads_amt[$hid]) || $heads_amt[$hid] <= 0) { continue; }
-            $base = $heads_amt[$hid];
-            $wv = 0.0;
-            // p=0 (Admission)-কে বাদ দেওয়া হতো আগে — ফলে Admission Fee-এর উপর waiver
-            // দেওয়া থাকলেও Quick Collection-এ সেটা কখনো এপ্লাই হতো না
-            if (isset($waiver_map[$p][$hid])) {
-                $wv = $waiver_map[$p][$hid]['type'] === 'Percentage'
-                    ? round($base * $waiver_map[$p][$hid]['value'] / 100, 2)
-                    : $waiver_map[$p][$hid]['value'];
-                $wv = min(round($wv, 2), $base);
-            }
-            $net = round($base - $wv, 2);
-            $hd_paid = $paid_map[$p][$hid] ?? 0.0;
-            $hd_dues = max(0, round($net - $hd_paid, 2));
-            $is_late = (fc_is_late_fee_head($fh) || isset($db_late_ids[$hid])) ? 1 : 0;
-            $items[] = [
-                'ac_head_id'  => $hid,
-                'name'        => trim($fh['ac_code'] . ' ' . $fh['ac_head']),
-                'base'        => $base,
-                'waived'      => $wv,
-                'paid'        => $hd_paid,
-                'payable'     => $net,
-                'dues'        => $hd_dues,
-                'is_late_fee' => $is_late,
-            ];
-        }
-
-        if (!empty($lump_map[$p])) {
-            fc_distribute_lump_paid($items, (float) $lump_map[$p]);
-        }
-
-        if ($p >= 1 && $p <= 12) {
-            $items = fc_apply_late_fee_policy($pdo, $session_id, $class_id, (int) $p, $items, null, $monthly_setting_id ?: null);
-        }
-
+        $items = sfc_resolve_period($pdo, $student_id, $session_id, $class_id, (int) $p, $fee_heads);
         $total = 0.0;
         $rows = [];
         foreach ($items as $it) {
+            if ((int) ($it['ac_head_id'] ?? 0) <= 0) { continue; }
             $net_amt = round((float) $it['payable'], 2);
             $rows[] = [
                 'ac_head_id'  => (int) $it['ac_head_id'],
@@ -412,7 +320,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['collect_payment'])) {
     }
 
     $qc_stu_lbl = $qc_stu['student_id'] . ' - ' . $qc_stu['name_en'];
-    $qc_period_lbl = $period === 0 ? 'Admission' : ($MONTHS[$period] ?? $period);
+    $qc_period_lbl = $period === 0 ? fc_period_zero_label($pdo, $student_id) : ($MONTHS[$period] ?? $period);
     $qc_log_parts = [];
     if ($due > 0) { $qc_log_parts[] = 'কালেক্ট ৳' . qc_money($due); }
     if ($waive_amount > 0) { $qc_log_parts[] = 'Waiver ৳' . qc_money($waive_amount); }
@@ -493,6 +401,9 @@ $due = [];
 $total_payable = 0.0;
 $total_paid = 0.0;
 $total_dues = 0.0;
+
+$qc_p0_label = $student ? fc_period_zero_label($pdo, (int) $student['id']) : 'Admission Fee';
+$QC_PERIODS = [0 => $qc_p0_label] + $MONTHS;
 
 if ($student) {
     [$payable, $breakdown] = qc_resolve_payables($pdo, (int) $student['id'], $session_id, $class_id, $fee_heads, $MONTHS);
@@ -636,14 +547,14 @@ if ($student) {
             <table class="table table-bordered text-center align-middle mb-0" style="min-width:1100px;">
                 <thead class="table-light">
                     <tr>
-                        <?php foreach ([0 => 'Admission'] + $MONTHS as $p => $label): ?>
+                        <?php foreach ($QC_PERIODS as $p => $label): ?>
                             <th class="text-primary"><?php echo qcv($label); ?></th>
                         <?php endforeach; ?>
                     </tr>
                 </thead>
                 <tbody>
                     <tr>
-                        <?php foreach ([0 => 'Admission'] + $MONTHS as $p => $label): ?>
+                        <?php foreach ($QC_PERIODS as $p => $label): ?>
                             <td>
                                 <?php if (($due[$p] ?? 0) <= 0): ?>
                                     <i class="fa-solid fa-check text-success"></i>
@@ -654,14 +565,14 @@ if ($student) {
                         <?php endforeach; ?>
                     </tr>
                     <tr>
-                        <?php foreach ([0 => 'Admission'] + $MONTHS as $p => $label): ?>
+                        <?php foreach ($QC_PERIODS as $p => $label): ?>
                             <td class="fw-bold <?php echo ($due[$p] ?? 0) > 0 ? 'text-danger' : 'text-success'; ?>">
                                 <?php echo qc_money($due[$p] ?? 0); ?>
                             </td>
                         <?php endforeach; ?>
                     </tr>
                     <tr>
-                        <?php foreach ([0 => 'Admission'] + $MONTHS as $p => $label): ?>
+                        <?php foreach ($QC_PERIODS as $p => $label): ?>
                             <td>
                                 <?php if (($due[$p] ?? 0) > 0): ?>
                                     <button type="button" class="btn btn-sm btn-outline-secondary" title="View" data-bs-toggle="modal" data-bs-target="#qcViewModal<?php echo $p; ?>"><i class="fa-solid fa-eye"></i></button>
@@ -696,7 +607,7 @@ if ($student) {
         </div>
     </div>
 
-    <?php foreach ([0 => 'Admission'] + $MONTHS as $p => $label): if (($due[$p] ?? 0) <= 0) { continue; } ?>
+    <?php foreach ($QC_PERIODS as $p => $label): if (($due[$p] ?? 0) <= 0) { continue; } ?>
         <!-- View (Invoice Preview) Modal -->
         <div class="modal fade" id="qcViewModal<?php echo $p; ?>" tabindex="-1">
             <div class="modal-dialog">

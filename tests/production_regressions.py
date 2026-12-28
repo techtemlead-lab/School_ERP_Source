@@ -92,6 +92,45 @@ try:
  check(sa_s==200 and 'পেজটি লোড করতে সমস্যা হয়েছে।'.encode() not in sa_raw and b'Legacy Dump Student' in sa_raw,'student admission edit page renders legacy student cleanly')
  sa_s,sa_raw,_=school.get('/admin/index.php?page=student_admission&view=view&id='+str(legacy_stu_id))
  check(sa_s==200 and 'পেজটি লোড করতে সমস্যা হয়েছে।'.encode() not in sa_raw and b'Legacy Dump Student' in sa_raw,'student admission view profile renders legacy student cleanly')
+ # Verify New vs Old (Migrated) student Session Fee vs Admission Fee resolution and Current Student List filter
+ sf_fixture=json.loads(php(connect+"""
+  require_once 'admin/finance_due_report_common.php'; dr_ensure_tables($p);
+  require_once 'config/student_schema_helpers.php'; erp_student_admission_schema_ensure($p);
+  $p->exec("INSERT INTO academic_sessions (session_name, is_current_session) VALUES ('2026-SF', 0)");
+  $ses26 = (int)$p->lastInsertId();
+  $p->exec("INSERT INTO academic_sessions (session_name, is_current_session) VALUES ('2027-SF', 1)");
+  $ses27 = (int)$p->lastInsertId();
+  $p->exec("INSERT INTO academic_classes (class_name, rank, status) VALUES ('Nursery-SF', 2, 'Active')");
+  $clsNur = (int)$p->lastInsertId();
+  $p->exec("INSERT INTO academic_classes (class_name, rank, status) VALUES ('KG-SF', 3, 'Active')");
+  $clsKg = (int)$p->lastInsertId();
+  $p->exec("INSERT INTO finance_account_heads (ac_type, ac_category, parent_id, ac_code, ac_head, period_type, has_child, status) VALUES ('Academic', 'Receipts', 0, 'SF001', 'Admission fee', 'Yearly', 'No', 'Active')");
+  $hidAdm = (int)$p->lastInsertId();
+  $p->exec("INSERT INTO finance_account_heads (ac_type, ac_category, parent_id, ac_code, ac_head, period_type, has_child, status) VALUES ('Academic', 'Receipts', 0, 'SF003', 'Session fee', 'Yearly', 'No', 'Active')");
+  $hidSes = (int)$p->lastInsertId();
+  $p->exec("INSERT INTO finance_admission_fee_settings (session_id, class_id, applicability, status) VALUES ($ses27, $clsKg, 'New', 'Active')");
+  $setId = (int)$p->lastInsertId();
+  $p->exec("INSERT INTO finance_admission_fee_items (setting_id, ac_head_id, amount) VALUES ($setId, $hidAdm, 8500.00), ($setId, $hidSes, 3500.00)");
+  $p->exec("INSERT INTO students (student_id, session_id, class_id, roll_no, name_en, gender, father_name, mother_name, guardian_name, guardian_phone, status, is_current, branch_id) VALUES ('2602022', $ses26, $clsNur, '17', 'Md. Abdullah Al Mouin', 'Male', 'Md. Fozley Rabbi', 'Mst. Mitu Akter', 'Md. Fozley Rabbi', '01793710972', 'Inactive', 0, 1)");
+  $oldPrevId = (int)$p->lastInsertId();
+  $p->exec("INSERT INTO students (student_id, session_id, class_id, roll_no, name_en, gender, father_name, mother_name, guardian_name, guardian_phone, status, is_current, promoted_from_id, branch_id) VALUES ('2602022', $ses27, $clsKg, '17', 'Md. Abdullah Al Mouin', 'Male', 'Md. Fozley Rabbi', 'Mst. Mitu Akter', 'Md. Fozley Rabbi', '01793710972', 'Active', 1, $oldPrevId, 1)");
+  $oldCurId = (int)$p->lastInsertId();
+  $p->exec("INSERT INTO students (student_id, session_id, class_id, roll_no, name_en, gender, father_name, mother_name, guardian_name, guardian_phone, status, is_current, promoted_from_id, branch_id) VALUES ('2703001', $ses27, $clsKg, '1', 'Brand New KG Student', 'Female', 'New Father', 'New Mother', 'New Father', '01700000101', 'Active', 1, NULL, 1)");
+  $newCurId = (int)$p->lastInsertId();
+  echo json_encode(['ses27'=>$ses27, 'clsKg'=>$clsKg, 'oldId'=>$oldCurId, 'newId'=>$newCurId]);
+ """))
+ _,old_prev,_=school.get(f"/admin/ajax/fees_dues_preview_ajax.php?all=1&student_id={sf_fixture['oldId']}&session_id={sf_fixture['ses27']}")
+ old_json=json.loads(old_prev)
+ check(old_json.get('p0_label')=='Session Fee' and len(old_json['by_period']['0'])==1 and float(old_json['by_period']['0'][0]['dues'])==3500.0,'migrated old student sees Session Fee (3500.00) and NOT Admission Fee (8500.00)')
+ _,new_prev,_=school.get(f"/admin/ajax/fees_dues_preview_ajax.php?all=1&student_id={sf_fixture['newId']}&session_id={sf_fixture['ses27']}")
+ new_json=json.loads(new_prev)
+ check(new_json.get('p0_label')=='Admission Fee' and len(new_json['by_period']['0'])==1 and float(new_json['by_period']['0'][0]['dues'])==8500.0,'brand-new student sees Admission Fee (8500.00) and NOT old-student Session Fee')
+ _,ffc_old,_=school.get(f"/admin/index.php?page=finance_fees_collection&session_id={sf_fixture['ses27']}&class_id={sf_fixture['clsKg']}&student_id={sf_fixture['oldId']}&periods=0&do_search=1")
+ check(b'id="sfcPeriodZeroLabel">Session Fee<' in ffc_old and b'3,500.00' in ffc_old and b'8,500.00' not in ffc_old,'Student Fees Collection page shows Session Fee button and 3,500.00 payable for migrated old student')
+ _,stl_new,_=school.get(f"/admin/index.php?page=current_student_list&f_session={sf_fixture['ses27']}&f_class={sf_fixture['clsKg']}&f_stu_type=New")
+ _,stl_old,_=school.get(f"/admin/index.php?page=current_student_list&f_session={sf_fixture['ses27']}&f_class={sf_fixture['clsKg']}&f_stu_type=Old")
+ check(b'Brand New KG Student' in stl_new and b'Md. Abdullah Al Mouin' not in stl_new,'Current Student List f_stu_type=New shows only brand-new admitted active current students')
+ check(b'Md. Abdullah Al Mouin' in stl_old and b'Brand New KG Student' not in stl_old,'Current Student List f_stu_type=Old shows only migrated old active current students')
  # A device saved with "-- No Branch --" (branch_id NULL) is shared and must stay visible while a branch is selected
  school.get('/admin/index.php?page=device_settings',{'csrf_token':token(raw),'save_device':'1','id':'0','device_name':'CI Shared Device','connection_type':'local','ip_address':'10.0.0.9','port':'4370','status':'Active','branch_id':''})
  s,raw,h=school.get('/admin/index.php?page=device_settings')

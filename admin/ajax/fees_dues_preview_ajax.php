@@ -58,6 +58,8 @@ if (!$student) {
     exit();
 }
 
+$p0_label = fc_period_zero_label($pdo, (int) $student['id']);
+$PERIODS[0] = $p0_label;
 $fee_heads = $pdo->query("SELECT id, ac_code, ac_head FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll();
 
 if ($all) {
@@ -79,6 +81,8 @@ if ($all) {
     echo json_encode([
         'success'   => true,
         'all'       => true,
+        'p0_label'  => $p0_label,
+        'is_old'    => fc_is_old_student($pdo, (int) $student['id']),
         'by_period' => $by_period,
         'student'   => [
             'father'   => (string) ($student['father_name'] ?? ''),
@@ -110,8 +114,10 @@ foreach ($periods as $period) {
 }
 
 echo json_encode([
-    'success' => true,
-    'title'   => implode(', ', array_map(static fn($p) => $PERIODS[$p], $periods)),
+    'success'  => true,
+    'p0_label' => $p0_label,
+    'is_old'   => fc_is_old_student($pdo, (int) $student['id']),
+    'title'    => implode(', ', array_map(static fn($p) => $PERIODS[$p], $periods)),
     'rows'    => $rows,
     'totals'  => [
         'dues'    => number_format($t_dues, 2),
