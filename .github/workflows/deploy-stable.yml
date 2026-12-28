@@ -85,6 +85,7 @@ jobs:
       - name: Verify security, demo, onboarding, templates and exports
         run: |
           docker compose --env-file deployment/.env.local -f deployment/compose.local.yml exec -T main php tests/session_fee_and_student_type_spec.php
+          docker compose --env-file deployment/.env.local -f deployment/compose.local.yml exec -T main php tests/sms_gateway_and_user_sms_spec.php
           python3 -u tests/release_archive.py
           python3 -u tests/public_landing.py
           python3 -u tests/website_and_smart_selects.py
