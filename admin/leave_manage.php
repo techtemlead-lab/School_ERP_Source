@@ -20,47 +20,9 @@ $lm_msg = $_SESSION['lm_msg'] ?? '';
 $lm_err = $_SESSION['lm_err'] ?? '';
 unset($_SESSION['lm_msg'], $_SESSION['lm_err']);
 
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS leave_registers (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        branch_id INT NULL DEFAULT NULL,
-        employee_type_id INT NULL,
-        employee_id INT NOT NULL,
-        leave_type_id INT NULL,
-        from_date DATE NOT NULL,
-        to_date DATE NOT NULL,
-        total_days INT NOT NULL DEFAULT 0,
-        status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
-branch_ensure_column($pdo, 'leave_registers');
-$lm_lr_cols = $pdo->query("SHOW COLUMNS FROM leave_registers")->fetchAll(PDO::FETCH_COLUMN);
-foreach ([
-    'approval_status'    => "ENUM('Approved','Pending','Rejected') NOT NULL DEFAULT 'Approved'",
-    'reason'             => "TEXT NULL",
-    'applied_by_teacher' => "TINYINT(1) NOT NULL DEFAULT 0",
-    'reviewed_by'        => "VARCHAR(100) NULL",
-    'reviewed_at'        => "DATETIME NULL",
-] as $col => $def) {
-    if (!in_array($col, $lm_lr_cols, true)) {
-        try { $pdo->exec("ALTER TABLE leave_registers ADD COLUMN `$col` $def"); } catch (Throwable $e) {}
-    }
-}
-
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS leave_types (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        employee_type_id INT NULL,
-        title VARCHAR(150) NOT NULL,
-        short_title VARCHAR(30) NOT NULL,
-        leave_days INT NOT NULL DEFAULT 0,
-        status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
+require_once __DIR__ . '/../config/leave_application_helpers.php';
+la_ensure_schema($pdo);
+la_ensure_default_leave_types($pdo);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
@@ -115,36 +77,223 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (isset($_POST['approve_leave']) || isset($_POST['reject_leave'])) {
+        $id = (int) ($_POST['id'] ?? 0);
+        $return_to_review = !empty($_POST['return_to_review']);
         if (!$lm_can_edit) {
             $_SESSION['lm_err'] = 'আপনার Leave Approve/Reject করার অনুমতি নেই।';
         } else {
-            $id = (int) ($_POST['id'] ?? 0);
-            $is_approve = isset($_POST['approve_leave']);
+            $is_approve   = isset($_POST['approve_leave']);
             $new_approval = $is_approve ? 'Approved' : 'Rejected';
             $new_status   = $is_approve ? 'Active' : 'Inactive';
-            $reviewer     = $_SESSION['admin_user'] ?? 'Admin';
+            $reviewer     = (string) ($_SESSION['admin_user'] ?? 'Admin');
             [$bf_sql, $bf_p] = branch_sql_and('lr.branch_id');
             $chk_st = $pdo->prepare(
-                "SELECT lr.id, e.name AS employee_name, lr.from_date, lr.to_date FROM leave_registers lr LEFT JOIN employees e ON e.id = lr.employee_id WHERE lr.id = ?{$bf_sql}"
+                "SELECT lr.*, e.name AS employee_name, lt.title AS leave_type_title, lt.short_title
+                 FROM leave_registers lr
+                 LEFT JOIN employees e ON e.id = lr.employee_id
+                 LEFT JOIN leave_types lt ON lt.id = lr.leave_type_id
+                 WHERE lr.id = ?{$bf_sql}"
             );
             $chk_st->execute(array_merge([$id], $bf_p));
-            $chk_row = $chk_st->fetch();
+            $chk_row = $chk_st->fetch(PDO::FETCH_ASSOC);
             if (!$chk_row) {
                 $_SESSION['lm_err'] = 'Leave Entry আপনার Branch-এ পাওয়া যায়নি।';
             } else {
+                $sanc_from = trim((string) ($_POST['sanction_from_date'] ?? ''));
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $sanc_from)) {
+                    $sanc_from = (string) $chk_row['from_date'];
+                }
+                $sanc_to = trim((string) ($_POST['sanction_to_date'] ?? ''));
+                if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $sanc_to) || strtotime($sanc_to) < strtotime($sanc_from)) {
+                    $sanc_to = (strtotime((string) $chk_row['to_date']) >= strtotime($sanc_from)) ? (string) $chk_row['to_date'] : $sanc_from;
+                }
+                $sanc_days = (int) ((strtotime($sanc_to) - strtotime($sanc_from)) / 86400) + 1;
+
+                $cat_box = trim((string) ($chk_row['leave_category_box'] ?? '')) ?: la_infer_category_box((string) ($chk_row['leave_type_title'] ?? ''), (string) ($chk_row['short_title'] ?? ''));
+                $default_sanc_map = [
+                    'নৈমিত্তিক'   => 'নৈমিত্তিক ছুটি',
+                    'অর্জিত'      => 'অর্জিতছুটি',
+                    'চিকিৎসা'     => 'চিকিৎসা প্রত্যয়নপত্র বলে ছুটি',
+                    'মাতৃত্বজনিত' => 'মাতৃত্বজনিত ছুটি',
+                ];
+                $sanc_lbl = trim((string) ($_POST['sanction_leave_label'] ?? ''));
+                if ($sanc_lbl === '') {
+                    $sanc_lbl = $default_sanc_map[$cat_box] ?? ($cat_box . ' ছুটি');
+                }
+                $sanc_pay = trim((string) ($_POST['sanction_pay_type'] ?? ''));
+                if (!in_array($sanc_pay, ['পূর্ণ বেতন', 'অর্ধ বেতনে', 'বিনা বেতনে'], true)) {
+                    $sanc_pay = (($chk_row['pay_category_box'] ?? '') === 'অবৈতনিক' || $cat_box === 'অবৈতনিক') ? 'বিনা বেতনে' : 'পূর্ণ বেতন';
+                }
+                $review_note = trim((string) ($_POST['admin_review_note'] ?? ''));
+
                 [$bf_u, $bf_up] = branch_sql_and('branch_id');
-                $pdo->prepare("UPDATE leave_registers SET approval_status = ?, status = ?, reviewed_by = ?, reviewed_at = NOW() WHERE id = ?{$bf_u}")
-                    ->execute(array_merge([$new_approval, $new_status, $reviewer, $id], $bf_up));
-                sec_log_activity($pdo, 'Leave', 'Update', "Leave {$new_approval} করা হয়েছে: " . ($chk_row['employee_name'] ?? "#$id") . " (" . ($chk_row['from_date'] ?? '') . " - " . ($chk_row['to_date'] ?? '') . ")");
-                $_SESSION['lm_msg'] = "Leave Application {$new_approval} করা হয়েছে।";
+                if ($is_approve) {
+                    $pdo->prepare(
+                        "UPDATE leave_registers
+                         SET approval_status = 'Approved', status = 'Active',
+                             from_date = ?, to_date = ?, total_days = ?,
+                             sanction_from_date = ?, sanction_to_date = ?,
+                             sanction_leave_label = ?, sanction_pay_type = ?,
+                             admin_review_note = ?, reviewed_by = ?, reviewed_at = NOW()
+                         WHERE id = ?{$bf_u}"
+                    )->execute(array_merge([
+                        $sanc_from, $sanc_to, $sanc_days,
+                        $sanc_from, $sanc_to,
+                        mb_substr($sanc_lbl, 0, 120),
+                        mb_substr($sanc_pay, 0, 60),
+                        $review_note !== '' ? mb_substr($review_note, 0, 255) : null,
+                        $reviewer,
+                        $id,
+                    ], $bf_up));
+                } else {
+                    $pdo->prepare(
+                        "UPDATE leave_registers
+                         SET approval_status = 'Rejected', status = 'Inactive',
+                             admin_review_note = ?, reviewed_by = ?, reviewed_at = NOW()
+                         WHERE id = ?{$bf_u}"
+                    )->execute(array_merge([
+                        $review_note !== '' ? mb_substr($review_note, 0, 255) : null,
+                        $reviewer,
+                        $id,
+                    ], $bf_up));
+                }
+                sec_log_activity($pdo, 'Leave', 'Update', "Leave {$new_approval} করা হয়েছে: " . ($chk_row['employee_name'] ?? "#$id") . " ({$sanc_from} - {$sanc_to})");
+                $_SESSION['lm_msg'] = $is_approve
+                    ? "ছুটির আবেদন সফলভাবে মঞ্জুর (Approved) করা হয়েছে।"
+                    : "ছুটির আবেদন নামঞ্জুর (Rejected) করা হয়েছে (ছুটি কার্যকর হবে না)।";
             }
         }
-        header('Location: index.php?page=leave_manage');
+        $redir = $return_to_review && $id > 0
+            ? ('index.php?page=leave_manage&view=review&id=' . $id)
+            : 'index.php?page=leave_manage';
+        header('Location: ' . $redir);
         exit();
     }
 }
 
 function lmv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+
+// =========================================================================
+// REVIEW & PRINT OFFICIAL BANGLA LEAVE APPLICATION ("ছুটির জন্য আবেদন পত্র")
+// =========================================================================
+if (($_GET['view'] ?? '') === 'review') {
+    $rev_id = (int) ($_GET['id'] ?? 0);
+    [$bf_sql, $bf_p] = branch_sql_and('lr.branch_id');
+    $rev_st = $pdo->prepare(
+        "SELECT lr.*, et.name AS employee_type_name, e.name AS employee_name,
+                e.employee_id AS employee_code, dg.title AS designation_title,
+                lt.title AS leave_type_title, lt.short_title
+         FROM leave_registers lr
+         LEFT JOIN employee_types et ON et.id = lr.employee_type_id
+         LEFT JOIN employees e ON e.id = lr.employee_id
+         LEFT JOIN designations dg ON dg.id = e.designation_id
+         LEFT JOIN leave_types lt ON lt.id = lr.leave_type_id
+         WHERE lr.id = ?{$bf_sql}
+         LIMIT 1"
+    );
+    $rev_st->execute(array_merge([$rev_id], $bf_p));
+    $rev_row = $rev_st->fetch(PDO::FETCH_ASSOC);
+
+    if (!$rev_row) {
+        echo '<div class="card-custom"><div class="alert alert-danger mb-2">ছুটির আবেদন খুঁজে পাওয়া যায়নি।</div>'
+            . '<a href="index.php?page=leave_manage" class="btn btn-sm btn-secondary">তালিকায় ফিরে যান</a></div>';
+        return;
+    }
+
+    $school_hdr = la_resolve_school_header($pdo, '../');
+    $ap_st = (string) ($rev_row['approval_status'] ?? 'Approved');
+    $ap_cls = $ap_st === 'Approved' ? 'bg-success' : ($ap_st === 'Rejected' ? 'bg-danger' : 'bg-warning text-dark');
+    $ap_lbl = $ap_st === 'Approved' ? 'মঞ্জুরকৃত (Approved)' : ($ap_st === 'Rejected' ? 'নামঞ্জুর (Rejected)' : 'রিভিউয়ের অপেক্ষায় (Pending)');
+
+    $cat_box = trim((string) ($rev_row['leave_category_box'] ?? '')) ?: la_infer_category_box((string) ($rev_row['leave_type_title'] ?? ''), (string) ($rev_row['short_title'] ?? ''));
+    $sanc_map = [
+        'নৈমিত্তিক'   => 'নৈমিত্তিক ছুটি',
+        'অর্জিত'      => 'অর্জিতছুটি',
+        'চিকিৎসা'     => 'চিকিৎসা প্রত্যয়নপত্র বলে ছুটি',
+        'মাতৃত্বজনিত' => 'মাতৃত্বজনিত ছুটি',
+    ];
+    $cur_sanc_lbl = trim((string) ($rev_row['sanction_leave_label'] ?? '')) ?: ($sanc_map[$cat_box] ?? 'নৈমিত্তিক ছুটি');
+    $cur_sanc_pay = trim((string) ($rev_row['sanction_pay_type'] ?? '')) ?: ((($rev_row['pay_category_box'] ?? '') === 'অবৈতনিক' || $cat_box === 'অবৈতনিক') ? 'বিনা বেতনে' : 'পূর্ণ বেতন');
+    $cur_sanc_from = !empty($rev_row['sanction_from_date']) ? (string) $rev_row['sanction_from_date'] : (string) $rev_row['from_date'];
+    $cur_sanc_to   = !empty($rev_row['sanction_to_date']) ? (string) $rev_row['sanction_to_date'] : (string) $rev_row['to_date'];
+
+    echo '<style>' . la_official_form_css(true) . '</style>';
+    ?>
+    <div class="no-print card-custom mb-3 py-2 px-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div class="d-flex align-items-center gap-2">
+            <a href="index.php?page=leave_manage" class="btn btn-sm btn-outline-secondary fw-bold">
+                <i class="fa-solid fa-arrow-left me-1"></i> ছুটির রেজিস্টারে ফিরে যান
+            </a>
+            <span class="badge <?php echo $ap_cls; ?> px-2 py-1"><?php echo lmv($ap_lbl); ?></span>
+        </div>
+        <button type="button" class="btn btn-sm btn-primary fw-bold px-3" onclick="window.print()">
+            <i class="fa-solid fa-print me-1"></i> আবেদনপত্র প্রিন্ট করুন
+        </button>
+    </div>
+
+    <?php if ($lm_msg): ?><div class="no-print alert alert-success py-2"><?php echo lmv($lm_msg); ?></div><?php endif; ?>
+    <?php if ($lm_err): ?><div class="no-print alert alert-danger py-2"><?php echo lmv($lm_err); ?></div><?php endif; ?>
+
+    <?php if ($lm_can_edit): ?>
+    <div class="no-print card-custom mb-3 border-start border-4 border-primary">
+        <h6 class="fw-bold mb-2 text-primary">
+            <i class="fa-solid fa-gavel me-1"></i> ছুটি রিভিউ ও মঞ্জুরের আদেশ প্যানেল (Admin Review &amp; Sanction Order)
+        </h6>
+        <form method="POST" action="index.php?page=leave_manage">
+            <?php echo csrf_field(); ?>
+            <input type="hidden" name="id" value="<?php echo (int) $rev_row['id']; ?>">
+            <input type="hidden" name="return_to_review" value="1">
+            <div class="row g-2 align-items-end">
+                <div class="col-md-2">
+                    <label class="form-label small fw-bold mb-1">মঞ্জুরকৃত শুরু তারিখ</label>
+                    <input type="date" name="sanction_from_date" class="form-control form-control-sm" value="<?php echo lmv($cur_sanc_from); ?>" required>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-bold mb-1">মঞ্জুরকৃত শেষ তারিখ</label>
+                    <input type="date" name="sanction_to_date" class="form-control form-control-sm" value="<?php echo lmv($cur_sanc_to); ?>" required>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-bold mb-1">মঞ্জুরকৃত ছুটির ধরণ</label>
+                    <select name="sanction_leave_label" class="form-select form-select-sm">
+                        <?php foreach (['নৈমিত্তিক ছুটি', 'অর্জিতছুটি', 'চিকিৎসা প্রত্যয়নপত্র বলে ছুটি', 'মাতৃত্বজনিত ছুটি', 'শিক্ষা ছুটি'] as $sl): ?>
+                            <option value="<?php echo lmv($sl); ?>" <?php echo $cur_sanc_lbl === $sl ? 'selected' : ''; ?>><?php echo lmv($sl); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label small fw-bold mb-1">বেতনের ধরণ</label>
+                    <select name="sanction_pay_type" class="form-select form-select-sm">
+                        <?php foreach (['পূর্ণ বেতন', 'অর্ধ বেতনে', 'বিনা বেতনে'] as $sp): ?>
+                            <option value="<?php echo lmv($sp); ?>" <?php echo $cur_sanc_pay === $sp ? 'selected' : ''; ?>><?php echo lmv($sp); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <label class="form-label small fw-bold mb-1">মন্তব্য (ঐচ্ছিক)</label>
+                    <input type="text" name="admin_review_note" class="form-control form-control-sm"
+                           value="<?php echo lmv($rev_row['admin_review_note'] ?? ''); ?>" placeholder="রিভিউ নোট (যদি থাকে)">
+                </div>
+            </div>
+            <div class="d-flex justify-content-end gap-2 mt-3">
+                <button type="submit" name="reject_leave" class="btn btn-sm btn-danger fw-bold px-3"
+                        onclick="return confirm('এই ছুটির আবেদনটি নামঞ্জুর (Reject) করবেন? নামঞ্জুর করলে ছুটি কার্যকর হবে না।');">
+                    <i class="fa-solid fa-xmark me-1"></i> নামঞ্জুর করুন (Reject)
+                </button>
+                <button type="submit" name="approve_leave" class="btn btn-sm btn-success fw-bold px-3"
+                        onclick="return confirm('উপরের আদেশ অনুযায়ী ছুটির আবেদনটি একসেপ্ট / মঞ্জুর (Approve) করবেন?');">
+                    <i class="fa-solid fa-check me-1"></i> একসেপ্ট ও মঞ্জুর করুন (Accept &amp; Approve)
+                </button>
+            </div>
+        </form>
+    </div>
+    <?php endif; ?>
+
+    <div class="pb-4" style="overflow-x:auto;">
+        <?php echo la_render_official_leave_form_html($rev_row, $school_hdr); ?>
+    </div>
+    <?php
+    return;
+}
 
 $role_types     = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'];
 $employee_types = $pdo->query("SELECT id, name FROM employee_types WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
@@ -189,14 +338,35 @@ $sql = "SELECT lr.*, et.name AS employee_type_name, e.name AS employee_name, e.e
         LEFT JOIN employees e ON e.id = lr.employee_id
         LEFT JOIN leave_types lt ON lt.id = lr.leave_type_id";
 if ($where) $sql .= " WHERE " . implode(' AND ', $where);
-$sql .= " ORDER BY lr.from_date DESC, lr.id DESC";
+$sql .= " ORDER BY (lr.approval_status = 'Pending') DESC, lr.from_date DESC, lr.id DESC";
 $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $rows = $stmt->fetchAll();
+
+// Count pending applications in current branch
+$pend_w = ["lr.approval_status = 'Pending'"];
+$pend_p = [];
+branch_apply_filter($pend_w, $pend_p, 'lr.branch_id');
+$pend_st = $pdo->prepare("SELECT COUNT(*) FROM leave_registers lr WHERE " . implode(' AND ', $pend_w));
+$pend_st->execute($pend_p);
+$pending_total_cnt = (int) $pend_st->fetchColumn();
 ?>
 <div class="card-custom">
     <?php if ($lm_msg): ?><div class="alert alert-success py-2"><?php echo lmv($lm_msg); ?></div><?php endif; ?>
     <?php if ($lm_err): ?><div class="alert alert-danger py-2"><?php echo lmv($lm_err); ?></div><?php endif; ?>
+    <?php if ($pending_total_cnt > 0): ?>
+        <div class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 mb-3">
+            <div>
+                <i class="fa-solid fa-bell me-1"></i>
+                <strong><?php echo $pending_total_cnt; ?> টি ছুটির আবেদন রিভিউয়ের অপেক্ষায় আছে:</strong> আবেদনপত্র দেখে একসেপ্ট (Approve) করলে ছুটি মঞ্জুর হবে, নামঞ্জুর (Reject) করলে কার্যকর হবে না।
+            </div>
+            <?php if ($f_approval !== 'Pending'): ?>
+                <a href="index.php?page=leave_manage&f_approval=Pending" class="btn btn-sm btn-dark fw-bold">শুধু Pending আবেদন দেখুন</a>
+            <?php else: ?>
+                <a href="index.php?page=leave_manage" class="btn btn-sm btn-outline-dark fw-bold">সব আবেদন দেখুন</a>
+            <?php endif; ?>
+        </div>
+    <?php endif; ?>
 
     <div class="d-flex justify-content-between align-items-center mb-3">
         <?php if ($lm_can_add): ?>
@@ -336,6 +506,7 @@ $rows = $stmt->fetchAll();
                             </td>
                             <td><?php echo $row['status'] === 'Active' ? '<span class="badge bg-success">Active</span>' : '<span class="badge bg-secondary">Inactive</span>'; ?></td>
                             <td class="text-nowrap">
+                                <a href="index.php?page=leave_manage&view=review&id=<?php echo (int) $row['id']; ?>" class="btn btn-sm btn-primary" title="ছুটির আবেদনপত্র রিভিউ ও প্রিন্ট করুন"><i class="fa-solid fa-file-signature"></i> ফরম / রিভিউ</a>
                                 <?php if ($lm_can_edit): ?>
                                     <?php if ($ap_st === 'Pending'): ?>
                                         <button type="button" class="btn btn-sm btn-outline-success" title="Approve" onclick="return wcRowAction('index.php?page=leave_manage', 'approve_leave', <?php echo (int) $row['id']; ?>, 'ছুটির আবেদন Approve করবেন?');"><i class="fa-solid fa-check"></i> Approve</button>
