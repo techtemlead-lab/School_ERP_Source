@@ -152,7 +152,7 @@ $pay_result = $_GET['payment'] ?? '';
             <div class="col-6 col-md-3">
                 <div class="p-3 rounded text-center" style="background:#fff7ed;">
                     <div class="fw-bold fs-5 text-warning"><?php echo number_format($summary['admission_due'], 2); ?></div>
-                    <div class="text-muted" style="font-size:11.5px;">Admission Due</div>
+                    <div class="text-muted" style="font-size:11.5px;"><?php echo sp_e(fc_period_zero_label($pdo, (int) $student['id'])); ?> Due</div>
                 </div>
             </div>
             <div class="col-6 col-md-3">

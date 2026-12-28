@@ -22,6 +22,7 @@ require_once __DIR__ . '/../config/db.php';          // $pdo
 require_once __DIR__ . '/../config/branch_scope.php'; // branch_current_id()
 require_once __DIR__ . '/../config/permissions.php';  // perm_page_allowed()
 require_once __DIR__ . '/../config/money_receipt_render.php'; // mr_render_copy() / mr_receipt_css() — money_receipt.php (public) এর সাথেও শেয়ার্ড
+require_once __DIR__ . '/../config/fees_period_resolver.php'; // fc_period_zero_label() — Old vs New student Period-0 লেবেল
 
 require_once __DIR__ . '/../config/portal_access.php';
 erp_portal_require_role($pdo, 'admin', 'print_money_receipt');
@@ -83,6 +84,9 @@ $MONTHS = [
 $PERIODS = [0 => 'Admission'] + $MONTHS;
 
 $first = $rows[0] ?? null;
+if ($first) {
+    $PERIODS[0] = fc_period_zero_label($pdo, (int) $first['student_id']);
+}
 $total_amount = 0.0;
 foreach ($rows as $r) { $total_amount += (float) $r['amount']; }
 

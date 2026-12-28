@@ -15,6 +15,7 @@ if (!isset($_SESSION['admin_logged'])) {
 require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../config/portal_access.php';
 require_once __DIR__ . '/../../config/branch_scope.php';
+require_once __DIR__ . '/../../config/fees_period_resolver.php';
 
 erp_portal_require_role($pdo, 'admin', ['finance_fees_collection', 'finance_quick_collection']);
 
@@ -23,7 +24,8 @@ $class_id   = (int) ($_GET['class_id'] ?? 0);
 
 $students = [];
 if ($session_id) {
-    $sql = "SELECT id, student_id, roll_no, name_en FROM students WHERE session_id = ? AND status = 'Active'";
+    $is_old_expr = fc_student_type_sql_expr('students');
+    $sql = "SELECT id, student_id, roll_no, name_en, {$is_old_expr} AS is_old FROM students WHERE session_id = ? AND status = 'Active'";
     $params = [$session_id];
     if ($class_id) { $sql .= " AND class_id = ?"; $params[] = $class_id; }
     $where = []; $wparams = [];
@@ -33,7 +35,13 @@ if ($session_id) {
     $st = $pdo->prepare($sql);
     $st->execute($params);
     foreach ($st->fetchAll() as $s) {
-        $students[] = ['id' => (int) $s['id'], 'label' => $s['student_id'] . ' - ' . $s['name_en'] . ' - ' . $s['roll_no']];
+        $is_old = !empty($s['is_old']);
+        $students[] = [
+            'id'       => (int) $s['id'],
+            'label'    => $s['student_id'] . ' - ' . $s['name_en'] . ' - ' . $s['roll_no'],
+            'is_old'   => $is_old ? 1 : 0,
+            'p0_label' => $is_old ? 'Session Fee' : 'Admission Fee',
+        ];
     }
 }
 

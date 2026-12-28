@@ -181,14 +181,9 @@ if ($selected_student) {
         foreach ($mrows as $r) { $monthly_saved[(int) $r['month']][(int) $r['ac_head_id']] = $r['amount']; }
     }
 
-    // Class-level ডিফল্ট (Admission) — Session+Class মিলিয়ে প্রথম Setting
+    // Class-level ডিফল্ট (Admission / Session Fee) — New vs Old শিক্ষার্থী অনুযায়ী রিসলভ
     if (!$has_own_admission) {
-        $csid = sfc_pick_fee_setting($pdo, 'finance_admission_fee_settings', (int) $selected_student['id'], $session_id, $class_id);
-        if ($csid) {
-            $ci = $pdo->prepare("SELECT ac_head_id, amount FROM finance_admission_fee_items WHERE setting_id = ?");
-            $ci->execute([$csid]);
-            foreach ($ci->fetchAll() as $r) { $admission_saved[(int) $r['ac_head_id']] = $r['amount']; }
-        }
+        $admission_saved = fc_resolve_period_zero_base_map($pdo, (int) $selected_student['id'], $session_id, $class_id, $fee_heads_yearly);
     }
 
     // Class-level ডিফল্ট (Monthly)
@@ -272,10 +267,11 @@ if ($selected_student) {
         <input type="hidden" name="session_id" value="<?php echo (int) $session_id; ?>">
         <input type="hidden" name="class_id" value="<?php echo (int) $class_id; ?>">
 
-        <!-- Admission Fees -->
+        <!-- Admission / Session Fees -->
+        <?php $sf_p0_lbl = fc_period_zero_label($pdo, (int) $selected_student['id']); ?>
         <div class="card-custom mb-3">
             <div class="d-flex justify-content-between align-items-center mb-2" data-bs-toggle="collapse" data-bs-target="#sfAdmissionBody" style="cursor:pointer;">
-                <span class="fw-bold"><i class="fa-solid fa-circle-info me-1"></i> Student Fees Setting (Admission)</span>
+                <span class="fw-bold"><i class="fa-solid fa-circle-info me-1"></i> Student Fees Setting (<?php echo sfv($sf_p0_lbl); ?>)</span>
                 <i class="fa-solid fa-chevron-up"></i>
             </div>
             <div id="sfAdmissionBody" class="collapse show">

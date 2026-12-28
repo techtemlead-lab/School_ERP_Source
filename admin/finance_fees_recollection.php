@@ -53,17 +53,8 @@ function fr_resolve_payable(PDO $pdo, int $student_id, int $session_id, int $cla
 {
     $base = 0.0;
     if ($period === 0) {
-        $a = $pdo->prepare("SELECT amount FROM finance_student_admission_fees WHERE student_id = ? AND session_id = ? AND ac_head_id = ?");
-        $a->execute([$student_id, $session_id, $ac_head_id]);
-        $base = (float) $a->fetchColumn();
-        if (!$base) {
-            $csid = sfc_pick_fee_setting($pdo, 'finance_admission_fee_settings', $student_id, $session_id, $class_id);
-            if ($csid) {
-                $ci = $pdo->prepare("SELECT amount FROM finance_admission_fee_items WHERE setting_id = ? AND ac_head_id = ?");
-                $ci->execute([$csid, $ac_head_id]);
-                $base = (float) $ci->fetchColumn();
-            }
-        }
+        $base_map = fc_resolve_period_zero_base_map($pdo, $student_id, $session_id, $class_id, [], [$ac_head_id => 1.0]);
+        $base = (float) ($base_map[$ac_head_id] ?? 0.0);
     } else {
         $m = $pdo->prepare("SELECT amount FROM finance_student_monthly_fees WHERE student_id = ? AND session_id = ? AND month = ? AND ac_head_id = ?");
         $m->execute([$student_id, $session_id, $period, $ac_head_id]);
@@ -362,7 +353,7 @@ foreach ($rows as $r) {
     <?php if (!$rows): ?>
         <div class="alert alert-warning">এই Folio No (<strong><?php echo frv($folio_no); ?></strong>) দিয়ে কোনো Invoice পাওয়া যায়নি।</div>
     <?php else: ?>
-        <?php $first = $rows[0]; $csrf = htmlspecialchars(csrf_token()); ?>
+        <?php $first = $rows[0]; $PERIODS[0] = fc_period_zero_label($pdo, (int) $first['student_id']); $csrf = htmlspecialchars(csrf_token()); ?>
         <div class="card-custom mb-3">
             <div class="mb-2 d-flex justify-content-between align-items-center">
                 <div>
