@@ -77,6 +77,21 @@ try:
  # branch_sql_and() returns [sql, params]; concatenating it into SQL put a literal "Array" in the query
  s,raw,h=school.get('/admin/index.php?page=device_settings')
  check(s==200 and 'পেজটি লোড করতে সমস্যা হয়েছে।'.encode() not in raw and b'Live Punch' in raw,'device settings page renders live punch logs')
+ sa_s,sa_raw,_=school.get('/admin/index.php?page=student_admission')
+ check(sa_s==200 and 'পেজটি লোড করতে সমস্যা হয়েছে।'.encode() not in sa_raw and b'id="studentForm"' in sa_raw,'student admission page renders cleanly on fresh provisioned school')
+ # Simulate legacy restored dump state (zero-date dob, NULL blood_group on VARCHAR(5), ENUM status, missing optional columns)
+ legacy_stu_id=int(php(connect+"""
+  $p->exec("SET SESSION sql_mode=''");
+  $p->exec("ALTER TABLE students MODIFY COLUMN status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active', MODIFY COLUMN blood_group VARCHAR(5) NULL");
+  $p->exec("INSERT INTO students (student_id, roll_no, name_en, dob, gender, blood_group, religion, present_address, permanent_address, father_name, mother_name, guardian_name, guardian_phone, status, branch_id) VALUES ('2601999', '99', 'Legacy Dump Student', '0000-00-00', 'Male', NULL, 'Islam', 'Rangpur', 'Rangpur', 'Legacy Father', 'Legacy Mother', 'Legacy Father', '01700000099', 'Active', 1)");
+  echo (int)$p->lastInsertId();
+ """))
+ sa_s,sa_raw,_=school.get('/admin/index.php?page=student_admission')
+ check(sa_s==200 and 'পেজটি লোড করতে সমস্যা হয়েছে।'.encode() not in sa_raw and b'id="studentForm"' in sa_raw,'student admission add page self-heals legacy zero-date and NULL blood_group schema')
+ sa_s,sa_raw,_=school.get('/admin/index.php?page=student_admission&view=edit&id='+str(legacy_stu_id))
+ check(sa_s==200 and 'পেজটি লোড করতে সমস্যা হয়েছে।'.encode() not in sa_raw and b'Legacy Dump Student' in sa_raw,'student admission edit page renders legacy student cleanly')
+ sa_s,sa_raw,_=school.get('/admin/index.php?page=student_admission&view=view&id='+str(legacy_stu_id))
+ check(sa_s==200 and 'পেজটি লোড করতে সমস্যা হয়েছে।'.encode() not in sa_raw and b'Legacy Dump Student' in sa_raw,'student admission view profile renders legacy student cleanly')
  # A device saved with "-- No Branch --" (branch_id NULL) is shared and must stay visible while a branch is selected
  school.get('/admin/index.php?page=device_settings',{'csrf_token':token(raw),'save_device':'1','id':'0','device_name':'CI Shared Device','connection_type':'local','ip_address':'10.0.0.9','port':'4370','status':'Active','branch_id':''})
  s,raw,h=school.get('/admin/index.php?page=device_settings')

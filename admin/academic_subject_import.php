@@ -26,10 +26,14 @@ $pdo->exec(
 $pdo->exec(
     "CREATE TABLE IF NOT EXISTS academic_groups (
         id INT AUTO_INCREMENT PRIMARY KEY,
+        class_id INT NULL,
         group_name VARCHAR(100) NOT NULL,
         status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active'
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
 );
+require_once __DIR__ . '/../config/student_schema_helpers.php';
+$asi_grp_cols = erp_student_schema_columns($pdo, 'academic_groups');
+erp_student_schema_add_column($pdo, 'academic_groups', 'class_id', 'INT NULL', 'id', $asi_grp_cols);
 $pdo->exec(
     "CREATE TABLE IF NOT EXISTS academic_subjects (
         id INT AUTO_INCREMENT PRIMARY KEY,

@@ -15,81 +15,125 @@
 if (!function_exists('sch_ensure_tables')) {
     function sch_ensure_tables(PDO $pdo): void
     {
-        $pdo->exec(
-            "CREATE TABLE IF NOT EXISTS scholarship_types (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                name VARCHAR(150) NOT NULL,
-                category ENUM('Government','Board','NGO','School') NOT NULL DEFAULT 'Government',
-                description TEXT NULL,
-                status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'sch_ensure_tables')) {
+            return;
+        }
+        $driver = '';
+        try {
+            $driver = strtolower((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+        } catch (Throwable $e) {
+            $driver = 'mysql';
+        }
+        if ($driver === 'sqlite') {
+            try {
+                $pdo->exec(
+                    "CREATE TABLE IF NOT EXISTS scholarship_types (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name TEXT NOT NULL,
+                        category TEXT NOT NULL DEFAULT 'Government',
+                        description TEXT NULL,
+                        status TEXT NOT NULL DEFAULT 'Active',
+                        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                    )"
+                );
+                $pdo->exec(
+                    "CREATE TABLE IF NOT EXISTS scholarship_awards (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        student_id INTEGER NOT NULL,
+                        scholarship_type_id INTEGER NOT NULL,
+                        session_id INTEGER NOT NULL,
+                        class_id INTEGER NOT NULL,
+                        amount NUMERIC NOT NULL DEFAULT 0,
+                        status TEXT NOT NULL DEFAULT 'Pending',
+                        remarks TEXT NULL,
+                        created_by TEXT NULL,
+                        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                    )"
+                );
+            } catch (Throwable $e) {
+                error_log('[sch_ensure_tables sqlite] ' . $e->getMessage());
+            }
+            return;
+        }
+        try {
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS scholarship_types (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    name VARCHAR(150) NOT NULL,
+                    category ENUM('Government','Board','NGO','School') NOT NULL DEFAULT 'Government',
+                    description TEXT NULL,
+                    status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
 
-        $pdo->exec(
-            "CREATE TABLE IF NOT EXISTS scholarship_awards (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                student_id INT NOT NULL,
-                scholarship_type_id INT NOT NULL,
-                session_id INT NOT NULL,
-                class_id INT NOT NULL,
-                amount DECIMAL(10,2) NOT NULL DEFAULT 0,
-                status ENUM('Pending','Disbursed','Cancelled') NOT NULL DEFAULT 'Pending',
-                remarks VARCHAR(255) NULL,
-                created_by VARCHAR(100) NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                KEY idx_student (student_id), KEY idx_session (session_id), KEY idx_status (status)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS scholarship_awards (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    student_id INT NOT NULL,
+                    scholarship_type_id INT NOT NULL,
+                    session_id INT NOT NULL,
+                    class_id INT NOT NULL,
+                    amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                    status ENUM('Pending','Disbursed','Cancelled') NOT NULL DEFAULT 'Pending',
+                    remarks VARCHAR(255) NULL,
+                    created_by VARCHAR(100) NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    KEY idx_student (student_id), KEY idx_session (session_id), KEY idx_status (status)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
 
-        $pdo->exec(
-            "CREATE TABLE IF NOT EXISTS scholarship_disbursements (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                award_id INT NOT NULL,
-                student_id INT NOT NULL,
-                total_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
-                adjusted_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
-                cash_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
-                payment_method VARCHAR(30) NOT NULL DEFAULT 'Cash',
-                trx_id VARCHAR(100) NULL,
-                receipt_no VARCHAR(50) NULL,
-                remarks VARCHAR(255) NULL,
-                disbursed_by VARCHAR(100) NULL,
-                disbursed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                KEY idx_award (award_id), KEY idx_student (student_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS scholarship_disbursements (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    award_id INT NOT NULL,
+                    student_id INT NOT NULL,
+                    total_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                    adjusted_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                    cash_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                    payment_method VARCHAR(30) NOT NULL DEFAULT 'Cash',
+                    trx_id VARCHAR(100) NULL,
+                    receipt_no VARCHAR(50) NULL,
+                    remarks VARCHAR(255) NULL,
+                    disbursed_by VARCHAR(100) NULL,
+                    disbursed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    KEY idx_award (award_id), KEY idx_student (student_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
 
-        // Disbursement-এর সময় ঠিক কোন Head/Period-এ কতটুকু সমন্বয় হলো তার বিস্তারিত লাইন —
-        // finance_fee_collections.id লিংক করা থাকে যাতে পরে চাইলে ট্রেস করা যায়
-        $pdo->exec(
-            "CREATE TABLE IF NOT EXISTS scholarship_disbursement_lines (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                disbursement_id INT NOT NULL,
-                ac_head_id INT NULL,
-                period TINYINT NOT NULL DEFAULT 0,
-                amount DECIMAL(10,2) NOT NULL DEFAULT 0,
-                finance_collection_id INT NULL,
-                KEY idx_disbursement (disbursement_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
+            // Disbursement-এর সময় ঠিক কোন Head/Period-এ কতটুকু সমন্বয় হলো তার বিস্তারিত লাইন —
+            // finance_fee_collections.id লিংক করা থাকে যাতে পরে চাইলে ট্রেস করা যায়
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS scholarship_disbursement_lines (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    disbursement_id INT NOT NULL,
+                    ac_head_id INT NULL,
+                    period TINYINT NOT NULL DEFAULT 0,
+                    amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                    finance_collection_id INT NULL,
+                    KEY idx_disbursement (disbursement_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
 
-        // স্কুলের নিজস্ব তহবিল থেকে দরিদ্র/চ্যারিটি ফান্ড হিসেবে সরাসরি নগদ সাহায্য — এটা ফি
-        // ওয়েভার না, তাই income কমায় না, বরং Finance-এর একটা Payment Voucher (Expense) হিসেবে বসে।
-        $pdo->exec(
-            "CREATE TABLE IF NOT EXISTS poor_fund_aids (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                student_id INT NOT NULL,
-                session_id INT NOT NULL,
-                amount DECIMAL(10,2) NOT NULL DEFAULT 0,
-                reason VARCHAR(255) NULL,
-                voucher_id INT NULL,
-                receipt_no VARCHAR(50) NULL,
-                given_by VARCHAR(100) NULL,
-                given_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                KEY idx_student (student_id), KEY idx_session (session_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
+            // স্কুলের নিজস্ব তহবিল থেকে দরিদ্র/চ্যারিটি ফান্ড হিসেবে সরাসরি নগদ সাহায্য — এটা ফি
+            // ওয়েভার না, তাই income কমায় না, বরং Finance-এর একটা Payment Voucher (Expense) হিসেবে বসে।
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS poor_fund_aids (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    student_id INT NOT NULL,
+                    session_id INT NOT NULL,
+                    amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                    reason VARCHAR(255) NULL,
+                    voucher_id INT NULL,
+                    receipt_no VARCHAR(50) NULL,
+                    given_by VARCHAR(100) NULL,
+                    given_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    KEY idx_student (student_id), KEY idx_session (session_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+        } catch (Throwable $e) {
+            error_log('[sch_ensure_tables] ' . $e->getMessage());
+        }
     }
 }
 

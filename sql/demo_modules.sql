@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS academic_classes (
 
 CREATE TABLE IF NOT EXISTS academic_groups (
         id INT AUTO_INCREMENT PRIMARY KEY,
+        class_id INT NULL,
         group_name VARCHAR(100) NOT NULL,
         status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active'
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

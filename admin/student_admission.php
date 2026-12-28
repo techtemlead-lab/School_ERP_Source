@@ -19,7 +19,27 @@ $sa_can_edit = function_exists('perm_can_edit') ? perm_can_edit($pdo, 'student_a
 // Assign Scholarship পেজে গিয়ে এন্ট্রি করতে হয় না, এবং Scholarship Report/Disbursement সহ
 // বাকি সব জায়গায় এটা এমনিতেই দেখা যায় (config/scholarship_helpers.php - sch_ensure_tables())।
 require_once __DIR__ . '/../config/scholarship_helpers.php';
+require_once __DIR__ . '/../config/report_card_helpers.php';
+require_once __DIR__ . '/../config/student_schema_helpers.php';
+erp_student_admission_schema_ensure($pdo);
+rc_ensure_arabic_student_columns($pdo);
 sch_ensure_tables($pdo);
+
+if (!function_exists('stu_get_institute_admission_type')) {
+    function stu_get_institute_admission_type(PDO $pdo): string
+    {
+        try {
+            if (!erp_student_schema_has_column($pdo, 'institute_settings', 'admission_type')) {
+                return 'General';
+            }
+            $row = $pdo->query("SELECT admission_type FROM institute_settings WHERE id = 1")->fetch();
+            $val = trim((string) ($row['admission_type'] ?? ''));
+            return $val !== '' ? $val : 'General';
+        } catch (Throwable $e) {
+            return 'General';
+        }
+    }
+}
 
 $stu_err = $_SESSION['stu_err'] ?? '';
 $stu_msg = $_SESSION['stu_msg'] ?? '';
@@ -27,75 +47,10 @@ $stu_field_errors = $_SESSION['stu_field_errors'] ?? [];
 $stu_old = $_SESSION['stu_old'] ?? null;
 unset($_SESSION['stu_err'], $_SESSION['stu_msg'], $_SESSION['stu_field_errors'], $_SESSION['stu_old']);
 
-// পাবলিক অনলাইন ভর্তি ফর্ম থেকে status='Pending' আসতে পারে — পুরনো ইনস্টলেশনে
-// students.status ENUM('Active','Inactive') হলে নিরাপদে VARCHAR এ কনভার্ট করে দেওয়া হচ্ছে
-$stu_col_type = $pdo->query(
-    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = 'status'"
-)->fetchColumn();
-if ($stu_col_type !== false && stripos((string) $stu_col_type, 'pending') === false) {
-    $pdo->exec("ALTER TABLE students MODIFY COLUMN status VARCHAR(20) NOT NULL DEFAULT 'Active'");
-}
-$stu_res_col = $pdo->query(
-    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = 'admission_result'"
-)->fetchColumn();
-if (!$stu_res_col) {
-    $pdo->exec("ALTER TABLE students ADD COLUMN admission_result VARCHAR(20) NULL");
-}
-$inst_adm_col = $pdo->query(
-    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'institute_settings' AND COLUMN_NAME = 'admission_type'"
-)->fetchColumn();
-if (!$inst_adm_col) {
-    $pdo->exec("ALTER TABLE institute_settings ADD COLUMN admission_type VARCHAR(20) NOT NULL DEFAULT 'General'");
-}
-
-// blood_group এ এখন 'Unknown' অপশনও থাকে (৭ অক্ষর) — পুরনো ইনস্টলেশনে কলাম
-// VARCHAR(5) থাকলে সেটা কেটে যেতে পারে, তাই নিরাপদে VARCHAR(10) এ বাড়ানো হচ্ছে
-$stu_bg_len = $pdo->query(
-    "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = 'blood_group'"
-)->fetchColumn();
-if ($stu_bg_len !== false && (int) $stu_bg_len < 10) {
-    $pdo->exec("ALTER TABLE students MODIFY COLUMN blood_group VARCHAR(10) NOT NULL");
-}
-$adm_bg_len = $pdo->query(
-    "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'admissions' AND COLUMN_NAME = 'blood_group'"
-)->fetchColumn();
-if ($adm_bg_len !== false && (int) $adm_bg_len < 10) {
-    $pdo->exec("ALTER TABLE admissions MODIFY COLUMN blood_group VARCHAR(10) NULL");
-}
-
-// Class Nine/Ten ইত্যাদির Science/Arts/Commerce Group সিলেক্ট করার জন্য students.group_id কলাম
-// (আগে টেবিলে ছিল না — Result Module সহ অনেক জায়গায় এই কলাম রেফার করা হলেও Admission ফর্মে
-// সেট করার কোনো উপায় ছিল না, তাই এখানে auto-migrate করা হলো)
-$stu_grp_col = $pdo->query(
-    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = 'group_id'"
-)->fetchColumn();
-if (!$stu_grp_col) {
-    $pdo->exec("ALTER TABLE students ADD COLUMN group_id INT NULL AFTER section_id");
-}
-
-$stu_opt_col = $pdo->query(
-    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = 'optional_subject_id'"
-)->fetchColumn();
-if (!$stu_opt_col) {
-    $pdo->exec("ALTER TABLE students ADD COLUMN optional_subject_id INT NULL AFTER group_id");
-}
-
-require_once __DIR__ . '/../config/report_card_helpers.php';
-rc_ensure_arabic_student_columns($pdo);
-
-// Status "Transfer" সিলেক্ট হলে স্টুডেন্টকে Archive Student List-এ পাঠানোর জন্য
-// students.is_current কলাম দরকার (student_list.php-তেও একই migration আছে —
-// কেউ প্রথমেই এই Admission ফর্মে এলে যাতে কলাম না থাকার এরর না দেয়)
-$stu_ic_col = $pdo->query(
-    "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = 'is_current'"
-)->fetchColumn();
-if (!$stu_ic_col) {
-    $pdo->exec("ALTER TABLE students ADD COLUMN is_current TINYINT(1) NOT NULL DEFAULT 1");
-}
-
 // -----------------------------------------------------------
 // ছবি আপলোড হেল্পার (Student/Father/Mother Photo) — jpg/png, ম্যাক্স 300KB
 // -----------------------------------------------------------
+if (!function_exists('stu_handle_upload')) {
 function stu_handle_upload(string $field): array
 {
     if (!isset($_FILES[$field]) || $_FILES[$field]['error'] === UPLOAD_ERR_NO_FILE) {
@@ -135,8 +90,10 @@ function stu_handle_upload(string $field): array
 
     return ['ok' => true, 'path' => tenant_upload_rel('students') . '/' . $random_name, 'error' => null];
 }
+}
 
 // html sanitize (Comments — Quill থেকে আসা HTML)
+if (!function_exists('stu_sanitize_richtext')) {
 function stu_sanitize_richtext(string $html): string
 {
     $allowed = '<p><br><b><strong><i><em><u><ul><ol><li><a><span><h1><h2><h3><h4><blockquote>';
@@ -144,6 +101,7 @@ function stu_sanitize_richtext(string $html): string
     $html = preg_replace('/\son\w+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $html);
     $html = preg_replace('/href\s*=\s*("|\')\s*javascript:[^"\']*("|\')/i', 'href="#"', $html);
     return $html;
+}
 }
 
 // -----------------------------------------------------------
@@ -184,13 +142,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
     // কোন কোন ফিল্ডে সমস্যা হয়েছে তার তালিকা ($_SESSION['stu_field_errors']) সেভ করে
     // রেখে একই ভিউতে ফিরিয়ে দেওয়া হয় — যাতে পুরো ফর্ম আবার নতুন করে পূরণ করা না লাগে।
     $stu_redirect_url = 'index.php?page=student_admission' . ($id ? '&view=edit&id=' . $id : '&view=add') . $from_qs;
-    function stu_fail(string $url, string $summary, array $field_errors = []): void
-    {
-        $_SESSION['stu_err'] = $summary;
-        $_SESSION['stu_field_errors'] = $field_errors;
-        $_SESSION['stu_old'] = $_POST;
-        header('Location: ' . $url);
-        exit();
+    if (!function_exists('stu_fail')) {
+        function stu_fail(string $url, string $summary, array $field_errors = []): void
+        {
+            $_SESSION['stu_err'] = $summary;
+            $_SESSION['stu_field_errors'] = $field_errors;
+            $_SESSION['stu_old'] = $_POST;
+            header('Location: ' . $url);
+            exit();
+        }
     }
 
     $session_id          = $i('session_id');
@@ -289,7 +249,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
     // Admission Module (admission_mark_entry.php -> admission_publish.php) দিয়েই Selected/Active করতে হবে।
     // DB-তে বর্তমান তথ্য যা-ই থাকুক না কেন, posted value কে ইগনোর করে সেটাই জোর করে রাখা হচ্ছে (form tamper হলেও নিরাপদ থাকবে)।
     if ($id > 0) {
-        $chk_row = $pdo->prepare("SELECT status, admission_result, student_id, roll_no FROM students WHERE id = ?");
+        $chk_sel = erp_student_schema_has_column($pdo, 'students', 'admission_result')
+            ? "SELECT status, admission_result, student_id, roll_no FROM students WHERE id = ?"
+            : "SELECT status, NULL AS admission_result, student_id, roll_no FROM students WHERE id = ?";
+        $chk_row = $pdo->prepare($chk_sel);
         $chk_row->execute([$id]);
         $chk_row = $chk_row->fetch();
 
@@ -299,8 +262,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
             $student_id = $chk_row['student_id'];
 
             if ($chk_row['status'] === 'Pending') {
-                $adm_type_row = $pdo->query("SELECT admission_type FROM institute_settings WHERE id = 1")->fetch();
-                $adm_type = $adm_type_row['admission_type'] ?? 'General';
+                $adm_type = stu_get_institute_admission_type($pdo);
                 if (in_array($adm_type, ['Admission Test', 'Lottery'], true)) {
                     $status = 'Pending';
                     $roll_no = $chk_row['roll_no'];
@@ -377,30 +339,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
     // has_group == 0 হলে group_id জোর করে NULL রাখা হয়
     $class_has_groups = false;
     if ($class_id) {
-        $hg_st = $pdo->prepare("SELECT has_group FROM academic_classes WHERE id = ? LIMIT 1");
-        $hg_st->execute([$class_id]);
-        $class_has_group_flag = ((int) $hg_st->fetchColumn()) === 1;
-        if ($class_has_group_flag) {
-            $gchk = $pdo->prepare("SELECT COUNT(*) FROM academic_groups WHERE class_id = ? AND status = 'Active'");
-            $gchk->execute([$class_id]);
-            $class_has_groups = ((int) $gchk->fetchColumn()) > 0;
+        try {
+            $class_has_group_flag = false;
+            if (erp_student_schema_has_column($pdo, 'academic_classes', 'has_group')) {
+                $hg_st = $pdo->prepare("SELECT has_group FROM academic_classes WHERE id = ? LIMIT 1");
+                $hg_st->execute([$class_id]);
+                $class_has_group_flag = ((int) $hg_st->fetchColumn()) === 1;
+            }
+            if ($class_has_group_flag && erp_student_schema_table_exists($pdo, 'academic_groups') && erp_student_schema_has_column($pdo, 'academic_groups', 'class_id')) {
+                $gchk = $pdo->prepare("SELECT COUNT(*) FROM academic_groups WHERE class_id = ? AND status = 'Active'");
+                $gchk->execute([$class_id]);
+                $class_has_groups = ((int) $gchk->fetchColumn()) > 0;
+            }
+        } catch (Throwable $e) {
+            $class_has_groups = false;
         }
     }
     if (!$class_has_groups) {
         $group_id = null;
     } elseif ($group_id) {
-        $gval = $pdo->prepare("SELECT id FROM academic_groups WHERE id = ? AND class_id = ? AND status = 'Active' LIMIT 1");
-        $gval->execute([$group_id, $class_id]);
-        if (!$gval->fetchColumn()) { $group_id = null; }
+        try {
+            $gval = $pdo->prepare("SELECT id FROM academic_groups WHERE id = ? AND class_id = ? AND status = 'Active' LIMIT 1");
+            $gval->execute([$group_id, $class_id]);
+            if (!$gval->fetchColumn()) { $group_id = null; }
+        } catch (Throwable $e) {
+            $group_id = null;
+        }
     }
     $req($class_has_groups && !$group_id, 'group_id', 'Group');
 
     // Optional (4th) subject validation: must match class_id & optional type (and group_id if subject is group-specific)
     if ($optional_subject_id && $class_id) {
-        $os_chk = $pdo->prepare("SELECT id, group_id FROM academic_subjects WHERE id = ? AND class_id = ? AND subject_type = 'Optional' AND status = 'Active' LIMIT 1");
-        $os_chk->execute([$optional_subject_id, $class_id]);
-        $os_row = $os_chk->fetch();
-        if (!$os_row || ($os_row['group_id'] !== null && (int) $os_row['group_id'] !== (int) $group_id)) {
+        try {
+            $os_chk = $pdo->prepare("SELECT id, group_id FROM academic_subjects WHERE id = ? AND class_id = ? AND subject_type = 'Optional' AND status = 'Active' LIMIT 1");
+            $os_chk->execute([$optional_subject_id, $class_id]);
+            $os_row = $os_chk->fetch();
+            if (!$os_row || ($os_row['group_id'] !== null && (int) $os_row['group_id'] !== (int) $group_id)) {
+                $optional_subject_id = null;
+            }
+        } catch (Throwable $e) {
             $optional_subject_id = null;
         }
     } else {
@@ -428,7 +405,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
     // কোনো "Current" রেকর্ড (is_current = 1) এর সাথে কনফ্লিক্ট আছে কিনা দেখা হচ্ছে — প্রমোট করা
     // ছাত্রের নিজের পুরনো Archive রেকর্ডের সাথে মিলে গেলে ভুলভাবে "আগে থেকেই ব্যবহার হচ্ছে" এরর
     // দেখাবে না।
-    $chk = $pdo->prepare("SELECT id FROM students WHERE student_id = ? AND id != ? AND is_current = 1");
+    $stu_actual_cols = erp_student_schema_columns($pdo, 'students');
+    $dup_sql = isset($stu_actual_cols['is_current'])
+        ? "SELECT id FROM students WHERE student_id = ? AND id != ? AND is_current = 1"
+        : "SELECT id FROM students WHERE student_id = ? AND id != ?";
+    $chk = $pdo->prepare($dup_sql);
     $chk->execute([$student_id, $id]);
     if ($chk->fetch()) {
         stu_fail($stu_redirect_url, 'এই Student ID আগে থেকেই ব্যবহার হচ্ছে, অন্য একটা দিন।', ['student_id' => 'এই Student ID আগে থেকেই ব্যবহার হচ্ছে।']);
@@ -481,29 +462,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
         $columns['is_current'] = 1;
     }
 
+    if ($stu_actual_cols) {
+        $columns = array_intersect_key($columns, $stu_actual_cols);
+    }
+
     if ($id > 0) {
         $set_sql = implode(', ', array_map(fn($k) => "$k = ?", array_keys($columns)));
         $params = array_values($columns);
-        if ($photo['path']) { $set_sql .= ", photo_path = ?"; $params[] = $photo['path']; }
-        if ($father_photo['path']) { $set_sql .= ", father_photo_path = ?"; $params[] = $father_photo['path']; }
-        if ($mother_photo['path']) { $set_sql .= ", mother_photo_path = ?"; $params[] = $mother_photo['path']; }
+        if ($photo['path'] && (!$stu_actual_cols || isset($stu_actual_cols['photo_path']))) { $set_sql .= ", photo_path = ?"; $params[] = $photo['path']; }
+        if ($father_photo['path'] && (!$stu_actual_cols || isset($stu_actual_cols['father_photo_path']))) { $set_sql .= ", father_photo_path = ?"; $params[] = $father_photo['path']; }
+        if ($mother_photo['path'] && (!$stu_actual_cols || isset($stu_actual_cols['mother_photo_path']))) { $set_sql .= ", mother_photo_path = ?"; $params[] = $mother_photo['path']; }
         $params[] = $id;
         $pdo->prepare("UPDATE students SET $set_sql WHERE id = ?")->execute($params);
         $_SESSION['stu_msg'] = 'শিক্ষার্থীর তথ্য আপডেট করা হয়েছে।';
         sec_log_activity($pdo, 'Student', 'Update', "শিক্ষার্থীর তথ্য আপডেট করা হয়েছে: {$name_en} (Roll: {$roll_no})");
     } else {
-        $columns['photo_path'] = $photo['path'];
-        $columns['father_photo_path'] = $father_photo['path'];
-        $columns['mother_photo_path'] = $mother_photo['path'];
-        $columns['admission_id'] = $admission_id > 0 ? $admission_id : null;
+        if (!$stu_actual_cols || isset($stu_actual_cols['photo_path'])) { $columns['photo_path'] = $photo['path']; }
+        if (!$stu_actual_cols || isset($stu_actual_cols['father_photo_path'])) { $columns['father_photo_path'] = $father_photo['path']; }
+        if (!$stu_actual_cols || isset($stu_actual_cols['mother_photo_path'])) { $columns['mother_photo_path'] = $mother_photo['path']; }
+        if (!$stu_actual_cols || isset($stu_actual_cols['admission_id'])) { $columns['admission_id'] = $admission_id > 0 ? $admission_id : null; }
         $cols_sql = implode(', ', array_keys($columns));
         $placeholders = implode(', ', array_fill(0, count($columns), '?'));
         $pdo->prepare("INSERT INTO students ($cols_sql) VALUES ($placeholders)")->execute(array_values($columns));
 
         // এই student একটা অনলাইন ভর্তি আবেদন থেকে "Enroll" করা হলে, সেই আবেদনটা
         // স্বয়ংক্রিয়ভাবে Approved হয়ে যায় — Current Student List-এ চলে যাওয়ার লজিক এটাই
-        if ($admission_id > 0) {
-            $pdo->prepare("UPDATE admissions SET status = 'Approved' WHERE id = ?")->execute([$admission_id]);
+        if ($admission_id > 0 && erp_student_schema_table_exists($pdo, 'admissions')) {
+            try {
+                $pdo->prepare("UPDATE admissions SET status = 'Approved' WHERE id = ?")->execute([$admission_id]);
+            } catch (Throwable $e) {
+                error_log('[student_admission] Approve admission row skipped: ' . $e->getMessage());
+            }
         }
 
         $_SESSION['stu_msg'] = 'নতুন শিক্ষার্থী ভর্তি করা হয়েছে।' . ($admission_id > 0 ? ' সংশ্লিষ্ট অনলাইন আবেদনও Approved করা হয়েছে।' : '');
@@ -519,15 +508,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
     // ------------------------------------------------------------------
     $student_pk = $id > 0 ? $id : (int) $pdo->lastInsertId();
     if ($is_scholarship && $scholarship_type_id && $scholarship_amount > 0 && $student_pk > 0) {
-        $sch_chk = $pdo->prepare(
-            "SELECT id FROM scholarship_awards WHERE student_id = ? AND session_id = ? AND scholarship_type_id = ? AND status IN ('Pending', 'Disbursed') LIMIT 1"
-        );
-        $sch_chk->execute([$student_pk, $session_id, $scholarship_type_id]);
-        if (!$sch_chk->fetch()) {
-            $pdo->prepare(
-                "INSERT INTO scholarship_awards (student_id, scholarship_type_id, session_id, class_id, amount, status, remarks, created_by)
-                 VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?)"
-            )->execute([$student_pk, $scholarship_type_id, $session_id, $class_id, $scholarship_amount, 'Marked during Student Admission', $_SESSION['admin_user'] ?? '']);
+        try {
+            $sch_chk = $pdo->prepare(
+                "SELECT id FROM scholarship_awards WHERE student_id = ? AND session_id = ? AND scholarship_type_id = ? AND status IN ('Pending', 'Disbursed') LIMIT 1"
+            );
+            $sch_chk->execute([$student_pk, $session_id, $scholarship_type_id]);
+            if (!$sch_chk->fetch()) {
+                $pdo->prepare(
+                    "INSERT INTO scholarship_awards (student_id, scholarship_type_id, session_id, class_id, amount, status, remarks, created_by)
+                     VALUES (?, ?, ?, ?, ?, 'Pending', ?, ?)"
+                )->execute([$student_pk, $scholarship_type_id, $session_id, $class_id, $scholarship_amount, 'Marked during Student Admission', $_SESSION['admin_user'] ?? '']);
+            }
+        } catch (Throwable $e) {
+            error_log('[student_admission] Save scholarship award skipped: ' . $e->getMessage());
         }
     }
 
@@ -543,21 +536,89 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_student'])) {
 
 $view = $_GET['view'] ?? 'add'; // এই পেজে ডিফল্ট ভিউই "Add"
 
-$sessions = $pdo->query("SELECT id, session_name FROM academic_sessions WHERE status = 'Active' ORDER BY id DESC")->fetchAll();
-$sa_shw = ["status = 'Active'"]; $sa_shp = []; branch_apply_filter($sa_shw, $sa_shp);
-$sa_shst = $pdo->prepare("SELECT id, shift_name FROM academic_shifts WHERE " . implode(' AND ', $sa_shw) . " ORDER BY shift_name ASC");
-$sa_shst->execute($sa_shp);
-$shifts   = $sa_shst->fetchAll();
+$sessions = [];
+try {
+    $ses_cols = erp_student_schema_columns($pdo, 'academic_sessions');
+    $ses_sql = isset($ses_cols['status'])
+        ? "SELECT id, session_name FROM academic_sessions WHERE status = 'Active' ORDER BY id DESC"
+        : "SELECT id, session_name FROM academic_sessions ORDER BY id DESC";
+    $sessions = $pdo->query($ses_sql)->fetchAll();
+} catch (Throwable $e) {
+    error_log('[student_admission] Load sessions failed: ' . $e->getMessage());
+}
 
-$classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, class_name ASC")->fetchAll();
+$shifts = [];
+try {
+    $sh_cols = erp_student_schema_columns($pdo, 'academic_shifts');
+    $sa_shw = isset($sh_cols['status']) ? ["status = 'Active'"] : ['1=1'];
+    $sa_shp = [];
+    if (isset($sh_cols['branch_id'])) {
+        branch_apply_filter($sa_shw, $sa_shp);
+    }
+    $sa_shst = $pdo->prepare("SELECT id, shift_name FROM academic_shifts WHERE " . implode(' AND ', $sa_shw) . " ORDER BY shift_name ASC");
+    $sa_shst->execute($sa_shp);
+    $shifts = $sa_shst->fetchAll();
+} catch (Throwable $e) {
+    error_log('[student_admission] Load shifts failed: ' . $e->getMessage());
+}
 
-$sa_secw = ["status = 'Active'"]; $sa_secp = []; branch_apply_filter($sa_secw, $sa_secp);
-$sa_secst = $pdo->prepare("SELECT id, section_name, class_id FROM academic_sections WHERE " . implode(' AND ', $sa_secw) . " ORDER BY section_name ASC");
-$sa_secst->execute($sa_secp);
-$sections = $sa_secst->fetchAll();
+$classes = [];
+try {
+    $cls_cols = erp_student_schema_columns($pdo, 'academic_classes');
+    $cls_hg_expr = isset($cls_cols['has_group']) ? 'has_group' : '0 AS has_group';
+    $cls_where = isset($cls_cols['status']) ? "WHERE status = 'Active'" : '';
+    $cls_order = isset($cls_cols['rank']) ? 'ORDER BY rank ASC, class_name ASC' : 'ORDER BY class_name ASC';
+    $classes = $pdo->query("SELECT id, class_name, {$cls_hg_expr} FROM academic_classes {$cls_where} {$cls_order}")->fetchAll();
+} catch (Throwable $e) {
+    error_log('[student_admission] Load classes failed: ' . $e->getMessage());
+}
 
-$groups   = $pdo->query("SELECT id, group_name, class_id FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
-$optional_subjects = $pdo->query("SELECT id, class_id, group_id, subject_name, subject_code FROM academic_subjects WHERE status = 'Active' AND subject_type = 'Optional' ORDER BY subject_name ASC")->fetchAll();
+$sections = [];
+try {
+    $sec_cols = erp_student_schema_columns($pdo, 'academic_sections');
+    $sa_secw = isset($sec_cols['status']) ? ["status = 'Active'"] : ['1=1'];
+    $sa_secp = [];
+    if (isset($sec_cols['branch_id'])) {
+        branch_apply_filter($sa_secw, $sa_secp);
+    }
+    $sec_cid_expr = isset($sec_cols['class_id']) ? 'class_id' : '0 AS class_id';
+    $sa_secst = $pdo->prepare("SELECT id, section_name, {$sec_cid_expr} FROM academic_sections WHERE " . implode(' AND ', $sa_secw) . " ORDER BY section_name ASC");
+    $sa_secst->execute($sa_secp);
+    $sections = $sa_secst->fetchAll();
+} catch (Throwable $e) {
+    error_log('[student_admission] Load sections failed: ' . $e->getMessage());
+}
+
+$groups = [];
+try {
+    if (erp_student_schema_table_exists($pdo, 'academic_groups')) {
+        $grp_cols = erp_student_schema_columns($pdo, 'academic_groups');
+        $grp_cid_expr = isset($grp_cols['class_id']) ? 'class_id' : '0 AS class_id';
+        $grp_where = isset($grp_cols['status']) ? "WHERE status = 'Active'" : '';
+        $groups = $pdo->query("SELECT id, group_name, {$grp_cid_expr} FROM academic_groups {$grp_where} ORDER BY group_name ASC")->fetchAll();
+    }
+} catch (Throwable $e) {
+    error_log('[student_admission] Load groups failed: ' . $e->getMessage());
+}
+
+$optional_subjects = [];
+try {
+    if (erp_student_schema_table_exists($pdo, 'academic_subjects')) {
+        $sub_cols = erp_student_schema_columns($pdo, 'academic_subjects');
+        if (isset($sub_cols['subject_type'])) {
+            $sub_cid_expr  = isset($sub_cols['class_id']) ? 'class_id' : '0 AS class_id';
+            $sub_gid_expr  = isset($sub_cols['group_id']) ? 'group_id' : 'NULL AS group_id';
+            $sub_code_expr = isset($sub_cols['subject_code']) ? 'subject_code' : "'' AS subject_code";
+            $sub_where = isset($sub_cols['status'])
+                ? "WHERE status = 'Active' AND subject_type = 'Optional'"
+                : "WHERE subject_type = 'Optional'";
+            $optional_subjects = $pdo->query("SELECT id, {$sub_cid_expr}, {$sub_gid_expr}, subject_name, {$sub_code_expr} FROM academic_subjects {$sub_where} ORDER BY subject_name ASC")->fetchAll();
+        }
+    }
+} catch (Throwable $e) {
+    error_log('[student_admission] Load optional subjects failed: ' . $e->getMessage());
+}
+
 $arabic_dept_options = rc_arabic_department_options();
 $arabic_class_suggestions = ['নুরানি ১ম', 'নুরানি ২য়', 'নাজেরা ১ম', 'নাজেরা ২য়', 'হিফজ'];
 try {
@@ -566,7 +627,17 @@ try {
     }
 } catch (Throwable $e) {}
 
-$current_session = $pdo->query("SELECT session_name FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
+$current_session = false;
+try {
+    if (erp_student_schema_has_column($pdo, 'academic_sessions', 'is_current_session')) {
+        $current_session = $pdo->query("SELECT session_name FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();
+    }
+    if (!$current_session && $sessions) {
+        $current_session = ['session_name' => $sessions[0]['session_name'] ?? '-'];
+    }
+} catch (Throwable $e) {
+    $current_session = $sessions ? ['session_name' => $sessions[0]['session_name'] ?? '-'] : false;
+}
 
 $edit_row = null;
 if ($view === 'edit' || $view === 'view') {
@@ -596,24 +667,40 @@ $blank = [
     'status' => 'Active', 'comments' => '',
     'is_scholarship' => 0, 'scholarship_type_id' => '', 'scholarship_amount' => '',
 ];
-$d = $edit_row ?: $blank;
+$d = $edit_row ? array_merge($blank, $edit_row) : $blank;
 
 // Edit/View-এ এলে, এই স্টুডেন্টের কোনো Pending/Disbursed Scholarship Award আগে থেকেই
 // থাকলে সেটা এখানে প্রি-ফিল করে দেখানো হচ্ছে (checkbox + type + amount)
 if ($edit_row) {
-    $sch_existing_stmt = $pdo->prepare(
-        "SELECT scholarship_type_id, amount FROM scholarship_awards
-         WHERE student_id = ? AND status IN ('Pending', 'Disbursed') ORDER BY id DESC LIMIT 1"
-    );
-    $sch_existing_stmt->execute([$edit_row['id']]);
-    $sch_existing = $sch_existing_stmt->fetch();
-    if ($sch_existing) {
-        $d['is_scholarship'] = 1;
-        $d['scholarship_type_id'] = $sch_existing['scholarship_type_id'];
-        $d['scholarship_amount'] = $sch_existing['amount'];
+    try {
+        if (erp_student_schema_table_exists($pdo, 'scholarship_awards')) {
+            $sch_existing_stmt = $pdo->prepare(
+                "SELECT scholarship_type_id, amount FROM scholarship_awards
+                 WHERE student_id = ? AND status IN ('Pending', 'Disbursed') ORDER BY id DESC LIMIT 1"
+            );
+            $sch_existing_stmt->execute([$edit_row['id']]);
+            $sch_existing = $sch_existing_stmt->fetch();
+            if ($sch_existing) {
+                $d['is_scholarship'] = 1;
+                $d['scholarship_type_id'] = $sch_existing['scholarship_type_id'];
+                $d['scholarship_amount'] = $sch_existing['amount'];
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[student_admission] Load student scholarship failed: ' . $e->getMessage());
     }
 }
-$scholarship_types_active = $pdo->query("SELECT id, name, category FROM scholarship_types WHERE status = 'Active' ORDER BY name ASC")->fetchAll();
+$scholarship_types_active = [];
+try {
+    if (erp_student_schema_table_exists($pdo, 'scholarship_types')) {
+        $st_cols = erp_student_schema_columns($pdo, 'scholarship_types');
+        $st_cat_expr = isset($st_cols['category']) ? 'category' : "'Government' AS category";
+        $st_where = isset($st_cols['status']) ? "WHERE status = 'Active'" : '';
+        $scholarship_types_active = $pdo->query("SELECT id, name, {$st_cat_expr} FROM scholarship_types {$st_where} ORDER BY name ASC")->fetchAll();
+    }
+} catch (Throwable $e) {
+    error_log('[student_admission] Load scholarship types failed: ' . $e->getMessage());
+}
 
 // ভ্যালিডেশন এরর হয়ে থাকলে ইউজারের আগের টাইপ করা সব ডেটা দিয়ে ফর্ম রিফিল করা
 // হচ্ছে — $blank/$edit_row-এর প্রতিটা কী-ই ফর্মের কোনো না কোনো ফিল্ডের name
@@ -637,8 +724,7 @@ $from_applicants = ($_GET['from'] ?? '') === 'applicants';
 
 // এই Student এখনো "Pending" (Applicant) এবং Institute-এর Admission Type Test/Lottery হলে,
 // Status ফিল্ডটা এই ফর্ম থেকে লক করে রাখা হচ্ছে — শুধু Test Exam Module দিয়েই পরিবর্তন করা যাবে
-$adm_type_row_v = $pdo->query("SELECT admission_type FROM institute_settings WHERE id = 1")->fetch();
-$adm_type_v = $adm_type_row_v['admission_type'] ?? 'General';
+$adm_type_v = stu_get_institute_admission_type($pdo);
 $status_locked = (in_array($view, ['edit', 'view'], true) && $d['status'] === 'Pending' && in_array($adm_type_v, ['Admission Test', 'Lottery'], true));
 
 // Student ID Edit/View ফর্ম থেকে কখনোই বদলানো যাবে না — শুধু Add করার সময়ই এডিট করা যাবে (অটো-জেনারেটেড)
@@ -648,33 +734,67 @@ $student_id_locked = in_array($view, ['edit', 'view'], true);
 // View (Read-only Profile) মোডের জন্য দরকারি Lookup ডাটা
 // -----------------------------------------------------------
 $vw = null;
+$vw_scholarship = false;
 if ($is_view_only && $edit_row) {
-    $vw_stmt = $pdo->prepare(
-        "SELECT st.*, ses.session_name, med.medium_name, sh.shift_name, cl.class_name,
-                sec.section_name, grp.group_name, opt_sub.subject_name AS optional_subject_name, pcl.class_name AS prev_class_name
-         FROM students st
-         LEFT JOIN academic_sessions ses ON ses.id = st.session_id
-         LEFT JOIN academic_classes cl ON cl.id = st.class_id
-         LEFT JOIN academic_mediums med ON med.id = cl.medium_id
-         LEFT JOIN academic_shifts sh ON sh.id = st.shift_id
-         LEFT JOIN academic_sections sec ON sec.id = st.section_id
-         LEFT JOIN academic_groups grp ON grp.id = st.group_id
-         LEFT JOIN academic_subjects opt_sub ON opt_sub.id = st.optional_subject_id
-         LEFT JOIN academic_classes pcl ON pcl.id = st.prev_class_id
-         WHERE st.id = ?"
-    );
-    $vw_stmt->execute([$edit_row['id']]);
-    $vw = $vw_stmt->fetch();
+    try {
+        $vw_has_med = erp_student_schema_table_exists($pdo, 'academic_mediums') && erp_student_schema_has_column($pdo, 'academic_classes', 'medium_id');
+        $vw_has_grp = erp_student_schema_table_exists($pdo, 'academic_groups') && erp_student_schema_has_column($pdo, 'students', 'group_id');
+        $vw_has_opt = erp_student_schema_table_exists($pdo, 'academic_subjects') && erp_student_schema_has_column($pdo, 'students', 'optional_subject_id');
+        $vw_stmt = $pdo->prepare(
+            "SELECT st.*, ses.session_name, "
+            . ($vw_has_med ? "med.medium_name, " : "NULL AS medium_name, ")
+            . "sh.shift_name, cl.class_name, sec.section_name, "
+            . ($vw_has_grp ? "grp.group_name, " : "NULL AS group_name, ")
+            . ($vw_has_opt ? "opt_sub.subject_name AS optional_subject_name, " : "NULL AS optional_subject_name, ")
+            . "pcl.class_name AS prev_class_name
+             FROM students st
+             LEFT JOIN academic_sessions ses ON ses.id = st.session_id
+             LEFT JOIN academic_classes cl ON cl.id = st.class_id "
+            . ($vw_has_med ? "LEFT JOIN academic_mediums med ON med.id = cl.medium_id " : "")
+            . "LEFT JOIN academic_shifts sh ON sh.id = st.shift_id
+             LEFT JOIN academic_sections sec ON sec.id = st.section_id "
+            . ($vw_has_grp ? "LEFT JOIN academic_groups grp ON grp.id = st.group_id " : "")
+            . ($vw_has_opt ? "LEFT JOIN academic_subjects opt_sub ON opt_sub.id = st.optional_subject_id " : "")
+            . "LEFT JOIN academic_classes pcl ON pcl.id = st.prev_class_id
+             WHERE st.id = ?"
+        );
+        $vw_stmt->execute([$edit_row['id']]);
+        $vw = $vw_stmt->fetch();
+    } catch (Throwable $e) {
+        $vw = $edit_row;
+    }
 
-    $vw_sch_stmt = $pdo->prepare(
-        "SELECT sa.amount, sa.status, st.name AS type_name FROM scholarship_awards sa
-         LEFT JOIN scholarship_types st ON st.id = sa.scholarship_type_id
-         WHERE sa.student_id = ? AND sa.status IN ('Pending', 'Disbursed') ORDER BY sa.id DESC LIMIT 1"
-    );
-    $vw_sch_stmt->execute([$edit_row['id']]);
-    $vw_scholarship = $vw_sch_stmt->fetch();
+    if (is_array($vw)) {
+        $vw = array_merge(
+            $blank,
+            [
+                'created_at' => '', 'updated_at' => '', 'session_name' => '', 'medium_name' => '',
+                'shift_name' => '', 'class_name' => '', 'section_name' => '', 'group_name' => '',
+                'optional_subject_name' => '', 'prev_class_name' => '',
+            ],
+            $vw
+        );
+    }
 
-    $vw_inst = $pdo->query("SELECT institute_name, phone_number, email FROM institute_settings WHERE id = 1")->fetch() ?: [];
+    try {
+        if (erp_student_schema_table_exists($pdo, 'scholarship_awards') && erp_student_schema_table_exists($pdo, 'scholarship_types')) {
+            $vw_sch_stmt = $pdo->prepare(
+                "SELECT sa.amount, sa.status, st.name AS type_name FROM scholarship_awards sa
+                 LEFT JOIN scholarship_types st ON st.id = sa.scholarship_type_id
+                 WHERE sa.student_id = ? AND sa.status IN ('Pending', 'Disbursed') ORDER BY sa.id DESC LIMIT 1"
+            );
+            $vw_sch_stmt->execute([$edit_row['id']]);
+            $vw_scholarship = $vw_sch_stmt->fetch();
+        }
+    } catch (Throwable $e) {
+        $vw_scholarship = false;
+    }
+
+    try {
+        $vw_inst = $pdo->query("SELECT institute_name, phone_number, email FROM institute_settings WHERE id = 1")->fetch() ?: [];
+    } catch (Throwable $e) {
+        $vw_inst = [];
+    }
     $vw_website = $_SERVER['HTTP_HOST'] ?? '';
 
 }
@@ -685,10 +805,14 @@ $from_admission = ($view === 'add') ? (int) ($_GET['from_admission'] ?? 0) : 0;
 $applied_class_hint = '';
 $applied_group_hint = '';
 
-if ($from_admission > 0 && !$edit_row) {
-    $adm_stmt = $pdo->prepare("SELECT * FROM admissions WHERE id = ?");
-    $adm_stmt->execute([$from_admission]);
-    $adm = $adm_stmt->fetch();
+if ($from_admission > 0 && !$edit_row && erp_student_schema_table_exists($pdo, 'admissions')) {
+    try {
+        $adm_stmt = $pdo->prepare("SELECT * FROM admissions WHERE id = ?");
+        $adm_stmt->execute([$from_admission]);
+        $adm = $adm_stmt->fetch();
+    } catch (Throwable $e) {
+        $adm = false;
+    }
 
     if ($adm) {
         $d['name_en']           = $adm['student_name_en'] ?? '';
@@ -711,27 +835,31 @@ if ($from_admission > 0 && !$edit_row) {
     }
 }
 
-function stv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+if (!function_exists('stv')) { function stv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); } }
 
 // নির্দিষ্ট ফিল্ডের নিচে লাল এরর মেসেজ দেখানোর জন্য (যেখানে যেখানে ভুল/মিসিং,
 // ঠিক সেখানেই দেখাবে) এবং ইনপুটে লাল বর্ডার (is-invalid) বসানোর হেল্পার
+if (!function_exists('fe')) {
 function fe(array $field_errors, string $key): string
 {
     if (empty($field_errors[$key])) return '';
     return '<div class="small text-danger mt-1">' . htmlspecialchars($field_errors[$key]) . '</div>';
 }
+}
+if (!function_exists('fecls')) {
 function fecls(array $field_errors, string $key): string
 {
     return !empty($field_errors[$key]) ? ' is-invalid' : '';
 }
-function stv_html($val): string { return (string) ($val ?? ''); }
-function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' : ''; }
+}
+if (!function_exists('stv_html')) { function stv_html($val): string { return (string) ($val ?? ''); } }
+if (!function_exists('sel')) { function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' : ''; } }
 ?>
 
 <?php if ($is_view_only && $vw): ?>
     <?php
-    function vv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
-    function vv_or($val): string { $s = trim((string) ($val ?? '')); return $s !== '' ? vv($s) : 'N/A'; }
+    if (!function_exists('vv')) { function vv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); } }
+    if (!function_exists('vv_or')) { function vv_or($val): string { $s = trim((string) ($val ?? '')); return $s !== '' ? vv($s) : 'N/A'; } }
     ?>
     <style>
         .vprofile-toolbar { background:#fff; border:1px solid #e5e7eb; border-radius:6px; padding:10px 14px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
@@ -957,7 +1085,7 @@ function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' :
                         <select name="section_id" id="sectionSelect" class="form-select<?php echo fecls($stu_field_errors, 'section_id'); ?>" required onchange="stuAutoGenerateId()">
                             <option value="">Select Section</option>
                             <?php foreach ($sections as $s): ?>
-                                <option value="<?php echo (int) $s['id']; ?>" data-class="<?php echo (int) $s['class_id']; ?>" <?php echo sel($d['section_id'], $s['id']); ?>><?php echo stv($s['section_name']); ?></option>
+                                <option value="<?php echo (int) $s['id']; ?>" data-class="<?php echo (int) ($s['class_id'] ?? 0); ?>" <?php echo sel($d['section_id'], $s['id']); ?>><?php echo stv($s['section_name']); ?></option>
                             <?php endforeach; ?>
                         </select>
                         <?php echo fe($stu_field_errors, 'section_id'); ?>
@@ -969,7 +1097,7 @@ function sel($a, $b): string { return (string) $a === (string) $b ? 'selected' :
                         <select name="group_id" id="groupSelect" class="form-select<?php echo fecls($stu_field_errors, 'group_id'); ?>" onchange="filterOptionalSubjects()">
                             <option value="">Select Group</option>
                             <?php foreach ($groups as $g): ?>
-                                <option value="<?php echo (int) $g['id']; ?>" data-class="<?php echo (int) $g['class_id']; ?>" <?php echo sel($d['group_id'], $g['id']); ?>><?php echo stv($g['group_name']); ?></option>
+                                <option value="<?php echo (int) $g['id']; ?>" data-class="<?php echo (int) ($g['class_id'] ?? 0); ?>" <?php echo sel($d['group_id'], $g['id']); ?>><?php echo stv($g['group_name']); ?></option>
                             <?php endforeach; ?>
                         </select>
                         <?php echo fe($stu_field_errors, 'group_id'); ?>
