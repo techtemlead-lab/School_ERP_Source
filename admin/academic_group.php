@@ -1,5 +1,10 @@
 <?php
 // admin/academic_group.php - Group List + Add/Edit (স্ক্রিনশট অনুযায়ী)
+require_once __DIR__ . '/../config/student_schema_helpers.php';
+$ag_grp_cols = erp_student_schema_columns($pdo, 'academic_groups');
+if ($ag_grp_cols) {
+    erp_student_schema_add_column($pdo, 'academic_groups', 'class_id', 'INT NULL', 'id', $ag_grp_cols);
+}
 $grp_err = $_SESSION['grp_err'] ?? '';
 $grp_msg = $_SESSION['grp_msg'] ?? '';
 unset($_SESSION['grp_err'], $_SESSION['grp_msg']);

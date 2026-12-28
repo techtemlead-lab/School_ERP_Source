@@ -317,34 +317,88 @@ if (!function_exists('af_provider_label')) {
 if (!function_exists('admission_fee_tables_ensure')) {
     function admission_fee_tables_ensure(PDO $pdo): void
     {
-        // এই দুটো টেবিল সাধারণত admin/finance_admission_fees.php পেজ প্রথমবার ভিজিট করলে তৈরি
-        // হয়ে যায়, কিন্তু কোনো ফ্রেশ ইনস্টলেশনে Student Admission ফর্মে আগে এলে যাতে
-        // "Table doesn't exist" ফ্যাটাল এরর না দেয়, তাই এখানেও নিরাপদে ensure করা হচ্ছে
-        // (finance_admission_fees.php-এর সাথে হুবহু একই স্কিমা)।
-        $pdo->exec(
-            "CREATE TABLE IF NOT EXISTS finance_admission_fee_settings (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                session_id INT NOT NULL,
-                class_id INT NOT NULL,
-                shift_id INT NOT NULL DEFAULT 0,
-                section_id INT NOT NULL DEFAULT 0,
-                gender VARCHAR(10) NOT NULL DEFAULT '',
-                applicability VARCHAR(30) NOT NULL DEFAULT 'New',
-                status VARCHAR(20) NOT NULL DEFAULT 'Active',
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                KEY idx_lookup (session_id, class_id, shift_id, section_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
-        $pdo->exec(
-            "CREATE TABLE IF NOT EXISTS finance_admission_fee_items (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                setting_id INT NOT NULL,
-                ac_head_id INT NOT NULL,
-                amount DECIMAL(10,2) NOT NULL DEFAULT 0,
-                KEY idx_setting (setting_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
+        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'finance_admission_fee_tables')) {
+            return;
+        }
+        $driver = '';
+        try {
+            $driver = strtolower((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+        } catch (Throwable $e) {
+            $driver = 'mysql';
+        }
+        if ($driver === 'sqlite') {
+            try {
+                $pdo->exec(
+                    "CREATE TABLE IF NOT EXISTS finance_admission_fee_settings (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        session_id INTEGER NOT NULL,
+                        class_id INTEGER NOT NULL,
+                        shift_id INTEGER NOT NULL DEFAULT 0,
+                        section_id INTEGER NOT NULL DEFAULT 0,
+                        gender TEXT NOT NULL DEFAULT '',
+                        applicability TEXT NOT NULL DEFAULT 'New',
+                        status TEXT NOT NULL DEFAULT 'Active',
+                        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+                    )"
+                );
+                $pdo->exec(
+                    "CREATE TABLE IF NOT EXISTS finance_admission_fee_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        setting_id INTEGER NOT NULL,
+                        ac_head_id INTEGER NOT NULL,
+                        amount NUMERIC NOT NULL DEFAULT 0
+                    )"
+                );
+            } catch (Throwable $e) {
+                error_log('[admission_fee_tables_ensure sqlite] ' . $e->getMessage());
+            }
+            return;
+        }
+
+        try {
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS finance_admission_fee_settings (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    session_id INT NOT NULL,
+                    class_id INT NOT NULL,
+                    shift_id INT NOT NULL DEFAULT 0,
+                    section_id INT NOT NULL DEFAULT 0,
+                    gender VARCHAR(10) NOT NULL DEFAULT '',
+                    applicability VARCHAR(30) NOT NULL DEFAULT 'New',
+                    status VARCHAR(20) NOT NULL DEFAULT 'Active',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    KEY idx_lookup (session_id, class_id, shift_id, section_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS finance_admission_fee_items (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    setting_id INT NOT NULL,
+                    ac_head_id INT NOT NULL,
+                    amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                    KEY idx_setting (setting_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+            require_once __DIR__ . '/student_schema_helpers.php';
+            $fsCols = erp_student_schema_columns($pdo, 'finance_admission_fee_settings');
+            if ($fsCols) {
+                erp_student_schema_add_column($pdo, 'finance_admission_fee_settings', 'shift_id', 'INT NOT NULL DEFAULT 0', 'class_id', $fsCols);
+                erp_student_schema_add_column($pdo, 'finance_admission_fee_settings', 'section_id', 'INT NOT NULL DEFAULT 0', 'shift_id', $fsCols);
+                erp_student_schema_add_column($pdo, 'finance_admission_fee_settings', 'gender', "VARCHAR(10) NOT NULL DEFAULT ''", 'section_id', $fsCols);
+                erp_student_schema_add_column($pdo, 'finance_admission_fee_settings', 'applicability', "VARCHAR(30) NOT NULL DEFAULT 'New'", 'gender', $fsCols);
+                erp_student_schema_add_column($pdo, 'finance_admission_fee_settings', 'status', "VARCHAR(20) NOT NULL DEFAULT 'Active'", 'applicability', $fsCols);
+            }
+            $fiCols = erp_student_schema_columns($pdo, 'finance_admission_fee_items');
+            if ($fiCols) {
+                erp_student_schema_add_column($pdo, 'finance_admission_fee_items', 'setting_id', 'INT NOT NULL DEFAULT 0', 'id', $fiCols);
+                erp_student_schema_add_column($pdo, 'finance_admission_fee_items', 'ac_head_id', 'INT NOT NULL DEFAULT 0', 'setting_id', $fiCols);
+                erp_student_schema_add_column($pdo, 'finance_admission_fee_items', 'amount', 'DECIMAL(10,2) NOT NULL DEFAULT 0', 'ac_head_id', $fiCols);
+            }
+        } catch (Throwable $e) {
+            error_log('[admission_fee_tables_ensure] ' . $e->getMessage());
+        }
     }
 }
 
@@ -352,17 +406,22 @@ if (!function_exists('admission_fee_setting_exists')) {
     function admission_fee_setting_exists(PDO $pdo, int $session_id, int $class_id, int $shift_id, int $section_id, string $gender): bool
     {
         admission_fee_tables_ensure($pdo);
-        $stmt = $pdo->prepare(
-            "SELECT fs.id FROM finance_admission_fee_settings fs
-             WHERE fs.status = 'Active' AND fs.session_id = ? AND fs.class_id = ?
-               AND (fs.shift_id = 0 OR fs.shift_id = ?)
-               AND (fs.section_id = 0 OR fs.section_id = ?)
-               AND (fs.gender = '' OR fs.gender = ?)
-               AND EXISTS (SELECT 1 FROM finance_admission_fee_items fi WHERE fi.setting_id = fs.id)
-             LIMIT 1"
-        );
-        $stmt->execute([$session_id, $class_id, $shift_id, $section_id, $gender]);
-        return (bool) $stmt->fetchColumn();
+        try {
+            $stmt = $pdo->prepare(
+                "SELECT fs.id FROM finance_admission_fee_settings fs
+                 WHERE fs.status = 'Active' AND fs.session_id = ? AND fs.class_id = ?
+                   AND (fs.shift_id = 0 OR fs.shift_id = ?)
+                   AND (fs.section_id = 0 OR fs.section_id = ?)
+                   AND (fs.gender = '' OR fs.gender = ?)
+                   AND EXISTS (SELECT 1 FROM finance_admission_fee_items fi WHERE fi.setting_id = fs.id)
+                 LIMIT 1"
+            );
+            $stmt->execute([$session_id, $class_id, $shift_id, $section_id, $gender]);
+            return (bool) $stmt->fetchColumn();
+        } catch (Throwable $e) {
+            error_log('[admission_fee_setting_exists] ' . $e->getMessage());
+            return false;
+        }
     }
 }
 
@@ -371,11 +430,16 @@ if (!function_exists('admission_fee_any_setting_exists')) {
     function admission_fee_any_setting_exists(PDO $pdo): bool
     {
         admission_fee_tables_ensure($pdo);
-        return (bool) $pdo->query(
-            "SELECT fs.id FROM finance_admission_fee_settings fs
-             WHERE fs.status = 'Active' AND EXISTS (SELECT 1 FROM finance_admission_fee_items fi WHERE fi.setting_id = fs.id)
-             LIMIT 1"
-        )->fetchColumn();
+        try {
+            return (bool) $pdo->query(
+                "SELECT fs.id FROM finance_admission_fee_settings fs
+                 WHERE fs.status = 'Active' AND EXISTS (SELECT 1 FROM finance_admission_fee_items fi WHERE fi.setting_id = fs.id)
+                 LIMIT 1"
+            )->fetchColumn();
+        } catch (Throwable $e) {
+            error_log('[admission_fee_any_setting_exists] ' . $e->getMessage());
+            return false;
+        }
     }
 }
 
@@ -541,28 +605,9 @@ if (!function_exists('af_finalize_admission')) {
     {
         require_once __DIR__ . '/sms.php';
         require_once __DIR__ . '/branch_scope.php';
+        require_once __DIR__ . '/student_schema_helpers.php';
 
-        branch_ensure_column($pdo, 'students');
-
-        $saf_bg_len = $pdo->query(
-            "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = 'blood_group'"
-        )->fetchColumn();
-        if ($saf_bg_len !== false && (int) $saf_bg_len < 10) {
-            $pdo->exec("ALTER TABLE students MODIFY COLUMN blood_group VARCHAR(10) NOT NULL");
-        }
-
-        $col_type = $pdo->query(
-            "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = 'status'"
-        )->fetchColumn();
-        if ($col_type !== false && stripos((string) $col_type, 'pending') === false) {
-            $pdo->exec("ALTER TABLE students MODIFY COLUMN status VARCHAR(20) NOT NULL DEFAULT 'Active'");
-        }
-        $tok_chk = $pdo->query(
-            "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = 'admission_slip_token'"
-        )->fetchColumn();
-        if (!$tok_chk) {
-            $pdo->exec("ALTER TABLE students ADD COLUMN admission_slip_token VARCHAR(64) NULL AFTER admission_id");
-        }
+        erp_student_admission_schema_ensure($pdo);
 
         $session_id = (int) $d['session_id'];
         $class_id = (int) $d['class_id'];
