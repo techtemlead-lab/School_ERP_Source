@@ -181,6 +181,16 @@ $html = tc_render_official_certificate_html($sampleTc, $sampleInst, '../uploads/
 $css  = tc_official_certificate_css(true);
 
 atc_assert(str_contains($css, '#8eb3a2') && str_contains($css, 'size: A4 portrait'), 'Print CSS enforces sage-green frame (#8eb3a2) and single-page A4 Portrait @page rule');
+$fontPath = $root . '/assets/fonts/CloisterBlack.ttf';
+atc_assert(is_file($fontPath) && filesize($fontPath) > 10000 && substr((string) file_get_contents($fontPath), 0, 4) === "\x00\x01\x00\x00", 'CloisterBlack.ttf TrueType font asset exists and has valid SFNT header');
+atc_assert(
+    str_contains($css, "font-family: 'CloisterBlack'")
+    && str_contains($css, 'CloisterBlack.ttf')
+    && preg_match('/\.atc-school-l1\s*\{[^}]*CloisterBlack/s', $css) === 1
+    && preg_match('/\.atc-school-l2\s*\{[^}]*CloisterBlack/s', $css) === 1
+    && preg_match('/\.atc-main-title\s*\{[^}]*CloisterBlack/s', $css) === 1,
+    'School name lines (.atc-school-l1, .atc-school-l2) and Transfer Certificate title (.atc-main-title) use CloisterBlack font'
+);
 atc_assert(str_contains($html, 'www.tawhaaschool.com'), 'Renders top-right website URL');
 atc_assert(str_contains($html, 'Taw Haa Zin Nurain') && str_contains($html, 'ISLAMIC SCHOOL'), 'Renders 2-line classical school header');
 atc_assert(str_contains($html, 'Serial No :') && str_contains($html, '2026004'), 'Renders Serial No : 2026004');
