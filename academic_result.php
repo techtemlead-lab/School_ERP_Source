@@ -92,6 +92,8 @@ if ($f_term <= 0 && count($terms) === 1) {
 $f_part       = (int) ($_GET['part_id'] ?? 0);
 $f_roll       = trim((string) ($_GET['roll_no'] ?? ''));
 $f_student_id = (int) ($_GET['student_id'] ?? 0);
+$f_view       = (($_GET['view'] ?? 'report_card') === 'summary') ? 'summary' : 'report_card';
+$f_autoprint  = !empty($_GET['autoprint']) && (string) $_GET['autoprint'] === '1';
 $searched     = isset($_GET['search_result']);
 
 $errors = [];
@@ -341,11 +343,59 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
     .rc-subj-pass { color: #15803d; font-weight: 700; }
     .rc-overall { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; font-size: 16px; font-weight: 700; margin: 18px 0 4px; padding: 14px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0; }
     .no-print button { margin-bottom: 14px; background: var(--navy); color: #fff; border: none; padding: 9px 22px; border-radius: 6px; font-weight: 700; cursor: pointer; }
+    .ar-rc-toolbar {
+        display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+        gap: 12px; margin-bottom: 16px; padding: 12px 16px; background: #f8fafc;
+        border: 1px solid #cbd5e1; border-radius: 10px;
+    }
+    .ar-rc-toolbar-group { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .ar-view-pill {
+        display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 7px;
+        font-size: 13.5px; font-weight: 700; text-decoration: none; border: 1px solid #cbd5e1;
+        background: #fff; color: #334155; transition: all .15s ease;
+    }
+    .ar-view-pill:hover { border-color: var(--accent); color: var(--navy); }
+    .ar-view-pill.active { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 2px 8px rgba(13,148,136,.22); }
+    .ar-paper-select {
+        padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 7px; font-size: 13px;
+        font-weight: 600; background: #fff; color: #1e293b; width: auto;
+    }
+    .ar-bw-toggle {
+        display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 7px;
+        border: 1px solid #cbd5e1; background: #fff; font-size: 13px; font-weight: 600; color: #334155; cursor: pointer;
+    }
+    .btn-ar-print {
+        margin-bottom: 0 !important; background: linear-gradient(135deg, #0f2942, #1e3a8a) !important;
+        color: #fff !important; border: none; padding: 8px 18px !important; border-radius: 7px !important;
+        font-weight: 700; font-size: 13.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+        box-shadow: 0 3px 10px rgba(15,41,66,.2);
+    }
+    .btn-ar-print:hover { filter: brightness(1.08); }
+    .btn-print-inline {
+        background: #0d9488; color: #fff; padding: 6px 12px; border-radius: 6px;
+        text-decoration: none; font-size: 13px; font-weight: 600; display: inline-block; margin-left: 6px;
+    }
+    .ar-official-rc-stage { overflow-x: auto; padding: 4px 0; }
+    .ar-att-strip {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;
+        margin: 12px 0 16px;
+    }
+    .ar-att-box {
+        background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; text-align: center;
+    }
+    .ar-att-box small { display: block; color: #64748b; font-size: 12px; margin-bottom: 2px; }
+    .ar-att-box strong { font-size: 15px; color: var(--navy); }
     @media print {
-        @page { margin: 8mm 8mm 14mm 8mm; }
-        .top-bar, .header-brand, .navbar, .breaking-news-bar, .hdr-quick-actions, .ar-banner, .no-print, .ar-back, footer, .ps-footer { display: none !important; }
-        .ar-wrap { margin: 0; max-width: 100%; padding: 0 0 14mm 0 !important; }
-        .ar-card { box-shadow: none; border: none; }
+        @page { margin: 8mm; }
+        .top-bar, .header-brand, #siteHeader, .navbar, #siteNav, .nav-backdrop, #siteNavBackdrop,
+        .breaking-news-bar, .hdr-quick-actions, .ar-banner, .no-print, .ar-back,
+        footer, .pub-footer, .ps-footer { display: none !important; }
+        html, body { background: #fff !important; }
+        .ar-wrap { margin: 0 !important; max-width: none !important; width: 100% !important; padding: 0 !important; }
+        .ar-card, .ar-card-body, .ar-official-rc-stage {
+            box-shadow: none !important; border: none !important; padding: 0 !important;
+            margin: 0 !important; overflow: visible !important; background: transparent !important;
+        }
     }
 </style>
 </head>
@@ -360,13 +410,86 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
             $sec = $pdo->prepare("SELECT section_name FROM academic_sections WHERE id = ?"); $sec->execute([$stu['section_id']]); $section_name = $sec->fetchColumn();
             $trm = $pdo->prepare("SELECT term_name FROM exam_terms WHERE id = ?"); $trm->execute([$f_term]); $term_name = $trm->fetchColumn();
             $sess = $pdo->prepare("SELECT session_name FROM academic_sessions WHERE id = ?"); $sess->execute([$f_session]); $session_name = $sess->fetchColumn();
+            $qs_stu_view = array_merge($qs_base, [
+                'student_id'    => (int) ($stu['id'] ?? 0),
+                'roll_no'       => $f_roll,
+                'search_result' => 1,
+            ]);
+            $url_report_card = 'academic_result.php?' . http_build_query(array_merge($qs_stu_view, ['view' => 'report_card']));
+            $url_summary     = 'academic_result.php?' . http_build_query(array_merge($qs_stu_view, ['view' => 'summary']));
+            $is_en = (current_lang() === 'en');
+            $pub_rc_html = '';
+            $pub_rc_rendered = false;
+            if ($f_view === 'report_card' && !empty($calc['has_subjects'])) {
+                $ar_saved_get = $_GET;
+                $GLOBALS['PUBLIC_RC_VIEW'] = true;
+                $GLOBALS['PUBLIC_RC_BRANCH_ID'] = (int) ($f_branch > 0 ? $f_branch : ($stu['branch_id'] ?? 0));
+                $_GET = [
+                    'session_id'    => $f_session,
+                    'class_id'      => $f_class,
+                    'shift_id'      => (int) ($stu['shift_id'] ?? $f_shift),
+                    'section_id'    => (int) ($stu['section_id'] ?? $f_section),
+                    'group_id'      => (int) ($stu['group_id'] ?? 0),
+                    'term_id'       => $f_term,
+                    'part_id'       => $f_part,
+                    'student_id'    => (int) ($stu['id'] ?? 0),
+                    'show_merit'    => '1',
+                    'search_result' => '1',
+                ];
+                ob_start();
+                try {
+                    include __DIR__ . '/admin/result_students_report_card.php';
+                    $pub_rc_html = (string) ob_get_clean();
+                } catch (Throwable $rc_ex) {
+                    ob_end_clean();
+                    error_log('academic_result.php official report card render fallback: ' . $rc_ex->getMessage());
+                    $pub_rc_html = '';
+                }
+                unset($GLOBALS['PUBLIC_RC_VIEW'], $GLOBALS['PUBLIC_RC_BRANCH_ID']);
+                $_GET = $ar_saved_get;
+                if ($pub_rc_html !== '') {
+                    $pub_rc_html = (string) preg_replace(
+                        '#(\bsrc\s*=\s*["\']|url\(\s*["\']?)\.\./(?=(?:uploads|assets|images|img)/)#i',
+                        '$1',
+                        $pub_rc_html
+                    );
+                    $pub_rc_rendered = (bool) preg_match('/class="[^"]*(?:rc-wrap|cc-sheet|cb-page|sc-sheet|fc-sheet|mc-sheet|mpk-sheet|bt-sheet|mt-sheet|ib-sheet)\b/i', $pub_rc_html);
+                }
+            }
         ?>
         <div class="ar-card">
             <div class="ar-card-body">
-                <div class="no-print" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
-                    <a class="ar-back" style="margin:0;" href="academic_result.php?<?php echo http_build_query($qs_base); ?>">← <?php echo t('ar_search_again'); ?></a>
-                    <button onclick="window.print()" style="margin:0;"><i class="fa-solid fa-print"></i> <?php echo t('ar_print_btn'); ?></button>
+                <div class="ar-rc-toolbar no-print">
+                    <div class="ar-rc-toolbar-group">
+                        <a class="ar-back" style="margin:0;" href="academic_result.php?<?php echo http_build_query($qs_base); ?>">← <?php echo t('ar_search_again'); ?></a>
+                    </div>
+                    <?php if (!empty($calc['has_subjects'])): ?>
+                    <div class="ar-rc-toolbar-group">
+                        <a href="<?php echo arv($url_report_card); ?>" class="ar-view-pill<?php echo $f_view === 'report_card' ? ' active' : ''; ?>">
+                            <i class="fa-solid fa-award"></i> <?php echo $is_en ? 'Report Card' : 'অফিসিয়াল রিপোর্ট কার্ড'; ?>
+                        </a>
+                        <a href="<?php echo arv($url_summary); ?>" class="ar-view-pill<?php echo $f_view === 'summary' ? ' active' : ''; ?>">
+                            <i class="fa-solid fa-table-list"></i> <?php echo $is_en ? 'Quick Summary' : 'সংক্ষিপ্ত ফলাফল'; ?>
+                        </a>
+                        <select id="rcPaperSel" data-ss="off" class="ar-paper-select" onchange="if(window.rcUpdatePrintPage){window.rcUpdatePrintPage();}" title="Paper Size">
+                            <option value="A4">A4</option>
+                            <option value="legal">Legal</option>
+                            <option value="letter">Letter</option>
+                        </select>
+                        <label class="ar-bw-toggle" title="Grayscale Ink-Saver">
+                            <input type="checkbox" onchange="document.body.classList.toggle('rc-grayscale', this.checked)"> B&amp;W
+                        </label>
+                        <button type="button" class="btn-ar-print" onclick="if(window.rcUpdatePrintPage){window.rcUpdatePrintPage();} window.print();">
+                            <i class="fa-solid fa-print"></i> <?php echo $is_en ? 'Print Report Card' : 'রিপোর্ট কার্ড প্রিন্ট করুন'; ?>
+                        </button>
+                    </div>
+                    <?php endif; ?>
                 </div>
+                <?php if ($pub_rc_rendered): ?>
+                    <div class="ar-official-rc-stage">
+                        <?php echo $pub_rc_html; ?>
+                    </div>
+                <?php else: ?>
                 <div class="rc-wrap">
                     <div class="rc-top">
                         <div class="rc-center">
@@ -556,10 +679,36 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
                         <span>GPA: <?php echo $calc['fail'] ? '0.00' : number_format((float) $calc['gpa'], 2); ?></span>
                         <span><?php echo t('ar_grade_th'); ?>: <?php echo arv($calc['gl']); ?></span>
                     </div>
+                    <?php
+                    $ar_att = $calc['attendance'] ?? null;
+                    if (is_array($ar_att) && ((int) ($ar_att['working_days'] ?? 0) > 0 || (int) ($ar_att['present_days'] ?? 0) > 0 || (int) ($ar_att['absent_days'] ?? 0) > 0)):
+                        $ar_wd = (int) ($ar_att['working_days'] ?? 0);
+                        $ar_pr = (int) ($ar_att['present_days'] ?? 0);
+                        $ar_ab = (int) ($ar_att['absent_days'] ?? 0);
+                        $ar_ap = isset($ar_att['percentage']) ? (float) $ar_att['percentage'] : ($ar_wd > 0 ? round(($ar_pr / $ar_wd) * 100, 1) : 0.0);
+                    ?>
+                    <div class="ar-att-strip">
+                        <div class="ar-att-box"><small><?php echo $is_en ? 'Total Working Days' : 'মোট কার্যদিবস'; ?></small><strong><?php echo $ar_wd; ?></strong></div>
+                        <div class="ar-att-box"><small><?php echo $is_en ? 'Total Present' : 'উপস্থিতি'; ?></small><strong style="color:#15803d;"><?php echo $ar_pr; ?></strong></div>
+                        <div class="ar-att-box"><small><?php echo $is_en ? 'Total Absent' : 'অনুপস্থিতি'; ?></small><strong style="color:#dc2626;"><?php echo $ar_ab; ?></strong></div>
+                        <div class="ar-att-box"><small><?php echo $is_en ? 'Attendance %' : 'উপস্থিতির হার'; ?></small><strong><?php echo arv(rtrim(rtrim(number_format($ar_ap, 1), '0'), '.') . '%'); ?></strong></div>
+                    </div>
+                    <?php endif; ?>
                     <?php else: ?>
                         <p style="text-align:center;color:#b91c1c;"><?php echo t('ar_no_subjects'); ?></p>
                     <?php endif; ?>
                 </div>
+                <?php endif; ?>
+                <?php if ($f_autoprint && !empty($calc['has_subjects'])): ?>
+                <script>
+                    window.addEventListener('load', function () {
+                        setTimeout(function () {
+                            if (window.rcUpdatePrintPage) { window.rcUpdatePrintPage(); }
+                            window.print();
+                        }, 350);
+                    });
+                </script>
+                <?php endif; ?>
                 <a class="ar-back no-print" href="academic_result.php">← <?php echo t('ar_search_again'); ?></a>
             </div>
         </div>
@@ -702,7 +851,14 @@ $rcLogoRadius = ($ws['logo_shape'] ?? 'auto') === 'circle' ? '50%' : (($ws['logo
                             <td><?php echo $c['fail'] ? '0.00' : number_format((float) $c['gpa'], 2); ?></td>
                             <td><?php echo arv($c['gl']); ?></td>
                             <td><span class="<?php echo $c['fail'] ? 'badge-fail' : 'badge-pass'; ?>"><?php echo $c['fail'] ? t('ar_fail') : t('ar_pass'); ?></span></td>
-                            <td><a class="btn-view" href="academic_result.php?<?php echo http_build_query(array_merge($qs_base, ['student_id' => (int) $s['id'], 'search_result' => 1])); ?>"><?php echo t('ar_view_result_btn'); ?></a></td>
+                            <td>
+                                <a class="btn-view" href="academic_result.php?<?php echo http_build_query(array_merge($qs_base, ['student_id' => (int) $s['id'], 'view' => 'report_card', 'search_result' => 1])); ?>">
+                                    <i class="fa-solid fa-award"></i> <?php echo current_lang() === 'en' ? 'Report Card' : 'রিপোর্ট কার্ড'; ?>
+                                </a>
+                                <a class="btn-print-inline" href="academic_result.php?<?php echo http_build_query(array_merge($qs_base, ['student_id' => (int) $s['id'], 'view' => 'report_card', 'autoprint' => 1, 'search_result' => 1])); ?>">
+                                    <i class="fa-solid fa-print"></i> <?php echo current_lang() === 'en' ? 'Print' : 'প্রিন্ট'; ?>
+                                </a>
+                            </td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

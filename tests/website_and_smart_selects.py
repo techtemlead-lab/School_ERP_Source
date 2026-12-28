@@ -333,7 +333,11 @@ if meta['term'] and meta['part']:
 
     qs_one = f'/academic_result.php?session_id={sess_id}&class_id={cls_id}&shift_id={shf_id}&section_id={sec_id}&term_id={term_id}&part_id={part_id}&roll_no={urllib.parse.quote(meta["stu"]["student_id"])}&search_result=1'
     s_one, res_one, _ = adm.get(qs_one)
-    check(s_one == 200 and meta['stu']['student_id'].encode() in res_one and b'Fatal error' not in res_one, 'academic_result.php renders individual student transcript')
+    check(s_one == 200 and meta['stu']['student_id'].encode() in res_one and b'ar-official-rc-stage' in res_one and b'window.print()' in res_one and b'Fatal error' not in res_one, 'academic_result.php renders official printable student report card by default')
+
+    qs_sum = qs_one + '&view=summary'
+    s_sum, res_sum, _ = adm.get(qs_sum)
+    check(s_sum == 200 and meta['stu']['student_id'].encode() in res_sum and b'Fatal error' not in res_sum, 'academic_result.php renders quick summary view when requested')
 
     s_stat, stat_raw, _ = adm.get(f'/result_statistics.php?session_id={sess_id}&term_id={term_id}&search_result=1')
     check(s_stat == 200 and b'Fatal error' not in stat_raw and b'Uncaught' not in stat_raw, 'result_statistics.php loads HTTP 200 cleanly')
