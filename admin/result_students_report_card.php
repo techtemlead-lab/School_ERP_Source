@@ -7,8 +7,9 @@
 // Result Settings > Master Setting-এর "Progress Report Settings (On/Off)" টগলগুলো এখানে
 // প্রয়োগ হয় — exam_result_settings টেবিল থেকে রিড করে শো/হাইড করা হয়।
 
-function rcv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
+if (!function_exists('rcv')) { function rcv($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); } }
 
+require_once __DIR__ . '/../config/branch_scope.php';
 require_once __DIR__ . '/../config/report_card_helpers.php';
 require_once __DIR__ . '/../config/class_scope_filter.php';
 require_once __DIR__ . '/../config/result_separate_groups_helper.php';
@@ -89,12 +90,15 @@ $pdo->exec(
 
 // Master Setting-এর টগলগুলো (না থাকলে সেফ ডিফল্ট — সব On)
 $rc_settings = $pdo->query("SELECT * FROM exam_result_settings WHERE id = 1")->fetch() ?: [];
-// Student/Guardian পোর্টাল (student/report_card.php) এই পেজটাই include করে; তখন ফিল্টার ফর্ম লুকানো থাকে
-// আর ছাত্র শুধু নিজের Report Card দেখে (student/report_card.php আগেই $_GET ফিক্স করে দেয়)।
-$RC_STUDENT_VIEW = !empty($GLOBALS['SP_RC_STUDENT_VIEW']);
+// Student/Guardian পোর্টাল (student/report_card.php) ও পাবলিক ফলাফল পেজ (academic_result.php) এই পেজটাই include করে;
+// তখন ফিল্টার ফর্ম লুকানো থাকে আর ছাত্র শুধু নিজের Report Card দেখে ও প্রিন্ট করতে পারে।
+$RC_PUBLIC_VIEW  = !empty($GLOBALS['PUBLIC_RC_VIEW']);
+$RC_STUDENT_VIEW = !empty($GLOBALS['SP_RC_STUDENT_VIEW']) || $RC_PUBLIC_VIEW;
+if (!function_exists('rcs')) {
 function rcs(array $s, string $key, $default = 1): bool
 {
     return isset($s[$key]) ? ((int) $s[$key] === 1) : ((int) $default === 1);
+}
 }
 $RC_MEDIUM        = rcs($rc_settings, 'show_medium_name');
 $RC_ROLL          = rcs($rc_settings, 'show_student_roll_no');
@@ -126,7 +130,9 @@ $current_session = $pdo->query("SELECT * FROM academic_sessions WHERE is_current
 $current_session_id = $current_session ? (int) $current_session['id'] : 0;
 
 $institute = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
-$fr_bid2 = branch_current_id();
+$fr_bid2 = $RC_PUBLIC_VIEW
+    ? (((int) ($GLOBALS['PUBLIC_RC_BRANCH_ID'] ?? 0) > 0) ? (int) $GLOBALS['PUBLIC_RC_BRANCH_ID'] : null)
+    : branch_current_id();
 if ($fr_bid2 !== null) {
     $branch_stmt2 = $pdo->prepare("SELECT * FROM branches WHERE id = ? LIMIT 1");
     $branch_stmt2->execute([$fr_bid2]);
@@ -146,12 +152,15 @@ $classes  = $pdo->query("SELECT id, class_name, has_group FROM academic_classes 
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY shift_name ASC")->fetchAll();
 $sections = $pdo->query("SELECT id, section_name, class_id, shift_id FROM academic_sections WHERE status = 'Active' ORDER BY section_name ASC")->fetchAll();
 $groups   = $pdo->query("SELECT id, group_name, class_id FROM academic_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
-$asr_where = [rc_student_active_or_promoted_sql()]; $asr_params = [];
-branch_apply_filter($asr_where, $asr_params);
-if (function_exists('ct_scope_active') && ct_scope_active()) { ct_scope_apply_where($asr_where); }
-$asr_stmt = $pdo->prepare("SELECT id, student_id, roll_no, name_en, session_id, class_id, shift_id, section_id, COALESCE(group_id, 0) AS group_id FROM students WHERE " . implode(' AND ', $asr_where) . " ORDER BY name_en ASC");
-$asr_stmt->execute($asr_params);
-$all_students = $asr_stmt->fetchAll();
+$all_students = [];
+if (!$RC_STUDENT_VIEW) {
+    $asr_where = [rc_student_active_or_promoted_sql()]; $asr_params = [];
+    branch_apply_filter($asr_where, $asr_params);
+    if (function_exists('ct_scope_active') && ct_scope_active()) { ct_scope_apply_where($asr_where); }
+    $asr_stmt = $pdo->prepare("SELECT id, student_id, roll_no, name_en, session_id, class_id, shift_id, section_id, COALESCE(group_id, 0) AS group_id FROM students WHERE " . implode(' AND ', $asr_where) . " ORDER BY name_en ASC");
+    $asr_stmt->execute($asr_params);
+    $all_students = $asr_stmt->fetchAll();
+}
 $all_terms = $pdo->query("SELECT id, session_id, term_name FROM exam_terms WHERE status = 'Active' ORDER BY rank ASC")->fetchAll();
 $all_parts = $pdo->query("SELECT id, session_id, part_name FROM exam_parts WHERE status = 'Active' ORDER BY rank ASC")->fetchAll();
 $terms = $current_session_id ? array_values(array_filter($all_terms, fn($t) => (int) $t['session_id'] === $current_session_id)) : [];
@@ -354,16 +363,24 @@ if ($searched && $f_class_id && $f_term_id) {
                     || ($use_custom_col_tpl && in_array('highest_marks', $selected_cols, true));
                 if ($need_cohort) {
                     $stu_group_id = (int) ($stu_row['group_id'] ?? 0);
+                    $cohort_class_id = (int) ($f_class_id ?: ($stu_row['class_id'] ?? 0));
+                    $cohort_bid = $RC_PUBLIC_VIEW
+                        ? (((int) ($GLOBALS['PUBLIC_RC_BRANCH_ID'] ?? 0) > 0) ? (int) $GLOBALS['PUBLIC_RC_BRANCH_ID'] : null)
+                        : branch_current_id();
+                    $cohort_branch_sql = '';
+                    if ($cohort_bid !== null) {
+                        $cohort_branch_sql = $RC_PUBLIC_VIEW ? " AND (branch_id = ? OR branch_id IS NULL)" : " AND (branch_id = ?)";
+                    }
                     $cls_stu_stmt = $pdo->prepare(
                         "SELECT id, COALESCE(NULLIF(TRIM(arabic_department), ''), '') AS arabic_department,
                                 COALESCE(NULLIF(TRIM(arabic_class), ''), '') AS arabic_class
                          FROM students WHERE " . rc_student_active_or_promoted_sql() . " AND session_id=? AND class_id=? AND shift_id=? AND section_id=?" .
                         ($stu_group_id ? " AND group_id=?" : '') .
-                        (branch_current_id() !== null ? " AND (branch_id = ?)" : '')
+                        $cohort_branch_sql
                     );
-                    $cls_params = [$f_session_id, (int) $stu_row['class_id'], (int) $stu_row['shift_id'], (int) $stu_row['section_id']];
+                    $cls_params = [$f_session_id, $cohort_class_id, (int) $stu_row['shift_id'], (int) $stu_row['section_id']];
                     if ($stu_group_id) { $cls_params[] = $stu_group_id; }
-                    if (branch_current_id() !== null) { $cls_params[] = branch_current_id(); }
+                    if ($cohort_bid !== null) { $cls_params[] = $cohort_bid; }
                     $cls_stu_stmt->execute($cls_params);
                     $cls_stu_rows = $cls_stu_stmt->fetchAll();
                     $cls_stu_ids = array_column($cls_stu_rows, 'id');
@@ -574,7 +591,9 @@ if ($searched) {
     body.rc-grayscale .mt-sheet,
     body.rc-grayscale .ib-sheet,
     body.rc-grayscale .cc-sheet,
-    body.rc-grayscale .intl-sheet { filter: grayscale(100%) contrast(1.06); }
+    body.rc-grayscale .cb-page,
+    body.rc-grayscale .mpk-sheet,
+    body.rc-grayscale .bt-sheet { filter: grayscale(100%) contrast(1.06); }
     @media print {
         @page { size: <?php echo $rc_is_landscape ? 'A4 landscape' : 'A4 portrait'; ?>; margin: 8mm; }
         * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -823,6 +842,7 @@ if ($searched) {
             <?php echo $f_student_id ? 'এই Student খুঁজে পাওয়া যায়নি।' : 'এই ফিল্টারে কোনো Student পাওয়া যায়নি।'; ?>
         </p>
     <?php else: ?>
+        <?php if (!$RC_PUBLIC_VIEW): ?>
         <div class="no-print d-flex justify-content-between align-items-center mb-3 mt-3 flex-wrap gap-2">
             <span class="text-muted"><?php echo count($reports); ?> টি Report Card<?php echo $f_part_id ? '' : ' (সব Part মিলিয়ে Combined Result)'; ?></span>
             <div class="d-flex align-items-center gap-2 flex-wrap">
@@ -859,6 +879,7 @@ if ($searched) {
                 <button type="button" class="btn btn-primary fw-bold" onclick="rcUpdatePrintPage(); window.print()"><i class="fa-solid fa-print"></i> Print <?php echo count($reports) > 1 ? 'All' : ''; ?></button>
             </div>
         </div>
+        <?php endif; ?>
         <?php if (!$RC_STUDENT_VIEW): ?>
         <div id="rcOutColsPanel" class="no-print border rounded p-2 px-3 mb-3 bg-light" style="display:none;">
             <form method="GET" action="index.php" id="rcOutColsForm">
@@ -899,7 +920,8 @@ if ($searched) {
         <?php
         $mt_session_term_ids = [];
         if (in_array($rc_template, ['Multi-Term Grand Final', 'Modern Emerald Multi-Term'], true)) {
-            $mt_ts = $pdo->prepare("SELECT id FROM exam_terms WHERE session_id = ? AND status = 'Active' AND (parent_term_id IS NULL OR parent_term_id = 0) ORDER BY rank ASC, id ASC");
+            $mt_pub_sql = $RC_STUDENT_VIEW ? ' AND website_result_publish = 1' : '';
+            $mt_ts = $pdo->prepare("SELECT id FROM exam_terms WHERE session_id = ? AND status = 'Active'{$mt_pub_sql} AND (parent_term_id IS NULL OR parent_term_id = 0) ORDER BY rank ASC, id ASC");
             $mt_ts->execute([$f_session_id]);
             $mt_session_term_ids = array_map('intval', $mt_ts->fetchAll(PDO::FETCH_COLUMN));
             if ($f_term_id && !in_array($f_term_id, $mt_session_term_ids, true)) {
@@ -1095,9 +1117,12 @@ if ($searched) {
 
             <div class="rc-info">
                 <div class="row-line"><div class="lbl">Name of Student</div><div class="sep">:</div><div class="val"><?php echo rcv($student['name_en']); ?></div></div>
+                <?php if (!empty($student['student_id'])): ?>
+                <div class="row-line"><div class="lbl">Student ID</div><div class="sep">:</div><div class="val"><?php echo rcv($student['student_id']); ?></div></div>
+                <?php endif; ?>
                 <div class="row-line"><div class="lbl">Father's Name</div><div class="sep">:</div><div class="val"><?php echo rcv($student['father_name']); ?></div></div>
                 <div class="row-line"><div class="lbl">Mother's Name</div><div class="sep">:</div><div class="val"><?php echo rcv($student['mother_name']); ?></div></div>
-                <div class="row-line"><div class="lbl">Date of Birth</div><div class="sep">:</div><div class="val"><?php echo $student['dob'] ? rcv(date('d/m/Y', strtotime($student['dob']))) : ''; ?></div></div>
+                <div class="row-line"><div class="lbl">Date of Birth</div><div class="sep">:</div><div class="val"><?php echo (!empty($student['dob']) && $student['dob'] !== '0000-00-00') ? rcv(date('d/m/Y', strtotime($student['dob']))) : ''; ?></div></div>
                 <?php if ($RC_MEDIUM): ?>
                 <div class="row-line"><div class="lbl">Medium</div><div class="sep">:</div><div class="val"><?php echo rcv($student['medium_name'] ?? '—'); ?></div></div>
                 <?php endif; ?>
