@@ -1242,7 +1242,7 @@ if (!function_exists('sel')) { function sel($a, $b): string { return (string) $a
                 <div class="row mb-3 align-items-center">
                     <label class="col-sm-4 col-form-label fw-bold text-end">Blood Group <span class="text-danger">*</span></label>
                     <div class="col-sm-8">
-                        <select name="blood_group" class="form-select<?php echo fecls($stu_field_errors, 'blood_group'); ?>" required>
+                        <select name="blood_group" data-ss="off" class="form-select<?php echo fecls($stu_field_errors, 'blood_group'); ?>" required>
                             <option value="">Select Blood Group</option>
                             <?php foreach (['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-', 'Unknown'] as $bg): ?>
                                 <option value="<?php echo $bg; ?>" <?php echo sel($d['blood_group'], $bg); ?>><?php echo $bg; ?></option>

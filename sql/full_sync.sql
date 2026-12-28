@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS admissions (
     apply_group VARCHAR(150) NOT NULL,
     dob DATE NOT NULL,
     religion VARCHAR(30) NOT NULL,
-    blood_group VARCHAR(5) NULL,
+    blood_group VARCHAR(10) NULL,
     gender VARCHAR(10) NOT NULL,
     father_name VARCHAR(150) NOT NULL,
     mother_name VARCHAR(150) NOT NULL,
@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS admissions (
 -- আগে থেকে admissions টেবিল অন্য/পুরনো স্ট্রাকচারে থাকলে এগুলো আলাদাভাবে চালান:
 ALTER TABLE admissions ADD COLUMN dob DATE NOT NULL AFTER apply_group;
 ALTER TABLE admissions ADD COLUMN religion VARCHAR(30) NOT NULL AFTER dob;
-ALTER TABLE admissions ADD COLUMN blood_group VARCHAR(5) NULL AFTER religion;
+ALTER TABLE admissions ADD COLUMN blood_group VARCHAR(10) NULL AFTER religion;
 ALTER TABLE admissions ADD COLUMN gender VARCHAR(10) NOT NULL AFTER blood_group;
 ALTER TABLE admissions ADD COLUMN father_name VARCHAR(150) NOT NULL AFTER gender;
 ALTER TABLE admissions ADD COLUMN mother_name VARCHAR(150) NOT NULL AFTER father_name;
@@ -299,7 +299,7 @@ CREATE TABLE IF NOT EXISTS students (
     rfid_card_no VARCHAR(50) NULL, roll_no VARCHAR(20) NOT NULL, attendance_sms TINYINT(1) NOT NULL DEFAULT 1,
     name_en VARCHAR(150) NOT NULL, name_bn VARCHAR(150) NULL, dob DATE NULL, birth_reg_no VARCHAR(50) NULL,
     gender VARCHAR(10) NOT NULL, orphan VARCHAR(5) NULL, disability_status VARCHAR(30) NULL,
-    blood_group VARCHAR(5) NOT NULL, religion VARCHAR(30) NOT NULL, nationality VARCHAR(50) NOT NULL DEFAULT 'Bangladeshi',
+    blood_group VARCHAR(10) NOT NULL DEFAULT '', religion VARCHAR(30) NOT NULL, nationality VARCHAR(50) NOT NULL DEFAULT 'Bangladeshi',
     working_student VARCHAR(5) NULL, photo_path VARCHAR(255) NULL,
     mobile VARCHAR(20) NULL, email VARCHAR(150) NULL, present_address TEXT NOT NULL, permanent_address TEXT NOT NULL,
     prev_school_name VARCHAR(200) NULL, prev_class_id INT NULL, prev_section VARCHAR(50) NULL,

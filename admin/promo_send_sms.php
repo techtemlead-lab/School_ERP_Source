@@ -136,7 +136,7 @@ $sections = $pdo->query("SELECT id, section_name FROM academic_sections ORDER BY
 $shifts   = $pdo->query("SELECT id, shift_name FROM academic_shifts ORDER BY shift_name ASC")->fetchAll();
 $designations = $pdo->query("SELECT id, title FROM designations ORDER BY title ASC")->fetchAll();
 $groups   = $pdo->query("SELECT id, group_name FROM promo_groups WHERE status = 'Active' ORDER BY group_name ASC")->fetchAll();
-$blood_groups = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
+$blood_groups = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-', 'Unknown'];
 
 $active_tab = $_GET['tab'] ?? 'students';
 $mobile_prefill = '';

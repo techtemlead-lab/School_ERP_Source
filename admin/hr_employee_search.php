@@ -14,7 +14,7 @@ $designations   = $hr_opts['designations'];
 $shifts         = $hr_opts['shifts'];
 $genders = ['Male', 'Female', 'Other'];
 $marital_statuses = ['Single', 'Married', 'Divorced', 'Widowed'];
-$blood_groups = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
+$blood_groups = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-', 'Unknown'];
 
 $searched = isset($_GET['search']);
 $f_etype  = (int) ($_GET['employee_type_id'] ?? 0);

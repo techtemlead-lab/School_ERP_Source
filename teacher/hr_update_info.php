@@ -54,7 +54,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_info'])) {
         $present_add = trim($_POST['present_address'] ?? '');
         $permanent_add = trim($_POST['permanent_address'] ?? '');
 
-        $allowed_bg = ['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+        $allowed_bg = ['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'Unknown'];
+        try {
+            $emp_bg_len = $pdo->query("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'employees' AND COLUMN_NAME = 'blood_group'")->fetchColumn();
+            if ($emp_bg_len !== false && (int) $emp_bg_len < 10) {
+                $pdo->exec("ALTER TABLE employees MODIFY COLUMN blood_group VARCHAR(10) NULL");
+            }
+        } catch (Throwable $e) {}
         $allowed_ms = ['', 'Single', 'Married', 'Divorced', 'Widowed'];
         if (erp_is_demo()) {
             $ui_err = 'পাবলিক ডেমোতে প্রোফাইল পরিবর্তন বন্ধ রাখা হয়েছে।';
@@ -138,9 +144,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_info'])) {
             </div>
             <div class="col-md-4">
                 <label class="form-label fw-bold" style="font-size:13px;">Blood Group</label>
-                <select name="blood_group" class="form-select">
+                <select name="blood_group" data-ss="off" class="form-select">
                     <option value="">Select</option>
-                    <?php foreach (['A+','A-','B+','B-','AB+','AB-','O+','O-'] as $bg): ?>
+                    <?php foreach (['A+','A-','B+','B-','AB+','AB-','O+','O-','Unknown'] as $bg): ?>
                         <option value="<?php echo $bg; ?>" <?php echo $t['blood_group'] === $bg ? 'selected' : ''; ?>><?php echo $bg; ?></option>
                     <?php endforeach; ?>
                 </select>
