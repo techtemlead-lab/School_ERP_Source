@@ -847,6 +847,10 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Academic Module > Academic Calendar > ' . ($sv === 'add' ? 'Add Holiday' : ($sv === 'edit' ? 'Edit Holiday' : 'Manage Holidays'));
                     } elseif ($page == 'print_academic_calendar') {
                         echo 'Academic Module > Academic Calendar > Print / Download PDF';
+                    } elseif ($page == 'academic_transfer_certificate') {
+                        $sv = $_GET['view'] ?? 'list';
+                        echo 'Academic Module > Transfer Certificate (TC) > '
+                            . ($sv === 'create' ? 'Issue New TC' : ($sv === 'edit' ? 'Edit TC' : ($sv === 'print' ? 'Print TC' : 'Issued TC List')));
                     } elseif (strpos($page, 'academic_') === 0) {
                         $labels = [
                             'academic_session' => 'All Session', 'academic_medium' => 'All Medium', 'academic_shift' => 'All Shift List',
@@ -1297,6 +1301,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'academic_subject_import' => 'academic_subject_import.php',
                 'academic_calendar' => 'academic_calendar.php',
                 'print_academic_calendar' => 'print_academic_calendar.php',
+                'academic_transfer_certificate' => 'academic_transfer_certificate.php',
                 'inventory'  => 'inventory_items.php',
                 'inventory_items' => 'inventory_items.php',
                 'inventory_purchase' => 'inventory_purchase.php',

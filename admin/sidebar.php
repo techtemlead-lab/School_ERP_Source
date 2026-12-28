@@ -100,6 +100,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                 <?php if (sb_page_ok($pdo, 'academic_group')): ?><li><a href="index.php?page=academic_group">All Group List</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'academic_subject')): ?><li><a href="index.php?page=academic_subject">All Subject List</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'academic_calendar')): ?><li><a href="index.php?page=academic_calendar">Academic Calendar</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'academic_transfer_certificate')): ?><li><a href="index.php?page=academic_transfer_certificate">Transfer Certificate (TC)</a></li><?php endif; ?>
             </ul>
         </li>
         <?php endif; // perm: academic ?>
