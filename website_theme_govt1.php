@@ -215,7 +215,7 @@ $gt_banner_bg = !empty($inst['banner_path'])
 
 <div class="gt-topbar">
   <div class="wrap">
-    <div><?php echo t('eiin_label'); ?>: <strong><?php echo $gt_eiin; ?></strong><?php if ($gt_phone): ?> &nbsp;|&nbsp; <?php echo t('helpline_label'); ?> <a href="tel:<?php echo $gt_phone; ?>"><?php echo $gt_phone; ?></a><?php endif; ?></div>
+    <div><?php echo t('eiin_label'); ?>: <strong><?php echo $gt_eiin; ?></strong><?php if (!empty($inst['emis_no'])): ?> &nbsp;|&nbsp; <?php echo t('emis_label'); ?>: <strong><?php echo htmlspecialchars((string) $inst['emis_no'], ENT_QUOTES, 'UTF-8'); ?></strong><?php endif; ?><?php if ($gt_phone): ?> &nbsp;|&nbsp; <?php echo t('helpline_label'); ?> <a href="tel:<?php echo $gt_phone; ?>"><?php echo $gt_phone; ?></a><?php endif; ?></div>
     <div class="gt-topbar-links">
       <a href="<?php echo erp_is_demo() ? '/student/' : 'student/login.php'; ?>"><?php echo t('student_short'); ?> <?php echo t('login_label'); ?></a>
       <span>|</span>

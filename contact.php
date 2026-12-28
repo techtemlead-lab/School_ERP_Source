@@ -151,7 +151,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_inquiry'])) {
                     <?php if (!empty($inst['email'])): ?>
                         <p style="font-size:14.5px;margin:0 0 8px;"><i class="fa-solid fa-envelope" style="color:var(--pub-accent);margin-right:8px;"></i><a href="mailto:<?php echo htmlspecialchars($inst['email']); ?>" style="color:inherit;text-decoration:none;"><?php echo htmlspecialchars($inst['email']); ?></a></p>
                     <?php endif; ?>
-                    <p style="font-size:13.5px;color:var(--pub-muted);margin:10px 0 0;"><?php echo t('eiin_label'); ?>: <strong><?php echo htmlspecialchars($inst['eiin_no'] ?? '123456'); ?></strong></p>
+                    <p style="font-size:13.5px;color:var(--pub-muted);margin:10px 0 0;"><?php echo t('eiin_label'); ?>: <strong><?php echo htmlspecialchars(!empty($inst['eiin_no']) ? (string) $inst['eiin_no'] : '123456'); ?></strong><?php if (!empty($inst['emis_no'])): ?> &nbsp;|&nbsp; <?php echo t('emis_label'); ?>: <strong><?php echo htmlspecialchars((string) $inst['emis_no']); ?></strong><?php endif; ?></p>
                     <?php if (count($branches) > 1): ?>
                         <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--pub-border);">
                             <a href="branches.php" class="pub-btn pub-btn-outline" style="padding:8px 14px;font-size:13px;"><i class="fa-solid fa-sitemap"></i> <?php echo t('all_branch_address'); ?></a>

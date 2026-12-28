@@ -405,7 +405,10 @@ if (!empty($site_about_content[0]['content'])) {
 <div class="std-ribbon">
     <div class="std-ribbon-inner">
         <div class="std-ribbon-meta">
-            <span><i class="fa-solid fa-landmark" aria-hidden="true"></i> <?php echo t('eiin_label'); ?>: <?php echo ws_e($inst['eiin_no'] ?? '123456'); ?></span>
+            <span><i class="fa-solid fa-landmark" aria-hidden="true"></i> <?php echo t('eiin_label'); ?>: <?php echo ws_e(!empty($inst['eiin_no']) ? $inst['eiin_no'] : '123456'); ?></span>
+            <?php if (!empty($inst['emis_no'])): ?>
+                <span><i class="fa-solid fa-id-card" aria-hidden="true"></i> <?php echo t('emis_label'); ?>: <?php echo ws_e($inst['emis_no']); ?></span>
+            <?php endif; ?>
             <?php if ($std_founded !== ''): ?>
                 <span><i class="fa-solid fa-calendar-check" aria-hidden="true"></i> <?php echo t('founded_lbl'); ?>: <?php echo ws_e($std_founded); ?></span>
             <?php endif; ?>
@@ -455,7 +458,7 @@ if (!empty($site_about_content[0]['content'])) {
         <div class="std-slide active">
             <div class="std-slide-scrim"></div>
             <div class="std-slide-inner">
-                <span class="std-hero-eyebrow"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> <?php echo t('eiin_label'); ?>: <?php echo ws_e($inst['eiin_no'] ?? '123456'); ?></span>
+                <span class="std-hero-eyebrow"><i class="fa-solid fa-building-columns" aria-hidden="true"></i> <?php echo t('eiin_label'); ?>: <?php echo ws_e(!empty($inst['eiin_no']) ? $inst['eiin_no'] : '123456'); ?><?php if (!empty($inst['emis_no'])): ?> | <?php echo t('emis_label'); ?>: <?php echo ws_e($inst['emis_no']); ?><?php endif; ?></span>
                 <h2><?php echo ws_e($inst['institute_name'] ?? 'Your School Name'); ?></h2>
                 <p><?php echo ws_e(!empty($inst['slogan']) ? $inst['slogan'] : t('about_default_text')); ?></p>
                 <div class="std-hero-ctas">

@@ -36,7 +36,7 @@
                 <?php endif; ?>
                 <div>
                     <div style="font-size:17px;font-weight:800;color:#ffffff;"><?php echo $ftr_name; ?></div>
-                    <div style="font-size:12px;color:#94a3b8;"><?php echo t('eiin_label'); ?>: <?php echo htmlspecialchars($inst['eiin_no'] ?? '123456', ENT_QUOTES, 'UTF-8'); ?></div>
+                    <div style="font-size:12px;color:#94a3b8;"><?php echo t('eiin_label'); ?>: <?php echo htmlspecialchars(!empty($inst['eiin_no']) ? (string) $inst['eiin_no'] : '123456', ENT_QUOTES, 'UTF-8'); ?><?php if (!empty($inst['emis_no'])): ?> &bull; <?php echo t('emis_label'); ?>: <?php echo htmlspecialchars((string) $inst['emis_no'], ENT_QUOTES, 'UTF-8'); ?><?php endif; ?></div>
                 </div>
             </div>
             <?php if ($ftr_slogan !== ''): ?>
