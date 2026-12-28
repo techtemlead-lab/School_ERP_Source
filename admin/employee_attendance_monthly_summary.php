@@ -129,11 +129,13 @@ if ($submitted) {
             if ($has_leave_tbl) {
                 $emp_ids = array_map(fn($e) => (int) $e['id'], $employees);
                 $in_ph = implode(',', array_fill(0, count($emp_ids), '?'));
+                $lr_has_appr = (bool) $pdo->query("SHOW COLUMNS FROM leave_registers LIKE 'approval_status'")->fetch();
+                $appr_clause = $lr_has_appr ? " AND COALESCE(approval_status, 'Approved') = 'Approved'" : '';
                 $lst = $pdo->prepare(
                     "SELECT employee_id, from_date, to_date
                      FROM leave_registers
                      WHERE employee_id IN ($in_ph)
-                       AND status IN ('Active', 'Approved')
+                       AND status IN ('Active', 'Approved'){$appr_clause}
                        AND from_date <= ? AND to_date >= ?"
                 );
                 $lst->execute(array_merge($emp_ids, [$month_end, $month_start]));

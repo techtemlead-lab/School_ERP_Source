@@ -534,6 +534,23 @@ foreach (sms_template_registry() as $tk => $tdef) { $tpl_groups[$tdef['group']][
             <div class="col-md-3 mb-3 d-flex align-items-end">
                 <?php render_toggle('api_enabled', 'SMS Gateway সচল রাখো (Enable)', $settings['api_enabled'] ?? 0); ?>
             </div>
+            <?php
+            $cur_gw_diag = sms_get_gateway_settings($pdo);
+            $saved_tok   = $cur_gw_diag['token'];
+            $tok_len     = strlen($saved_tok);
+            $tok_masked  = $tok_len >= 10
+                ? (substr($saved_tok, 0, 5) . '••••••••' . substr($saved_tok, -4) . " ({$tok_len} অক্ষর)")
+                : ($tok_len > 0 ? ('•••• (' . $tok_len . ' অক্ষর)') : 'কোনো Token সেভ করা নেই');
+            $url_has_hardcoded_tok = preg_match('/[?&](token|api_key|apikey|key)=(?!\{[a-z_]+\})([^&]+)/i', (string) ($settings['api_url'] ?? ''));
+            ?>
+            <?php if ($url_has_hardcoded_tok): ?>
+            <div class="col-12">
+                <div class="alert alert-warning py-2 small">
+                    <i class="fa-solid fa-triangle-exclamation me-1"></i>
+                    <strong>সতর্কতা:</strong> আপনার <b>API URL</b>-এর ভেতরেই সরাসরি একটি হার্ডকোডেড Token (`token=...`) বসানো আছে! ফলে নিচের <b>Token / API Key</b> ঘরে নতুন টোকেন বসালেও URL-এর পুরনো টোকেনই ব্যবহৃত হবে। সমাধানঃ API URL-এ আসল টোকেনের বদলে <code>{token}</code> লিখুন এবং আসল টোকেনটি নিচের <b>Token / API Key</b> ঘরে বসিয়ে Update চাপুন।
+                </div>
+            </div>
+            <?php endif; ?>
             <div class="col-md-9 mb-3">
                 <label class="fw-bold small mb-1">API URL <span class="text-danger">*</span></label>
                 <input type="text" name="api_url" class="form-control" placeholder="https://your-gateway.com/api.php?token={token}&to={phone}&message={message}" value="<?php echo sv($settings['api_url'] ?? ''); ?>">
@@ -545,7 +562,8 @@ foreach (sms_template_registry() as $tk => $tdef) { $tpl_groups[$tdef['group']][
             </div>
             <div class="col-md-3 mb-3">
                 <label class="fw-bold small mb-1">Token / API Key</label>
-                <input type="password" name="api_token" class="form-control" autocomplete="new-password" placeholder="<?php echo !empty($settings['api_token']) ? '••••••• (বদলাতে না চাইলে খালি রাখুন)' : 'API Token'; ?>">
+                <input type="password" name="api_token" class="form-control" autocomplete="new-password" placeholder="<?php echo !empty($settings['api_token']) ? '••••••• (বদলাতে নতুন টোকেন দিন)' : 'API Token'; ?>">
+                <div class="form-text text-primary fw-semibold">সেভ থাকা Token: <code><?php echo sv($tok_masked); ?></code></div>
             </div>
             <div class="col-md-3 mb-3">
                 <label class="fw-bold small mb-1">User <span class="text-muted fw-normal">(লাগলে)</span></label>

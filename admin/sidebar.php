@@ -263,16 +263,28 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                     </ul>
                 </li>
                 <?php endif; ?>
-                <?php if (sb_any_ok($pdo, ['leave_types', 'leave_entry', 'leave_manage'])): ?>
+                <?php if (sb_any_ok($pdo, ['leave_types', 'leave_entry', 'leave_manage'])):
+                    $sb_pending_leaves = 0;
+                    try {
+                        if ($pdo->query("SHOW TABLES LIKE 'leave_registers'")->fetch() && $pdo->query("SHOW COLUMNS FROM leave_registers LIKE 'approval_status'")->fetch()) {
+                            $sb_lw = ["approval_status = 'Pending'"];
+                            $sb_lp = [];
+                            branch_apply_filter($sb_lw, $sb_lp, 'branch_id');
+                            $sb_lst = $pdo->prepare("SELECT COUNT(*) FROM leave_registers WHERE " . implode(' AND ', $sb_lw));
+                            $sb_lst->execute($sb_lp);
+                            $sb_pending_leaves = (int) $sb_lst->fetchColumn();
+                        }
+                    } catch (Throwable $e) {}
+                ?>
                 <li class="has-submenu">
                     <a href="#" data-bs-toggle="collapse" data-bs-target="#leaveModuleSubmenu" aria-expanded="false" title="Leave Module">
-                        <span>Leave Module</span>
+                        <span>Leave Module<?php if ($sb_pending_leaves > 0): ?> <span class="badge bg-warning text-dark ms-1"><?php echo $sb_pending_leaves; ?></span><?php endif; ?></span>
                         <i class="fa-solid fa-angles-down small"></i>
                     </a>
                     <ul class="collapse submenu submenu-nested" id="leaveModuleSubmenu">
                         <?php if (sb_page_ok($pdo, 'leave_types')): ?><li><a href="index.php?page=leave_types">Leave Types</a></li><?php endif; ?>
                         <?php if (sb_page_ok($pdo, 'leave_entry')): ?><li><a href="index.php?page=leave_entry">Leave Entry</a></li><?php endif; ?>
-                        <?php if (sb_page_ok($pdo, 'leave_manage')): ?><li><a href="index.php?page=leave_manage">Manage Leaves</a></li><?php endif; ?>
+                        <?php if (sb_page_ok($pdo, 'leave_manage')): ?><li><a href="index.php?page=leave_manage">Manage Leaves<?php if ($sb_pending_leaves > 0): ?> <span class="badge bg-warning text-dark ms-1"><?php echo $sb_pending_leaves; ?></span><?php endif; ?></a></li><?php endif; ?>
                     </ul>
                 </li>
                 <?php endif; ?>
