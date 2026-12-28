@@ -441,6 +441,21 @@ if (!function_exists('erp_student_admission_schema_ensure')) {
                 erp_student_schema_add_column($pdo, 'admissions', 'branch_id', 'INT NULL', 'status', $admCols);
             }
 
+            // 4b. employees table blood_group width (VARCHAR(5) -> VARCHAR(10) for 'Unknown')
+            if ($driver === 'mysql' && erp_student_schema_table_exists($pdo, 'employees')) {
+                $empCols = erp_student_schema_columns($pdo, 'employees');
+                if (isset($empCols['blood_group'])) {
+                    $empBgLen = erp_student_schema_varchar_len((string) ($empCols['blood_group']['Type'] ?? ''));
+                    if ($empBgLen !== null && $empBgLen < 10) {
+                        try {
+                            $pdo->exec("ALTER TABLE employees MODIFY COLUMN blood_group VARCHAR(10) NULL");
+                        } catch (Throwable $e) {
+                            error_log('[student_schema] Modify employees.blood_group skipped: ' . $e->getMessage());
+                        }
+                    }
+                }
+            }
+
             // 5. Scholarship & Finance Admission Fee tables
             if ($driver === 'mysql') {
                 require_once __DIR__ . '/scholarship_helpers.php';

@@ -359,7 +359,7 @@ $osel = fn($key, $value) => (($old[$key] ?? '') == $value) ? 'selected' : '';
             </div>
             <div class="af-field"><label><?php echo t('af_name_bn'); ?></label><input type="text" name="name_bn" value="<?php echo $ov('name_bn'); ?>"></div>
             <div class="af-field"><label><?php echo t('af_blood_group'); ?> <span class="req">*</span></label>
-                <select name="blood_group" required>
+                <select name="blood_group" data-ss="off" required>
                     <option value=""><?php echo t('af_select_blood_group'); ?></option>
                     <?php foreach (['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-', 'Unknown'] as $bg): ?>
                         <option value="<?php echo $bg; ?>" <?php echo $osel('blood_group', $bg); ?>><?php echo $bg === 'Unknown' ? t('af_unknown') : $bg; ?></option>

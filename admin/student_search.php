@@ -242,9 +242,9 @@ if ($did_search) {
                 <div class="row mb-3 align-items-center">
                     <label class="col-sm-4 col-form-label text-end">Blood Group</label>
                     <div class="col-sm-8">
-                        <select name="f_blood" class="form-select">
+                        <select name="f_blood" data-ss="off" class="form-select">
                             <option value="">Select Blood Group</option>
-                            <?php foreach (['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'] as $bg): ?>
+                            <?php foreach (['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-', 'Unknown'] as $bg): ?>
                                 <option value="<?php echo $bg; ?>" <?php echo $f_blood === $bg ? 'selected' : ''; ?>><?php echo $bg; ?></option>
                             <?php endforeach; ?>
                         </select>

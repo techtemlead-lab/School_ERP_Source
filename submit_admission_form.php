@@ -20,20 +20,10 @@ require_once __DIR__ . '/config/auth_rate_limit.php';
 require_once __DIR__ . '/config/sms.php';
 require_once __DIR__ . '/config/branch_scope.php';
 require_once __DIR__ . '/config/admission_fee_helpers.php';
+require_once __DIR__ . '/config/student_schema_helpers.php';
 af_ensure_tables($pdo);
-
-// students টেবিলে branch_id কলাম নিশ্চিত করা (self-healing — student/_bootstrap.php-এও
-// একই কলাম যোগ করা হয়, কিন্তু online admission ফর্ম সেই bootstrap দিয়ে যায় না)
+erp_student_admission_schema_ensure($pdo);
 branch_ensure_column($pdo, 'students');
-
-// blood_group এ এখন 'Unknown' অপশনও থাকে (৭ অক্ষর) — পুরনো ইনস্টলেশনে কলাম
-// VARCHAR(5) থাকলে সেটা কেটে যেতে পারে, তাই নিরাপদে VARCHAR(10) এ বাড়ানো হচ্ছে
-$saf_bg_len = $pdo->query(
-    "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = 'blood_group'"
-)->fetchColumn();
-if ($saf_bg_len !== false && (int) $saf_bg_len < 10) {
-    $pdo->exec("ALTER TABLE students MODIFY COLUMN blood_group VARCHAR(10) NOT NULL");
-}
 
 function back_with_error(string $message, array $old = []): void
 {

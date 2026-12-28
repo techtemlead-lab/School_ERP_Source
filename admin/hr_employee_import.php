@@ -43,7 +43,7 @@ $pdo->exec(
         previous_institute VARCHAR(255) NULL, previous_designation VARCHAR(255) NULL,
         name VARCHAR(150) NOT NULL, mobile VARCHAR(20) NOT NULL, email VARCHAR(150) NULL, dob DATE NULL,
         national_id VARCHAR(50) NULL, photo_path VARCHAR(255) NULL, fathers_name VARCHAR(150) NULL, mothers_name VARCHAR(150) NULL,
-        marital_status VARCHAR(20) NULL, religion VARCHAR(50) NULL, blood_group VARCHAR(5) NULL, gender VARCHAR(10) NULL,
+        marital_status VARCHAR(20) NULL, religion VARCHAR(50) NULL, blood_group VARCHAR(10) NULL, gender VARCHAR(10) NULL,
         facebook_link VARCHAR(255) NULL, major_subject VARCHAR(150) NULL, extra_qualification TEXT NULL,
         present_address TEXT NULL, permanent_address TEXT NULL,
         status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active', is_current TINYINT(1) NOT NULL DEFAULT 1,

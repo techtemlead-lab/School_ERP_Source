@@ -291,7 +291,7 @@ function site_i18n_dictionary(): array
         'af_name_bn'            => ['bn' => 'নাম (বাংলায়)', 'en' => 'Name (in Bengali)'],
         'af_blood_group'        => ['bn' => 'রক্তের গ্রুপ', 'en' => 'Blood Group'],
         'af_select_blood_group' => ['bn' => 'রক্তের গ্রুপ নির্বাচন করুন', 'en' => 'Select Blood Group'],
-        'af_unknown'            => ['bn' => 'অজানা', 'en' => 'Unknown'],
+        'af_unknown'            => ['bn' => 'Unknown (অজানা)', 'en' => 'Unknown'],
         'af_dob'                => ['bn' => 'জন্ম তারিখ', 'en' => 'Date of Birth'],
         'af_religion'           => ['bn' => 'ধর্ম', 'en' => 'Religion'],
         'af_select_religion'    => ['bn' => 'ধর্ম নির্বাচন করুন', 'en' => 'Select Religion'],

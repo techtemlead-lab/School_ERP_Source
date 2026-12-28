@@ -34,7 +34,7 @@ $pdo->exec(
         mothers_name VARCHAR(150) NULL,
         marital_status VARCHAR(20) NULL,
         religion VARCHAR(50) NULL,
-        blood_group VARCHAR(5) NULL,
+        blood_group VARCHAR(10) NULL,
         gender VARCHAR(10) NULL,
         facebook_link VARCHAR(255) NULL,
         major_subject VARCHAR(150) NULL,
@@ -452,7 +452,13 @@ function ev($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_Q
 
 $marital_statuses = ['Single', 'Married', 'Divorced', 'Widowed'];
 $religions = ['Islam', 'Hinduism', 'Christianity', 'Buddhism', 'Other'];
-$blood_groups = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
+$blood_groups = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-', 'Unknown'];
+try {
+    $emp_bg_len = $pdo->query("SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'employees' AND COLUMN_NAME = 'blood_group'")->fetchColumn();
+    if ($emp_bg_len !== false && (int) $emp_bg_len < 10) {
+        $pdo->exec("ALTER TABLE employees MODIFY COLUMN blood_group VARCHAR(10) NULL");
+    }
+} catch (Throwable $e) {}
 $genders = ['Male', 'Female', 'Other'];
 $employee_form_types = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Committee'];
 ?>
@@ -695,7 +701,7 @@ $employee_form_types = ['Teachers', 'Staffs', 'Board Of Directors', 'Academic Co
         <div class="row mb-3 align-items-center">
             <label class="col-sm-3 col-form-label fw-bold text-end">Blood Group <span class="text-danger">*</span></label>
             <div class="col-sm-6">
-                <select name="blood_group" class="form-select" required>
+                <select name="blood_group" data-ss="off" class="form-select" required>
                     <option value="">Select Blood Group</option>
                     <?php foreach ($blood_groups as $bg): ?>
                         <option value="<?php echo $bg; ?>" <?php echo $d['blood_group'] === $bg ? 'selected' : ''; ?>><?php echo $bg; ?></option>

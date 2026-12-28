@@ -534,5 +534,26 @@ sa_spec_assert(strpos($htmlEdit2, 'Junaena Nur Jafrin') !== false, 'Edit form re
 $htmlView2 = sa_render_page($pdo2, ['page' => 'student_admission', 'view' => 'view', 'id' => '1']);
 sa_spec_assert(strpos($htmlView2, 'Junaena Nur Jafrin') !== false, 'View profile renders without throwing even when DDL is completely blocked on legacy schema');
 
+// --- Case 3: Unknown blood group option & native unclipped dropdown contract across all forms ---
+sa_spec_assert(
+    strpos($htmlAdd1, '<option value="Unknown"') !== false && strpos($htmlAdd1, 'name="blood_group" data-ss="off"') !== false,
+    'admin/student_admission.php renders unclipped Unknown blood group option'
+);
+foreach ([
+    'admission_form.php',
+    'admin/student_admission.php',
+    'admin/student_bulk_edit.php',
+    'admin/student_search.php',
+    'admin/promo_send_sms.php',
+    'admin/hr_employee_add.php',
+    'admin/hr_employee_search.php',
+    'teacher/hr_update_info.php',
+] as $bgFile) {
+    $bgSrc = (string) file_get_contents(__DIR__ . '/../' . $bgFile);
+    sa_spec_assert(strpos($bgSrc, "'Unknown'") !== false, "{$bgFile} includes 'Unknown' in blood group options");
+}
+$ssSrc = (string) file_get_contents(__DIR__ . '/../config/searchable_select.php');
+sa_spec_assert(strpos($ssSrc, 'max-height:360px') !== false, 'searchable_select.php uses 360px list max-height so 10-option lists never clip Unknown');
+
 echo "\nSummary: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);
