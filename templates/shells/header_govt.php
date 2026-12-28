@@ -77,7 +77,7 @@ body.theme-govt .pub-breadcrumb, body.theme-govt .pub-breadcrumb a { color: #1a5
 <div class="gt-topbar" id="siteHeader">
     <div class="gt-wrap">
         <div>
-            <?php echo t('eiin_label'); ?>: <strong><?php echo site_val($inst['eiin_no'] ?? '', '123456'); ?></strong>
+            <?php echo t('eiin_label'); ?>: <strong><?php echo site_val($inst['eiin_no'] ?? '', '123456'); ?></strong><?php if (!empty($inst['emis_no'])): ?> &nbsp;|&nbsp; <?php echo t('emis_label'); ?>: <strong><?php echo htmlspecialchars((string) $inst['emis_no'], ENT_QUOTES, 'UTF-8'); ?></strong><?php endif; ?>
             <?php if ($hdr_phone_link !== ''): ?>
                 &nbsp;|&nbsp; <?php echo t('helpline_label'); ?> <a href="tel:<?php echo $hdr_phone_link; ?>"><?php echo $hdr_phone_text; ?></a>
             <?php endif; ?>

@@ -555,5 +555,24 @@ foreach ([
 $ssSrc = (string) file_get_contents(__DIR__ . '/../config/searchable_select.php');
 sa_spec_assert(strpos($ssSrc, 'max-height:360px') !== false, 'searchable_select.php uses 360px list max-height so 10-option lists never clip Unknown');
 
+// --- Case 4: EMIS No. schema + Notice ticker label contract ---
+sa_spec_assert(isset($pdo1->schema['institute_settings']['emis_no']), 'institute_settings.emis_no column ensured');
+$instSrc = (string) file_get_contents(__DIR__ . '/../admin/institute.php');
+sa_spec_assert(strpos($instSrc, 'name="emis_no"') !== false, 'admin/institute.php exposes EMIS No. input field');
+require_once __DIR__ . '/../config/lang.php';
+$dict = site_i18n_dictionary();
+sa_spec_assert(
+    ($dict['breaking_news_label']['bn'] ?? '') === 'নোটিশ'
+    && ($dict['breaking_news_label']['en'] ?? '') === 'Notice'
+    && ($dict['emis_label']['en'] ?? '') === 'EMIS',
+    'config/lang.php sets Notice / নোটিশ ticker label and EMIS label'
+);
+$hdrStdSrc = (string) file_get_contents(__DIR__ . '/../templates/shells/header_standard.php');
+$homeStdSrc = (string) file_get_contents(__DIR__ . '/../templates/home_standard.php');
+sa_spec_assert(
+    strpos($hdrStdSrc, "t('emis_label')") !== false && strpos($homeStdSrc, "t('emis_label')") !== false,
+    'Standard website header and sub-ribbon render EMIS alongside EIIN'
+);
+
 echo "\nSummary: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);

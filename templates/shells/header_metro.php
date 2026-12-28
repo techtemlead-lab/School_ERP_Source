@@ -70,6 +70,9 @@ body.theme-metro .pub-page-hero h1 { font-size: clamp(22px, 2.6vw, 30px); }
     <div class="mtr-command-bar">
         <div class="mtr-cmd-chips">
             <span><i class="fa-solid fa-bolt" style="color:var(--pub-accent);"></i> <?php echo t('eiin_label'); ?>: <strong><?php echo site_val($inst['eiin_no'] ?? '', '123456'); ?></strong></span>
+            <?php if (!empty($inst['emis_no'])): ?>
+                <span><i class="fa-solid fa-id-card" style="color:var(--pub-accent);"></i> <?php echo t('emis_label'); ?>: <strong><?php echo htmlspecialchars((string) $inst['emis_no'], ENT_QUOTES, 'UTF-8'); ?></strong></span>
+            <?php endif; ?>
             <?php if ($hdr_phone_link !== ''): ?>
                 <a href="tel:<?php echo $hdr_phone_link; ?>" class="mtr-chip"><i class="fa-solid fa-phone"></i> <?php echo $hdr_phone_text; ?></a>
             <?php endif; ?>

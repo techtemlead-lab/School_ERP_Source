@@ -33,7 +33,7 @@
                 <a href="branches.php"><?php echo t('nav_branches'); ?></a> |
                 <a href="contact.php"><?php echo t('nav_contact'); ?></a>
             </p>
-            <p style="margin:4px 0;color:#64748b;"><?php echo t('all_rights_reserved'); ?> &copy; <?php echo date('Y'); ?> | <?php echo t('eiin_label'); ?>: <?php echo htmlspecialchars($inst['eiin_no'] ?? '123456', ENT_QUOTES, 'UTF-8'); ?></p>
+            <p style="margin:4px 0;color:#64748b;"><?php echo t('all_rights_reserved'); ?> &copy; <?php echo date('Y'); ?> | <?php echo t('eiin_label'); ?>: <?php echo htmlspecialchars(!empty($inst['eiin_no']) ? (string) $inst['eiin_no'] : '123456', ENT_QUOTES, 'UTF-8'); ?><?php if (!empty($inst['emis_no'])): ?> | <?php echo t('emis_label'); ?>: <?php echo htmlspecialchars((string) $inst['emis_no'], ENT_QUOTES, 'UTF-8'); ?><?php endif; ?></p>
             <div style="margin-top:8px;"><?php echo erp_render_agency_footer_credit('light'); ?></div>
         </div>
     </div>

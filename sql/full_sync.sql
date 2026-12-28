@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS institute_settings (
     admin_theme VARCHAR(30) NOT NULL DEFAULT 'Deep Green',
     website_theme VARCHAR(30) NOT NULL DEFAULT 'E-Learning',
     eiin_no VARCHAR(30) NULL,
+    emis_no VARCHAR(50) NULL,
     institute_name VARCHAR(200) NOT NULL DEFAULT '',
     phone_number VARCHAR(30) NULL,
     slogan VARCHAR(255) NULL,

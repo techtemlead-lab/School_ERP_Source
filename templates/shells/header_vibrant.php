@@ -82,7 +82,7 @@ body.theme-vibrant .pub-page-hero {
                 <img src="<?php echo $hdr_logo; ?>" alt="<?php echo $hdr_name; ?> Logo" class="site-logo" style="max-height:44px;" onerror="<?php echo $hdr_logo_fallback; ?>">
                 <div>
                     <h1><?php echo $hdr_name; ?></h1>
-                    <span><?php echo t('eiin_label'); ?>: <?php echo site_val($inst['eiin_no'] ?? '', '123456'); ?></span>
+                    <span><?php echo t('eiin_label'); ?>: <?php echo site_val($inst['eiin_no'] ?? '', '123456'); ?><?php if (!empty($inst['emis_no'])): ?> &bull; <?php echo t('emis_label'); ?>: <?php echo htmlspecialchars((string) $inst['emis_no'], ENT_QUOTES, 'UTF-8'); ?><?php endif; ?></span>
                 </div>
             <?php endif; ?>
         </a>

@@ -284,10 +284,26 @@ if (!function_exists('erp_student_admission_schema_ensure')) {
                     }
                 }
                 $instCols = erp_student_schema_columns($pdo, 'institute_settings');
+                erp_student_schema_add_column($pdo, 'institute_settings', 'eiin_no', 'VARCHAR(30) NULL', '', $instCols);
+                erp_student_schema_add_column($pdo, 'institute_settings', 'emis_no', 'VARCHAR(50) NULL', 'eiin_no', $instCols);
                 erp_student_schema_add_column($pdo, 'institute_settings', 'admission_type', "VARCHAR(20) NOT NULL DEFAULT 'General'", '', $instCols);
                 erp_student_schema_add_column($pdo, 'institute_settings', 'phone_number', 'VARCHAR(30) NULL', '', $instCols);
                 erp_student_schema_add_column($pdo, 'institute_settings', 'email', 'VARCHAR(150) NULL', '', $instCols);
                 erp_student_schema_add_column($pdo, 'institute_settings', 'website', 'VARCHAR(255) NULL', '', $instCols);
+                if (isset($instCols['institute_name']) && isset($instCols['eiin_no'])) {
+                    try {
+                        $pdo->exec("UPDATE institute_settings SET eiin_no = '485991' WHERE institute_name LIKE '%Taw Haa%' AND (eiin_no IS NULL OR TRIM(eiin_no) = '' OR TRIM(eiin_no) = '123456')");
+                    } catch (Throwable $e) {
+                        // Ignore when read-only/restricted
+                    }
+                }
+                if (isset($instCols['institute_name']) && isset($instCols['emis_no'])) {
+                    try {
+                        $pdo->exec("UPDATE institute_settings SET emis_no = '00705083403' WHERE institute_name LIKE '%Taw Haa%' AND (emis_no IS NULL OR TRIM(emis_no) = '')");
+                    } catch (Throwable $e) {
+                        // Ignore when read-only/restricted
+                    }
+                }
             }
 
             // 3. students table legacy cleanup + additive/widened columns

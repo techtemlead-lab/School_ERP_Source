@@ -139,6 +139,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['update_institute']) 
 
     } elseif (isset($_POST['update_general_info'])) {
         $eiin_no        = trim($_POST['eiin_no'] ?? '');
+        $emis_no        = trim($_POST['emis_no'] ?? '');
         $institute_name = trim($_POST['institute_name'] ?? '');
         $phone_number   = trim($_POST['phone_number'] ?? '');
         $slogan         = trim($_POST['slogan'] ?? '');
@@ -182,11 +183,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['update_institute']) 
                     }
                 }
 
+                try {
+                    $emis_chk = $pdo->query(
+                        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'institute_settings' AND COLUMN_NAME = 'emis_no'"
+                    )->fetchColumn();
+                    if (!$emis_chk) {
+                        $pdo->exec("ALTER TABLE institute_settings ADD COLUMN emis_no VARCHAR(50) NULL AFTER eiin_no");
+                    }
+                } catch (Throwable $e) {}
+
                 // যেসব ফাইল নতুন আপলোড হয়নি এবং remove করাও হয়নি, সেগুলোর কলাম আগের ভ্যালুতেই থাকবে (COALESCE)
                 // remove করা হলে explicit NULL সেট করা হবে
                 $stmt = $pdo->prepare(
                     "UPDATE institute_settings SET
-                        eiin_no = ?, institute_name = ?, phone_number = ?, slogan = ?, email = ?,
+                        eiin_no = ?, emis_no = ?, institute_name = ?, phone_number = ?, slogan = ?, email = ?,
                         short_description = ?, why_choose_institute = ?,
                         logo_shape = ?, logo_height = ?, logo_bg = ?,
                         favicon_path = " . ($remove_favicon ? "NULL" : "COALESCE(?, favicon_path)") . ",
@@ -198,7 +208,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['update_institute']) 
                 $in_logo_height = max(40, min(100, (int) ($_POST['logo_height'] ?? 64)));
                 $in_logo_bg = array_key_exists($_POST['logo_bg'] ?? '', ws_logo_bgs()) ? $_POST['logo_bg'] : 'transparent';
                 $bind = [
-                    $eiin_no ?: null, $institute_name, $phone_number ?: null, $slogan ?: null, $email,
+                    $eiin_no ?: null, $emis_no ?: null, $institute_name, $phone_number ?: null, $slogan ?: null, $email,
                     $short_desc, $why_choose ?: null,
                     $in_logo_shape, $in_logo_height, $in_logo_bg,
                 ];
@@ -242,6 +252,12 @@ try {
     if (!$col_chk) {
         $pdo->exec("ALTER TABLE institute_settings ADD COLUMN admission_type VARCHAR(20) NOT NULL DEFAULT 'General'");
     }
+    $emis_col_chk = $pdo->query(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'institute_settings' AND COLUMN_NAME = 'emis_no'"
+    )->fetchColumn();
+    if (!$emis_col_chk) {
+        $pdo->exec("ALTER TABLE institute_settings ADD COLUMN emis_no VARCHAR(50) NULL AFTER eiin_no");
+    }
 } catch (Throwable $e) {}
 
 $settings = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
@@ -249,7 +265,7 @@ if (!$settings) {
     // টেবিলে রো না থাকলে (sql/schema.sql ইমপোর্ট না করা থাকলে) খালি ডিফল্ট দেখানো হবে
     $settings = [
         'facebook_page' => '', 'youtube_video' => '', 'admin_theme' => 'Deep Green', 'website_theme' => 'E-Learning',
-        'eiin_no' => '', 'institute_name' => '', 'phone_number' => '', 'slogan' => '', 'email' => '',
+        'eiin_no' => '', 'emis_no' => '', 'institute_name' => '', 'phone_number' => '', 'slogan' => '', 'email' => '',
         'favicon_path' => null, 'banner_path' => null, 'logo_path' => null,
         'logo_shape' => 'auto', 'logo_height' => 64, 'logo_bg' => 'transparent',
         'short_description' => '', 'why_choose_institute' => '', 'admission_type' => 'General',
@@ -445,6 +461,10 @@ function institute_sanitize_richtext(string $html): string
             <div class="row mb-3 align-items-center">
                 <label class="col-sm-3 col-form-label fw-bold text-end" style="font-size: 13.5px;">EIIN No.</label>
                 <div class="col-sm-6"><input type="text" name="eiin_no" class="form-control" value="<?php echo iv($settings['eiin_no']); ?>"></div>
+            </div>
+            <div class="row mb-3 align-items-center">
+                <label class="col-sm-3 col-form-label fw-bold text-end" style="font-size: 13.5px;">EMIS No.</label>
+                <div class="col-sm-6"><input type="text" name="emis_no" class="form-control" value="<?php echo iv($settings['emis_no'] ?? ''); ?>"></div>
             </div>
             <div class="row mb-3 align-items-center">
                 <label class="col-sm-3 col-form-label fw-bold text-end" style="font-size: 13.5px;">Institute Name <span class="text-danger">*</span></label>

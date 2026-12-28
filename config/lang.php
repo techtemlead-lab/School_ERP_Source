@@ -64,6 +64,7 @@ function site_i18n_dictionary(): array
     return [
         // ---------- TOP BAR / HEADER ----------
         'eiin_label'            => ['bn' => 'EIIN', 'en' => 'EIIN'],
+        'emis_label'            => ['bn' => 'EMIS', 'en' => 'EMIS'],
         'helpline_label'        => ['bn' => 'হেল্পলাইন:', 'en' => 'Helpline:'],
         'eiin_portal'           => ['bn' => 'EIIN পোর্টাল', 'en' => 'EIIN Portal'],
         'admission_apply_btn'   => ['bn' => 'ভর্তি আবেদন', 'en' => 'Admission Apply'],
@@ -74,7 +75,7 @@ function site_i18n_dictionary(): array
         'student_short'         => ['bn' => 'স্টুডেন্ট', 'en' => 'Student'],
         'teacher_short'         => ['bn' => 'টিচার', 'en' => 'Teacher'],
         'admin_short'           => ['bn' => 'এডমিন', 'en' => 'Admin'],
-        'breaking_news_label'   => ['bn' => '🔴 ব্রেকিং নিউজ', 'en' => '🔴 Breaking News'],
+        'breaking_news_label'   => ['bn' => 'নোটিশ', 'en' => 'Notice'],
 
         // ---------- MAIN NAV MENU ----------
         'nav_home'              => ['bn' => 'হোম', 'en' => 'Home'],

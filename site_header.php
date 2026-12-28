@@ -30,14 +30,14 @@ if (!isset($inst)) {
     if (!$inst) {
         $inst = [
             'institute_name' => 'Your School Name', 'phone_number' => '', 'email' => '',
-            'facebook_page' => '', 'logo_path' => '', 'favicon_path' => '', 'banner_path' => '', 'short_description' => '', 'eiin_no' => '', 'slogan' => '',
+            'facebook_page' => '', 'logo_path' => '', 'favicon_path' => '', 'banner_path' => '', 'short_description' => '', 'eiin_no' => '', 'emis_no' => '', 'slogan' => '',
         ];
     }
 }
 // academic_result.php / result_statistics.php নিজের কাজের জন্য institute_settings থেকে মাত্র কয়েকটা কলাম
-// আনে — ফলে ওই পেজগুলোর হেডারে স্লোগান/হেল্পলাইন/EIIN এর জায়গায় ডিফল্ট ডেমো লেখা দেখাত। যে কলাম
+// আনে — ফলে ওই পেজগুলোর হেডারে স্লোগান/হেল্পলাইন/EIIN/EMIS এর জায়গায় ডিফল্ট ডেমো লেখা দেখাত। যে কলাম
 // নেই শুধু সেটুকু এখানে পূরণ করা হয় (পেজের নিজের আনা মান যেমন ছিল তেমনই থাকে)
-if (is_array($inst) && array_diff(['institute_name', 'slogan', 'phone_number', 'eiin_no', 'logo_path', 'banner_path'], array_keys($inst))) {
+if (is_array($inst) && array_diff(['institute_name', 'slogan', 'phone_number', 'eiin_no', 'emis_no', 'logo_path', 'banner_path'], array_keys($inst))) {
     try {
         $hdr_inst_full = $pdo->query("SELECT * FROM institute_settings WHERE id = 1")->fetch();
     } catch (PDOException $e) {
@@ -216,7 +216,7 @@ if (!function_exists('site_render_breaking_news_bar')) {
         };
         ?>
         <div class="breaking-news-bar">
-            <span class="breaking-news-label"><?php echo t('breaking_news_label'); ?></span>
+            <span class="breaking-news-label"><i class="fa-solid fa-bullhorn" aria-hidden="true" style="margin-right:6px;"></i><?php echo t('breaking_news_label'); ?></span>
             <div class="bn-scroll-viewport">
                 <div class="bn-scroll-track">
                     <?php $render_items($items); ?>
@@ -589,7 +589,7 @@ if ($hdr_shell !== 'default' && is_file(__DIR__ . '/templates/shells/header_' . 
 
 <!-- TOP HEADER -->
 <div class="top-bar">
-    <div class="tb-eiin"><i class="fa-solid fa-building-columns tb-ico" aria-hidden="true"></i><?php echo t('eiin_label'); ?>: <?php echo site_val($inst['eiin_no'] ?? '', '123456'); ?></div>
+    <div class="tb-eiin"><i class="fa-solid fa-building-columns tb-ico" aria-hidden="true"></i><?php echo t('eiin_label'); ?>: <?php echo site_val($inst['eiin_no'] ?? '', '123456'); ?><?php if (!empty($inst['emis_no'])): ?> &nbsp;|&nbsp; <?php echo t('emis_label'); ?>: <?php echo htmlspecialchars((string) $inst['emis_no'], ENT_QUOTES, 'UTF-8'); ?><?php endif; ?></div>
     <div class="tb-links">
         <a href="tel:<?php echo $hdr_phone_link; ?>" class="tb-phone"><i class="fa-solid fa-phone tb-ico" aria-hidden="true"></i><span class="tb-label"><?php echo t('helpline_label'); ?>&nbsp;</span><?php echo $hdr_phone_text; ?></a>
         <a href="<?php echo htmlspecialchars($hdr_eiin_portal, ENT_QUOTES, 'UTF-8'); ?>" class="tb-portal"><?php echo t('eiin_portal'); ?></a>

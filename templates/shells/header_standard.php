@@ -105,6 +105,9 @@ body.theme-standard .pub-page-hero h1 { font-size: clamp(22px, 2.8vw, 31px); let
     <div class="std-top-strip">
         <div class="std-top-strip-left">
             <span><i class="fa-solid fa-landmark" style="color:var(--pub-accent);"></i> <?php echo t('eiin_label'); ?>: <strong><?php echo site_val($inst['eiin_no'] ?? '', '123456'); ?></strong></span>
+            <?php if (!empty($inst['emis_no'])): ?>
+                <span><i class="fa-solid fa-id-card" style="color:var(--pub-accent);"></i> <?php echo t('emis_label'); ?>: <strong><?php echo htmlspecialchars((string) $inst['emis_no'], ENT_QUOTES, 'UTF-8'); ?></strong></span>
+            <?php endif; ?>
             <?php if ($std_founded_yr !== ''): ?>
                 <span><i class="fa-solid fa-award" style="color:var(--pub-accent);"></i> <?php echo t('founded_lbl'); ?>: <strong><?php echo htmlspecialchars($std_founded_yr, ENT_QUOTES, 'UTF-8'); ?></strong></span>
             <?php endif; ?>
