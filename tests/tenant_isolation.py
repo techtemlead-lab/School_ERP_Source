@@ -19,6 +19,10 @@ try:
   time.sleep(1)
  assert get('/health.php')[0]==200
  assert get('/')[0]==200
+ idx_code,idx_body=get('/index.php')
+ assert idx_code==200 and b'One School ERP.' not in idx_body and b'Less paperwork.' not in idx_body
+ for non_tenant_path in ('/features','//features','/plans','/why-us','/download','/contact','/demo/','/privacy.php','/policy.php','/terms.php'):
+  assert get(non_tenant_path)[0]==404,(non_tenant_path,get(non_tenant_path)[0])
  assert get('/master/')[0]==404
  assert get('/','schoolmng.localhost')[0]==421
  assert get('/','demo.schoolmng.localhost')[0]==421

@@ -1,6 +1,22 @@
 <?php
 require_once __DIR__ . '/config/runtime.php';
 if (erp_host() === erp_primary_host()) { define('ERP_LANDING_ENTRY', true); require __DIR__ . '/landing/index.php'; exit; }
+$rawPath = rawurldecode((string) (explode('?', $_SERVER['REQUEST_URI'] ?? '/', 2)[0]));
+$reqSegments = [];
+foreach (explode('/', (string) preg_replace('#/+#', '/', $rawPath)) as $seg) {
+    if ($seg === '' || $seg === '.') {
+        continue;
+    }
+    if ($seg === '..') {
+        array_pop($reqSegments);
+        continue;
+    }
+    $reqSegments[] = $seg;
+}
+$reqPath = '/' . implode('/', $reqSegments);
+if (in_array($reqPath, ['/features', '/plans', '/why-us', '/download', '/contact'], true)) {
+    erp_stop(404, 'Not found.');
+}
 
 erp_session_start();
 require_once __DIR__ . '/config/db.php';
