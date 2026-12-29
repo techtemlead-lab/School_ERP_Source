@@ -1731,87 +1731,266 @@ class AdminAcademicOpsController
         $auth = api_require_auth($pdo, 'admin');
         api_admin_require_access($pdo, $auth, 'elearning', 'homework');
         $branchId = self::branchId($auth);
+        $actorName = self::actorName($auth);
+        $admin = $auth['admin'] ?? [];
+        $adminTicketBase = [
+            'is_super_admin' => !empty($admin['is_super_admin']),
+            'username' => (string) ($admin['username'] ?? ''),
+            'branch_id' => $branchId > 0 ? $branchId : (!empty($admin['branch_id']) ? (int) $admin['branch_id'] : null),
+        ];
+        $adminUid = (int) ($admin['id'] ?? 0);
 
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $body = api_read_json_body();
-            $action = strtolower(trim((string) ($body['action'] ?? '')));
-            $id = (int) ($body['id'] ?? 0);
+            $action = strtolower(trim((string) ($_POST['action'] ?? $body['action'] ?? '')));
+            $id = (int) ($_POST['id'] ?? $body['id'] ?? 0);
             try {
                 $bwAct = $branchId > 0 ? ' AND (branch_id IS NULL OR branch_id = ?)' : '';
+
+                // Lesson Plans: Approve / Reject / Create / Update / Delete
                 if (in_array($action, ['approve_lesson_plan', 'reject_lesson_plan'], true) && $id > 0) {
                     $st = $action === 'approve_lesson_plan' ? 'Approved' : 'Rejected';
                     $remarks = mb_substr(trim((string) ($body['remarks'] ?? '')), 0, 500);
                     try {
-                        $params = [$st, $remarks !== '' ? $remarks : null, self::actorName($auth), $id];
+                        $params = [$st, $remarks !== '' ? $remarks : null, $actorName, $id];
                         if ($branchId > 0) { $params[] = $branchId; }
                         $pdo->prepare("UPDATE elearning_lesson_plans SET status = ?, admin_remarks = ?, reviewed_by = ?, reviewed_at = NOW() WHERE id = ?{$bwAct}")
                             ->execute($params);
                     } catch (Throwable $eC) {
-                        $pdo->prepare('UPDATE elearning_lesson_plans SET status = ? WHERE id = ?')->execute([$st, $id]);
+                        $params = $branchId > 0 ? [$st, $id, $branchId] : [$st, $id];
+                        $pdo->prepare("UPDATE elearning_lesson_plans SET status = ? WHERE id = ?{$bwAct}")->execute($params);
                     }
                     api_ok(['id' => $id, 'status' => $st], $st === 'Approved' ? 'লেসন প্ল্যান অনুমোদিত হয়েছে' : 'লেসন প্ল্যান প্রত্যাখ্যান করা হয়েছে');
                 }
-                if ($action === 'delete_homework' && $id > 0) {
-                    try {
-                        $params = $branchId > 0 ? [$id, $branchId] : [$id];
-                        $pdo->prepare("DELETE FROM elearning_homework WHERE id = ?{$bwAct}")->execute($params);
-                    } catch (Throwable $eD) {
-                        $pdo->prepare('DELETE FROM elearning_homework WHERE id = ?')->execute([$id]);
+                if (in_array($action, ['create_lesson_plan', 'update_lesson_plan'], true)) {
+                    $classId = (int) ($body['class_id'] ?? 0);
+                    $sectionId = (int) ($body['section_id'] ?? 0) ?: null;
+                    $subjectId = (int) ($body['subject_id'] ?? 0);
+                    $teacherId = (int) ($body['teacher_id'] ?? 0) ?: null;
+                    $title = mb_substr(trim((string) ($body['title'] ?? '')), 0, 200);
+                    $chapter = mb_substr(trim((string) ($body['chapter'] ?? '')), 0, 200);
+                    $dateRaw = trim((string) ($body['lesson_date'] ?? ''));
+                    $lessonDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateRaw) ? $dateRaw : null;
+                    $duration = (int) ($body['duration_minutes'] ?? 0) ?: null;
+                    $objectives = mb_substr(trim((string) ($body['objectives'] ?? '')), 0, 5000);
+                    $methods = mb_substr(trim((string) ($body['methods'] ?? '')), 0, 5000);
+                    $materials = mb_substr(trim((string) ($body['materials'] ?? '')), 0, 5000);
+                    $activities = mb_substr(trim((string) ($body['activities'] ?? '')), 0, 5000);
+                    $assessment = mb_substr(trim((string) ($body['assessment'] ?? '')), 0, 5000);
+                    $homeworkTxt = mb_substr(trim((string) ($body['homework'] ?? '')), 0, 5000);
+                    if ($classId <= 0 || $subjectId <= 0 || $title === '') {
+                        api_err('শ্রেণি, বিষয় ও শিরোনাম আবশ্যক।', 422, 'VALIDATION_ERROR');
                     }
+                    if ($action === 'update_lesson_plan' && $id > 0) {
+                        $params = [$classId, $sectionId, $subjectId, $teacherId, $title, $chapter !== '' ? $chapter : null, $lessonDate, $duration, $objectives, $methods, $materials, $activities, $assessment, $homeworkTxt, $id];
+                        if ($branchId > 0) { $params[] = $branchId; }
+                        $pdo->prepare(
+                            "UPDATE elearning_lesson_plans
+                             SET class_id = ?, section_id = ?, subject_id = ?, teacher_id = ?, title = ?, chapter = ?, lesson_date = ?, duration_minutes = ?,
+                                 objectives = ?, methods = ?, materials = ?, activities = ?, assessment = ?, homework = ?
+                             WHERE id = ?{$bwAct}"
+                        )->execute($params);
+                        api_ok(['id' => $id], 'লেসন প্ল্যান আপডেট হয়েছে');
+                    }
+                    $sessionId = (int) ($pdo->query('SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1')->fetchColumn() ?: 0) ?: null;
+                    $pdo->prepare(
+                        "INSERT INTO elearning_lesson_plans
+                         (branch_id, session_id, class_id, section_id, subject_id, teacher_id, title, chapter, lesson_date, duration_minutes,
+                          objectives, methods, materials, activities, assessment, homework, status, reviewed_by, reviewed_at, created_by)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Approved', ?, NOW(), ?)"
+                    )->execute([
+                        $branchId > 0 ? $branchId : null, $sessionId, $classId, $sectionId, $subjectId, $teacherId, $title,
+                        $chapter !== '' ? $chapter : null, $lessonDate, $duration,
+                        $objectives, $methods, $materials, $activities, $assessment, $homeworkTxt, $actorName, $actorName,
+                    ]);
+                    api_ok(['id' => (int) $pdo->lastInsertId(), 'status' => 'Approved'], 'লেসন প্ল্যান যুক্ত ও অনুমোদিত হয়েছে', 201);
+                }
+                if ($action === 'delete_lesson_plan' && $id > 0) {
+                    $params = $branchId > 0 ? [$id, $branchId] : [$id];
+                    $pdo->prepare("DELETE FROM elearning_lesson_plans WHERE id = ?{$bwAct}")->execute($params);
+                    api_ok(['id' => $id], 'লেসন প্ল্যান মুছে ফেলা হয়েছে');
+                }
+
+                // Homework: Create / Update / Delete / Grade Submission
+                if ($action === 'delete_homework' && $id > 0) {
+                    $params = $branchId > 0 ? [$id, $branchId] : [$id];
+                    $pdo->prepare("DELETE FROM elearning_homework WHERE id = ?{$bwAct}")->execute($params);
                     api_ok(['id' => $id], 'হোমওয়ার্ক মুছে ফেলা হয়েছে');
                 }
-                if ($action === 'delete_live_class' && $id > 0) {
-                    try {
-                        $params = $branchId > 0 ? [$id, $branchId] : [$id];
-                        $pdo->prepare("DELETE FROM elearning_live_classes WHERE id = ?{$bwAct}")->execute($params);
-                    } catch (Throwable $eD) {
-                        $pdo->prepare('DELETE FROM elearning_live_classes WHERE id = ?')->execute([$id]);
+                if ($action === 'grade_submission') {
+                    $subId = (int) ($body['submission_id'] ?? 0);
+                    $marks = isset($body['marks']) && $body['marks'] !== '' ? (float) $body['marks'] : null;
+                    $feedback = mb_substr(trim((string) ($body['feedback'] ?? '')), 0, 1000);
+                    if ($subId <= 0) {
+                        api_err('সাবমিশন আইডি আবশ্যক।', 422, 'VALIDATION_ERROR');
                     }
-                    api_ok(['id' => $id], 'লাইভ ক্লাস মুছে ফেলা হয়েছে');
-                }
-                if ($action === 'delete_recorded_class' && $id > 0) {
-                    try {
-                        $params = $branchId > 0 ? [$id, $branchId] : [$id];
-                        $pdo->prepare("DELETE FROM elearning_recorded_classes WHERE id = ?{$bwAct}")->execute($params);
-                    } catch (Throwable $eD) {
-                        $pdo->prepare('DELETE FROM elearning_recorded_classes WHERE id = ?')->execute([$id]);
+                    $chk = $pdo->prepare('SELECT s.id, h.branch_id FROM elearning_homework_submissions s JOIN elearning_homework h ON h.id = s.homework_id WHERE s.id = ? LIMIT 1');
+                    $chk->execute([$subId]);
+                    $sRow = $chk->fetch(PDO::FETCH_ASSOC);
+                    if (!$sRow || ($branchId > 0 && !empty($sRow['branch_id']) && (int) $sRow['branch_id'] !== $branchId)) {
+                        api_err('এই সাবমিশন মূল্যায়নের অনুমতি নেই।', 403, 'FORBIDDEN');
                     }
-                    api_ok(['id' => $id], 'রেকর্ডেড ক্লাস মুছে ফেলা হয়েছে');
+                    $pdo->prepare("UPDATE elearning_homework_submissions SET marks = ?, feedback = ?, status = 'Checked' WHERE id = ?")
+                        ->execute([$marks, $feedback !== '' ? $feedback : null, $subId]);
+                    api_ok(['submission_id' => $subId, 'status' => 'Checked'], 'সাবমিশন মূল্যায়ন সম্পন্ন হয়েছে');
                 }
-                if ($action === 'create_homework') {
-                    $classId = (int) ($body['class_id'] ?? 0);
-                    $subjectId = (int) ($body['subject_id'] ?? 0);
-                    $title = mb_substr(trim((string) ($body['title'] ?? '')), 0, 200);
-                    $desc = trim((string) ($body['description'] ?? ''));
-                    $dlRaw = trim((string) ($body['deadline'] ?? ''));
+                if (in_array($action, ['create_homework', 'update_homework'], true)) {
+                    $classId = (int) ($_POST['class_id'] ?? $body['class_id'] ?? 0);
+                    $sectionId = (int) ($_POST['section_id'] ?? $body['section_id'] ?? 0) ?: null;
+                    $subjectId = (int) ($_POST['subject_id'] ?? $body['subject_id'] ?? 0);
+                    $teacherId = (int) ($_POST['teacher_id'] ?? $body['teacher_id'] ?? 0) ?: null;
+                    $title = mb_substr(trim((string) ($_POST['title'] ?? $body['title'] ?? '')), 0, 200);
+                    $desc = trim((string) ($_POST['description'] ?? $body['description'] ?? ''));
+                    $dlRaw = trim((string) ($_POST['deadline'] ?? $body['deadline'] ?? ''));
                     $dl = $dlRaw !== '' && strtotime($dlRaw) ? date('Y-m-d H:i:s', strtotime($dlRaw)) : null;
                     if ($classId <= 0 || $subjectId <= 0 || $title === '') {
                         api_err('শ্রেণি, বিষয় ও শিরোনাম আবশ্যক।', 422, 'VALIDATION_ERROR');
                     }
+                    $attPath = null;
+                    $upload = api_extract_upload(
+                        ['attachment'],
+                        $body,
+                        10 * 1024 * 1024,
+                        ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png', 'webp', 'zip']
+                    );
+                    if ($upload) {
+                        $saved = api_save_extracted_upload($upload, tenant_upload_abs(__DIR__ . '/../../..', 'homework'), tenant_upload_rel('homework'));
+                        $attPath = $saved['rel_path'];
+                    }
+                    if ($action === 'update_homework' && $id > 0) {
+                        $params = [$classId, $sectionId, $subjectId, $teacherId, $title, $desc, $dl, $attPath, $id];
+                        if ($branchId > 0) { $params[] = $branchId; }
+                        $pdo->prepare(
+                            "UPDATE elearning_homework
+                             SET class_id = ?, section_id = ?, subject_id = ?, teacher_id = ?, title = ?, description = ?, deadline = ?, attachment_path = COALESCE(?, attachment_path)
+                             WHERE id = ?{$bwAct}"
+                        )->execute($params);
+                        api_ok(['id' => $id], 'হোমওয়ার্ক আপডেট হয়েছে');
+                    }
                     try {
-                        $pdo->prepare("INSERT INTO elearning_homework (branch_id, class_id, subject_id, title, description, deadline, status) VALUES (?, ?, ?, ?, ?, ?, 'Active')")
-                            ->execute([$branchId > 0 ? $branchId : null, $classId, $subjectId, $title, $desc, $dl]);
+                        $pdo->prepare("INSERT INTO elearning_homework (branch_id, class_id, section_id, subject_id, teacher_id, title, description, attachment_path, deadline, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')")
+                            ->execute([$branchId > 0 ? $branchId : null, $classId, $sectionId, $subjectId, $teacherId, $title, $desc, $attPath, $dl]);
                     } catch (Throwable $eHw) {
-                        $pdo->prepare("INSERT INTO elearning_homework (class_id, subject_id, title, description, deadline, status) VALUES (?, ?, ?, ?, ?, 'Active')")
-                            ->execute([$classId, $subjectId, $title, $desc, $dl]);
+                        $pdo->prepare("INSERT INTO elearning_homework (class_id, section_id, subject_id, teacher_id, title, description, attachment_path, deadline, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Active')")
+                            ->execute([$classId, $sectionId, $subjectId, $teacherId, $title, $desc, $attPath, $dl]);
                     }
                     api_ok(['id' => (int) $pdo->lastInsertId()], 'হোমওয়ার্ক যুক্ত হয়েছে', 201);
                 }
-                if ($action === 'create_recorded_class') {
+
+                // Live Classes: Create / Update / Set Status / Delete
+                if ($action === 'delete_live_class' && $id > 0) {
+                    $params = $branchId > 0 ? [$id, $branchId] : [$id];
+                    $pdo->prepare("DELETE FROM elearning_live_classes WHERE id = ?{$bwAct}")->execute($params);
+                    api_ok(['id' => $id], 'লাইভ ক্লাস মুছে ফেলা হয়েছে');
+                }
+                if ($action === 'set_live_status' && $id > 0) {
+                    $stVal = trim((string) ($body['status'] ?? ''));
+                    if (!in_array($stVal, ['Scheduled', 'Live', 'Ended', 'Cancelled'], true)) {
+                        api_err('অবৈধ স্ট্যাটাস।', 422, 'VALIDATION_ERROR');
+                    }
+                    $params = $branchId > 0 ? [$stVal, $id, $branchId] : [$stVal, $id];
+                    $pdo->prepare("UPDATE elearning_live_classes SET status = ? WHERE id = ?{$bwAct}")->execute($params);
+                    api_ok(['id' => $id, 'status' => $stVal], 'লাইভ ক্লাস স্ট্যাটাস আপডেট হয়েছে');
+                }
+                if (in_array($action, ['create_live_class', 'update_live_class'], true)) {
                     $classId = (int) ($body['class_id'] ?? 0);
+                    $sectionId = (int) ($body['section_id'] ?? 0) ?: null;
+                    $subjectId = (int) ($body['subject_id'] ?? 0);
+                    $teacherId = (int) ($body['teacher_id'] ?? 0) ?: null;
+                    $title = mb_substr(trim((string) ($body['title'] ?? '')), 0, 200);
+                    $desc = trim((string) ($body['description'] ?? ''));
+                    $meetingUrl = trim((string) ($body['meeting_url'] ?? ''));
+                    $platform = trim((string) ($body['platform'] ?? '100ms'));
+                    $schedRaw = trim((string) ($body['scheduled_at'] ?? ''));
+                    $schedTs = $schedRaw !== '' ? strtotime($schedRaw) : false;
+                    $duration = max(10, min(240, (int) ($body['duration_minutes'] ?? 40)));
+                    if ($classId <= 0 || $subjectId <= 0 || $title === '' || $schedTs === false) {
+                        api_err('শ্রেণি, বিষয়, শিরোনাম ও সঠিক সময় আবশ্যক।', 422, 'VALIDATION_ERROR');
+                    }
+                    if ($meetingUrl !== '' && !str_contains($desc, $meetingUrl)) {
+                        $desc = trim(($platform ? "[{$platform}] " : '') . $meetingUrl . ($desc !== '' ? "\n" . $desc : ''));
+                    }
+                    $scheduledAt = date('Y-m-d H:i:s', $schedTs);
+                    if ($action === 'update_live_class' && $id > 0) {
+                        $params = [$classId, $sectionId, $subjectId, $teacherId, $title, $desc !== '' ? $desc : null, $scheduledAt, $duration, $id];
+                        if ($branchId > 0) { $params[] = $branchId; }
+                        $pdo->prepare(
+                            "UPDATE elearning_live_classes
+                             SET class_id = ?, section_id = ?, subject_id = ?, teacher_id = ?, title = ?, description = ?, scheduled_at = ?, duration_minutes = ?
+                             WHERE id = ?{$bwAct}"
+                        )->execute($params);
+                        api_ok(['id' => $id], 'লাইভ ক্লাস আপডেট হয়েছে');
+                    }
+                    $roomId = null;
+                    $roomErr = null;
+                    if ($meetingUrl === '' && is_file(__DIR__ . '/../../../config/live_class_100ms.php')) {
+                        try {
+                            require_once __DIR__ . '/../../../config/live_class_100ms.php';
+                            lc_ensure_settings_table($pdo);
+                            if (function_exists('lc_create_room')) {
+                                $res = lc_create_room($pdo, ['title' => $title]);
+                                if (!empty($res['room_id'])) {
+                                    $roomId = (string) $res['room_id'];
+                                } elseif (!empty($res['error'])) {
+                                    $roomErr = mb_substr((string) $res['error'], 0, 500);
+                                }
+                            }
+                        } catch (Throwable $eRoom) {
+                            $roomErr = mb_substr($eRoom->getMessage(), 0, 500);
+                        }
+                    }
+                    $pdo->prepare(
+                        "INSERT INTO elearning_live_classes (branch_id, class_id, section_id, subject_id, teacher_id, title, description, scheduled_at, duration_minutes, room_id, room_error, status)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Scheduled')"
+                    )->execute([$branchId > 0 ? $branchId : null, $classId, $sectionId, $subjectId, $teacherId, $title, $desc !== '' ? $desc : null, $scheduledAt, $duration, $roomId, $roomErr]);
+                    api_ok(['id' => (int) $pdo->lastInsertId()], 'লাইভ ক্লাস শিডিউল হয়েছে', 201);
+                }
+
+                // Recorded Classes: Create / Update / Toggle / Delete
+                if ($action === 'delete_recorded_class' && $id > 0) {
+                    $params = $branchId > 0 ? [$id, $branchId] : [$id];
+                    $pdo->prepare("DELETE FROM elearning_recorded_classes WHERE id = ?{$bwAct}")->execute($params);
+                    api_ok(['id' => $id], 'রেকর্ডেড ক্লাস মুছে ফেলা হয়েছে');
+                }
+                if ($action === 'toggle_recorded_status' && $id > 0) {
+                    $params = $branchId > 0 ? [$id, $branchId] : [$id];
+                    $pdo->prepare("UPDATE elearning_recorded_classes SET status = IF(status = 'Active', 'Inactive', 'Active') WHERE id = ?{$bwAct}")->execute($params);
+                    api_ok(['id' => $id], 'স্ট্যাটাস পরিবর্তন হয়েছে');
+                }
+                if (in_array($action, ['create_recorded_class', 'update_recorded_class'], true)) {
+                    $classId = (int) ($body['class_id'] ?? 0);
+                    $sectionId = (int) ($body['section_id'] ?? 0) ?: null;
                     $subjectId = (int) ($body['subject_id'] ?? 0);
                     $title = mb_substr(trim((string) ($body['title'] ?? '')), 0, 200);
                     $url = trim((string) ($body['video_url'] ?? ''));
+                    $desc = trim((string) ($body['description'] ?? ''));
+                    $vType = strtolower(trim((string) ($body['video_type'] ?? '')));
+                    if (!in_array($vType, ['youtube', 'vimeo'], true)) {
+                        $vType = str_contains(strtolower($url), 'vimeo.com') ? 'vimeo' : 'youtube';
+                    }
                     if ($classId <= 0 || $subjectId <= 0 || $title === '' || $url === '') {
                         api_err('শ্রেণি, বিষয়, শিরোনাম ও ভিডিও লিংক আবশ্যক।', 422, 'VALIDATION_ERROR');
                     }
-                    $vType = str_contains(strtolower($url), 'vimeo.com') ? 'vimeo' : 'youtube';
+                    $parsed = parse_url($url);
+                    if (!in_array(strtolower((string) ($parsed['scheme'] ?? '')), ['http', 'https'], true)) {
+                        api_err('সঠিক YouTube বা Vimeo লিংক দিন।', 422, 'INVALID_VIDEO_URL');
+                    }
+                    if ($action === 'update_recorded_class' && $id > 0) {
+                        $params = [$classId, $sectionId, $subjectId, $title, $desc, $vType, mb_substr($url, 0, 500), $id];
+                        if ($branchId > 0) { $params[] = $branchId; }
+                        $pdo->prepare(
+                            "UPDATE elearning_recorded_classes
+                             SET class_id = ?, section_id = ?, subject_id = ?, title = ?, description = ?, video_type = ?, video_url = ?
+                             WHERE id = ?{$bwAct}"
+                        )->execute($params);
+                        api_ok(['id' => $id], 'রেকর্ডেড ক্লাস আপডেট হয়েছে');
+                    }
                     try {
-                        $pdo->prepare("INSERT INTO elearning_recorded_classes (branch_id, class_id, subject_id, title, description, video_type, video_url, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'Active')")
-                            ->execute([$branchId > 0 ? $branchId : null, $classId, $subjectId, $title, trim((string) ($body['description'] ?? '')), $vType, mb_substr($url, 0, 500)]);
+                        $pdo->prepare("INSERT INTO elearning_recorded_classes (branch_id, class_id, section_id, subject_id, title, description, video_type, video_url, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Active')")
+                            ->execute([$branchId > 0 ? $branchId : null, $classId, $sectionId, $subjectId, $title, $desc, $vType, mb_substr($url, 0, 500)]);
                     } catch (Throwable $eRc) {
-                        $pdo->prepare("INSERT INTO elearning_recorded_classes (class_id, subject_id, title, description, video_type, video_url, status) VALUES (?, ?, ?, ?, ?, ?, 'Active')")
-                            ->execute([$classId, $subjectId, $title, trim((string) ($body['description'] ?? '')), $vType, mb_substr($url, 0, 500)]);
+                        $pdo->prepare("INSERT INTO elearning_recorded_classes (class_id, section_id, subject_id, title, description, video_type, video_url, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'Active')")
+                            ->execute([$classId, $sectionId, $subjectId, $title, $desc, $vType, mb_substr($url, 0, 500)]);
                     }
                     api_ok(['id' => (int) $pdo->lastInsertId()], 'রেকর্ডেড ক্লাস যুক্ত হয়েছে', 201);
                 }
@@ -1821,70 +2000,163 @@ class AdminAcademicOpsController
             }
         }
 
+        // Optional: fetch submissions for a specific homework
+        $hwSubFor = (int) ($_GET['homework_id'] ?? 0);
+        if ($hwSubFor > 0) {
+            $chkHw = $pdo->prepare('SELECT id, branch_id FROM elearning_homework WHERE id = ? LIMIT 1');
+            $chkHw->execute([$hwSubFor]);
+            $hwRow = $chkHw->fetch(PDO::FETCH_ASSOC);
+            if (!$hwRow || ($branchId > 0 && !empty($hwRow['branch_id']) && (int) $hwRow['branch_id'] !== $branchId)) {
+                api_err('এই হোমওয়ার্কের সাবমিশন দেখার অনুমতি নেই।', 403, 'FORBIDDEN');
+            }
+            $subItems = [];
+            try {
+                $sSt = $pdo->prepare(
+                    "SELECT s.*, st.name_en, st.student_id AS student_code, st.roll_no
+                     FROM elearning_homework_submissions s
+                     JOIN students st ON st.id = s.student_id
+                     WHERE s.homework_id = ?
+                     ORDER BY s.submitted_at DESC"
+                );
+                $sSt->execute([$hwSubFor]);
+                foreach ($sSt->fetchAll(PDO::FETCH_ASSOC) as $sr) {
+                    $subItems[] = [
+                        'id' => (int) $sr['id'],
+                        'student_id' => (int) $sr['student_id'],
+                        'student_code' => (string) ($sr['student_code'] ?? ''),
+                        'roll_no' => (string) ($sr['roll_no'] ?? ''),
+                        'student_name' => (string) ($sr['name_en'] ?? ''),
+                        'submission_text' => (string) ($sr['submission_text'] ?? ''),
+                        'attachment_url' => api_abs_url($sr['attachment_path'] ?? null),
+                        'status' => (string) ($sr['status'] ?? 'Submitted'),
+                        'marks' => $sr['marks'] !== null ? (float) $sr['marks'] : null,
+                        'feedback' => api_str_or_null($sr['feedback'] ?? null),
+                        'submitted_at' => api_str_or_null($sr['submitted_at'] ?? null),
+                    ];
+                }
+            } catch (Throwable $e) {
+            }
+            api_ok(['homework_id' => $hwSubFor, 'submissions' => $subItems]);
+        }
+
         $homeworks = [];
         $lessonPlans = [];
         $liveClasses = [];
         $recordedClasses = [];
         $classes = [];
+        $sections = [];
         $subjects = [];
+        $teachers = [];
+        $bp = $branchId > 0 ? [$branchId] : [];
         try {
             $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY `rank` ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $secSql = "SELECT id, class_id, section_name FROM academic_sections WHERE status = 'Active'" . ($branchId > 0 ? ' AND (branch_id IS NULL OR branch_id = ?)' : '') . ' ORDER BY id ASC';
+            $secSt = $pdo->prepare($secSql);
+            $secSt->execute($bp);
+            $sections = $secSt->fetchAll(PDO::FETCH_ASSOC);
             $subjects = $pdo->query("SELECT id, class_id, subject_name FROM academic_subjects WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $tSql = "SELECT id, name FROM employees WHERE type = 'Teachers' AND status = 'Active'" . ($branchId > 0 ? ' AND (branch_id IS NULL OR branch_id = ?)' : '') . ' ORDER BY name ASC';
+            $tSt = $pdo->prepare($tSql);
+            $tSt->execute($bp);
+            $teachers = $tSt->fetchAll(PDO::FETCH_ASSOC);
         } catch (Throwable $e) {
         }
-        $bp = $branchId > 0 ? [$branchId] : [];
         try {
             $hwW = $branchId > 0 ? 'WHERE (h.branch_id IS NULL OR h.branch_id = ?)' : '';
             $hwSt = $pdo->prepare(
-                "SELECT h.id, h.title, h.description, h.deadline, h.status, COALESCE(c.class_name,'') AS class_name, COALESCE(sub.subject_name,'') AS subject_name, COALESCE(e.name,'Admin') AS teacher_name
+                "SELECT h.id, h.class_id, h.section_id, h.subject_id, h.teacher_id, h.title, h.description, h.attachment_path, h.deadline, h.status,
+                        COALESCE(c.class_name,'') AS class_name, COALESCE(sec.section_name,'') AS section_name,
+                        COALESCE(sub.subject_name,'') AS subject_name, COALESCE(e.name,'Admin') AS teacher_name,
+                        (SELECT COUNT(*) FROM elearning_homework_submissions hs WHERE hs.homework_id = h.id) AS submission_count
                  FROM elearning_homework h
                  LEFT JOIN academic_classes c ON c.id = h.class_id
+                 LEFT JOIN academic_sections sec ON sec.id = h.section_id
                  LEFT JOIN academic_subjects sub ON sub.id = h.subject_id
                  LEFT JOIN employees e ON e.id = h.teacher_id
                  {$hwW}
                  ORDER BY h.id DESC LIMIT 60"
             );
             $hwSt->execute($bp);
-            $homeworks = $hwSt->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($hwSt->fetchAll(PDO::FETCH_ASSOC) as $hr) {
+                $hr['attachment_url'] = api_abs_url($hr['attachment_path'] ?? null);
+                $hr['submission_count'] = (int) ($hr['submission_count'] ?? 0);
+                unset($hr['attachment_path']);
+                $homeworks[] = $hr;
+            }
         } catch (Throwable $e) {
         }
         try {
             $lpW = $branchId > 0 ? 'WHERE (p.branch_id IS NULL OR p.branch_id = ?)' : '';
             $lpSt = $pdo->prepare(
-                "SELECT p.id, p.title, p.chapter, p.lesson_date, p.objectives, p.status, COALESCE(c.class_name,'') AS class_name, COALESCE(sub.subject_name,'') AS subject_name, COALESCE(e.name,'Teacher') AS teacher_name
+                "SELECT p.id, p.class_id, p.section_id, p.subject_id, p.teacher_id, p.title, p.chapter, p.lesson_date, p.duration_minutes,
+                        p.objectives, p.methods, p.materials, p.activities, p.assessment, p.homework, p.admin_remarks, p.status,
+                        COALESCE(c.class_name,'') AS class_name, COALESCE(sec.section_name,'') AS section_name,
+                        COALESCE(sub.subject_name,'') AS subject_name, COALESCE(e.name,'Admin') AS teacher_name
                  FROM elearning_lesson_plans p
                  LEFT JOIN academic_classes c ON c.id = p.class_id
+                 LEFT JOIN academic_sections sec ON sec.id = p.section_id
                  LEFT JOIN academic_subjects sub ON sub.id = p.subject_id
                  LEFT JOIN employees e ON e.id = p.teacher_id
                  {$lpW}
                  ORDER BY FIELD(p.status, 'Pending', 'Draft', 'Approved', 'Rejected'), p.id DESC LIMIT 60"
             );
             $lpSt->execute($bp);
-            $lessonPlans = $lpSt->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($lpSt->fetchAll(PDO::FETCH_ASSOC) as $lr) {
+                $tkt = api_issue_signed_ticket([
+                    'portal' => 'admin',
+                    'uid' => $adminUid,
+                    'target' => 'lesson_plan_print',
+                    'params' => array_merge($adminTicketBase, ['id' => (int) $lr['id']]),
+                ], 600);
+                $lr['print_url'] = api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($tkt);
+                $lessonPlans[] = $lr;
+            }
         } catch (Throwable $e) {
         }
         try {
             $lcW = $branchId > 0 ? 'WHERE (lc.branch_id IS NULL OR lc.branch_id = ?)' : '';
             $lcSt = $pdo->prepare(
-                "SELECT lc.id, lc.title, lc.scheduled_at, lc.duration_minutes, lc.status, COALESCE(c.class_name,'') AS class_name, COALESCE(sub.subject_name,'') AS subject_name, COALESCE(e.name,'Teacher') AS teacher_name
+                "SELECT lc.id, lc.class_id, lc.section_id, lc.subject_id, lc.teacher_id, lc.title, lc.description, lc.scheduled_at, lc.duration_minutes, lc.status,
+                        COALESCE(c.class_name,'') AS class_name, COALESCE(sec.section_name,'') AS section_name,
+                        COALESCE(sub.subject_name,'') AS subject_name, COALESCE(e.name,'Admin') AS teacher_name
                  FROM elearning_live_classes lc
                  LEFT JOIN academic_classes c ON c.id = lc.class_id
+                 LEFT JOIN academic_sections sec ON sec.id = lc.section_id
                  LEFT JOIN academic_subjects sub ON sub.id = lc.subject_id
                  LEFT JOIN employees e ON e.id = lc.teacher_id
                  {$lcW}
-                 ORDER BY lc.scheduled_at DESC LIMIT 60"
+                 ORDER BY FIELD(lc.status, 'Live', 'Scheduled', 'Ended', 'Cancelled'), lc.scheduled_at DESC LIMIT 60"
             );
             $lcSt->execute($bp);
-            $liveClasses = $lcSt->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($lcSt->fetchAll(PDO::FETCH_ASSOC) as $cr) {
+                $descTxt = (string) ($cr['description'] ?? '');
+                $customUrl = null;
+                if (preg_match('#https?://[^\s]+#i', $descTxt, $um)) {
+                    $customUrl = $um[0];
+                }
+                $tkt = api_issue_signed_ticket([
+                    'portal' => 'admin',
+                    'uid' => $adminUid,
+                    'target' => 'live_class_host',
+                    'params' => array_merge($adminTicketBase, ['id' => (int) $cr['id']]),
+                ], 600);
+                $cr['meeting_url'] = $customUrl;
+                $cr['host_url'] = $customUrl ?: (api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($tkt));
+                $liveClasses[] = $cr;
+            }
         } catch (Throwable $e) {
         }
         try {
             $rcW = $branchId > 0 ? 'WHERE (r.branch_id IS NULL OR r.branch_id = ?)' : '';
             $rcSt = $pdo->prepare(
-                "SELECT r.id, r.title, r.description, r.video_type, r.video_url, r.status, COALESCE(c.class_name,'') AS class_name, COALESCE(sub.subject_name,'') AS subject_name
+                "SELECT r.id, r.class_id, r.section_id, r.subject_id, r.teacher_id, r.title, r.description, r.video_type, r.video_url, r.status,
+                        COALESCE(c.class_name,'') AS class_name, COALESCE(sec.section_name,'') AS section_name,
+                        COALESCE(sub.subject_name,'') AS subject_name, COALESCE(e.name,'Admin') AS teacher_name
                  FROM elearning_recorded_classes r
                  LEFT JOIN academic_classes c ON c.id = r.class_id
+                 LEFT JOIN academic_sections sec ON sec.id = r.section_id
                  LEFT JOIN academic_subjects sub ON sub.id = r.subject_id
+                 LEFT JOIN employees e ON e.id = r.teacher_id
                  {$rcW}
                  ORDER BY r.id DESC LIMIT 60"
             );
@@ -1895,7 +2167,9 @@ class AdminAcademicOpsController
 
         api_ok([
             'classes' => $classes,
+            'sections' => $sections,
             'subjects' => $subjects,
+            'teachers' => $teachers,
             'homeworks' => $homeworks,
             'lesson_plans' => $lessonPlans,
             'live_classes' => $liveClasses,

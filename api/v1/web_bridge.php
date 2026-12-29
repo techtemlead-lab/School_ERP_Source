@@ -159,7 +159,7 @@ if ($portal === 'teacher') {
     erp_stop(404, 'Unknown teacher bridge target.');
 }
 
-if ($portal === 'admin' && in_array($target, ['admin_panel', 'question_file'], true)) {
+if ($portal === 'admin' && in_array($target, ['admin_panel', 'question_file', 'lesson_plan_print', 'live_class_host'], true)) {
     $isSuper = !empty($params['is_super_admin']);
     $uname = trim((string) ($params['username'] ?? ''));
     $branchId = !empty($params['branch_id']) ? (int) $params['branch_id'] : null;
@@ -219,6 +219,16 @@ if ($portal === 'admin' && in_array($target, ['admin_panel', 'question_file'], t
     if ($target === 'question_file') {
         $qid = (int) ($params['id'] ?? 0);
         header('Location: ../../teacher_question_file.php?' . http_build_query(['id' => $qid, 'portal' => 'admin']));
+        exit();
+    }
+    if ($target === 'lesson_plan_print') {
+        $lpId = (int) ($params['id'] ?? 0);
+        header('Location: ../../lesson_plan_print.php?' . http_build_query(['id' => $lpId, 'portal' => 'admin']));
+        exit();
+    }
+    if ($target === 'live_class_host') {
+        $cid = (int) ($params['id'] ?? 0);
+        header('Location: ../../admin/index.php?' . http_build_query(['page' => 'live_class_host', 'id' => $cid]));
         exit();
     }
     $page = trim((string) ($params['page'] ?? ''));
