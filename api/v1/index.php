@@ -106,6 +106,12 @@ switch ($key) {
         StudentController::dues($pdo);
     case 'POST student/fees/pay-init':
         StudentController::payInit($pdo);
+    case 'POST student/fees/manual-claim':
+        StudentController::manualFeeClaim($pdo);
+    case 'POST student/exam-fee/pay-init':
+        StudentController::examFeePayInit($pdo);
+    case 'POST student/exam-fee/manual-claim':
+        StudentController::examFeeManualClaim($pdo);
     case 'GET student/documents/url':
         StudentController::documentUrl($pdo);
     case 'GET student/transport':
@@ -131,6 +137,8 @@ switch ($key) {
     case 'GET teacher/profile':
     case 'POST teacher/profile':
         TeacherController::profile($pdo);
+    case 'POST teacher/profile/photo':
+        TeacherController::profilePhoto($pdo);
     case 'GET teacher/routine':
         TeacherController::routine($pdo);
     case 'GET teacher/exam-routine':
@@ -195,6 +203,7 @@ switch ($key) {
     case 'POST admin/users':
         AdminController::users($pdo);
     case 'GET admin/settings':
+    case 'POST admin/settings':
         AdminController::settings($pdo);
     case 'GET admin/web-ticket':
         AdminController::webTicket($pdo);
@@ -230,7 +239,17 @@ switch ($key) {
     case 'POST admin/academic':
         AdminAcademicOpsController::academic($pdo);
     case 'GET admin/routine':
+    case 'POST admin/routine':
         AdminAcademicOpsController::routine($pdo);
+    case 'GET admin/marks-entry':
+    case 'POST admin/marks-entry':
+        AdminAcademicOpsController::marksEntry($pdo);
+    case 'GET admin/elearning':
+    case 'POST admin/elearning':
+        AdminAcademicOpsController::elearning($pdo);
+    case 'GET admin/questions':
+    case 'POST admin/questions':
+        AdminAcademicOpsController::questions($pdo);
 
     // Admin Full Parity — Finance, Payroll, Accounts & Scholarships
     case 'POST admin/finance/collect':
