@@ -343,4 +343,133 @@ class AdminCmsSecurityController
             'active_api_sessions' => $activeSessions,
         ]);
     }
+
+    public static function transferCertificates(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, 'admin');
+        $branchId = !empty($auth['admin']['branch_id']) ? (int) $auth['admin']['branch_id'] : 0;
+
+        require_once __DIR__ . '/../../../config/transfer_certificate_helpers.php';
+        tc_records_ensure_schema($pdo);
+
+        if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
+            $body = api_read_json_body();
+            $action = strtolower(trim((string) ($body['action'] ?? 'save')));
+
+            if ($action === 'delete') {
+                $id = (int) ($body['id'] ?? 0);
+                if ($id <= 0) {
+                    api_err('সঠিক TC ID দিন।', 422, 'VALIDATION_ERROR');
+                }
+                $pdo->prepare('DELETE FROM student_transfer_certificates WHERE id = ?')->execute([$id]);
+                api_ok(['id' => $id], 'Transfer Certificate মুছে ফেলা হয়েছে');
+            }
+
+            $id = (int) ($body['id'] ?? 0);
+            $studentName = mb_substr(trim((string) ($body['student_name'] ?? '')), 0, 180);
+            if ($studentName === '') {
+                api_err('শিক্ষার্থীর নাম (student_name) আবশ্যক।', 422, 'VALIDATION_ERROR');
+            }
+            $serialNo = mb_substr(trim((string) ($body['serial_no'] ?? '')), 0, 50);
+            if ($serialNo === '') {
+                $serialNo = tc_next_serial_no($pdo);
+            }
+            $issueDateIso = trim((string) ($body['issue_date_iso'] ?? ''));
+            $issueDateVal = preg_match('/^\d{4}-\d{2}-\d{2}$/', $issueDateIso) ? $issueDateIso : date('Y-m-d');
+            $issueDateText = mb_substr(trim((string) ($body['issue_date_text'] ?? $issueDateVal)), 0, 60);
+
+            $fields = [
+                'student_row_id'        => (int) ($body['student_row_id'] ?? 0),
+                'serial_no'             => $serialNo,
+                'id_no'                 => mb_substr(trim((string) ($body['id_no'] ?? '')), 0, 50),
+                'student_name'          => $studentName,
+                'guardian_name'         => mb_substr(trim((string) ($body['guardian_name'] ?? '')), 0, 180),
+                'nationality'           => mb_substr(trim((string) ($body['nationality'] ?? 'Bangladeshi')), 0, 80),
+                'scheduled_caste_tribe' => mb_substr(trim((string) ($body['scheduled_caste_tribe'] ?? 'No')), 0, 80),
+                'first_admission_info'  => mb_substr(trim((string) ($body['first_admission_info'] ?? '')), 0, 150),
+                'dob_text'              => mb_substr(trim((string) ($body['dob_text'] ?? '')), 0, 60),
+                'last_class_studied'    => mb_substr(trim((string) ($body['last_class_studied'] ?? '')), 0, 100),
+                'last_exam_result'      => mb_substr(trim((string) ($body['last_exam_result'] ?? '')), 0, 150),
+                'failed_info'           => mb_substr(trim((string) ($body['failed_info'] ?? 'No')), 0, 100),
+                'dues_paid_upto'        => mb_substr(trim((string) ($body['dues_paid_upto'] ?? '')), 0, 100),
+                'fee_concession_info'   => mb_substr(trim((string) ($body['fee_concession_info'] ?? 'No')), 0, 150),
+                'ncc_scout_guide_info'  => mb_substr(trim((string) ($body['ncc_scout_guide_info'] ?? 'No')), 0, 150),
+                'extracurricular_info'  => mb_substr(trim((string) ($body['extracurricular_info'] ?? '')), 0, 255),
+                'general_conduct'       => mb_substr(trim((string) ($body['general_conduct'] ?? 'GOOD')), 0, 100),
+                'application_date_text' => mb_substr(trim((string) ($body['application_date_text'] ?? '')), 0, 60),
+                'issue_date_text'       => $issueDateText,
+                'issue_date_iso'        => $issueDateVal,
+                'leaving_reason'        => mb_substr(trim((string) ($body['leaving_reason'] ?? '')), 0, 255),
+                'other_remarks'         => mb_substr(trim((string) ($body['other_remarks'] ?? 'No')), 0, 255),
+                'issued_by'             => self::actorName($auth),
+            ];
+
+            if ($id > 0) {
+                $sets = [];
+                $params = [];
+                foreach ($fields as $col => $val) {
+                    $sets[] = "`{$col}` = ?";
+                    $params[] = $val;
+                }
+                $params[] = $id;
+                $pdo->prepare('UPDATE student_transfer_certificates SET ' . implode(', ', $sets) . ' WHERE id = ?')->execute($params);
+                api_ok(['id' => $id, 'serial_no' => $serialNo], 'Transfer Certificate আপডেট হয়েছে');
+            }
+
+            $fields['branch_id'] = $branchId > 0 ? $branchId : null;
+            $cols = array_keys($fields);
+            $placeholders = implode(', ', array_fill(0, count($cols), '?'));
+            $pdo->prepare('INSERT INTO student_transfer_certificates (`' . implode('`, `', $cols) . "`) VALUES ({$placeholders})")
+                ->execute(array_values($fields));
+            api_ok(['id' => (int) $pdo->lastInsertId(), 'serial_no' => $serialNo], 'Transfer Certificate সংরক্ষিত হয়েছে', 201);
+        }
+
+        // Optional prefill lookup by student_id code or DB id
+        $prefillStudent = null;
+        $lookup = trim((string) ($_GET['lookup_student'] ?? ''));
+        if ($lookup !== '') {
+            try {
+                $st = $pdo->prepare(
+                    "SELECT s.*, COALESCE(ac.class_name, '') AS class_name
+                     FROM students s
+                     LEFT JOIN academic_classes ac ON ac.id = s.class_id
+                     WHERE s.student_id = ? OR s.id = ? LIMIT 1"
+                );
+                $st->execute([$lookup, (int) $lookup]);
+                $sr = $st->fetch(PDO::FETCH_ASSOC);
+                if ($sr) {
+                    $prefillStudent = [
+                        'student_row_id' => (int) $sr['id'],
+                        'id_no' => (string) ($sr['student_id'] ?? ''),
+                        'student_name' => (string) ($sr['name_en'] ?: ($sr['name_bn'] ?? '')),
+                        'guardian_name' => (string) ($sr['father_name'] ?: ($sr['guardian_name'] ?? '')),
+                        'dob_text' => (string) ($sr['dob'] ?? $sr['date_of_birth'] ?? ''),
+                        'last_class_studied' => (string) ($sr['class_name'] ?? ''),
+                        'first_admission_info' => (string) ($sr['admission_date'] ?? ''),
+                    ];
+                }
+            } catch (Throwable $e) {
+            }
+        }
+
+        $items = [];
+        try {
+            $w = ['1=1'];
+            $p = [];
+            if ($branchId > 0) {
+                $w[] = '(branch_id = ? OR branch_id IS NULL)';
+                $p[] = $branchId;
+            }
+            $st = $pdo->prepare('SELECT * FROM student_transfer_certificates WHERE ' . implode(' AND ', $w) . ' ORDER BY id DESC LIMIT 100');
+            $st->execute($p);
+            $items = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        } catch (Throwable $e) {
+        }
+
+        api_ok([
+            'next_serial_no' => tc_next_serial_no($pdo),
+            'prefill_student' => $prefillStudent,
+            'items' => $items,
+        ]);
+    }
 }

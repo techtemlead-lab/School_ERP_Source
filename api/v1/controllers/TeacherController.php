@@ -308,6 +308,7 @@ class TeacherController
         $subjects = [];
         $terms = [];
         $parts = [];
+        $activeExamAssignments = [];
         $sessionId = 0;
 
         try {
@@ -343,6 +344,19 @@ class TeacherController
                 $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
                 $pSt->execute([$sessionId]);
                 $parts = $pSt->fetchAll(PDO::FETCH_ASSOC);
+
+                try {
+                    $eaSt = $pdo->prepare(
+                        "SELECT DISTINCT eas.class_id, eas.term_id, eas.part_id, eas.subject_id, eas.full_mark_exam, eas.pass_mark_exam
+                         FROM exam_assign_subjects eas
+                         JOIN academic_subjects sub ON sub.id = eas.subject_id AND sub.status = 'Active'
+                         WHERE eas.status = 'Active' AND eas.full_mark_exam > 0
+                         ORDER BY eas.class_id ASC, eas.term_id ASC, eas.part_id ASC, eas.subject_id ASC"
+                    );
+                    $eaSt->execute();
+                    $activeExamAssignments = $eaSt->fetchAll(PDO::FETCH_ASSOC);
+                } catch (Throwable $e2) {
+                }
             }
         } catch (Throwable $e) {
         }
@@ -366,15 +380,30 @@ class TeacherController
             return $rows;
         };
 
+        $castedTerms = $castRows($terms, ['id']);
+        $castedParts = $castRows($parts, ['id']);
+        foreach ($activeExamAssignments as &$ea) {
+            $ea['class_id'] = (int) ($ea['class_id'] ?? 0);
+            $ea['term_id'] = (int) ($ea['term_id'] ?? 0);
+            $ea['part_id'] = (int) ($ea['part_id'] ?? 0);
+            $ea['subject_id'] = (int) ($ea['subject_id'] ?? 0);
+            $ea['full_mark_exam'] = (float) ($ea['full_mark_exam'] ?? 0);
+            $ea['pass_mark_exam'] = (float) ($ea['pass_mark_exam'] ?? 0);
+        }
+        unset($ea);
+
         api_ok([
             'current_session_id' => $sessionId,
             'classes' => $castRows($classes, ['id']),
             'shifts' => $castRows($shifts, ['id']),
             'sections' => $castRows($sections, ['id', 'class_id', 'shift_id']),
             'subjects' => $castRows($subjects, ['id', 'class_id']),
-            'exam_terms' => $castRows($terms, ['id']),
-            'exam_parts' => $castRows($parts, ['id']),
+            'exam_terms' => $castedTerms,
+            'exam_parts' => $castedParts,
+            'terms' => $castedTerms,
+            'parts' => $castedParts,
             'assigned_class_subjects' => $assignedPairs,
+            'active_exam_assignments' => $activeExamAssignments,
         ]);
     }
 
@@ -778,7 +807,7 @@ class TeacherController
                 api_err('এই Class ও Term-এর রেজাল্ট Lock করা আছে।', 423, 'RESULT_LOCKED');
             }
 
-            $fmSt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' ORDER BY id DESC LIMIT 1");
+            $fmSt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' AND full_mark_exam > 0 ORDER BY id DESC LIMIT 1");
             $fmSt->execute([$classId, $termId, $partId, $subjectId]);
             $fmRow = $fmSt->fetch(PDO::FETCH_ASSOC);
             if (!$fmRow) {
@@ -1030,49 +1059,9 @@ class TeacherController
         $empTypeId = (int) ($t['employee_type_id'] ?? 0);
 
         require_once __DIR__ . '/../../../config/branch_scope.php';
-        $pdo->exec(
-            "CREATE TABLE IF NOT EXISTS leave_types (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                employee_type_id INT NULL,
-                title VARCHAR(150) NOT NULL,
-                short_title VARCHAR(30) NOT NULL,
-                leave_days INT NOT NULL DEFAULT 0,
-                status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
-        $pdo->exec(
-            "CREATE TABLE IF NOT EXISTS leave_registers (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                branch_id INT NULL DEFAULT NULL,
-                employee_type_id INT NULL,
-                employee_id INT NOT NULL,
-                leave_type_id INT NULL,
-                from_date DATE NOT NULL,
-                to_date DATE NOT NULL,
-                total_days INT NOT NULL DEFAULT 0,
-                status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
-        branch_ensure_column($pdo, 'leave_registers');
-        $lrCols = $pdo->query('SHOW COLUMNS FROM leave_registers')->fetchAll(PDO::FETCH_COLUMN);
-        foreach ([
-            'approval_status' => "ENUM('Approved','Pending','Rejected') NOT NULL DEFAULT 'Approved'",
-            'reason' => 'TEXT NULL',
-            'applied_by_teacher' => 'TINYINT(1) NOT NULL DEFAULT 0',
-            'reviewed_by' => 'VARCHAR(100) NULL',
-            'reviewed_at' => 'DATETIME NULL',
-        ] as $col => $def) {
-            if (!in_array($col, $lrCols, true)) {
-                try {
-                    $pdo->exec("ALTER TABLE leave_registers ADD COLUMN `$col` $def");
-                } catch (Throwable $e) {
-                }
-            }
-        }
+        require_once __DIR__ . '/../../../config/leave_application_helpers.php';
+        la_ensure_schema($pdo);
+        la_ensure_default_leave_types($pdo);
 
         if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $body = api_read_json_body();
@@ -1092,8 +1081,19 @@ class TeacherController
             $fromDate = trim((string) ($body['from_date'] ?? ''));
             $toDate = trim((string) ($body['to_date'] ?? ''));
             $reason = mb_substr(trim((string) ($body['reason'] ?? '')), 0, 1000);
+            $applicationDate = trim((string) ($body['application_date'] ?? date('Y-m-d')));
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $applicationDate)) {
+                $applicationDate = date('Y-m-d');
+            }
+            $recipientDesig = mb_substr(trim((string) ($body['recipient_designation'] ?? 'অধ্যক্ষ')), 0, 100);
+            $departmentOffice = mb_substr(trim((string) ($body['department_office'] ?? '')), 0, 180);
+            $leaveAddressPhone = mb_substr(trim((string) ($body['leave_address_phone'] ?? '')), 0, 255);
+            $relieverInfo = mb_substr(trim((string) ($body['reliever_info'] ?? '')), 0, 255);
+            $leaveCategoryBox = mb_substr(trim((string) ($body['leave_category_box'] ?? '')), 0, 60);
+            $payCategoryBox = mb_substr(trim((string) ($body['pay_category_box'] ?? 'বৈতনিক')), 0, 40);
+            $rejoiningDateText = mb_substr(trim((string) ($body['rejoining_date_text'] ?? '')), 0, 100);
 
-            $ltSt = $pdo->prepare("SELECT id, employee_type_id FROM leave_types WHERE id = ? AND status = 'Active' LIMIT 1");
+            $ltSt = $pdo->prepare("SELECT id, title, employee_type_id FROM leave_types WHERE id = ? AND status = 'Active' LIMIT 1");
             $ltSt->execute([$leaveTypeId]);
             $ltRow = $ltSt->fetch(PDO::FETCH_ASSOC);
             if (!$ltRow || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $fromDate) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $toDate)) {
@@ -1105,11 +1105,18 @@ class TeacherController
             if ($reason === '') {
                 api_err('ছুটির কারণ লিখুন।', 422, 'REASON_REQUIRED');
             }
+            if ($leaveCategoryBox === '') {
+                $leaveCategoryBox = la_infer_category_box((string) ($ltRow['title'] ?? ''));
+            }
             $totalDays = (int) ((strtotime($toDate) - strtotime($fromDate)) / 86400) + 1;
             $effTypeId = $empTypeId > 0 ? $empTypeId : (!empty($ltRow['employee_type_id']) ? (int) $ltRow['employee_type_id'] : null);
             $pdo->prepare(
-                "INSERT INTO leave_registers (branch_id, employee_type_id, employee_id, leave_type_id, from_date, to_date, total_days, status, approval_status, reason, applied_by_teacher)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 'Active', 'Pending', ?, 1)"
+                "INSERT INTO leave_registers (
+                    branch_id, employee_type_id, employee_id, leave_type_id,
+                    from_date, to_date, total_days, status, approval_status, reason, applied_by_teacher,
+                    application_date, recipient_designation, applicant_name_snapshot, department_office,
+                    leave_address_phone, reliever_info, leave_category_box, pay_category_box, rejoining_date_text
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Active', 'Pending', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             )->execute([
                 !empty($t['branch_id']) ? (int) $t['branch_id'] : null,
                 $effTypeId,
@@ -1119,6 +1126,15 @@ class TeacherController
                 $toDate,
                 $totalDays,
                 $reason,
+                $applicationDate,
+                $recipientDesig,
+                mb_substr((string) ($t['name'] ?? ''), 0, 180),
+                $departmentOffice,
+                $leaveAddressPhone,
+                $relieverInfo,
+                $leaveCategoryBox,
+                $payCategoryBox,
+                $rejoiningDateText,
             ]);
             api_ok(['id' => (int) $pdo->lastInsertId()], 'ছুটির আবেদন জমা হয়েছে (Approval Pending)', 201);
         }
@@ -1536,7 +1552,7 @@ class TeacherController
                 $fullMark = (float) ($sbRow['full_marks'] ?? 100);
             }
             if ($termId > 0 && $partId > 0) {
-                $fm = $pdo->prepare("SELECT full_mark_exam, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND part_id = ? AND subject_id = ? AND status = 'Active' ORDER BY id DESC LIMIT 1");
+                $fm = $pdo->prepare("SELECT full_mark_exam, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND part_id = ? AND subject_id = ? AND status = 'Active' AND full_mark_exam > 0 ORDER BY id DESC LIMIT 1");
                 $fm->execute([$classId, $termId, $partId, $subjectId]);
                 $fmRow = $fm->fetch(PDO::FETCH_ASSOC);
                 if ($fmRow) {

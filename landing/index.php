@@ -18,6 +18,39 @@ landing_header('One connected school. A simpler working day.','Manage admissions
 foreach($features as [$number,$title,$copy]): ?><article class="feature-card"><span class="feature-number"><?= $number ?></span><h3><?= erp_e($title) ?></h3><p><?= erp_e($copy) ?></p></article><?php endforeach; ?></div></section>
 <section id="why" class="why-section"><div class="wrap why-grid"><div><span class="eyebrow">A WORKSPACE YOUR TEAM CAN USE</span><h2>Built around<br>real school routines.</h2><p>A good system should make everyday work easier to understand. Explore the actual panels before choosing your school's setup.</p><a class="text-link" href="/demo/">See how it works →</a></div><div class="why-list"><article><span>01</span><div><h3>Clear roles, clear entry points</h3><p>Superadmin manages the platform. School admins, teachers and students use their school's portals.</p></div></article><article><span>02</span><div><h3>Practical for Bangladesh</h3><p>Bangla and English content, familiar academic records and taka-based fee workflows.</p></div></article><article><span>03</span><div><h3>Try the workflow first</h3><p>Explore a fictional school in a private public demo, then request a walkthrough tailored to your team.</p></div></article><article><span>04</span><div><h3>Take your work with you</h3><p>Review reports, export your demo records and print the documents you need before the hourly reset.</p></div></article></div></div></section>
 <?php require __DIR__.'/plans.php'; ?>
+<?php
+$erpAppVer = erp_env('ERP_APP_VERSION', '0.2.2');
+$erpApkUrl = erp_env('ERP_APP_DOWNLOAD_ANDROID_URL', '/downloads/School-ERP-Android-' . $erpAppVer . '.apk');
+$erpWinSetupUrl = erp_env('ERP_APP_DOWNLOAD_WIN_SETUP_URL', '/downloads/School-ERP-Setup-' . $erpAppVer . '-x64.exe');
+$erpWinPortUrl = erp_env('ERP_APP_DOWNLOAD_WIN_PORTABLE_URL', '/downloads/School-ERP-Portable-' . $erpAppVer . '-x64.exe');
+?>
+<section id="download" class="section wrap">
+  <div class="section-heading">
+    <span class="eyebrow">DESKTOP &amp; MOBILE APPS</span>
+    <h2>Take School ERP with you.<br>Download for Android &amp; Windows.</h2>
+    <p>Install the standalone app for students, guardians, teachers and school admins. Connect directly to your school's domain with live sync and built-in communication.</p>
+  </div>
+  <div class="feature-grid">
+    <article class="feature-card">
+      <span class="feature-number">ANDROID</span>
+      <h3>Android App (APK)</h3>
+      <p>Fast native Android app with push notifications, offline attendance backup, dark mode and custom themes.</p>
+      <p style="margin-top:16px"><a class="btn small" href="<?= erp_e($erpApkUrl) ?>" download>Download APK (v<?= erp_e($erpAppVer) ?>) ↓</a></p>
+    </article>
+    <article class="feature-card">
+      <span class="feature-number">WINDOWS</span>
+      <h3>Windows Installer (Setup)</h3>
+      <p>Full desktop installation for Windows 10/11 (64-bit) with Start Menu &amp; Desktop shortcuts and A4 print support.</p>
+      <p style="margin-top:16px"><a class="btn small" href="<?= erp_e($erpWinSetupUrl) ?>" download>Download Setup (v<?= erp_e($erpAppVer) ?>) ↓</a></p>
+    </article>
+    <article class="feature-card">
+      <span class="feature-number">PORTABLE</span>
+      <h3>Windows Portable (.exe)</h3>
+      <p>No installation required. Run directly on any Windows 10/11 PC from a folder or USB drive.</p>
+      <p style="margin-top:16px"><a class="btn secondary small" href="<?= erp_e($erpWinPortUrl) ?>" download>Download Portable (v<?= erp_e($erpAppVer) ?>) ↓</a></p>
+    </article>
+  </div>
+</section>
 <section class="wrap cta"><div><span class="eyebrow">SEE IT FOR YOURSELF</span><h2>Your next school day<br>could feel more organised.</h2><p>Start with the public demo. No account registration needed.</p></div><a class="btn light" href="/demo/">Meet the demo school ↗</a></section>
 <section class="section wrap faq"><div><span class="eyebrow">BEFORE YOU START</span><h2>A few useful answers.</h2></div><div><details><summary>Is the public demo a real school?</summary><p>No. Shapla Model School & College and its records are fictional examples. Use sample information when trying it.</p></details><details><summary>Can I try the teacher and student portals?</summary><p>Yes. The demo guide links to the school website and all three portals, with one-click entry into your browser's sandbox.</p></details><details><summary>Can I bring existing school data?</summary><p>Use the dedicated demo request to discuss your existing records and migration needs. Scope and validation are agreed before migration.</p></details><details><summary>What happens to my public demo changes?</summary><p>They expire at the start of the next hour in Asia/Dhaka. Export or print them before that time. Dedicated demos are arranged separately.</p></details></div></section>
 </main><?php landing_footer(); ?>

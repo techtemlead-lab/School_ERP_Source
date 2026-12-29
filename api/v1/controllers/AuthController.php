@@ -812,7 +812,8 @@ class AuthController
         } catch (Throwable $e) {
         }
 
-        $wt = ['primary_color' => '#16285B', 'accent_color' => '#1DB5AC'];
+        $wt = ['primary_color' => '#16285B', 'accent_color' => '#1DB5AC', 'active_theme' => 'E-Learning', 'active_palette' => 'default'];
+        $themePalettes = [];
         try {
             $rwt = wt_resolve_state($pdo);
             if (!empty($rwt['primary_color'])) {
@@ -820,6 +821,22 @@ class AuthController
             }
             if (!empty($rwt['accent_color'])) {
                 $wt['accent_color'] = (string) $rwt['accent_color'];
+            }
+            if (!empty($rwt['active_theme'])) {
+                $wt['active_theme'] = (string) $rwt['active_theme'];
+            }
+            if (!empty($rwt['active_palette'])) {
+                $wt['active_palette'] = (string) $rwt['active_palette'];
+            }
+            if (function_exists('wt_palettes')) {
+                foreach (wt_palettes() as $pk => $pv) {
+                    $themePalettes[] = [
+                        'key' => (string) $pk,
+                        'name' => (string) ($pv['name'] ?? $pk),
+                        'primary_color' => (string) ($pv['primary'] ?? $pv['primary_color'] ?? '#16285B'),
+                        'accent_color' => (string) ($pv['accent'] ?? $pv['accent_color'] ?? '#1DB5AC'),
+                    ];
+                }
             }
         } catch (Throwable $e) {
         }
@@ -868,6 +885,9 @@ class AuthController
                     'erp_logo_url' => api_abs_url('assets/erp-mark.svg'),
                     'primary_color' => $wt['primary_color'],
                     'accent_color' => $wt['accent_color'],
+                    'active_theme' => $wt['active_theme'],
+                    'active_palette' => $wt['active_palette'],
+                    'theme_palettes' => $themePalettes,
                 ],
                 'enabled_modules' => $modules,
                 'enabled_pages' => $pages,
@@ -887,6 +907,9 @@ class AuthController
                     'erp_logo_url' => api_abs_url('assets/erp-mark.svg'),
                     'primary_color' => $wt['primary_color'],
                     'accent_color' => $wt['accent_color'],
+                    'active_theme' => $wt['active_theme'],
+                    'active_palette' => $wt['active_palette'],
+                    'theme_palettes' => $themePalettes,
                 ],
                 'enabled_modules' => $modules,
                 'enabled_pages' => [
@@ -929,6 +952,9 @@ class AuthController
                 'erp_logo_url' => api_abs_url('assets/erp-mark.svg'),
                 'primary_color' => $wt['primary_color'],
                 'accent_color' => $wt['accent_color'],
+                'active_theme' => $wt['active_theme'],
+                'active_palette' => $wt['active_palette'],
+                'theme_palettes' => $themePalettes,
             ],
             'enabled_modules' => $modules,
             'enabled_pages' => $teacherPages,
