@@ -37,6 +37,202 @@ class AdminFinanceAccountsController
         $studentRaw = trim((string) ($body['student_id'] ?? ''));
         $studentPk = ctype_digit($studentRaw) ? (int) $studentRaw : 0;
         $sessionId = (int) ($body['session_id'] ?? 0) ?: self::currentSessionId($pdo);
+        $method = mb_substr(trim((string) ($body['payment_method'] ?? 'Cash')), 0, 30);
+        $trxId = mb_substr(trim((string) ($body['trx_id'] ?? $body['reference_no'] ?? '')), 0, 100) ?: null;
+        $customFolio = mb_substr(trim((string) ($body['folio_no'] ?? '')), 0, 50);
+        $reqItems = is_array($body['items'] ?? null) ? $body['items'] : [];
+
+        if ($studentRaw === '') {
+            api_err('সঠিক student_id দিন।', 422, 'VALIDATION_ERROR');
+        }
+
+        // Itemized Multi-Period / Multi-Head Collection (matching admin/finance_fees_collection.php)
+        if ($reqItems) {
+            try {
+                require_once __DIR__ . '/../../../config/fees_period_resolver.php';
+                require_once __DIR__ . '/../../../config/fee_collection_sms.php';
+                require_once __DIR__ . '/../../../config/branch_scope.php';
+                fc_ensure_late_fee_schema($pdo);
+                branch_ensure_column($pdo, 'finance_fee_collections');
+
+                $pdo->beginTransaction();
+                $sw = ['(id = ? OR student_id = ?)'];
+                $sp = [$studentPk, $studentRaw];
+                if ($branchId > 0) {
+                    $sw[] = '(branch_id = ? OR branch_id IS NULL)';
+                    $sp[] = $branchId;
+                }
+                $sSt = $pdo->prepare('SELECT * FROM students WHERE ' . implode(' AND ', $sw) . ' LIMIT 1 FOR UPDATE');
+                $sSt->execute($sp);
+                $stu = $sSt->fetch(PDO::FETCH_ASSOC);
+                if (!$stu) {
+                    $pdo->rollBack();
+                    api_err('শিক্ষার্থী পাওয়া যায়নি।', 404, 'NOT_FOUND');
+                }
+                $studentPk = (int) $stu['id'];
+                if ($sessionId <= 0 && !empty($stu['session_id'])) {
+                    $sessionId = (int) $stu['session_id'];
+                }
+                $classId = (int) ($stu['class_id'] ?? 0);
+                $effBranch = !empty($stu['branch_id']) ? (int) $stu['branch_id'] : ($branchId > 0 ? $branchId : null);
+                $collectedBy = self::actorName($auth);
+
+                $allowInstantWaiver = false;
+                try {
+                    $allowInstantWaiver = ((int) ($pdo->query('SELECT allow_instant_waiver FROM finance_money_receipt_settings WHERE id = 1 LIMIT 1')->fetchColumn() ?: 0)) === 1;
+                } catch (Throwable $eAw) {
+                }
+
+                $feeHeads = $pdo->query("SELECT id, ac_code, ac_head, COALESCE(is_late_fee, 0) AS is_late_fee FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll(PDO::FETCH_ASSOC);
+                $p0Label = function_exists('fc_period_zero_label') ? fc_period_zero_label($pdo, $studentPk) : 'Admission Fee';
+                $monthNames = [0 => $p0Label, 1 => 'January', 2 => 'February', 3 => 'March', 4 => 'April', 5 => 'May', 6 => 'June', 7 => 'July', 8 => 'August', 9 => 'September', 10 => 'October', 11 => 'November', 12 => 'December'];
+
+                // Group requested items by period
+                $byPeriod = [];
+                foreach ($reqItems as $ri) {
+                    if (!is_array($ri)) {
+                        continue;
+                    }
+                    $per = max(0, min(12, (int) ($ri['period'] ?? 0)));
+                    $hid = (int) ($ri['ac_head_id'] ?? 0);
+                    if ($hid <= 0) {
+                        continue;
+                    }
+                    $byPeriod[$per][$hid] = [
+                        'pay_now' => max(0.0, round((float) ($ri['pay_now'] ?? 0), 2)),
+                        'instant_waiver' => $allowInstantWaiver ? max(0.0, round((float) ($ri['instant_waiver'] ?? 0), 2)) : 0.0,
+                        'waive_late_fee' => !empty($ri['waive_late_fee']),
+                    ];
+                }
+                if (!$byPeriod) {
+                    $pdo->rollBack();
+                    api_err('অন্তত একটি ফি খাত নির্বাচন করুন।', 422, 'VALIDATION_ERROR');
+                }
+
+                $folioNo = $customFolio !== '' ? $customFolio : ('FL' . date('ymd') . strtoupper(bin2hex(random_bytes(3))));
+                $receiptToken = function_exists('fc_new_receipt_token') ? fc_new_receipt_token() : bin2hex(random_bytes(12));
+                $firstReceiptNo = '';
+                $collectedTotal = 0.0;
+                $waivedTotal = 0.0;
+                $collectedLines = [];
+
+                $insCol = $pdo->prepare(
+                    "INSERT INTO finance_fee_collections
+                     (student_id, session_id, branch_id, period_type, month, ac_head_id, amount, payment_method, trx_id, folio_no, receipt_token, receipt_no, collected_by, status)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Paid')"
+                );
+                $updRc = $pdo->prepare('UPDATE finance_fee_collections SET receipt_no = ? WHERE id = ?');
+                $insWaiver = $pdo->prepare(
+                    "INSERT INTO finance_student_waivers (student_id, session_id, class_id, month, ac_head_id, waiver_type, waiver_value, folio_no, status)
+                     VALUES (?, ?, ?, ?, ?, 'Fixed', ?, ?, 'Active')"
+                );
+
+                foreach ($byPeriod as $per => $headReqs) {
+                    $resolved = sfc_resolve_period($pdo, $studentPk, $sessionId, $classId, (int) $per, $feeHeads);
+                    $resItems = $resolved['items'] ?? [];
+                    $pType = ((int) $per === 0) ? 'Admission' : 'Monthly';
+                    $pLabel = $monthNames[(int) $per] ?? ('Month ' . $per);
+
+                    foreach ($resItems as $it) {
+                        $hid = (int) ($it['ac_head_id'] ?? 0);
+                        if ($hid <= 0 || !isset($headReqs[$hid])) {
+                            continue;
+                        }
+                        $req = $headReqs[$hid];
+                        $duesLeft = max(0.0, round((float) ($it['dues'] ?? 0), 2));
+                        if ($duesLeft <= 0) {
+                            continue;
+                        }
+
+                        $waivedHere = 0.0;
+                        if ($req['instant_waiver'] > 0 && $allowInstantWaiver) {
+                            $wAmt = min($req['instant_waiver'], $duesLeft);
+                            if ($wAmt > 0) {
+                                $insWaiver->execute([$studentPk, $sessionId, $classId, (int) $per, $hid, $wAmt, $folioNo]);
+                                $duesLeft = round($duesLeft - $wAmt, 2);
+                                $waivedHere += $wAmt;
+                                $waivedTotal = round($waivedTotal + $wAmt, 2);
+                            }
+                        }
+                        if ((int) $per > 0 && !empty($it['is_late_fee']) && $req['waive_late_fee'] && $duesLeft > 0) {
+                            $insWaiver->execute([$studentPk, $sessionId, $classId, (int) $per, $hid, $duesLeft, $folioNo]);
+                            $waivedHere += $duesLeft;
+                            $waivedTotal = round($waivedTotal + $duesLeft, 2);
+                            $duesLeft = 0.0;
+                        }
+
+                        $payAmt = min($req['pay_now'], $duesLeft);
+                        if ($payAmt > 0) {
+                            $tempRc = 'RC' . date('ym') . '-' . strtoupper(bin2hex(random_bytes(3)));
+                            $insCol->execute([
+                                $studentPk, $sessionId, $effBranch, $pType, (int) $per, $hid,
+                                $payAmt, $method, $trxId, $folioNo, $receiptToken, $tempRc, $collectedBy,
+                            ]);
+                            $newId = (int) $pdo->lastInsertId();
+                            $finalRc = $firstReceiptNo !== '' ? $firstReceiptNo : ('RC' . date('ym') . '-' . str_pad((string) $newId, 5, '0', STR_PAD_LEFT));
+                            if ($firstReceiptNo === '') {
+                                $firstReceiptNo = $finalRc;
+                            }
+                            $updRc->execute([$finalRc, $newId]);
+                            $collectedTotal = round($collectedTotal + $payAmt, 2);
+                            $collectedLines[] = [
+                                'period' => (int) $per,
+                                'period_label' => $pLabel,
+                                'ac_head_id' => $hid,
+                                'head_name' => (string) ($it['name'] ?? ''),
+                                'amount' => $payAmt,
+                                'waived' => round($waivedHere, 2),
+                            ];
+                        } elseif ($waivedHere > 0) {
+                            $collectedLines[] = [
+                                'period' => (int) $per,
+                                'period_label' => $pLabel,
+                                'ac_head_id' => $hid,
+                                'head_name' => (string) ($it['name'] ?? ''),
+                                'amount' => 0.0,
+                                'waived' => round($waivedHere, 2),
+                            ];
+                        }
+                    }
+                }
+
+                if ($collectedTotal <= 0 && $waivedTotal <= 0) {
+                    $pdo->rollBack();
+                    api_err('নির্বাচিত খাতগুলোতে কোনো বকেয়া বা জমাযোগ্য পরিমাণ পাওয়া যায়নি।', 422, 'NOTHING_TO_COLLECT');
+                }
+
+                $pdo->commit();
+
+                // Best-effort SMS notification (never blocks response)
+                if ($collectedTotal > 0 && function_exists('fc_send_receipt_sms')) {
+                    try {
+                        fc_send_receipt_sms($pdo, $studentPk, $collectedTotal, $folioNo, $receiptToken, $collectedBy);
+                    } catch (Throwable $eSms) {
+                    }
+                }
+
+                api_ok([
+                    'receipt_no' => $firstReceiptNo ?: $folioNo,
+                    'folio_no' => $folioNo,
+                    'student_id' => $studentPk,
+                    'student_name' => (string) ($stu['name_en'] ?? ''),
+                    'student_code' => (string) ($stu['student_id'] ?? ''),
+                    'amount' => $collectedTotal,
+                    'collected_total' => $collectedTotal,
+                    'waived_total' => $waivedTotal,
+                    'payment_method' => $method,
+                    'collected_items' => $collectedLines,
+                ], 'নির্বাচিত ফি সফলভাবে সংগ্রহ করা হয়েছে', 201);
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                error_log('[admin/finance/collect itemized] ' . $e->getMessage());
+                api_err('ফি সংগ্রহ সংরক্ষণ করা যায়নি।', 500, 'COLLECTION_FAILED');
+            }
+        }
+
+        // Legacy single-amount fallback
         $periodType = trim((string) ($body['period_type'] ?? 'Monthly'));
         if (!in_array($periodType, ['Admission', 'Monthly'], true)) {
             $periodType = 'Monthly';
@@ -59,10 +255,7 @@ class AdminFinanceAccountsController
             }
         }
         $amount = round((float) ($body['amount'] ?? 0), 2);
-        $method = mb_substr(trim((string) ($body['payment_method'] ?? 'Cash')), 0, 30);
-        $trxId = mb_substr(trim((string) ($body['trx_id'] ?? $body['reference_no'] ?? '')), 0, 100) ?: null;
-
-        if ($studentRaw === '' || $amount <= 0) {
+        if ($amount <= 0) {
             api_err('সঠিক student_id ও amount (> 0) দিন।', 422, 'VALIDATION_ERROR');
         }
 
@@ -137,11 +330,35 @@ class AdminFinanceAccountsController
         $totalDue = 0.0;
         $totalCollected = 0.0;
         $items = [];
+        $classes = [];
+        $sessions = [];
+        $breakdown = null;
+
+        try {
+            $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY `rank` ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+            try {
+                $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $e2) {
+            }
+        }
+        try {
+            $sessions = $pdo->query('SELECT id, session_name, is_current_session FROM academic_sessions ORDER BY is_current_session DESC, id DESC')->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
 
         try {
             require_once __DIR__ . '/../../../admin/finance_due_report_common.php';
+            require_once __DIR__ . '/../../../config/fees_period_resolver.php';
             dr_ensure_tables($pdo);
-            $feeHeads = $pdo->query("SELECT id, ac_code, ac_head FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll(PDO::FETCH_ASSOC);
+            fc_ensure_late_fee_schema($pdo);
+            $feeHeads = $pdo->query("SELECT id, ac_code, ac_head, COALESCE(is_late_fee, 0) AS is_late_fee FROM finance_account_heads WHERE ac_type = 'Academic' AND has_child = 'No' AND status = 'Active' ORDER BY ac_head ASC")->fetchAll(PDO::FETCH_ASSOC);
+
+            $allowInstantWaiver = false;
+            try {
+                $allowInstantWaiver = ((int) ($pdo->query('SELECT allow_instant_waiver FROM finance_money_receipt_settings WHERE id = 1 LIMIT 1')->fetchColumn() ?: 0)) === 1;
+            } catch (Throwable $eAw) {
+            }
 
             $w = ["s.status = 'Active'"];
             $p = [];
@@ -175,28 +392,143 @@ class AdminFinanceAccountsController
                  ORDER BY s.class_id ASC, CAST(s.roll_no AS UNSIGNED) ASC, s.id ASC LIMIT 100'
             );
             $st->execute($p);
-            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $stu) {
+            $stuRows = $st->fetchAll(PDO::FETCH_ASSOC);
+
+            $monthShort = [0 => 'Admission', 1 => 'Jan', 2 => 'Feb', 3 => 'Mar', 4 => 'Apr', 5 => 'May', 6 => 'Jun', 7 => 'Jul', 8 => 'Aug', 9 => 'Sep', 10 => 'Oct', 11 => 'Nov', 12 => 'Dec'];
+            $monthFull = [1 => 'January', 2 => 'February', 3 => 'March', 4 => 'April', 5 => 'May', 6 => 'June', 7 => 'July', 8 => 'August', 9 => 'September', 10 => 'October', 11 => 'November', 12 => 'December'];
+
+            foreach ($stuRows as $stu) {
                 $ds = dr_student_summary($pdo, $stu, $sessionId, $feeHeads, $uptoMonth);
                 $due = round((float) ($ds['total_due'] ?? 0), 2);
                 $tillCurr = round((float) ($ds['till_current'] ?? 0), 2);
                 $col = round((float) ($ds['total_collection'] ?? 0), 2);
+                $admDue = round((float) ($ds['admission_due'] ?? 0), 2);
+                $unpaidLabels = [];
+                if ($admDue > 0) {
+                    $unpaidLabels[] = 'Admission';
+                }
+                if (is_array($ds['months'] ?? null)) {
+                    foreach ($ds['months'] as $mNum => $mDue) {
+                        if ((float) $mDue > 0 && isset($monthShort[(int) $mNum])) {
+                            $unpaidLabels[] = $monthShort[(int) $mNum];
+                        }
+                    }
+                }
                 $totalDue += $due;
                 $totalCollected += $col;
-                if ($due > 0 || $q !== '') {
+                if ($due > 0 || $q !== '' || $studentFilter !== '') {
                     $items[] = [
                         'id' => (int) $stu['id'],
                         'student_id' => (string) ($stu['student_id'] ?? ''),
                         'roll_no' => (string) ($stu['roll_no'] ?? ''),
                         'name_en' => (string) ($stu['name_en'] ?? ''),
+                        'class_id' => (int) ($stu['class_id'] ?? 0),
                         'class_name' => (string) $stu['class_name'],
                         'section_name' => (string) $stu['section_name'],
                         'guardian_phone' => (string) ($stu['guardian_phone'] ?? ''),
+                        'photo_url' => api_photo_url($stu['photo_path'] ?? null),
+                        'admission_due' => $admDue,
                         'total_due' => $due,
                         'due_amount' => $due,
                         'due_till_current' => $tillCurr,
                         'total_paid' => round(max(0.0, $col - $due), 2),
+                        'unpaid_months_label' => implode(', ', array_slice($unpaidLabels, 0, 5)) . (count($unpaidLabels) > 5 ? ' +' . (count($unpaidLabels) - 5) : ''),
                     ];
                 }
+            }
+
+            // When a single student is requested, return complete 13-period itemized per-head breakdown
+            if ($studentFilter !== '' && count($stuRows) === 1) {
+                $stu = $stuRows[0];
+                $stuPk = (int) $stu['id'];
+                $stuClassId = (int) ($stu['class_id'] ?? 0);
+                $p0Label = function_exists('fc_period_zero_label') ? fc_period_zero_label($pdo, $stuPk) : 'Admission Fee';
+                $periods = [];
+                $totPayable = 0.0;
+                $totWaived = 0.0;
+                $totPaid = 0.0;
+                $totDue = 0.0;
+                $totDueTill = 0.0;
+
+                for ($per = 0; $per <= 12; $per++) {
+                    $res = sfc_resolve_period($pdo, $stuPk, $sessionId, $stuClassId, $per, $feeHeads);
+                    $heads = [];
+                    $pBase = 0.0;
+                    $pWaived = 0.0;
+                    $pPayable = 0.0;
+                    $pPaid = 0.0;
+                    $pDue = 0.0;
+                    foreach (($res['items'] ?? []) as $it) {
+                        $hid = (int) ($it['ac_head_id'] ?? 0);
+                        if ($hid <= 0) {
+                            continue;
+                        }
+                        $b = round((float) ($it['base'] ?? 0), 2);
+                        $wv = round((float) ($it['waived'] ?? 0), 2);
+                        $pa = round((float) ($it['payable'] ?? max(0.0, $b - $wv)), 2);
+                        $pd = round((float) ($it['paid'] ?? 0), 2);
+                        $du = round((float) ($it['dues'] ?? max(0.0, $pa - $pd)), 2);
+                        $pBase += $b;
+                        $pWaived += $wv;
+                        $pPayable += $pa;
+                        $pPaid += $pd;
+                        $pDue += $du;
+                        $heads[] = [
+                            'ac_head_id' => $hid,
+                            'name' => (string) ($it['name'] ?? ''),
+                            'base' => $b,
+                            'waived' => $wv,
+                            'payable' => $pa,
+                            'paid' => $pd,
+                            'dues' => $du,
+                            'is_late_fee' => !empty($it['is_late_fee']) ? 1 : 0,
+                        ];
+                    }
+                    $totPayable += $pPayable;
+                    $totWaived += $pWaived;
+                    $totPaid += $pPaid;
+                    $totDue += $pDue;
+                    if ($per <= $uptoMonth) {
+                        $totDueTill += $pDue;
+                    }
+                    $periods[] = [
+                        'period' => $per,
+                        'period_type' => $per === 0 ? 'Admission' : 'Monthly',
+                        'label' => $per === 0 ? $p0Label : ($monthFull[$per] ?? ('Month ' . $per)),
+                        'short_label' => $per === 0 ? $p0Label : ($monthShort[$per] ?? ('M' . $per)),
+                        'base_total' => round($pBase, 2),
+                        'waived_total' => round($pWaived, 2),
+                        'payable_total' => round($pPayable, 2),
+                        'paid_total' => round($pPaid, 2),
+                        'due_total' => round($pDue, 2),
+                        'heads' => $heads,
+                    ];
+                }
+
+                $breakdown = [
+                    'allow_instant_waiver' => $allowInstantWaiver,
+                    'student' => [
+                        'id' => $stuPk,
+                        'student_id' => (string) ($stu['student_id'] ?? ''),
+                        'name_en' => (string) ($stu['name_en'] ?? ''),
+                        'roll_no' => (string) ($stu['roll_no'] ?? ''),
+                        'class_id' => $stuClassId,
+                        'class_name' => (string) ($stu['class_name'] ?? ''),
+                        'section_name' => (string) ($stu['section_name'] ?? ''),
+                        'father_name' => (string) ($stu['father_name'] ?? ''),
+                        'guardian_phone' => (string) ($stu['guardian_phone'] ?? ''),
+                        'photo_url' => api_photo_url($stu['photo_path'] ?? null),
+                        'p0_label' => $p0Label,
+                    ],
+                    'periods' => $periods,
+                    'totals' => [
+                        'payable' => round($totPayable, 2),
+                        'waived' => round($totWaived, 2),
+                        'paid' => round($totPaid, 2),
+                        'due' => round($totDue, 2),
+                        'due_till_current' => round($totDueTill, 2),
+                    ],
+                ];
             }
         } catch (Throwable $e) {
             error_log('[admin/finance/dues] ' . $e->getMessage());
@@ -204,6 +536,8 @@ class AdminFinanceAccountsController
 
         api_ok([
             'session_id' => $sessionId,
+            'sessions' => $sessions,
+            'classes' => $classes,
             'month' => $uptoMonth,
             'total_due' => round($totalDue, 2),
             'summary' => [
@@ -212,6 +546,7 @@ class AdminFinanceAccountsController
                 'student_count' => count($items),
             ],
             'items' => $items,
+            'breakdown' => $breakdown,
         ]);
     }
 

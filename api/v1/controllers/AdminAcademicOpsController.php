@@ -80,6 +80,18 @@ class AdminAcademicOpsController
             api_err('সঠিক ইমেইল ঠিকানা দিন।', 422, 'INVALID_EMAIL');
         }
 
+        $photoUpload = api_extract_upload(['photo', 'file', 'avatar'], $body, 3 * 1024 * 1024, ['jpg', 'jpeg', 'png', 'webp'], ['image/jpeg', 'image/png', 'image/webp']);
+        $savedPhotoPath = null;
+        if ($photoUpload !== null) {
+            try {
+                require_once __DIR__ . '/../../../config/uploads.php';
+                $destDir = tenant_upload_dir('students');
+                $fname = 'stu_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $photoUpload['ext'];
+                $savedPhotoPath = api_save_extracted_upload($photoUpload, $destDir . '/' . $fname, tenant_upload_rel('students') . '/' . $fname);
+            } catch (Throwable $eUp) {
+            }
+        }
+
         try {
             if ($id > 0) {
                 $cw = ['id = ?'];
@@ -88,27 +100,28 @@ class AdminAcademicOpsController
                     $cw[] = '(branch_id = ? OR branch_id IS NULL)';
                     $cp[] = $branchId;
                 }
-                $chk = $pdo->prepare('SELECT id, student_id FROM students WHERE ' . implode(' AND ', $cw) . ' LIMIT 1');
+                $chk = $pdo->prepare('SELECT id, student_id, photo_path FROM students WHERE ' . implode(' AND ', $cw) . ' LIMIT 1');
                 $chk->execute($cp);
                 $existing = $chk->fetch(PDO::FETCH_ASSOC);
                 if (!$existing) {
                     api_err('শিক্ষার্থী খুঁজে পাওয়া যায়নি।', 404, 'NOT_FOUND');
                 }
                 $finalCode = $studentCode !== '' ? $studentCode : (string) $existing['student_id'];
+                $finalPhoto = $savedPhotoPath !== null ? $savedPhotoPath : ($existing['photo_path'] ?? null);
                 $pdo->prepare(
                     "UPDATE students
                      SET student_id = ?, roll_no = ?, session_id = ?, class_id = ?, section_id = ?, shift_id = ?, group_id = ?,
                          name_en = ?, name_bn = ?, gender = ?, religion = ?, blood_group = ?, dob = ?,
                          father_name = ?, mother_name = ?, guardian_name = ?, guardian_phone = ?, mobile = ?, email = ?,
-                         present_address = ?, permanent_address = ?, status = ?, is_current = ?
+                         present_address = ?, permanent_address = ?, photo_path = ?, status = ?, is_current = ?
                      WHERE id = ?"
                 )->execute([
                     $finalCode, $rollNo, $sessionId ?: null, $classId, $sectionId, $shiftId, $groupId,
                     $nameEn, $nameBn, $gender, $religion, $bloodGroup, $dobVal,
                     $fatherName, $motherName, $guardianName, $guardianPhone, $mobile, $email,
-                    $presentAddress, $permanentAddress, $status, $isCurrent, $id,
+                    $presentAddress, $permanentAddress, $finalPhoto, $status, $isCurrent, $id,
                 ]);
-                api_ok(['id' => $id, 'student_id' => $finalCode, 'name_en' => $nameEn, 'status' => $status], 'শিক্ষার্থীর তথ্য আপডেট হয়েছে');
+                api_ok(['id' => $id, 'student_id' => $finalCode, 'name_en' => $nameEn, 'status' => $status, 'photo_url' => api_photo_url($finalPhoto)], 'শিক্ষার্থীর তথ্য আপডেট হয়েছে');
             }
 
             if ($studentCode === '') {
@@ -125,18 +138,18 @@ class AdminAcademicOpsController
                  (branch_id, student_id, roll_no, session_id, class_id, section_id, shift_id, group_id,
                   name_en, name_bn, gender, religion, blood_group, dob,
                   father_name, mother_name, guardian_name, guardian_phone, mobile, email,
-                  present_address, permanent_address, password, status, is_current)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                  present_address, permanent_address, photo_path, password, status, is_current)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
             $ins->execute([
                 $branchId > 0 ? $branchId : null,
                 $studentCode, $rollNo, $sessionId ?: null, $classId, $sectionId, $shiftId, $groupId,
                 $nameEn, $nameBn, $gender, $religion, $bloodGroup, $dobVal,
                 $fatherName, $motherName, $guardianName, $guardianPhone, $mobile, $email,
-                $presentAddress, $permanentAddress, $hashed, $status, $isCurrent,
+                $presentAddress, $permanentAddress, $savedPhotoPath, $hashed, $status, $isCurrent,
             ]);
             $newId = (int) $pdo->lastInsertId();
-            api_ok(['id' => $newId, 'student_id' => $studentCode, 'name_en' => $nameEn, 'status' => $status], 'নতুন শিক্ষার্থী সফলভাবে যুক্ত হয়েছে', 201);
+            api_ok(['id' => $newId, 'student_id' => $studentCode, 'name_en' => $nameEn, 'status' => $status, 'photo_url' => api_photo_url($savedPhotoPath)], 'নতুন শিক্ষার্থী সফলভাবে যুক্ত হয়েছে', 201);
         } catch (Throwable $e) {
             error_log('[admin/students POST] ' . $e->getMessage());
             api_err('শিক্ষার্থীর তথ্য সংরক্ষণ করা যায়নি।', 400, 'SAVE_FAILED');
@@ -371,6 +384,18 @@ class AdminAcademicOpsController
             api_err('সঠিক ইমেইল দিন।', 422, 'INVALID_EMAIL');
         }
 
+        $photoUpload = api_extract_upload(['photo', 'file', 'avatar'], $body, 3 * 1024 * 1024, ['jpg', 'jpeg', 'png', 'webp'], ['image/jpeg', 'image/png', 'image/webp']);
+        $savedPhotoPath = null;
+        if ($photoUpload !== null) {
+            try {
+                require_once __DIR__ . '/../../../config/uploads.php';
+                $destDir = tenant_upload_dir('employees');
+                $fname = 'emp_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.' . $photoUpload['ext'];
+                $savedPhotoPath = api_save_extracted_upload($photoUpload, $destDir . '/' . $fname, tenant_upload_rel('employees') . '/' . $fname);
+            } catch (Throwable $eUp) {
+            }
+        }
+
         try {
             if ($id > 0) {
                 $cw = ['id = ?'];
@@ -379,25 +404,26 @@ class AdminAcademicOpsController
                     $cw[] = '(branch_id = ? OR branch_id IS NULL)';
                     $cp[] = $branchId;
                 }
-                $chk = $pdo->prepare('SELECT id, employee_id FROM employees WHERE ' . implode(' AND ', $cw) . ' LIMIT 1');
+                $chk = $pdo->prepare('SELECT id, employee_id, photo_path FROM employees WHERE ' . implode(' AND ', $cw) . ' LIMIT 1');
                 $chk->execute($cp);
                 $existing = $chk->fetch(PDO::FETCH_ASSOC);
                 if (!$existing) {
                     api_err('শিক্ষক/কর্মচারী খুঁজে পাওয়া যায়নি।', 404, 'NOT_FOUND');
                 }
                 $finalCode = $employeeCode !== '' ? $employeeCode : (string) $existing['employee_id'];
+                $finalPhoto = $savedPhotoPath !== null ? $savedPhotoPath : ($existing['photo_path'] ?? null);
                 $pdo->prepare(
                     "UPDATE employees
                      SET employee_id = ?, type = ?, employee_type_id = ?, designation_id = ?, shift_id = ?,
                          name = ?, mobile = ?, email = ?, gender = ?, blood_group = ?, joining_date = ?,
-                         present_address = ?, major_subject = ?, status = ?
+                         present_address = ?, major_subject = ?, photo_path = ?, status = ?
                      WHERE id = ?"
                 )->execute([
                     $finalCode, $type, $employeeTypeId, $designationId, $shiftId,
                     $name, $mobile, $email !== '' ? $email : null, $gender, $bloodGroup, $joiningVal,
-                    $presentAddress, $majorSubject, $status, $id,
+                    $presentAddress, $majorSubject, $finalPhoto, $status, $id,
                 ]);
-                api_ok(['id' => $id, 'employee_id' => $finalCode, 'name' => $name, 'type' => $type, 'status' => $status], 'তথ্য আপডেট হয়েছে');
+                api_ok(['id' => $id, 'employee_id' => $finalCode, 'name' => $name, 'type' => $type, 'status' => $status, 'photo_url' => api_photo_url($finalPhoto)], 'তথ্য আপডেট হয়েছে');
             }
 
             if ($employeeCode === '') {
@@ -407,16 +433,16 @@ class AdminAcademicOpsController
             $ins = $pdo->prepare(
                 "INSERT INTO employees
                  (branch_id, employee_id, type, employee_type_id, designation_id, shift_id,
-                  name, mobile, email, gender, blood_group, joining_date, present_address, major_subject, status, is_current)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)"
+                  name, mobile, email, gender, blood_group, joining_date, present_address, major_subject, photo_path, status, is_current)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)"
             );
             $ins->execute([
                 $branchId > 0 ? $branchId : null,
                 $employeeCode, $type, $employeeTypeId, $designationId, $shiftId,
                 $name, $mobile, $email !== '' ? $email : null, $gender, $bloodGroup, $joiningVal,
-                $presentAddress, $majorSubject, $status,
+                $presentAddress, $majorSubject, $savedPhotoPath, $status,
             ]);
-            api_ok(['id' => (int) $pdo->lastInsertId(), 'employee_id' => $employeeCode, 'name' => $name, 'type' => $type, 'status' => $status], 'নতুন শিক্ষক/কর্মচারী যুক্ত হয়েছে', 201);
+            api_ok(['id' => (int) $pdo->lastInsertId(), 'employee_id' => $employeeCode, 'name' => $name, 'type' => $type, 'status' => $status, 'photo_url' => api_photo_url($savedPhotoPath)], 'নতুন শিক্ষক/কর্মচারী যুক্ত হয়েছে', 201);
         } catch (Throwable $e) {
             error_log('[admin/employees POST] ' . $e->getMessage());
             api_err('শিক্ষক/কর্মচারীর তথ্য সংরক্ষণ করা যায়নি।', 400, 'SAVE_FAILED');
@@ -1477,56 +1503,134 @@ class AdminAcademicOpsController
                 if ($rid <= 0) {
                     api_err('সঠিক routine id দিন।', 422, 'VALIDATION_ERROR');
                 }
-                $pdo->prepare("UPDATE routines SET status = 'Inactive' WHERE id = ?")->execute([$rid]);
+                if ($branchId > 0) {
+                    $pdo->prepare("UPDATE routines SET status = 'Inactive' WHERE id = ? AND (branch_id = ? OR branch_id IS NULL)")->execute([$rid, $branchId]);
+                } else {
+                    $pdo->prepare("UPDATE routines SET status = 'Inactive' WHERE id = ?")->execute([$rid]);
+                }
                 api_ok(['id' => $rid], 'রুটিন মুছে ফেলা হয়েছে');
             }
+
             $classId = (int) ($body['class_id'] ?? 0);
+            $shiftId = (int) ($body['shift_id'] ?? 0) ?: null;
             $sectionId = (int) ($body['section_id'] ?? 0);
-            $subjectId = (int) ($body['subject_id'] ?? 0);
-            $teacherId = (int) ($body['teacher_id'] ?? 0);
-            $daysStr = trim((string) ($body['routine_days'] ?? $body['day_name'] ?? 'Saturday'));
+            $hasBreak = !empty($body['has_break']) ? 1 : 0;
+            $subjectId = $hasBreak ? 0 : (int) ($body['subject_id'] ?? 0);
+            $teacherId = $hasBreak ? 0 : (int) ($body['teacher_id'] ?? 0);
+            $daysInput = $body['routine_days'] ?? $body['day_name'] ?? 'Saturday';
+            if (is_array($daysInput)) {
+                $daysStr = implode(',', array_values(array_filter(array_map('trim', $daysInput))));
+            } else {
+                $daysStr = trim((string) $daysInput);
+            }
+            if ($daysStr === '') {
+                $daysStr = 'Saturday';
+            }
             $start = trim((string) ($body['start_time'] ?? '09:00:00'));
             $end = trim((string) ($body['end_time'] ?? '09:45:00'));
-            if ($classId <= 0 || $subjectId <= 0) {
-                api_err('শ্রেণি ও বিষয় নির্বাচন করুন।', 422, 'VALIDATION_ERROR');
+            if (strlen($start) === 5) {
+                $start .= ':00';
+            }
+            if (strlen($end) === 5) {
+                $end .= ':00';
+            }
+
+            if ($classId <= 0) {
+                api_err('শ্রেণি নির্বাচন করুন।', 422, 'VALIDATION_ERROR');
+            }
+            if (!$hasBreak && $subjectId <= 0) {
+                api_err('বিষয় নির্বাচন করুন অথবা বিরতি (Break) চালু করুন।', 422, 'VALIDATION_ERROR');
             }
             if ($sectionId <= 0) {
                 $sQ = $pdo->prepare("SELECT id FROM academic_sections WHERE class_id = ? AND status = 'Active' ORDER BY id ASC LIMIT 1");
                 $sQ->execute([$classId]);
                 $sectionId = (int) ($sQ->fetchColumn() ?: 0);
             }
-            if ($teacherId <= 0) {
+            if (!$hasBreak && $teacherId <= 0) {
                 $teacherId = (int) ($pdo->query("SELECT id FROM employees WHERE type = 'Teachers' AND status = 'Active' ORDER BY id ASC LIMIT 1")->fetchColumn() ?: 0);
             }
-            $pdo->prepare(
-                "INSERT INTO routines (branch_id, class_id, section_id, subject_id, teacher_id, routine_days, start_time, end_time, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Active')"
-            )->execute([$branchId > 0 ? $branchId : null, $classId, $sectionId, $subjectId, $teacherId, mb_substr($daysStr, 0, 120), $start, $end]);
+
+            if ($action === 'update' && !empty($body['id'])) {
+                $rid = (int) $body['id'];
+                $brSql = $branchId > 0 ? ' AND (branch_id = ? OR branch_id IS NULL)' : '';
+                $brTail = $branchId > 0 ? [$rid, $branchId] : [$rid];
+                try {
+                    $pdo->prepare(
+                        'UPDATE routines SET class_id = ?, shift_id = ?, section_id = ?, subject_id = ?, teacher_id = ?, routine_days = ?, start_time = ?, end_time = ?, has_break = ? WHERE id = ?' . $brSql
+                    )->execute(array_merge([$classId, $shiftId, $sectionId, $subjectId, $teacherId, mb_substr($daysStr, 0, 120), $start, $end, $hasBreak], $brTail));
+                } catch (Throwable $eUp) {
+                    $pdo->prepare(
+                        'UPDATE routines SET class_id = ?, section_id = ?, subject_id = ?, teacher_id = ?, routine_days = ?, start_time = ?, end_time = ?, has_break = ? WHERE id = ?' . $brSql
+                    )->execute(array_merge([$classId, $sectionId, $subjectId, $teacherId, mb_substr($daysStr, 0, 120), $start, $end, $hasBreak], $brTail));
+                }
+                api_ok(['id' => $rid], 'রুটিন আপডেট হয়েছে');
+            }
+
+            try {
+                $pdo->prepare(
+                    "INSERT INTO routines (branch_id, class_id, shift_id, section_id, subject_id, teacher_id, routine_days, start_time, end_time, has_break, status)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')"
+                )->execute([$branchId > 0 ? $branchId : null, $classId, $shiftId, $sectionId, $subjectId, $teacherId, mb_substr($daysStr, 0, 120), $start, $end, $hasBreak]);
+            } catch (Throwable $eIns) {
+                $pdo->prepare(
+                    "INSERT INTO routines (branch_id, class_id, section_id, subject_id, teacher_id, routine_days, start_time, end_time, has_break, status)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')"
+                )->execute([$branchId > 0 ? $branchId : null, $classId, $sectionId, $subjectId, $teacherId, mb_substr($daysStr, 0, 120), $start, $end, $hasBreak]);
+            }
             api_ok(['id' => (int) $pdo->lastInsertId()], 'রুটিন যুক্ত হয়েছে', 201);
         }
 
         $classId = (int) ($_GET['class_id'] ?? 0);
+        $shiftId = (int) ($_GET['shift_id'] ?? 0);
         $sectionId = (int) ($_GET['section_id'] ?? 0);
         $dayFilter = trim((string) ($_GET['day'] ?? ''));
 
         $classes = [];
+        $shifts = [];
         $sections = [];
         $subjects = [];
         $teachers = [];
+        $institute = ['name' => (string) ($GLOBALS['tenant']['school_name'] ?? 'School ERP'), 'address' => '', 'phone' => '', 'logo_url' => null];
         $weekDays = ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
         $days = array_fill_keys($weekDays, []);
         $items = [];
 
         try {
+            $ir = $pdo->query('SELECT institute_name, address, phone_number, logo_path FROM institute_settings WHERE id = 1 LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+            if ($ir) {
+                $institute['name'] = (string) ($ir['institute_name'] ?? $institute['name']);
+                $institute['address'] = (string) ($ir['address'] ?? '');
+                $institute['phone'] = (string) ($ir['phone_number'] ?? '');
+                $institute['logo_url'] = api_abs_url($ir['logo_path'] ?? null);
+            }
+        } catch (Throwable $e) {
+        }
+
+        try {
             $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY `rank` ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
-            $sections = $pdo->query("SELECT id, class_id, section_name FROM academic_sections WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
-            $subjects = $pdo->query("SELECT id, class_id, subject_name FROM academic_subjects WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
-            $teachers = $pdo->query("SELECT id, name FROM employees WHERE type = 'Teachers' AND status = 'Active' ORDER BY name ASC LIMIT 150")->fetchAll(PDO::FETCH_ASSOC);
+            try {
+                $shifts = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $eSh) {
+            }
+            $sections = $pdo->query("SELECT id, class_id, shift_id, section_name FROM academic_sections WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $subjects = $pdo->query("SELECT id, class_id, subject_name, COALESCE(religion, '') AS religion FROM academic_subjects WHERE status = 'Active' ORDER BY sort_order ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($pdo->query("SELECT id, name, photo_path FROM employees WHERE type = 'Teachers' AND status = 'Active' ORDER BY name ASC LIMIT 150")->fetchAll(PDO::FETCH_ASSOC) as $tr) {
+                $teachers[] = [
+                    'id' => (int) $tr['id'],
+                    'name' => (string) $tr['name'],
+                    'photo_url' => api_photo_url($tr['photo_path'] ?? null),
+                ];
+            }
+
             $w = ["r.status = 'Active'"];
             $p = [];
             if ($classId > 0) {
                 $w[] = 'r.class_id = ?';
                 $p[] = $classId;
+            }
+            if ($shiftId > 0) {
+                $w[] = '(r.shift_id = ? OR r.shift_id IS NULL OR r.shift_id = 0)';
+                $p[] = $shiftId;
             }
             if ($sectionId > 0) {
                 $w[] = 'r.section_id = ?';
@@ -1537,37 +1641,53 @@ class AdminAcademicOpsController
                 $p[] = $branchId;
             }
             $st = $pdo->prepare(
-                "SELECT r.id, r.class_id, r.section_id, r.routine_days, r.start_time, r.end_time, r.has_break,
+                "SELECT r.id, r.class_id, r.shift_id, r.section_id, r.subject_id, r.teacher_id,
+                        r.routine_days, r.start_time, r.end_time, r.has_break,
                         COALESCE(ac.class_name, '') AS class_name,
+                        COALESCE(ash.shift_name, '') AS shift_name,
                         COALESCE(asec.section_name, '') AS section_name,
                         COALESCE(sub.subject_name, '') AS subject_name,
-                        COALESCE(e.name, '') AS teacher_name
+                        COALESCE(sub.religion, '') AS subject_religion,
+                        COALESCE(e.name, '') AS teacher_name,
+                        e.photo_path AS teacher_photo_path
                  FROM routines r
                  LEFT JOIN academic_classes ac ON ac.id = r.class_id
+                 LEFT JOIN academic_shifts ash ON ash.id = r.shift_id
                  LEFT JOIN academic_sections asec ON asec.id = r.section_id
                  LEFT JOIN academic_subjects sub ON sub.id = r.subject_id
                  LEFT JOIN employees e ON e.id = r.teacher_id
                  WHERE " . implode(' AND ', $w) . '
-                 ORDER BY r.class_id ASC, r.start_time ASC LIMIT 250'
+                 ORDER BY r.start_time ASC, r.id ASC LIMIT 400'
             );
             $st->execute($p);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-                $rDaysArr = array_filter(array_map('trim', explode(',', (string) ($r['routine_days'] ?? ''))));
+                $rDaysArr = array_values(array_filter(array_map('trim', explode(',', (string) ($r['routine_days'] ?? '')))));
                 if ($dayFilter !== '' && $dayFilter !== 'All' && !in_array($dayFilter, $rDaysArr, true)) {
                     continue;
                 }
+                $st24 = $r['start_time'] ? substr((string) $r['start_time'], 0, 5) : '99:99';
+                $en24 = $r['end_time'] ? substr((string) $r['end_time'], 0, 5) : '';
                 $row = [
                     'id' => (int) $r['id'],
                     'class_id' => (int) ($r['class_id'] ?? 0),
+                    'shift_id' => !empty($r['shift_id']) ? (int) $r['shift_id'] : 0,
+                    'section_id' => (int) ($r['section_id'] ?? 0),
+                    'subject_id' => (int) ($r['subject_id'] ?? 0),
+                    'teacher_id' => (int) ($r['teacher_id'] ?? 0),
                     'class_name' => (string) $r['class_name'],
+                    'shift_name' => (string) $r['shift_name'],
                     'section_name' => (string) $r['section_name'],
                     'subject_name' => (string) $r['subject_name'],
+                    'subject_religion' => (string) ($r['subject_religion'] ?? ''),
                     'teacher_name' => (string) $r['teacher_name'],
+                    'teacher_photo_url' => api_photo_url($r['teacher_photo_path'] ?? null),
                     'routine_days' => (string) ($r['routine_days'] ?? ''),
                     'day_name' => $dayFilter !== '' && $dayFilter !== 'All' ? $dayFilter : (string) ($r['routine_days'] ?? ''),
                     'room_no' => '',
                     'start_time' => $r['start_time'] ? date('h:i A', strtotime((string) $r['start_time'])) : '',
                     'end_time' => $r['end_time'] ? date('h:i A', strtotime((string) $r['end_time'])) : '',
+                    'start_time_24' => $st24 === '99:99' ? '' : $st24,
+                    'end_time_24' => $en24,
                     'has_break' => !empty($r['has_break']),
                 ];
                 $items[] = $row;
@@ -1577,11 +1697,21 @@ class AdminAcademicOpsController
                     }
                 }
             }
+            // Sort each day chronologically by raw 24h start_time
+            foreach ($weekDays as $wd) {
+                usort($days[$wd], static function (array $a, array $b): int {
+                    $ta = $a['start_time_24'] !== '' ? $a['start_time_24'] : '99:99';
+                    $tb = $b['start_time_24'] !== '' ? $b['start_time_24'] : '99:99';
+                    return strcmp($ta, $tb) ?: ((int) $a['id'] <=> (int) $b['id']);
+                });
+            }
         } catch (Throwable $e) {
         }
 
         api_ok([
+            'institute' => $institute,
             'classes' => $classes,
+            'shifts' => $shifts,
             'sections' => $sections,
             'subjects' => $subjects,
             'teachers' => $teachers,

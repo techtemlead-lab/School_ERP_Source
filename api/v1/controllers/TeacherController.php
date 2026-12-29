@@ -349,28 +349,31 @@ class TeacherController
                     $ep[] = $selSection;
                 }
                 $eSt = $pdo->prepare(
-                    "SELECT er.*, c.class_name, s.section_name, sub.subject_name, sub.subject_code
+                    "SELECT er.*, c.class_name, s.section_name, COALESCE(sh.shift_name, '') AS shift_name, sub.subject_name, sub.subject_code
                      FROM exam_routines er
                      LEFT JOIN academic_classes c ON c.id = er.class_id
                      LEFT JOIN academic_sections s ON s.id = er.section_id
+                     LEFT JOIN academic_shifts sh ON sh.id = er.shift_id
                      LEFT JOIN academic_subjects sub ON sub.id = er.subject_id
                      WHERE " . implode(' AND ', $ew) . '
-                     ORDER BY er.exam_date ASC, er.start_time ASC'
+                     ORDER BY er.exam_date IS NULL, er.exam_date ASC, er.start_time ASC, sub.sort_order ASC'
                 );
                 $eSt->execute($ep);
                 foreach ($eSt->fetchAll(PDO::FETCH_ASSOC) as $er) {
+                    $dRaw = trim((string) ($er['exam_date'] ?? ''));
                     $rows[] = [
                         'id' => (int) $er['id'],
                         'class_id' => (int) ($er['class_id'] ?? 0),
                         'class_name' => (string) ($er['class_name'] ?? ''),
+                        'shift_name' => (string) ($er['shift_name'] ?? ''),
                         'section_name' => (string) ($er['section_name'] ?? ''),
                         'subject_name' => (string) ($er['subject_name'] ?? ''),
                         'subject_code' => (string) ($er['subject_code'] ?? ''),
-                        'exam_date' => (string) ($er['exam_date'] ?? ''),
-                        'day' => !empty($er['exam_date']) ? date('l', strtotime((string) $er['exam_date'])) : '',
+                        'exam_date' => $dRaw,
+                        'exam_date_formatted' => $dRaw !== '' ? date('d M Y', strtotime($dRaw)) : '',
+                        'day' => $dRaw !== '' ? date('l', strtotime($dRaw)) : '',
                         'start_time' => !empty($er['start_time']) ? date('h:i A', strtotime((string) $er['start_time'])) : '',
                         'end_time' => !empty($er['end_time']) ? date('h:i A', strtotime((string) $er['end_time'])) : '',
-                        'room_no' => (string) ($er['room_no'] ?? ''),
                     ];
                 }
             }
