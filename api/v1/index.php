@@ -8,11 +8,36 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/_response.php';
+require_once __DIR__ . '/../../config/app_release.php';
 
 api_send_cors_headers();
-if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'OPTIONS') {
+$method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+if ($method === 'OPTIONS') {
     http_response_code(204);
     exit();
+}
+
+$uriPath = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?: '');
+$route = '';
+if (preg_match('#/api/v1/(.*)$#i', $uriPath, $m)) {
+    $route = trim($m[1], '/');
+}
+if ($route === '') {
+    $route = trim((string) ($_GET['_route'] ?? ''), '/');
+}
+
+// Public release manifest — works on both primary domain (www.schoolmng.com) and every tenant domain with zero DB overhead
+if ($method === 'GET' && strcasecmp($route, 'app-version') === 0) {
+    api_ok(erp_app_release_info());
+}
+
+// Never fall through to tenant DB or routes on the primary platform domain
+if (erp_host() === erp_primary_host()) {
+    api_err(
+        'এটি মূল ERP ডোমেইন। অনুগ্রহ করে আপনার স্কুলের নিজস্ব ওয়েবসাইট ঠিকানা (URL) দিন।',
+        404,
+        'PRIMARY_HOST_NOT_TENANT'
+    );
 }
 
 require_once __DIR__ . '/_tenant_db.php';
@@ -41,16 +66,12 @@ set_exception_handler(static function (Throwable $e): never {
 $pdo = api_resolve_tenant_pdo();
 api_ensure_tables($pdo);
 
-$method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-$route = trim((string) ($_GET['_route'] ?? ''), '/');
-if ($route === '') {
-    $uriPath = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?: '');
-    if (preg_match('#/api/v1/(.*)$#', $uriPath, $m)) {
-        $route = trim($m[1], '/');
-    }
-}
-
 $key = $method . ' ' . $route;
+
+// Enforce mandatory minimum app version on all API routes except public discovery
+if ($key !== 'GET school-info') {
+    erp_enforce_app_version_headers();
+}
 
 switch ($key) {
     // Public school discovery

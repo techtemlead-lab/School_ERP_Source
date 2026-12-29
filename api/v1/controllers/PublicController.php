@@ -73,6 +73,9 @@ class PublicController
             ? api_abs_url($logoPath)
             : null;
 
+        require_once __DIR__ . '/../../../config/app_release.php';
+        $appRelease = erp_app_release_info();
+
         api_ok([
             'erp_verified' => true,
             'api_version' => '1.0',
@@ -93,7 +96,8 @@ class PublicController
             'single_branch_id' => count($branches) === 1 ? (int) $branches[0]['id'] : 0,
             'enabled_modules' => $modules,
             'is_demo' => erp_is_demo(),
-            'min_app_version' => 1,
+            'min_app_version' => (int) ($appRelease['min_supported_version_code'] ?? 1),
+            'app_release' => $appRelease,
         ]);
     }
 }

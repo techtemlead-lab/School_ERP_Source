@@ -878,6 +878,9 @@ class AuthController
             ? api_abs_url($logoPath)
             : null;
 
+        require_once __DIR__ . '/../../../config/app_release.php';
+        $appRelease = erp_app_release_info();
+
         if ($auth['portal'] === 'student') {
             $pages = [];
             $studentModMap = [
@@ -921,6 +924,7 @@ class AuthController
                 'must_change_password' => !erp_is_demo() && !empty($auth['student']['must_change_password']),
                 'user' => self::studentSummaryPayload($pdo, $auth['student']),
                 'children' => self::childrenList($pdo, $auth['siblings']),
+                'app_release' => $appRelease,
             ]);
         }
 
@@ -944,6 +948,7 @@ class AuthController
                 'user' => null,
                 'admin' => $auth['admin'],
                 'children' => [],
+                'app_release' => $appRelease,
             ]);
         }
 
@@ -985,6 +990,7 @@ class AuthController
             'must_change_password' => $teacherSummary['must_change_password'],
             'user' => $teacherSummary,
             'children' => [],
+            'app_release' => $appRelease,
         ]);
     }
 }
