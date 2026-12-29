@@ -25,8 +25,8 @@ function erp_app_release_abs_url(string $url): string
 
 function erp_app_release_info(): array
 {
-    $latestVer = trim((string) erp_env('ERP_APP_VERSION', '0.2.5')) ?: '0.2.5';
-    $latestCode = max(1, (int) erp_env('ERP_APP_VERSION_CODE', '7'));
+    $latestVer = trim((string) erp_env('ERP_APP_VERSION', '0.2.6')) ?: '0.2.6';
+    $latestCode = max(1, (int) erp_env('ERP_APP_VERSION_CODE', '8'));
 
     // Default minimum supported version = latest version so every new release locks older versions
     $minVer = trim((string) erp_env('ERP_APP_MIN_VERSION', $latestVer)) ?: $latestVer;
@@ -35,7 +35,7 @@ function erp_app_release_info(): array
 
     $notes = trim((string) erp_env(
         'ERP_APP_RELEASE_NOTES',
-        'অ্যাপের ভেতর থেকেই সরাসরি অটো-আপডেট, পুরানো ভার্সন সিকিউরিটি লক, সরাসরি MP4/WebM রেকর্ডেড ভিডিও আপলোড এবং সর্বশেষ ই-লার্নিং ও পারফরম্যান্স উন্নয়ন যুক্ত করা হয়েছে।'
+        'ক্লাস টিচারদের হোমওয়ার্ক ও ই-লার্নিং অ্যাসাইনমেন্ট সমাধান, নোটিশ ও কমিউনিকেশন ফাইল আপলোড ফিক্স, সকল পোর্টালের লাইভ অডিট বাগ ফিক্স এবং আরও উন্নত ১-ট্যাপ ইন-অ্যাপ অটো-আপডেট যুক্ত করা হয়েছে।'
     ));
 
     $apkRel = (string) erp_env('ERP_APP_DOWNLOAD_ANDROID_URL', '/downloads/School-ERP-Android-' . $latestVer . '.apk');
