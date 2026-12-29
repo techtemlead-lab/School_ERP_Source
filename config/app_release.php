@@ -25,8 +25,8 @@ function erp_app_release_abs_url(string $url): string
 
 function erp_app_release_info(): array
 {
-    $latestVer = trim((string) erp_env('ERP_APP_VERSION', '0.2.6')) ?: '0.2.6';
-    $latestCode = max(1, (int) erp_env('ERP_APP_VERSION_CODE', '8'));
+    $latestVer = trim((string) erp_env('ERP_APP_VERSION', '0.2.7')) ?: '0.2.7';
+    $latestCode = max(1, (int) erp_env('ERP_APP_VERSION_CODE', '9'));
 
     // Default minimum supported version = latest version so every new release locks older versions
     $minVer = trim((string) erp_env('ERP_APP_MIN_VERSION', $latestVer)) ?: $latestVer;
@@ -35,7 +35,7 @@ function erp_app_release_info(): array
 
     $notes = trim((string) erp_env(
         'ERP_APP_RELEASE_NOTES',
-        'ক্লাস টিচারদের হোমওয়ার্ক ও ই-লার্নিং অ্যাসাইনমেন্ট সমাধান, নোটিশ ও কমিউনিকেশন ফাইল আপলোড ফিক্স, সকল পোর্টালের লাইভ অডিট বাগ ফিক্স এবং আরও উন্নত ১-ট্যাপ ইন-অ্যাপ অটো-আপডেট যুক্ত করা হয়েছে।'
+        'মোবাইল হেডারের লোগো ও নামের ওভারল্যাপিং সম্পূর্ণ সমাধান, একাধিক সন্তানের জন্য আলাদা চাইল্ড সুইচার বার এবং থিম স্টুডিওর ভেতরে ডে/নাইট/সিস্টেম ডিসপ্লে মোড যুক্ত করা হয়েছে।'
     ));
 
     $apkRel = (string) erp_env('ERP_APP_DOWNLOAD_ANDROID_URL', '/downloads/School-ERP-Android-' . $latestVer . '.apk');
