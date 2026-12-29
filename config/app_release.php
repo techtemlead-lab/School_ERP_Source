@@ -25,8 +25,8 @@ function erp_app_release_abs_url(string $url): string
 
 function erp_app_release_info(): array
 {
-    $latestVer = trim((string) erp_env('ERP_APP_VERSION', '0.2.7')) ?: '0.2.7';
-    $latestCode = max(1, (int) erp_env('ERP_APP_VERSION_CODE', '9'));
+    $latestVer = trim((string) erp_env('ERP_APP_VERSION', '0.2.8')) ?: '0.2.8';
+    $latestCode = max(1, (int) erp_env('ERP_APP_VERSION_CODE', '10'));
 
     // Default minimum supported version = latest version so every new release locks older versions
     $minVer = trim((string) erp_env('ERP_APP_MIN_VERSION', $latestVer)) ?: $latestVer;
@@ -35,7 +35,7 @@ function erp_app_release_info(): array
 
     $notes = trim((string) erp_env(
         'ERP_APP_RELEASE_NOTES',
-        'মোবাইল হেডারের লোগো ও নামের ওভারল্যাপিং সম্পূর্ণ সমাধান, একাধিক সন্তানের জন্য আলাদা চাইল্ড সুইচার বার এবং থিম স্টুডিওর ভেতরে ডে/নাইট/সিস্টেম ডিসপ্লে মোড যুক্ত করা হয়েছে।'
+        'ওয়েবসাইট-সমমানের অ্যাডমিন ড্যাশবোর্ড, ইউজার ও RBAC পারমিশন ম্যানেজমেন্ট, সাজানো ক্লাস ও পরীক্ষার রুটিন, আইডি কার্ডের Front+Back প্রিন্ট, খাতওয়ারি বকেয়া ফি আদায়, পূর্ণাঙ্গ মোবাইল হোস্টেল ও স্কুল বাস এডিট এবং যোগাযোগ অটো-রিফ্রেশ যুক্ত করা হয়েছে।'
     ));
 
     $apkRel = (string) erp_env('ERP_APP_DOWNLOAD_ANDROID_URL', '/downloads/School-ERP-Android-' . $latestVer . '.apk');
