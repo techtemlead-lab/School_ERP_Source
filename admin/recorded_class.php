@@ -9,53 +9,21 @@ if (!function_exists('rc_e')) {
     function rc_e($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 }
 
+require_once __DIR__ . '/../config/recorded_class_helpers.php';
+
 /** YouTube/Vimeo এর সাধারণ শেয়ার লিংক থেকে embeddable player URL বানায় */
 if (!function_exists('rc_to_embed_url')) {
     function rc_to_embed_url(string $url, string $type): string
     {
-        $url = trim($url);
-        if ($type === 'youtube') {
-            if (preg_match('~youtu\.be/([A-Za-z0-9_-]+)~', $url, $m)
-                || preg_match('~[?&]v=([A-Za-z0-9_-]+)~', $url, $m)
-                || preg_match('~youtube\.com/embed/([A-Za-z0-9_-]+)~', $url, $m)) {
-                return 'https://www.youtube.com/embed/' . $m[1];
-            }
-            return '';
-        }
-        if ($type === 'vimeo') {
-            if (preg_match('~vimeo\.com/(?:video/)?(\d+)~', $url, $m)) {
-                return 'https://player.vimeo.com/video/' . $m[1];
-            }
-            return '';
-        }
-        return '';
+        return rc_embed_url($url, $type);
     }
 }
 
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS elearning_recorded_classes (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        class_id INT NOT NULL,
-        section_id INT NULL,
-        subject_id INT NOT NULL,
-        teacher_id INT NULL,
-        title VARCHAR(200) NOT NULL,
-        description TEXT NULL,
-        video_type ENUM('youtube','vimeo') NOT NULL DEFAULT 'youtube',
-        video_url VARCHAR(500) NOT NULL,
-        status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        KEY idx_class_section (class_id, section_id),
-        KEY idx_subject (subject_id),
-        KEY idx_teacher (teacher_id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
+rc_ensure_schema($pdo);
 
 require_once __DIR__ . '/../config/portal_access.php';
 require_once __DIR__ . '/../config/branch_scope.php';
 require_once __DIR__ . '/../config/html_security.php';
-branch_ensure_column($pdo, 'elearning_recorded_classes');
 $rc_role = erp_portal_controller_role(['admin', 'teacher']);
 erp_portal_require_role($pdo, $rc_role, 'recorded_class');
 $is_teacher_ctx = ($rc_role === 'teacher');
@@ -88,6 +56,21 @@ unset($_SESSION['rc_err'], $_SESSION['rc_msg']);
 // POST হ্যান্ডলার
 // -----------------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (isset($_POST['rc_upload_chunk'])) {
+        while (ob_get_level() > 0) { ob_end_clean(); }
+        header('Content-Type: application/json; charset=utf-8');
+        if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'error' => 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করুন।'], JSON_UNESCAPED_UNICODE);
+            exit();
+        }
+        $actorKey = $is_teacher_ctx ? ('teacher:' . $me_teacher_id) : ('admin:' . (string) ($_SESSION['admin_user'] ?? 'admin'));
+        $res = rc_handle_video_chunk(__DIR__ . '/..', $actorKey, $_POST, $_FILES['chunk'] ?? null);
+        if (empty($res['ok'])) { http_response_code(422); }
+        echo json_encode($res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        exit();
+    }
+
     if (!csrf_verify($_POST['csrf_token'] ?? null)) {
         $_SESSION['rc_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
         header('Location: index.php?page=recorded_class');
@@ -101,14 +84,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $subject_id  = (int) ($_POST['subject_id'] ?? 0);
         $title       = trim($_POST['title'] ?? '');
         $description = trim($_POST['description'] ?? '');
-        $video_type  = in_array($_POST['video_type'] ?? '', ['youtube', 'vimeo'], true) ? $_POST['video_type'] : 'youtube';
+        $video_type  = in_array($_POST['video_type'] ?? '', ['youtube', 'vimeo', 'upload'], true) ? $_POST['video_type'] : 'youtube';
         $video_url   = trim($_POST['video_url'] ?? '');
+        $uploaded_path = trim($_POST['uploaded_video_path'] ?? '');
 
-        $valid = $class_id && $subject_id && $title !== '' && $video_url !== '';
-        if ($valid && (erp_safe_url($video_url, false) === '' || rc_to_embed_url($video_url, $video_type) === '')) {
-            $valid = false;
-            $_SESSION['rc_err'] = 'শুধু বৈধ YouTube অথবা Vimeo ভিডিও লিংক ব্যবহার করুন।';
+        $old_row = null;
+        if ($rc_id > 0) {
+            $ow = ['id=?']; $op = [$rc_id];
+            if ($is_teacher_ctx) { $ow[] = 'teacher_id=?'; $op[] = $me_teacher_id; }
+            branch_apply_filter($ow, $op);
+            $ost = $pdo->prepare("SELECT id, video_type, video_url FROM elearning_recorded_classes WHERE " . implode(' AND ', $ow) . " LIMIT 1");
+            $ost->execute($op);
+            $old_row = $ost->fetch() ?: null;
         }
+
+        $valid = ($class_id > 0 && $subject_id > 0 && $title !== '');
         if ($valid && $is_teacher_ctx) {
             if (!isset($rc_allowed_map[$class_id]) || !in_array($subject_id, $rc_allowed_map[$class_id], true)) {
                 $valid = false;
@@ -116,8 +106,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
+        if ($valid && $video_type === 'upload') {
+            if ($uploaded_path !== '') {
+                $cleanUp = ltrim(str_replace('\\', '/', $uploaded_path), '/');
+                if (rc_resolve_local_abs(__DIR__ . '/..', $cleanUp) === null) {
+                    $valid = false;
+                    $_SESSION['rc_err'] = 'আপলোডকৃত ভিডিও ফাইলটি পাওয়া যায়নি। আবার আপলোড করুন।';
+                } elseif (rc_video_claimed_by_other($pdo, $cleanUp, $rc_id)) {
+                    $valid = false;
+                    $_SESSION['rc_err'] = 'এই ভিডিও ফাইলটি ইতিমধ্যে অন্য ক্লাসে যুক্ত আছে।';
+                } else {
+                    $video_url = $cleanUp;
+                }
+            } elseif (!empty($_FILES['video_file']) && ($_FILES['video_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                $up = rc_save_direct_video_upload(__DIR__ . '/..', $_FILES['video_file']);
+                if (empty($up['ok'])) {
+                    $valid = false;
+                    $_SESSION['rc_err'] = (string) ($up['error'] ?? 'ভিডিও আপলোড ব্যর্থ হয়েছে।');
+                } else {
+                    $video_url = (string) $up['video_path'];
+                }
+            } elseif ($old_row && ($old_row['video_type'] ?? '') === 'upload' && rc_is_local_upload_path((string) ($old_row['video_url'] ?? ''))) {
+                $video_url = (string) $old_row['video_url'];
+            } else {
+                $valid = false;
+                $_SESSION['rc_err'] = 'আপলোড করার জন্য একটি MP4/WebM ভিডিও ফাইল নির্বাচন করুন।';
+            }
+        } elseif ($valid) {
+            if ($video_url === '' || erp_safe_url($video_url, false) === '' || rc_to_embed_url($video_url, $video_type) === '') {
+                $valid = false;
+                $_SESSION['rc_err'] = 'শুধু বৈধ YouTube অথবা Vimeo ভিডিও লিংক ব্যবহার করুন।';
+            }
+        }
+
         if (!$valid) {
-            if (empty($_SESSION['rc_err'])) { $_SESSION['rc_err'] = 'Class, Subject, Title ও ভিডিও লিংক অবশ্যই দিতে হবে।'; }
+            if (empty($_SESSION['rc_err'])) { $_SESSION['rc_err'] = 'Class, Subject, Title ও ভিডিও অবশ্যই দিতে হবে।'; }
         } else {
             $teacher_id_to_save = $is_teacher_ctx ? $me_teacher_id : ((int) ($_POST['teacher_id'] ?? 0) ?: null);
 
@@ -127,6 +150,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 branch_apply_filter($uw, $params);
                 $sql = "UPDATE elearning_recorded_classes SET class_id=?, section_id=?, subject_id=?, title=?, description=?, video_type=?, video_url=? WHERE " . implode(' AND ', $uw);
                 $pdo->prepare($sql)->execute($params);
+                if ($old_row && ($old_row['video_type'] ?? '') === 'upload' && (string) ($old_row['video_url'] ?? '') !== $video_url) {
+                    rc_delete_local_video_if_unreferenced($pdo, __DIR__ . '/..', (string) $old_row['video_url']);
+                }
                 $_SESSION['rc_msg'] = 'রেকর্ডেড ক্লাস আপডেট হয়েছে।';
                 sec_log_activity($pdo, 'Recorded Class', 'Update', "রেকর্ডেড ক্লাস আপডেট করা হয়েছে: {$title}");
             } else {
@@ -147,12 +173,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $dw = ['id=?']; $dp = [$rc_id];
         if ($is_teacher_ctx) { $dw[] = 'teacher_id=?'; $dp[] = $me_teacher_id; }
         branch_apply_filter($dw, $dp);
-        $del_rc_title_row = $pdo->prepare("SELECT title FROM elearning_recorded_classes WHERE " . implode(' AND ', $dw));
-        $del_rc_title_row->execute($dp);
-        $del_rc_title = $del_rc_title_row->fetchColumn();
+        $del_rc_row_st = $pdo->prepare("SELECT title, video_type, video_url FROM elearning_recorded_classes WHERE " . implode(' AND ', $dw));
+        $del_rc_row_st->execute($dp);
+        $del_rc_row = $del_rc_row_st->fetch() ?: null;
         $pdo->prepare("DELETE FROM elearning_recorded_classes WHERE " . implode(' AND ', $dw))->execute($dp);
+        if ($del_rc_row && ($del_rc_row['video_type'] ?? '') === 'upload') {
+            rc_delete_local_video_if_unreferenced($pdo, __DIR__ . '/..', (string) ($del_rc_row['video_url'] ?? ''));
+        }
         $_SESSION['rc_msg'] = 'রেকর্ডেড ক্লাসটি মুছে ফেলা হয়েছে।';
-        sec_log_activity($pdo, 'Recorded Class', 'Delete', "রেকর্ডেড ক্লাস মুছে ফেলা হয়েছে: " . ($del_rc_title ?: "#$rc_id"));
+        sec_log_activity($pdo, 'Recorded Class', 'Delete', "রেকর্ডেড ক্লাস মুছে ফেলা হয়েছে: " . (($del_rc_row['title'] ?? '') ?: "#$rc_id"));
         header('Location: index.php?page=recorded_class');
         exit();
     }
@@ -217,9 +246,10 @@ $rc_list = $stmt->fetchAll();
     <div class="col-lg-4 mb-3">
         <div class="card-custom">
             <h6 class="fw-bold mb-3"><?php echo $rc_edit ? 'রেকর্ডেড ক্লাস এডিট করুন' : 'নতুন রেকর্ডেড ক্লাস যোগ করুন'; ?></h6>
-            <form method="POST">
+            <form method="POST" enctype="multipart/form-data" id="rcForm">
                 <?php echo csrf_field(); ?>
                 <input type="hidden" name="rc_id" value="<?php echo (int) ($rc_edit['id'] ?? 0); ?>">
+                <input type="hidden" name="uploaded_video_path" id="rcUploadedPath" value="">
 
                 <div class="mb-2">
                     <label class="form-label small fw-bold">Class</label>
@@ -298,21 +328,33 @@ $rc_list = $stmt->fetchAll();
                     <textarea name="description" rows="2" class="form-control form-control-sm"><?php echo rc_e($rc_edit['description'] ?? ''); ?></textarea>
                 </div>
 
-                <div class="row g-2 mb-3">
-                    <div class="col-4">
-                        <label class="form-label small fw-bold">Video Type</label>
-                        <select name="video_type" class="form-select form-select-sm">
-                            <option value="youtube" <?php echo (($rc_edit['video_type'] ?? '') === 'youtube') ? 'selected' : ''; ?>>YouTube</option>
-                            <option value="vimeo" <?php echo (($rc_edit['video_type'] ?? '') === 'vimeo') ? 'selected' : ''; ?>>Vimeo</option>
-                        </select>
-                    </div>
-                    <div class="col-8">
-                        <label class="form-label small fw-bold">Video Link</label>
-                        <input type="text" name="video_url" class="form-control form-control-sm" placeholder="https://youtu.be/..." required value="<?php echo rc_e($rc_edit['video_url'] ?? ''); ?>">
+                <div class="mb-2">
+                    <label class="form-label small fw-bold">Video Source</label>
+                    <select name="video_type" id="rcVideoType" class="form-select form-select-sm">
+                        <option value="youtube" <?php echo (($rc_edit['video_type'] ?? '') === 'youtube') ? 'selected' : ''; ?>>YouTube লিংক</option>
+                        <option value="vimeo" <?php echo (($rc_edit['video_type'] ?? '') === 'vimeo') ? 'selected' : ''; ?>>Vimeo লিংক</option>
+                        <option value="upload" <?php echo (($rc_edit['video_type'] ?? '') === 'upload') ? 'selected' : ''; ?>>নিজের ভিডিও আপলোড (MP4/WebM)</option>
+                    </select>
+                </div>
+
+                <div class="mb-3" id="rcLinkWrap">
+                    <label class="form-label small fw-bold">Video Link</label>
+                    <input type="text" name="video_url" id="rcVideoUrl" class="form-control form-control-sm" placeholder="https://youtu.be/..." value="<?php echo ($rc_edit['video_type'] ?? '') !== 'upload' ? rc_e($rc_edit['video_url'] ?? '') : ''; ?>">
+                </div>
+
+                <div class="mb-3 d-none" id="rcUploadWrap">
+                    <label class="form-label small fw-bold">ভিডিও ফাইল (MP4/WebM/MOV, সর্বোচ্চ <?php echo (int) round(rc_max_video_bytes() / (1024 * 1024)); ?> MB)</label>
+                    <input type="file" name="video_file" id="rcVideoFile" class="form-control form-control-sm" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v">
+                    <?php if (($rc_edit['video_type'] ?? '') === 'upload' && !empty($rc_edit['video_url'])): ?>
+                        <div class="form-text text-success">বর্তমান ভিডিও সংরক্ষিত আছে — নতুন ফাইল না দিলে আগের ভিডিওই থাকবে।</div>
+                    <?php endif; ?>
+                    <div id="rcUploadProgressWrap" class="mt-2 d-none">
+                        <div class="progress" style="height:8px;"><div id="rcUploadBar" class="progress-bar progress-bar-striped progress-bar-animated" style="width:0%"></div></div>
+                        <div id="rcUploadStatus" class="small text-muted mt-1">আপলোড হচ্ছে... 0%</div>
                     </div>
                 </div>
 
-                <button type="submit" name="save_recorded_class" class="btn btn-sm btn-primary w-100">
+                <button type="submit" name="save_recorded_class" id="rcSubmitBtn" class="btn btn-sm btn-primary w-100">
                     <?php echo $rc_edit ? 'আপডেট করুন' : 'যোগ করুন'; ?>
                 </button>
                 <?php if ($rc_edit): ?>
@@ -338,7 +380,7 @@ $rc_list = $stmt->fetchAll();
                             <td><?php echo rc_e($r['title']); ?></td>
                             <td><?php echo rc_e($r['class_name']); ?><?php echo $r['section_name'] ? ' / ' . rc_e($r['section_name']) : ' (সব সেকশন)'; ?></td>
                             <td><?php echo rc_e($r['subject_name']); ?></td>
-                            <td><?php $rc_link = erp_safe_url($r['video_url'] ?? '', false); ?><?php if ($rc_link !== ''): ?><a href="<?php echo rc_e($rc_link); ?>" target="_blank" rel="noopener noreferrer"><?php echo ucfirst($r['video_type']); ?> লিংক</a><?php else: ?><span class="text-muted">Invalid URL</span><?php endif; ?></td>
+                            <td><?php if (($r['video_type'] ?? '') === 'upload' && rc_is_local_upload_path((string) ($r['video_url'] ?? ''))): ?><a href="../<?php echo rc_e($r['video_url']); ?>" target="_blank" rel="noopener noreferrer"><span class="badge bg-info text-dark">নিজস্ব ভিডিও</span> দেখুন</a><?php else: $rc_link = erp_safe_url($r['video_url'] ?? '', false); ?><?php if ($rc_link !== ''): ?><a href="<?php echo rc_e($rc_link); ?>" target="_blank" rel="noopener noreferrer"><?php echo ucfirst($r['video_type']); ?> লিংক</a><?php else: ?><span class="text-muted">Invalid URL</span><?php endif; endif; ?></td>
                             <td>
                                 <form method="POST" class="d-inline">
                                     <?php echo csrf_field(); ?>
@@ -386,4 +428,84 @@ function rcFilterByClass() {
 }
 document.getElementById('rcClassSelect')?.addEventListener('change', rcFilterByClass);
 rcFilterByClass();
+
+(function () {
+    const typeSel = document.getElementById('rcVideoType');
+    const linkWrap = document.getElementById('rcLinkWrap');
+    const uploadWrap = document.getElementById('rcUploadWrap');
+    const urlInput = document.getElementById('rcVideoUrl');
+    const fileInput = document.getElementById('rcVideoFile');
+    const form = document.getElementById('rcForm');
+    const hiddenPath = document.getElementById('rcUploadedPath');
+    const progWrap = document.getElementById('rcUploadProgressWrap');
+    const progBar = document.getElementById('rcUploadBar');
+    const progText = document.getElementById('rcUploadStatus');
+    const submitBtn = document.getElementById('rcSubmitBtn');
+    const maxBytes = <?php echo (int) rc_max_video_bytes(); ?>;
+
+    function syncTypeUI() {
+        const isUp = typeSel && typeSel.value === 'upload';
+        if (linkWrap) linkWrap.classList.toggle('d-none', isUp);
+        if (uploadWrap) uploadWrap.classList.toggle('d-none', !isUp);
+        if (urlInput) urlInput.required = !isUp;
+    }
+    typeSel?.addEventListener('change', syncTypeUI);
+    syncTypeUI();
+
+    form?.addEventListener('submit', async function (ev) {
+        if (!typeSel || typeSel.value !== 'upload') return;
+        const file = fileInput && fileInput.files && fileInput.files[0];
+        if (!file || (hiddenPath && hiddenPath.value)) return;
+        ev.preventDefault();
+        if (file.size > maxBytes) {
+            alert('ভিডিও ফাইল সর্বোচ্চ ' + Math.round(maxBytes / (1024 * 1024)) + ' MB হতে পারবে।');
+            return;
+        }
+        const chunkSize = 3 * 1024 * 1024;
+        const totalChunks = Math.max(1, Math.ceil(file.size / chunkSize));
+        const csrf = form.querySelector('input[name="csrf_token"]')?.value || '';
+        let uploadId = '';
+        if (submitBtn) submitBtn.disabled = true;
+        if (progWrap) progWrap.classList.remove('d-none');
+
+        try {
+            for (let i = 0; i < totalChunks; i++) {
+                const slice = file.slice(i * chunkSize, Math.min(file.size, (i + 1) * chunkSize));
+                const fd = new FormData();
+                fd.append('csrf_token', csrf);
+                fd.append('rc_upload_chunk', '1');
+                fd.append('upload_id', uploadId);
+                fd.append('chunk_index', String(i));
+                fd.append('total_chunks', String(totalChunks));
+                fd.append('total_size', String(file.size));
+                fd.append('file_name', file.name);
+                fd.append('chunk', slice, file.name);
+                const resp = await fetch(window.location.href, { method: 'POST', body: fd, credentials: 'same-origin' });
+                const data = await resp.json();
+                if (!resp.ok || !data.ok) {
+                    throw new Error(data.error || 'ভিডিও আপলোড ব্যর্থ হয়েছে।');
+                }
+                uploadId = data.upload_id || uploadId;
+                const pct = Math.round(((i + 1) / totalChunks) * 100);
+                if (progBar) progBar.style.width = pct + '%';
+                if (progText) progText.textContent = 'আপলোড হচ্ছে... ' + pct + '%';
+                if (data.done && data.video_path) {
+                    hiddenPath.value = data.video_path;
+                }
+            }
+            if (!hiddenPath.value) throw new Error('ভিডিও পাথ পাওয়া যায়নি।');
+            fileInput.disabled = true;
+            const saveHidden = document.createElement('input');
+            saveHidden.type = 'hidden';
+            saveHidden.name = 'save_recorded_class';
+            saveHidden.value = '1';
+            form.appendChild(saveHidden);
+            form.submit();
+        } catch (err) {
+            alert(err && err.message ? err.message : 'ভিডিও আপলোড করা যায়নি।');
+            if (submitBtn) submitBtn.disabled = false;
+            if (progWrap) progWrap.classList.add('d-none');
+        }
+    });
+})();
 </script>
