@@ -1739,6 +1739,11 @@ class AdminAcademicOpsController
             'branch_id' => $branchId > 0 ? $branchId : (!empty($admin['branch_id']) ? (int) $admin['branch_id'] : null),
         ];
         $adminUid = (int) ($admin['id'] ?? 0);
+        require_once __DIR__ . '/../../../config/recorded_class_helpers.php';
+        try {
+            rc_ensure_schema($pdo);
+        } catch (Throwable $e) {
+        }
 
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $body = api_read_json_body();
@@ -1946,10 +1951,23 @@ class AdminAcademicOpsController
                     api_ok(['id' => (int) $pdo->lastInsertId()], 'লাইভ ক্লাস শিডিউল হয়েছে', 201);
                 }
 
-                // Recorded Classes: Create / Update / Toggle / Delete
+                // Recorded Classes: Chunk Upload / Create / Update / Toggle / Delete
+                if ($action === 'upload_recorded_video_chunk') {
+                    $res = rc_handle_video_chunk(__DIR__ . '/../../..', 'admin:' . $actorName, array_merge($body, $_POST), $_FILES['chunk'] ?? null);
+                    if (empty($res['ok'])) {
+                        api_err((string) ($res['error'] ?? 'ভিডিও আপলোড ব্যর্থ হয়েছে।'), 422, 'VIDEO_UPLOAD_ERROR');
+                    }
+                    api_ok($res, !empty($res['done']) ? 'ভিডিও আপলোড সম্পন্ন হয়েছে' : 'চাঙ্ক গৃহীত');
+                }
                 if ($action === 'delete_recorded_class' && $id > 0) {
                     $params = $branchId > 0 ? [$id, $branchId] : [$id];
+                    $oldSt = $pdo->prepare("SELECT video_type, video_url FROM elearning_recorded_classes WHERE id = ?{$bwAct} LIMIT 1");
+                    $oldSt->execute($params);
+                    $old = $oldSt->fetch(PDO::FETCH_ASSOC);
                     $pdo->prepare("DELETE FROM elearning_recorded_classes WHERE id = ?{$bwAct}")->execute($params);
+                    if ($old && ($old['video_type'] ?? '') === 'upload') {
+                        rc_delete_local_video_if_unreferenced($pdo, __DIR__ . '/../../..', (string) ($old['video_url'] ?? ''));
+                    }
                     api_ok(['id' => $id], 'রেকর্ডেড ক্লাস মুছে ফেলা হয়েছে');
                 }
                 if ($action === 'toggle_recorded_status' && $id > 0) {
@@ -1962,18 +1980,39 @@ class AdminAcademicOpsController
                     $sectionId = (int) ($body['section_id'] ?? 0) ?: null;
                     $subjectId = (int) ($body['subject_id'] ?? 0);
                     $title = mb_substr(trim((string) ($body['title'] ?? '')), 0, 200);
-                    $url = trim((string) ($body['video_url'] ?? ''));
+                    $vp = trim((string) ($body['video_path'] ?? ''));
+                    $url = $vp !== '' ? $vp : trim((string) ($body['video_url'] ?? ''));
                     $desc = trim((string) ($body['description'] ?? ''));
                     $vType = strtolower(trim((string) ($body['video_type'] ?? '')));
-                    if (!in_array($vType, ['youtube', 'vimeo'], true)) {
+                    if (!in_array($vType, ['youtube', 'vimeo', 'upload'], true)) {
                         $vType = str_contains(strtolower($url), 'vimeo.com') ? 'vimeo' : 'youtube';
                     }
-                    if ($classId <= 0 || $subjectId <= 0 || $title === '' || $url === '') {
-                        api_err('শ্রেণি, বিষয়, শিরোনাম ও ভিডিও লিংক আবশ্যক।', 422, 'VALIDATION_ERROR');
+                    if ($classId <= 0 || $subjectId <= 0 || $title === '') {
+                        api_err('শ্রেণি, বিষয় ও শিরোনাম আবশ্যক।', 422, 'VALIDATION_ERROR');
                     }
-                    $parsed = parse_url($url);
-                    if (!in_array(strtolower((string) ($parsed['scheme'] ?? '')), ['http', 'https'], true)) {
-                        api_err('সঠিক YouTube বা Vimeo লিংক দিন।', 422, 'INVALID_VIDEO_URL');
+                    $old = null;
+                    if ($action === 'update_recorded_class' && $id > 0) {
+                        $op = $branchId > 0 ? [$id, $branchId] : [$id];
+                        $oldSt = $pdo->prepare("SELECT video_type, video_url FROM elearning_recorded_classes WHERE id = ?{$bwAct} LIMIT 1");
+                        $oldSt->execute($op);
+                        $old = $oldSt->fetch(PDO::FETCH_ASSOC) ?: null;
+                    }
+                    if ($vType === 'upload') {
+                        $cleanRel = ltrim(str_replace('\\', '/', $url), '/');
+                        if ($cleanRel === '' && $old && ($old['video_type'] ?? '') === 'upload') {
+                            $cleanRel = (string) ($old['video_url'] ?? '');
+                        }
+                        if (rc_resolve_local_abs(__DIR__ . '/../../..', $cleanRel) === null) {
+                            api_err('আপলোডকৃত ভিডিও ফাইল পাওয়া যায়নি। আবার আপলোড করুন।', 422, 'INVALID_VIDEO_UPLOAD');
+                        }
+                        if (rc_video_claimed_by_other($pdo, $cleanRel, $action === 'update_recorded_class' ? $id : 0)) {
+                            api_err('এই ভিডিও ফাইলটি ইতিমধ্যে অন্য ক্লাসে যুক্ত আছে।', 403, 'VIDEO_ALREADY_CLAIMED');
+                        }
+                        $url = $cleanRel;
+                    } else {
+                        if ($url === '' || rc_embed_url($url, $vType) === '') {
+                            api_err('সঠিক YouTube বা Vimeo লিংক দিন।', 422, 'INVALID_VIDEO_URL');
+                        }
                     }
                     if ($action === 'update_recorded_class' && $id > 0) {
                         $params = [$classId, $sectionId, $subjectId, $title, $desc, $vType, mb_substr($url, 0, 500), $id];
@@ -1983,6 +2022,9 @@ class AdminAcademicOpsController
                              SET class_id = ?, section_id = ?, subject_id = ?, title = ?, description = ?, video_type = ?, video_url = ?
                              WHERE id = ?{$bwAct}"
                         )->execute($params);
+                        if ($old && ($old['video_type'] ?? '') === 'upload' && (string) ($old['video_url'] ?? '') !== $url) {
+                            rc_delete_local_video_if_unreferenced($pdo, __DIR__ . '/../../..', (string) $old['video_url']);
+                        }
                         api_ok(['id' => $id], 'রেকর্ডেড ক্লাস আপডেট হয়েছে');
                     }
                     try {
@@ -2161,7 +2203,13 @@ class AdminAcademicOpsController
                  ORDER BY r.id DESC LIMIT 60"
             );
             $rcSt->execute($bp);
-            $recordedClasses = $rcSt->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($rcSt->fetchAll(PDO::FETCH_ASSOC) as $rr) {
+                $vType = (string) ($rr['video_type'] ?? 'youtube');
+                $rawUrl = (string) ($rr['video_url'] ?? '');
+                $rr['video_path'] = $rawUrl;
+                $rr['video_url'] = $vType === 'upload' ? (api_abs_url($rawUrl) ?? '') : $rawUrl;
+                $recordedClasses[] = $rr;
+            }
         } catch (Throwable $e) {
         }
 

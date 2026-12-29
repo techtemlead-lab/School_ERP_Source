@@ -1908,42 +1908,36 @@ class TeacherController
         $t = $auth['teacher'];
         $tid = (int) $t['id'];
 
+        require_once __DIR__ . '/../../../config/recorded_class_helpers.php';
         try {
-            $pdo->exec(
-                "CREATE TABLE IF NOT EXISTS elearning_recorded_classes (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    class_id INT NOT NULL,
-                    section_id INT NULL,
-                    subject_id INT NOT NULL,
-                    teacher_id INT NULL,
-                    title VARCHAR(200) NOT NULL,
-                    description TEXT NULL,
-                    video_type ENUM('youtube','vimeo') NOT NULL DEFAULT 'youtube',
-                    video_url VARCHAR(500) NOT NULL,
-                    status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-                    branch_id INT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                    KEY idx_class_section (class_id, section_id),
-                    KEY idx_subject (subject_id),
-                    KEY idx_teacher (teacher_id)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-            );
-            require_once __DIR__ . '/../../../config/branch_scope.php';
-            branch_ensure_column($pdo, 'elearning_recorded_classes');
+            rc_ensure_schema($pdo);
         } catch (Throwable $e) {
         }
 
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $body = api_read_json_body();
-            $action = trim((string) ($body['action'] ?? 'create'));
+            $action = trim((string) ($_POST['action'] ?? $body['action'] ?? 'create'));
+
+            if ($action === 'upload_video_chunk') {
+                $res = rc_handle_video_chunk(__DIR__ . '/../../..', 'teacher:' . $tid, array_merge($body, $_POST), $_FILES['chunk'] ?? null);
+                if (empty($res['ok'])) {
+                    api_err((string) ($res['error'] ?? 'ভিডিও আপলোড ব্যর্থ হয়েছে।'), 422, 'VIDEO_UPLOAD_ERROR');
+                }
+                api_ok($res, !empty($res['done']) ? 'ভিডিও আপলোড সম্পন্ন হয়েছে' : 'চাঙ্ক গৃহীত');
+            }
 
             if ($action === 'delete') {
                 $rcId = (int) ($body['id'] ?? 0);
+                $oldSt = $pdo->prepare('SELECT video_type, video_url FROM elearning_recorded_classes WHERE id = ? AND teacher_id = ? LIMIT 1');
+                $oldSt->execute([$rcId, $tid]);
+                $old = $oldSt->fetch(PDO::FETCH_ASSOC);
                 $del = $pdo->prepare('DELETE FROM elearning_recorded_classes WHERE id = ? AND teacher_id = ?');
                 $del->execute([$rcId, $tid]);
                 if ($del->rowCount() === 0) {
                     api_err('রেকর্ডেড ক্লাস পাওয়া যায়নি।', 404, 'NOT_FOUND');
+                }
+                if ($old && ($old['video_type'] ?? '') === 'upload') {
+                    rc_delete_local_video_if_unreferenced($pdo, __DIR__ . '/../../..', (string) ($old['video_url'] ?? ''));
                 }
                 api_ok([], 'রেকর্ডেড ক্লাস মুছে ফেলা হয়েছে');
             }
@@ -1961,29 +1955,53 @@ class TeacherController
             $subjectId = (int) ($body['subject_id'] ?? 0);
             $title = mb_substr(trim((string) ($body['title'] ?? '')), 0, 200);
             $desc = trim((string) ($body['description'] ?? ''));
-            $videoUrl = trim((string) ($body['video_url'] ?? ''));
+            $vp = trim((string) ($body['video_path'] ?? ''));
+            $videoUrl = $vp !== '' ? $vp : trim((string) ($body['video_url'] ?? ''));
             $videoType = strtolower(trim((string) ($body['video_type'] ?? 'youtube')));
-            if (!in_array($videoType, ['youtube', 'vimeo'], true)) {
+            if (!in_array($videoType, ['youtube', 'vimeo', 'upload'], true)) {
                 $videoType = str_contains(strtolower($videoUrl), 'vimeo.com') ? 'vimeo' : 'youtube';
             }
 
             $allowed = self::teacherAllowedMap($pdo, $tid);
-            if ($classId <= 0 || $subjectId <= 0 || $title === '' || $videoUrl === '') {
-                api_err('Class, Subject, শিরোনাম ও ভিডিও লিংক আবশ্যক।', 422, 'VALIDATION_ERROR');
+            if ($classId <= 0 || $subjectId <= 0 || $title === '') {
+                api_err('Class, Subject ও শিরোনাম আবশ্যক।', 422, 'VALIDATION_ERROR');
             }
             if (!isset($allowed[$classId][$subjectId])) {
                 api_err('এই Class/Subject আপনাকে অ্যাসাইন করা হয়নি।', 403, 'NOT_ASSIGNED');
             }
-            $parsed = parse_url($videoUrl);
-            $scheme = strtolower((string) ($parsed['scheme'] ?? ''));
-            if (!in_array($scheme, ['https', 'http'], true)) {
-                api_err('সঠিক YouTube বা Vimeo লিংক দিন।', 422, 'INVALID_VIDEO_URL');
+
+            $old = null;
+            if ($action === 'update' && $rcEditId > 0) {
+                $oldSt = $pdo->prepare('SELECT video_type, video_url FROM elearning_recorded_classes WHERE id = ? AND teacher_id = ? LIMIT 1');
+                $oldSt->execute([$rcEditId, $tid]);
+                $old = $oldSt->fetch(PDO::FETCH_ASSOC) ?: null;
+            }
+
+            if ($videoType === 'upload') {
+                $cleanRel = ltrim(str_replace('\\', '/', $videoUrl), '/');
+                if ($cleanRel === '' && $old && ($old['video_type'] ?? '') === 'upload') {
+                    $cleanRel = (string) ($old['video_url'] ?? '');
+                }
+                if (rc_resolve_local_abs(__DIR__ . '/../../..', $cleanRel) === null) {
+                    api_err('আপলোডকৃত ভিডিও ফাইল পাওয়া যায়নি। অনুগ্রহ করে আবার আপলোড করুন।', 422, 'INVALID_VIDEO_UPLOAD');
+                }
+                if (rc_video_claimed_by_other($pdo, $cleanRel, $rcEditId)) {
+                    api_err('এই ভিডিও ফাইলটি ইতিমধ্যে অন্য ক্লাসে যুক্ত আছে।', 403, 'VIDEO_ALREADY_CLAIMED');
+                }
+                $videoUrl = $cleanRel;
+            } else {
+                if ($videoUrl === '' || rc_embed_url($videoUrl, $videoType) === '') {
+                    api_err('সঠিক YouTube বা Vimeo লিংক দিন।', 422, 'INVALID_VIDEO_URL');
+                }
             }
 
             if ($action === 'update' && $rcEditId > 0) {
                 $pdo->prepare(
                     'UPDATE elearning_recorded_classes SET class_id = ?, section_id = ?, subject_id = ?, title = ?, description = ?, video_type = ?, video_url = ? WHERE id = ? AND teacher_id = ?'
                 )->execute([$classId, $sectionId, $subjectId, $title, $desc !== '' ? $desc : null, $videoType, mb_substr($videoUrl, 0, 500), $rcEditId, $tid]);
+                if ($old && ($old['video_type'] ?? '') === 'upload' && (string) ($old['video_url'] ?? '') !== $videoUrl) {
+                    rc_delete_local_video_if_unreferenced($pdo, __DIR__ . '/../../..', (string) $old['video_url']);
+                }
                 api_ok(['id' => $rcEditId], 'রেকর্ডেড ক্লাস আপডেট হয়েছে');
             }
 
@@ -1997,7 +2015,8 @@ class TeacherController
                 'id' => (int) $pdo->lastInsertId(),
                 'title' => $title,
                 'video_type' => $videoType,
-                'video_url' => $videoUrl,
+                'video_url' => $videoType === 'upload' ? (api_abs_url($videoUrl) ?? '') : $videoUrl,
+                'video_path' => $videoUrl,
                 'status' => 'Active',
             ], 'রেকর্ডেড ক্লাস যুক্ত হয়েছে', 201);
         }
@@ -2015,6 +2034,8 @@ class TeacherController
             );
             $st->execute([$tid]);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $vType = (string) ($r['video_type'] ?? 'youtube');
+                $rawUrl = (string) ($r['video_url'] ?? '');
                 $items[] = [
                     'id' => (int) $r['id'],
                     'class_id' => (int) ($r['class_id'] ?? 0),
@@ -2025,8 +2046,9 @@ class TeacherController
                     'class_name' => (string) ($r['class_name'] ?? ''),
                     'section_name' => (string) ($r['section_name'] ?? 'All'),
                     'subject_name' => (string) ($r['subject_name'] ?? ''),
-                    'video_type' => (string) ($r['video_type'] ?? 'youtube'),
-                    'video_url' => (string) ($r['video_url'] ?? ''),
+                    'video_type' => $vType,
+                    'video_url' => $vType === 'upload' ? (api_abs_url($rawUrl) ?? '') : $rawUrl,
+                    'video_path' => $rawUrl,
                     'status' => (string) ($r['status'] ?? 'Active'),
                     'created_at' => (string) ($r['created_at'] ?? ''),
                 ];
