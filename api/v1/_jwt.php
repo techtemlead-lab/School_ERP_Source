@@ -446,3 +446,31 @@ function api_admin_enabled_pages(PDO $pdo, array $auth): array
     }
     return $pages;
 }
+
+function api_admin_page_actions_map(PDO $pdo, array $auth): array
+{
+    $isSuper = !empty($auth['admin']['is_super_admin']);
+    if ($isSuper) {
+        return ['*' => ['add' => true, 'edit' => true, 'delete' => true]];
+    }
+    $actions = [];
+    try {
+        require_once __DIR__ . '/../../config/permissions.php';
+        $loaded = perm_load($pdo);
+        if (!empty($loaded['unrestricted'])) {
+            return ['*' => ['add' => true, 'edit' => true, 'delete' => true]];
+        }
+        $rows = $loaded['actions'] ?? [];
+        if (is_array($rows)) {
+            foreach ($rows as $pk => $act) {
+                $actions[(string) $pk] = [
+                    'add' => !empty($act['add']),
+                    'edit' => !empty($act['edit']),
+                    'delete' => !empty($act['delete']),
+                ];
+            }
+        }
+    } catch (Throwable $e) {
+    }
+    return $actions;
+}
