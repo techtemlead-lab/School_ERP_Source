@@ -983,8 +983,8 @@ class StudentController
         $stu = $auth['student'];
         $items = [];
         try {
-            require_once __DIR__ . '/../../../config/branch_scope.php';
-            branch_ensure_column($pdo, 'elearning_recorded_classes');
+            require_once __DIR__ . '/../../../config/recorded_class_helpers.php';
+            rc_ensure_schema($pdo);
             $w = ["r.status = 'Active'", 'r.class_id = ?', '(r.section_id IS NULL OR r.section_id = ?)'];
             $p = [(int) $stu['class_id'], (int) $stu['section_id']];
             if (!empty($stu['branch_id'])) {
@@ -1001,6 +1001,8 @@ class StudentController
             );
             $st->execute($p);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $vType = (string) ($r['video_type'] ?? 'youtube');
+                $rawUrl = (string) ($r['video_url'] ?? '');
                 $items[] = [
                     'id' => (int) $r['id'],
                     'title' => (string) $r['title'],
@@ -1008,8 +1010,8 @@ class StudentController
                     'class_name' => (string) ($r['class_name'] ?? ''),
                     'section_name' => (string) ($r['section_name'] ?? ''),
                     'subject_name' => (string) ($r['subject_name'] ?? ''),
-                    'video_type' => (string) ($r['video_type'] ?? 'youtube'),
-                    'video_url' => (string) ($r['video_url'] ?? ''),
+                    'video_type' => $vType,
+                    'video_url' => $vType === 'upload' ? (api_abs_url($rawUrl) ?? '') : $rawUrl,
                     'created_at' => (string) ($r['created_at'] ?? ''),
                 ];
             }

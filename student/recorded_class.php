@@ -2,47 +2,19 @@
 // student/recorded_class.php - My Recorded Class
 // $student, $pdo — index.php থেকে available
 
+require_once __DIR__ . '/../config/recorded_class_helpers.php';
+
 if (!function_exists('src_e')) {
     function src_e($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 }
 if (!function_exists('src_to_embed_url')) {
     function src_to_embed_url(string $url, string $type): string
     {
-        $url = trim($url);
-        if ($type === 'youtube') {
-            if (preg_match('~youtu\.be/([A-Za-z0-9_-]+)~', $url, $m)
-                || preg_match('~[?&]v=([A-Za-z0-9_-]+)~', $url, $m)
-                || preg_match('~youtube\.com/embed/([A-Za-z0-9_-]+)~', $url, $m)) {
-                return 'https://www.youtube.com/embed/' . $m[1];
-            }
-            return '';
-        }
-        if ($type === 'vimeo') {
-            if (preg_match('~vimeo\.com/(?:video/)?(\d+)~', $url, $m)) {
-                return 'https://player.vimeo.com/video/' . $m[1];
-            }
-            return '';
-        }
-        return '';
+        return rc_embed_url($url, $type);
     }
 }
 
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS elearning_recorded_classes (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        class_id INT NOT NULL,
-        section_id INT NULL,
-        subject_id INT NULL,
-        teacher_id INT NULL,
-        title VARCHAR(200) NOT NULL,
-        description TEXT NULL,
-        video_type ENUM('youtube','vimeo') NOT NULL DEFAULT 'youtube',
-        video_url VARCHAR(500) NOT NULL,
-        status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
+rc_ensure_schema($pdo);
 
 $src_watch_id = (int) ($_GET['watch'] ?? 0);
 require_once __DIR__ . '/../config/branch_scope.php';
@@ -75,6 +47,11 @@ if ($src_watch_id) {
             <strong><?php echo src_e($src_watch['title']); ?></strong>
             <a href="index.php?page=recorded_class" class="btn btn-sm btn-secondary">লিস্টে ফিরুন</a>
         </div>
+        <?php if (($src_watch['video_type'] ?? '') === 'upload' && rc_is_local_upload_path((string) ($src_watch['video_url'] ?? ''))): ?>
+        <div class="ratio ratio-16x9 bg-dark">
+            <video controls playsinline preload="metadata" class="w-100 h-100" src="../<?php echo src_e($src_watch['video_url']); ?>"></video>
+        </div>
+        <?php else: ?>
         <?php $embedUrl = src_to_embed_url($src_watch['video_url'], $src_watch['video_type']); ?>
         <?php if ($embedUrl !== ''): ?>
         <div class="ratio ratio-16x9">
@@ -85,6 +62,7 @@ if ($src_watch_id) {
         </div>
         <?php else: ?>
             <div class="alert alert-warning m-3 mb-0">অবৈধ ভিডিও লিংক।</div>
+        <?php endif; ?>
         <?php endif; ?>
         <?php if ($src_watch['description']): ?>
             <div class="p-3 small"><?php echo nl2br(src_e($src_watch['description'])); ?></div>
