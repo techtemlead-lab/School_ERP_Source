@@ -485,11 +485,12 @@ class StudentController
             }
             $st = $pdo->prepare(
                 "SELECT r.id, r.routine_days, r.start_time, r.end_time, r.has_break,
-                        sub.subject_name, sub.religion AS subject_religion, e.name AS teacher_name
+                        sub.subject_name, sub.religion AS subject_religion,
+                        e.name AS teacher_name, e.photo_path AS teacher_photo_path
                  FROM routines r
                  LEFT JOIN academic_subjects sub ON sub.id = r.subject_id
                  LEFT JOIN employees e ON e.id = r.teacher_id
-                 WHERE " . implode(' AND ', $w) . ' ORDER BY r.start_time ASC'
+                 WHERE " . implode(' AND ', $w) . ' ORDER BY r.start_time ASC, r.id ASC'
             );
             $st->execute($p);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
@@ -501,9 +502,13 @@ class StudentController
                         $grouped[$d][] = [
                             'id' => (int) $r['id'],
                             'subject_name' => (string) ($r['subject_name'] ?? ''),
+                            'subject_religion' => (string) ($r['subject_religion'] ?? ''),
                             'teacher_name' => (string) ($r['teacher_name'] ?? ''),
+                            'teacher_photo_url' => api_photo_url($r['teacher_photo_path'] ?? null),
                             'start_time' => $r['start_time'] ? date('h:i A', strtotime((string) $r['start_time'])) : '',
                             'end_time' => $r['end_time'] ? date('h:i A', strtotime((string) $r['end_time'])) : '',
+                            'start_time_24' => $r['start_time'] ? substr((string) $r['start_time'], 0, 5) : '',
+                            'end_time_24' => $r['end_time'] ? substr((string) $r['end_time'], 0, 5) : '',
                             'has_break' => !empty($r['has_break']),
                         ];
                     }
@@ -555,11 +560,11 @@ class StudentController
 
             if ($selTerm > 0 && $selPart > 0) {
                 $eSt = $pdo->prepare(
-                    "SELECT er.*, sub.subject_name
+                    "SELECT er.*, sub.subject_name, sub.subject_code
                      FROM exam_routines er
                      LEFT JOIN academic_subjects sub ON sub.id = er.subject_id
                      WHERE er.class_id = ? AND er.section_id = ? AND er.term_id = ? AND er.part_id = ? AND er.status = 'Active'
-                     ORDER BY er.exam_date ASC, er.start_time ASC"
+                     ORDER BY er.exam_date IS NULL, er.exam_date ASC, er.start_time ASC, sub.sort_order ASC"
                 );
                 $eSt->execute([(int) $stu['class_id'], (int) $stu['section_id'], $selTerm, $selPart]);
                 $raw = $eSt->fetchAll(PDO::FETCH_ASSOC);
@@ -569,14 +574,16 @@ class StudentController
                     if (!sr_applicable($relMap[(int) $er['subject_id']] ?? '', $stu['religion'] ?? '')) {
                         continue;
                     }
+                    $dRaw = trim((string) ($er['exam_date'] ?? ''));
                     $rows[] = [
                         'id' => (int) $er['id'],
                         'subject_name' => (string) ($er['subject_name'] ?? ''),
-                        'exam_date' => (string) ($er['exam_date'] ?? ''),
-                        'day' => !empty($er['exam_date']) ? date('l', strtotime((string) $er['exam_date'])) : '',
+                        'subject_code' => (string) ($er['subject_code'] ?? ''),
+                        'exam_date' => $dRaw,
+                        'exam_date_formatted' => $dRaw !== '' ? date('d M Y', strtotime($dRaw)) : '',
+                        'day' => $dRaw !== '' ? date('l', strtotime($dRaw)) : '',
                         'start_time' => !empty($er['start_time']) ? date('h:i A', strtotime((string) $er['start_time'])) : '',
                         'end_time' => !empty($er['end_time']) ? date('h:i A', strtotime((string) $er['end_time'])) : '',
-                        'room_no' => (string) ($er['room_no'] ?? ''),
                     ];
                 }
             }
@@ -1272,6 +1279,31 @@ class StudentController
                 if (!empty($pm['last_rc'])) {
                     $receiptByMonth[(int) $pm['month']] = (string) $pm['last_rc'];
                 }
+            }
+
+            $admDue = round((float) ($ds['admission_due'] ?? 0), 2);
+            if ($admDue > 0) {
+                $admPaid = 0.0;
+                try {
+                    $apSt = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM finance_fee_collections WHERE student_id = ? AND session_id = ? AND status = 'Paid' AND (period_type = 'Admission' OR month = 0)");
+                    $apSt->execute([(int) $stu['id'], $sessionId]);
+                    $admPaid = round((float) $apSt->fetchColumn(), 2);
+                } catch (Throwable $eAp) {
+                }
+                $monthsList[] = [
+                    'month' => 0,
+                    'month_name' => 'ভর্তি / সেশন ফি',
+                    'payable' => round($admDue + $admPaid, 2),
+                    'paid' => $admPaid,
+                    'due' => $admDue,
+                    'due_amount' => $admDue,
+                    'online_payable_amount' => 0.0,
+                    'status' => 'Due',
+                    'can_pay_online' => false,
+                    'can_claim_manual' => false,
+                    'pending_trx_id' => null,
+                    'receipt_no' => null,
+                ];
             }
 
             foreach (dr_months() as $m => $mName) {

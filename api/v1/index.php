@@ -226,6 +226,7 @@ switch ($key) {
     case 'POST admin/notices':
         AdminController::notices($pdo);
     case 'GET admin/exams':
+    case 'POST admin/exams':
         AdminController::exams($pdo);
     case 'GET admin/users':
     case 'POST admin/users':
@@ -322,6 +323,7 @@ switch ($key) {
     case 'POST admin/sms':
         AdminCmsSecurityController::sms($pdo);
     case 'GET admin/print-studio':
+    case 'POST admin/print-studio':
         AdminCmsSecurityController::printStudio($pdo);
     case 'GET admin/transfer-certificates':
     case 'POST admin/transfer-certificates':
@@ -342,6 +344,8 @@ switch ($key) {
         CommunicationController::directory($pdo);
     case 'GET comm/threads':
         CommunicationController::listThreads($pdo);
+    case 'GET comm/unread-count':
+        CommunicationController::unreadCount($pdo);
     case 'POST comm/threads':
         CommunicationController::createThread($pdo);
     case 'GET comm/messages':

@@ -18,6 +18,16 @@ function api_send_cors_headers(): void
         $allowed = true;
     } elseif (preg_match('#^https?://(localhost|127\.0\.0\.1)(:\d+)?$#i', $origin)) {
         $allowed = true;
+    } elseif (
+        $origin === 'null'
+        && (
+            strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'OPTIONS'
+            || isset($_SERVER['HTTP_X_ERP_APP_CODE'])
+            || isset($_SERVER['HTTP_X_ERP_TOKEN'])
+            || isset($_SERVER['HTTP_AUTHORIZATION'])
+        )
+    ) {
+        $allowed = true;
     }
     if (!$allowed) {
         return;
@@ -100,6 +110,31 @@ function api_abs_url(?string $relPath): ?string
         return $p;
     }
     $clean = ltrim(str_replace('\\', '/', $p), '/');
+    return api_base_url() . '/' . $clean;
+}
+
+function api_photo_url(?string $relPath): ?string
+{
+    $p = trim((string) ($relPath ?? ''));
+    if ($p === '') {
+        return null;
+    }
+    if (preg_match('#^https?://#i', $p)) {
+        if (str_ends_with(strtolower((string) parse_url($p, PHP_URL_PATH)), 'demo-avatar.svg')) {
+            return null;
+        }
+        return $p;
+    }
+    $clean = str_replace('\\', '/', $p);
+    $clean = preg_replace('#^(?:\.\.?/)+#', '', $clean) ?? $clean;
+    $clean = ltrim($clean, '/');
+    if ($clean === '' || str_ends_with(strtolower($clean), 'demo-avatar.svg')) {
+        return null;
+    }
+    $diskPath = dirname(__DIR__, 2) . '/' . $clean;
+    if (!is_file($diskPath)) {
+        return null;
+    }
     return api_base_url() . '/' . $clean;
 }
 

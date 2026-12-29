@@ -54,7 +54,7 @@ class AuthController
             'section_name' => $lookup('academic_sections', 'section_name', $s['section_id'] ?? 0),
             'shift_name' => $lookup('academic_shifts', 'shift_name', $s['shift_id'] ?? 0),
             'session_name' => $lookup('academic_sessions', 'session_name', $s['session_id'] ?? 0),
-            'photo_url' => !empty($s['photo_path']) ? api_abs_url((string) $s['photo_path']) : null,
+            'photo_url' => !empty($s['photo_path']) ? api_photo_url((string) $s['photo_path']) : null,
             'guardian_phone' => (string) ($s['guardian_phone'] ?? ''),
         ];
     }
@@ -107,7 +107,7 @@ class AuthController
             'mobile' => (string) ($t['mobile'] ?? ''),
             'email' => (string) ($t['email'] ?? ''),
             'joining_date' => api_str_or_null($t['joining_date'] ?? null),
-            'photo_url' => !empty($t['photo_path']) ? api_abs_url((string) $t['photo_path']) : null,
+            'photo_url' => !empty($t['photo_path']) ? api_photo_url((string) $t['photo_path']) : null,
             'must_change_password' => !erp_is_demo() && !empty($t['must_change_password']),
         ];
     }
@@ -754,41 +754,69 @@ class AuthController
         } catch (Throwable $e) {
         }
 
-        // 2) Recent communication messages visible to this portal
+        // 2) Recent unread communication messages visible to this portal
         try {
             if ($portal === 'admin') {
-                $mSt = $pdo->query(
+                $aid = (int) ($auth['admin']['id'] ?? 0);
+                $isSuper = !empty($auth['admin']['is_super_admin']) || $aid === 0;
+                $scopeSql = $isSuper
+                    ? ''
+                    : " AND (t.channel_type IN ('student_support', 'broadcast')
+                             OR (t.channel_type = 'staff_internal' AND (t.admin_user_id IS NULL OR t.admin_user_id = ?))
+                             OR (t.channel_type = 'group_room' AND EXISTS (SELECT 1 FROM comm_group_members gm WHERE gm.thread_id = t.id AND gm.member_portal = 'admin' AND gm.member_id = ?)))";
+                $mSt = $pdo->prepare(
                     "SELECT m.id, m.thread_id, m.sender_name, m.sender_role_title, m.body, m.message_type, m.created_at, t.subject
                      FROM comm_messages m
                      JOIN comm_threads t ON t.id = m.thread_id
+                     LEFT JOIN comm_thread_reads ctr ON ctr.thread_id = t.id AND ctr.actor_portal = 'admin' AND ctr.actor_id = ?
                      WHERE m.sender_portal <> 'admin'
+                       AND m.id > COALESCE(ctr.last_read_message_id, 0)
+                       AND (m.expires_at IS NULL OR m.expires_at > NOW() OR m.is_pinned = 1)
+                       {$scopeSql}
                      ORDER BY m.id DESC LIMIT 6"
                 );
-                $mRows = $mSt ? $mSt->fetchAll(PDO::FETCH_ASSOC) : [];
+                $mSt->execute($isSuper ? [$aid] : [$aid, $aid, $aid]);
+                $mRows = $mSt->fetchAll(PDO::FETCH_ASSOC);
             } elseif ($portal === 'teacher') {
                 $tid = (int) ($auth['teacher']['id'] ?? 0);
                 $mSt = $pdo->prepare(
                     "SELECT m.id, m.thread_id, m.sender_name, m.sender_role_title, m.body, m.message_type, m.created_at, t.subject
                      FROM comm_messages m
                      JOIN comm_threads t ON t.id = m.thread_id
+                     LEFT JOIN comm_thread_reads ctr ON ctr.thread_id = t.id AND ctr.actor_portal = 'teacher' AND ctr.actor_id = ?
                      WHERE m.sender_portal <> 'teacher'
-                       AND (t.channel_type = 'staff_internal' AND t.teacher_id = ?
-                            OR EXISTS (SELECT 1 FROM comm_dedicated_teachers dt WHERE dt.thread_id = t.id AND dt.employee_id = ?)
+                       AND m.id > COALESCE(ctr.last_read_message_id, 0)
+                       AND (m.expires_at IS NULL OR m.expires_at > NOW() OR m.is_pinned = 1)
+                       AND ((t.channel_type = 'staff_internal' AND (t.teacher_id = ? OR t.teacher_id IS NULL))
+                            OR (t.channel_type = 'group_room' AND EXISTS (SELECT 1 FROM comm_group_members gm WHERE gm.thread_id = t.id AND gm.member_portal = 'teacher' AND gm.member_id = ?))
+                            OR (t.channel_type = 'broadcast' AND COALESCE(NULLIF(t.broadcast_audience, ''), 'all') IN ('all', 'teachers'))
+                            OR EXISTS (SELECT 1 FROM comm_dedicated_teachers dt WHERE (dt.thread_id = t.id OR dt.thread_id IS NULL) AND dt.employee_id = ?)
                             OR EXISTS (SELECT 1 FROM comm_class_teachers ct WHERE ct.class_id = t.class_id AND ct.employee_id = ?))
                      ORDER BY m.id DESC LIMIT 6"
                 );
-                $mSt->execute([$tid, $tid, $tid]);
+                $mSt->execute([$tid, $tid, $tid, $tid, $tid]);
                 $mRows = $mSt->fetchAll(PDO::FETCH_ASSOC);
             } else {
                 $sid = (int) ($auth['student']['id'] ?? 0);
+                $siblings = array_values(array_filter(array_map('intval', (array) ($auth['siblings'] ?? [$sid])), static fn (int $v): bool => $v > 0));
+                if (!$siblings) {
+                    $siblings = [$sid];
+                }
+                $ph = implode(',', array_fill(0, count($siblings), '?'));
                 $mSt = $pdo->prepare(
                     "SELECT m.id, m.thread_id, m.sender_name, m.sender_role_title, m.body, m.message_type, m.created_at, t.subject
                      FROM comm_messages m
                      JOIN comm_threads t ON t.id = m.thread_id
-                     WHERE m.sender_portal <> 'student' AND t.student_id = ?
+                     LEFT JOIN comm_thread_reads ctr ON ctr.thread_id = t.id AND ctr.actor_portal = 'student' AND ctr.actor_id = ?
+                     WHERE m.sender_portal <> 'student'
+                       AND m.id > COALESCE(ctr.last_read_message_id, 0)
+                       AND (m.expires_at IS NULL OR m.expires_at > NOW() OR m.is_pinned = 1)
+                       AND ((t.channel_type = 'student_support' AND t.student_id IN ($ph))
+                            OR (t.channel_type = 'group_room' AND EXISTS (SELECT 1 FROM comm_group_members gm WHERE gm.thread_id = t.id AND gm.member_portal = 'student' AND gm.member_id IN ($ph)))
+                            OR t.channel_type = 'broadcast')
                      ORDER BY m.id DESC LIMIT 6"
                 );
-                $mSt->execute([$sid]);
+                $mSt->execute(array_merge([$sid], $siblings, $siblings));
                 $mRows = $mSt->fetchAll(PDO::FETCH_ASSOC);
             }
             foreach ($mRows as $mr) {
@@ -949,6 +977,7 @@ class AuthController
                 ],
                 'enabled_modules' => $modules,
                 'enabled_pages' => api_admin_enabled_pages($pdo, $auth),
+                'page_actions' => api_admin_page_actions_map($pdo, $auth),
                 'must_change_password' => false,
                 'user' => null,
                 'admin' => $auth['admin'],
