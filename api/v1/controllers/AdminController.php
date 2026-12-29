@@ -337,6 +337,9 @@ class AdminController
         $admin = $auth['admin'];
         $branchId = !empty($admin['branch_id']) ? (int) $admin['branch_id'] : 0;
 
+        require_once __DIR__ . '/../../../config/leave_application_helpers.php';
+        la_ensure_schema($pdo);
+
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $body = api_read_json_body();
             $leaveId = (int) ($body['leave_id'] ?? $body['id'] ?? 0);
@@ -351,8 +354,14 @@ class AdminController
                 api_err('ছুটির আবেদন খুঁজে পাওয়া যায়নি।', 404, 'NOT_FOUND');
             }
             $reviewer = trim((string) ($admin['full_name'] ?? $admin['username'] ?? 'Admin'));
-            $pdo->prepare("UPDATE leave_registers SET approval_status = ?, reviewed_by = ?, reviewed_at = NOW() WHERE id = ?")
-                ->execute([$decision, mb_substr($reviewer, 0, 100), $leaveId]);
+            $adminNote = mb_substr(trim((string) ($body['admin_review_note'] ?? '')), 0, 255);
+            $sanctionPayType = mb_substr(trim((string) ($body['sanction_pay_type'] ?? '')), 0, 60);
+            $pdo->prepare(
+                "UPDATE leave_registers
+                 SET approval_status = ?, reviewed_by = ?, reviewed_at = NOW(),
+                     admin_review_note = ?, sanction_pay_type = COALESCE(NULLIF(?, ''), sanction_pay_type)
+                 WHERE id = ?"
+            )->execute([$decision, mb_substr($reviewer, 0, 100), $adminNote !== '' ? $adminNote : null, $sanctionPayType, $leaveId]);
 
             try {
                 require_once __DIR__ . '/../../../config/fcm_helper.php';
@@ -381,6 +390,7 @@ class AdminController
             }
             $st = $pdo->prepare(
                 "SELECT lr.id, lr.employee_id, lr.from_date, lr.to_date, lr.total_days, lr.reason, lr.approval_status, lr.reviewed_by,
+                        lr.leave_category_box, lr.pay_category_box, lr.reliever_info, lr.leave_address_phone, lr.admin_review_note,
                         COALESCE(e.name, 'Employee') AS employee_name, COALESCE(d.title, e.type, 'Teacher') AS designation
                  FROM leave_registers lr
                  LEFT JOIN employees e ON e.id = lr.employee_id
@@ -402,6 +412,11 @@ class AdminController
                     'reason' => (string) ($r['reason'] ?? ''),
                     'approval_status' => (string) ($r['approval_status'] ?? 'Pending'),
                     'reviewed_by' => (string) ($r['reviewed_by'] ?? ''),
+                    'leave_category_box' => (string) ($r['leave_category_box'] ?? ''),
+                    'pay_category_box' => (string) ($r['pay_category_box'] ?? ''),
+                    'reliever_info' => (string) ($r['reliever_info'] ?? ''),
+                    'leave_address_phone' => (string) ($r['leave_address_phone'] ?? ''),
+                    'admin_review_note' => (string) ($r['admin_review_note'] ?? ''),
                 ];
             }
         } catch (Throwable $e) {

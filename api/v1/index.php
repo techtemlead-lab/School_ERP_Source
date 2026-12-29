@@ -276,6 +276,9 @@ switch ($key) {
         AdminCmsSecurityController::sms($pdo);
     case 'GET admin/print-studio':
         AdminCmsSecurityController::printStudio($pdo);
+    case 'GET admin/transfer-certificates':
+    case 'POST admin/transfer-certificates':
+        AdminCmsSecurityController::transferCertificates($pdo);
     case 'GET admin/website':
     case 'POST admin/website':
         AdminCmsSecurityController::website($pdo);
