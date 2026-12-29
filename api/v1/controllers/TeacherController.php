@@ -228,31 +228,19 @@ class TeacherController
         }
         $auth = api_require_auth($pdo, 'teacher');
         $t = $auth['teacher'];
-        $file = $_FILES['photo'] ?? $_FILES['file'] ?? null;
-        if (!$file || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        $body = api_read_json_body();
+        $upload = api_extract_upload(
+            ['photo', 'file'],
+            $body,
+            3 * 1024 * 1024,
+            ['jpg', 'jpeg', 'png', 'webp'],
+            ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp']
+        );
+        if (!$upload) {
             api_err('আপলোড করার জন্য একটি ছবি নির্বাচন করুন (jpg/png/webp, সর্বোচ্চ 3MB)।', 422, 'MISSING_FILE');
         }
-        if ((int) ($file['size'] ?? 0) > 3 * 1024 * 1024) {
-            api_err('ছবির সাইজ ৩ MB-এর বেশি হতে পারবে না।', 422, 'FILE_TOO_LARGE');
-        }
-        $mimeToExt = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
-        $fi = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = $fi ? (string) finfo_file($fi, (string) $file['tmp_name']) : '';
-        if ($fi) {
-            finfo_close($fi);
-        }
-        if (!isset($mimeToExt[$mime])) {
-            api_err('শুধুমাত্র JPG, PNG অথবা WEBP ছবি অনুমোদিত।', 422, 'INVALID_FILE_TYPE');
-        }
-        $dir = tenant_upload_abs(__DIR__ . '/../../..', 'employees');
-        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
-            api_err('আপলোড ফোল্ডার তৈরি করা যায়নি।', 500, 'UPLOAD_DIR_ERROR');
-        }
-        $fname = bin2hex(random_bytes(16)) . '.' . $mimeToExt[$mime];
-        if (!move_uploaded_file((string) $file['tmp_name'], $dir . $fname)) {
-            api_err('ছবি সংরক্ষণ করা যায়নি।', 500, 'UPLOAD_MOVE_ERROR');
-        }
-        $relPath = tenant_upload_rel('employees') . '/' . $fname;
+        $saved = api_save_extracted_upload($upload, tenant_upload_abs(__DIR__ . '/../../..', 'employees'), tenant_upload_rel('employees'));
+        $relPath = $saved['rel_path'];
         $pdo->prepare('UPDATE employees SET photo_path = ? WHERE id = ?')->execute([$relPath, (int) $t['id']]);
         api_ok(['photo_path' => $relPath, 'photo_url' => api_abs_url($relPath)], 'প্রোফাইল ছবি সফলভাবে আপডেট হয়েছে');
     }
@@ -777,21 +765,15 @@ class TeacherController
             }
 
             $attPath = null;
-            $file = $_FILES['attachment'] ?? null;
-            if ($file && ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
-                if (($file['size'] ?? 0) <= 10 * 1024 * 1024) {
-                    $ext = strtolower(pathinfo((string) $file['name'], PATHINFO_EXTENSION));
-                    if (in_array($ext, ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'webp'], true)) {
-                        $dir = tenant_upload_abs(__DIR__ . '/../../..', 'homework');
-                        if (!is_dir($dir)) {
-                            @mkdir($dir, 0755, true);
-                        }
-                        $fname = bin2hex(random_bytes(16)) . '.' . $ext;
-                        if (move_uploaded_file((string) $file['tmp_name'], $dir . $fname)) {
-                            $attPath = tenant_upload_rel('homework') . '/' . $fname;
-                        }
-                    }
-                }
+            $upload = api_extract_upload(
+                ['attachment'],
+                $body,
+                10 * 1024 * 1024,
+                ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png', 'webp', 'zip']
+            );
+            if ($upload) {
+                $saved = api_save_extracted_upload($upload, tenant_upload_abs(__DIR__ . '/../../..', 'homework'), tenant_upload_rel('homework'));
+                $attPath = $saved['rel_path'];
             }
 
             if ($action === 'update' && $hwEditId > 0) {
@@ -814,6 +796,13 @@ class TeacherController
         // Optional submissions listing for a specific homework_id
         $hwSubFor = (int) ($_GET['homework_id'] ?? 0);
         if ($hwSubFor > 0) {
+            $allowed = self::teacherAllowedMap($pdo, $tid);
+            $chkHw = $pdo->prepare('SELECT id, teacher_id, class_id, subject_id FROM elearning_homework WHERE id = ? LIMIT 1');
+            $chkHw->execute([$hwSubFor]);
+            $hwRow = $chkHw->fetch(PDO::FETCH_ASSOC);
+            if (!$hwRow || ((int) ($hwRow['teacher_id'] ?? 0) !== $tid && !isset($allowed[(int) $hwRow['class_id']][(int) $hwRow['subject_id']]))) {
+                api_err('এই হোমওয়ার্কের সাবমিশন দেখার অনুমতি নেই।', 403, 'FORBIDDEN');
+            }
             $subItems = [];
             try {
                 $sSt = $pdo->prepare(
@@ -1612,6 +1601,39 @@ class TeacherController
                 $filePath = $upRes['file_path'];
                 $fileName = $upRes['file_name'];
                 $fileExt = $upRes['file_ext'];
+            } else {
+                $allowedExts = array_keys(tq_allowed_types());
+                $upload = api_extract_upload(['question_file'], $body, 10 * 1024 * 1024, $allowedExts);
+                if ($upload) {
+                    $ext = (string) $upload['ext'];
+                    $bytes = (string) ($upload['bytes'] ?? '');
+                    if (function_exists('finfo_open')) {
+                        $fi = finfo_open(FILEINFO_MIME_TYPE);
+                        $mime = $fi ? (string) finfo_buffer($fi, $bytes) : '';
+                        if ($fi) {
+                            finfo_close($fi);
+                        }
+                        $mimeMap = [
+                            'pdf' => ['application/pdf'],
+                            'jpg' => ['image/jpeg'],
+                            'jpeg' => ['image/jpeg'],
+                            'png' => ['image/png'],
+                            'doc' => ['application/msword', 'application/octet-stream', 'application/CDFV2'],
+                            'docx' => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/zip', 'application/octet-stream'],
+                        ];
+                        if (!isset($mimeMap[$ext]) || !in_array($mime, $mimeMap[$ext], true)) {
+                            api_err('ফাইলের ধরন ও কনটেন্ট মিলছে না। শুধু PDF, Word (doc/docx) বা JPG/PNG দিন।', 422, 'INVALID_FILE_TYPE');
+                        }
+                    }
+                    $storageDir = tq_storage_dir(__DIR__ . '/../../..');
+                    $fname = 'q_' . bin2hex(random_bytes(16)) . '.' . $ext;
+                    if (file_put_contents($storageDir . $fname, $bytes, LOCK_EX) === false) {
+                        api_err('প্রশ্নপত্র ফাইল সেভ করা যায়নি।', 500, 'UPLOAD_WRITE_ERROR');
+                    }
+                    $filePath = $fname;
+                    $fileName = mb_substr((string) ($upload['name'] ?? $fname), 0, 200);
+                    $fileExt = $ext;
+                }
             }
 
             if ($action === 'update' && $qEditId > 0) {

@@ -345,41 +345,19 @@ class StudentController
             api_err('পাবলিক ডেমোতে প্রোফাইল ছবি পরিবর্তন বন্ধ রাখা হয়েছে।', 403, 'DEMO_READ_ONLY');
         }
         $stu = $auth['student'];
-        $field = null;
-        foreach (['photo', 'file', 'avatar'] as $cand) {
-            if (isset($_FILES[$cand]) && ($_FILES[$cand]['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
-                $field = $cand;
-                break;
-            }
-        }
-        if ($field === null) {
+        $body = api_read_json_body();
+        $upload = api_extract_upload(
+            ['photo', 'file', 'avatar'],
+            $body,
+            3 * 1024 * 1024,
+            ['jpg', 'jpeg', 'png', 'webp'],
+            ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp']
+        );
+        if (!$upload) {
             api_err('আপলোড করার জন্য একটি ছবি (jpg/png/webp, সর্বোচ্চ 3MB) নির্বাচন করুন।', 422, 'MISSING_FILE');
         }
-        $file = $_FILES[$field];
-        if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
-            api_err('ছবি আপলোডে সমস্যা হয়েছে।', 400, 'UPLOAD_FAILED');
-        }
-        if ((int) ($file['size'] ?? 0) > 3 * 1024 * 1024) {
-            api_err('ছবির সাইজ ৩ MB-এর বেশি হতে পারবে না।', 422, 'FILE_TOO_LARGE');
-        }
-        $mimeToExt = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
-        $fi = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = $fi ? (string) finfo_file($fi, (string) $file['tmp_name']) : '';
-        if ($fi) {
-            finfo_close($fi);
-        }
-        if (!isset($mimeToExt[$mime])) {
-            api_err('শুধুমাত্র JPG, PNG অথবা WEBP ছবি অনুমোদিত।', 422, 'INVALID_FILE_TYPE');
-        }
-        $dir = tenant_upload_abs(__DIR__ . '/../../..', 'students');
-        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
-            api_err('আপলোড ফোল্ডার তৈরি করা যায়নি।', 500, 'UPLOAD_DIR_ERROR');
-        }
-        $fname = bin2hex(random_bytes(16)) . '.' . $mimeToExt[$mime];
-        if (!move_uploaded_file((string) $file['tmp_name'], $dir . $fname)) {
-            api_err('ছবি সংরক্ষণ করা যায়নি।', 500, 'UPLOAD_MOVE_ERROR');
-        }
-        $relPath = tenant_upload_rel('students') . '/' . $fname;
+        $saved = api_save_extracted_upload($upload, tenant_upload_abs(__DIR__ . '/../../..', 'students'), tenant_upload_rel('students'));
+        $relPath = $saved['rel_path'];
         $pdo->prepare('UPDATE students SET photo_path = ? WHERE id = ?')->execute([$relPath, (int) $stu['id']]);
         api_ok([
             'photo_path' => $relPath,
@@ -785,10 +763,12 @@ class StudentController
                 $p[] = (int) $stu['branch_id'];
             }
             $st = $pdo->prepare(
-                "SELECT h.*, sub.subject_name, e.name AS teacher_name,
+                "SELECT h.*, c.class_name, sec.section_name, sub.subject_name, e.name AS teacher_name,
                         s.id AS submission_id, s.submission_text, s.attachment_path AS submission_attachment,
                         s.status AS submission_status, s.marks, s.feedback, s.submitted_at
                  FROM elearning_homework h
+                 LEFT JOIN academic_classes c ON c.id = h.class_id
+                 LEFT JOIN academic_sections sec ON sec.id = h.section_id
                  LEFT JOIN academic_subjects sub ON sub.id = h.subject_id
                  LEFT JOIN employees e ON e.id = h.teacher_id
                  LEFT JOIN elearning_homework_submissions s ON s.homework_id = h.id AND s.student_id = ?
@@ -801,6 +781,8 @@ class StudentController
                     'id' => (int) $r['id'],
                     'title' => (string) $r['title'],
                     'description' => (string) ($r['description'] ?? ''),
+                    'class_name' => (string) ($r['class_name'] ?? ''),
+                    'section_name' => (string) ($r['section_name'] ?? ''),
                     'subject_name' => (string) ($r['subject_name'] ?? ''),
                     'teacher_name' => (string) ($r['teacher_name'] ?? ''),
                     'deadline' => api_str_or_null($r['deadline'] ?? null),
@@ -827,8 +809,9 @@ class StudentController
         self::requireModule('elearning');
         $auth = api_require_auth($pdo, 'student');
         $stu = $auth['student'];
-        $hwId = (int) ($_POST['homework_id'] ?? api_read_json_body()['homework_id'] ?? 0);
-        $text = trim((string) ($_POST['submission_text'] ?? api_read_json_body()['submission_text'] ?? ''));
+        $body = api_read_json_body();
+        $hwId = (int) ($_POST['homework_id'] ?? $body['homework_id'] ?? 0);
+        $text = trim((string) ($_POST['submission_text'] ?? $body['submission_text'] ?? ''));
 
         $w = ['id = ?', "status = 'Active'", 'class_id = ?', '(section_id IS NULL OR section_id = ?)'];
         $p = [$hwId, (int) $stu['class_id'], (int) $stu['section_id']];
@@ -853,34 +836,20 @@ class StudentController
             api_err('এই হোমওয়ার্কটি ইতিমধ্যে মূল্যায়ন করা হয়েছে।', 403, 'ALREADY_CHECKED');
         }
 
-        $file = $_FILES['attachment'] ?? null;
-        $hasFile = $file && ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
-        if (!$hasFile && $text === '') {
+        $upload = api_extract_upload(
+            ['attachment'],
+            $body,
+            10 * 1024 * 1024,
+            ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png', 'webp', 'zip']
+        );
+        if (!$upload && $text === '') {
             api_err('উত্তর লিখুন অথবা ফাইল সংযুক্ত করুন।', 422, 'EMPTY_SUBMISSION');
         }
 
         $path = $oldSub['attachment_path'] ?? null;
-        if ($hasFile) {
-            if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
-                api_err('ফাইল আপলোডে সমস্যা হয়েছে।', 400, 'UPLOAD_FAILED');
-            }
-            if (($file['size'] ?? 0) > 10 * 1024 * 1024) {
-                api_err('ফাইল সাইজ ১০ MB-এর বেশি হতে পারবে না।', 422, 'FILE_TOO_LARGE');
-            }
-            $ext = strtolower(pathinfo((string) $file['name'], PATHINFO_EXTENSION));
-            $allowed = ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png', 'webp', 'zip'];
-            if (!in_array($ext, $allowed, true)) {
-                api_err('অনুমোদিত ফাইল ফরম্যাট নয়।', 422, 'INVALID_FILE_TYPE');
-            }
-            $dir = tenant_upload_abs(__DIR__ . '/../../..', 'homework_submissions');
-            if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
-                api_err('আপলোড ফোল্ডার তৈরি করা যায়নি।', 500, 'UPLOAD_DIR_ERROR');
-            }
-            $name = bin2hex(random_bytes(16)) . '.' . $ext;
-            if (!move_uploaded_file((string) $file['tmp_name'], $dir . $name)) {
-                api_err('ফাইল সেভ করা যায়নি।', 500, 'UPLOAD_MOVE_ERROR');
-            }
-            $path = tenant_upload_rel('homework_submissions') . '/' . $name;
+        if ($upload) {
+            $saved = api_save_extracted_upload($upload, tenant_upload_abs(__DIR__ . '/../../..', 'homework_submissions'), tenant_upload_rel('homework_submissions'));
+            $path = $saved['rel_path'];
         }
 
         $pdo->prepare(
@@ -920,8 +889,10 @@ class StudentController
             }
             $scope = implode(' AND ', $lpW);
             $st = $pdo->prepare(
-                "SELECT p.*, sub.subject_name, e.name AS teacher_name
+                "SELECT p.*, c.class_name, sec.section_name, sub.subject_name, e.name AS teacher_name
                  FROM elearning_lesson_plans p
+                 LEFT JOIN academic_classes c ON c.id = p.class_id
+                 LEFT JOIN academic_sections sec ON sec.id = p.section_id
                  LEFT JOIN academic_subjects sub ON sub.id = p.subject_id
                  LEFT JOIN employees e ON e.id = p.teacher_id
                  WHERE $scope ORDER BY p.lesson_date DESC, p.id DESC LIMIT 100"
@@ -938,6 +909,8 @@ class StudentController
                     'id' => (int) $r['id'],
                     'subject_id' => !empty($r['subject_id']) ? (int) $r['subject_id'] : null,
                     'title' => (string) $r['title'],
+                    'class_name' => (string) ($r['class_name'] ?? ''),
+                    'section_name' => (string) ($r['section_name'] ?? ''),
                     'subject_name' => (string) ($r['subject_name'] ?? ''),
                     'teacher_name' => (string) ($r['teacher_name'] ?? ''),
                     'chapter' => (string) ($r['chapter'] ?? ''),
@@ -966,8 +939,10 @@ class StudentController
         $items = [];
         try {
             $st = $pdo->prepare(
-                "SELECT lc.*, sub.subject_name, e.name AS teacher_name
+                "SELECT lc.*, c.class_name, sec.section_name, sub.subject_name, e.name AS teacher_name
                  FROM elearning_live_classes lc
+                 LEFT JOIN academic_classes c ON c.id = lc.class_id
+                 LEFT JOIN academic_sections sec ON sec.id = lc.section_id
                  LEFT JOIN academic_subjects sub ON sub.id = lc.subject_id
                  LEFT JOIN employees e ON e.id = lc.teacher_id
                  WHERE lc.class_id = ? AND (lc.section_id IS NULL OR lc.section_id = ?)
@@ -986,6 +961,8 @@ class StudentController
                     'id' => (int) $r['id'],
                     'title' => (string) $r['title'],
                     'description' => (string) ($r['description'] ?? ''),
+                    'class_name' => (string) ($r['class_name'] ?? ''),
+                    'section_name' => (string) ($r['section_name'] ?? ''),
                     'subject_name' => (string) ($r['subject_name'] ?? ''),
                     'teacher_name' => (string) ($r['teacher_name'] ?? ''),
                     'scheduled_at' => (string) $r['scheduled_at'],
@@ -1015,8 +992,10 @@ class StudentController
                 $p[] = (int) $stu['branch_id'];
             }
             $st = $pdo->prepare(
-                "SELECT r.*, sub.subject_name
+                "SELECT r.*, c.class_name, sec.section_name, sub.subject_name
                  FROM elearning_recorded_classes r
+                 LEFT JOIN academic_classes c ON c.id = r.class_id
+                 LEFT JOIN academic_sections sec ON sec.id = r.section_id
                  LEFT JOIN academic_subjects sub ON sub.id = r.subject_id
                  WHERE " . implode(' AND ', $w) . ' ORDER BY r.created_at DESC LIMIT 100'
             );
@@ -1026,6 +1005,8 @@ class StudentController
                     'id' => (int) $r['id'],
                     'title' => (string) $r['title'],
                     'description' => (string) ($r['description'] ?? ''),
+                    'class_name' => (string) ($r['class_name'] ?? ''),
+                    'section_name' => (string) ($r['section_name'] ?? ''),
                     'subject_name' => (string) ($r['subject_name'] ?? ''),
                     'video_type' => (string) ($r['video_type'] ?? 'youtube'),
                     'video_url' => (string) ($r['video_url'] ?? ''),
