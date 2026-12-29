@@ -75,21 +75,8 @@ $me_teacher_id  = $is_teacher_ctx ? (int) ($_SESSION['teacher_id'] ?? 0) : 0;
 // result_assign_subject_teacher.php তে আগে থেকেই ব্যবহৃত হচ্ছে)
 function hw_teacher_class_subjects(PDO $pdo, int $teacher_id): array
 {
-    $stmt = $pdo->prepare(
-        // Routine-এ যে ক্লাস/সাবজেক্টে টিচারকে দেওয়া আছে সেগুলোও ধরা হয় — অর্থাৎ
-        // Result > Assign Subject Teacher পেজে আলাদা করে এসাইন না করলেও, Routine-এ
-        // টিচার সেট করা থাকলেই এখানে সেই ক্লাস/সাবজেক্ট পাওয়া যাবে
-        // (result_marks_entry_subject.php-ও ঠিক এই একই নিয়মে চলে)।
-        "SELECT class_id, subject_id FROM teacher_subject_assignments WHERE employee_id = ?
-         UNION
-         SELECT class_id, subject_id FROM routines WHERE teacher_id = ? AND status = 'Active' AND class_id IS NOT NULL"
-    );
-    $stmt->execute([$teacher_id, $teacher_id]);
-    $map = []; // class_id => [subject_id, subject_id...]
-    foreach ($stmt->fetchAll() as $row) {
-        $map[(int) $row['class_id']][] = (int) $row['subject_id'];
-    }
-    return $map;
+    require_once __DIR__ . '/../config/teacher_assignment_helpers.php';
+    return erp_teacher_allowed_class_subjects_list($pdo, $teacher_id);
 }
 $hw_allowed_map = $is_teacher_ctx ? hw_teacher_class_subjects($pdo, $me_teacher_id) : [];
 $hw_allowed_class_ids = array_keys($hw_allowed_map);
