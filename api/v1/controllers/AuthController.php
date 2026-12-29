@@ -285,7 +285,7 @@ class AuthController
                 'refresh_token' => $tokens['refresh_token'],
                 'expires_in' => $tokens['expires_in'],
                 'portal' => 'student',
-                'must_change_password' => false,
+                'must_change_password' => !erp_is_demo() && !empty($row['must_change_password']),
                 'user' => self::studentSummaryPayload($pdo, $row),
                 'children' => self::childrenList($pdo, $siblings),
             ], 'সফলভাবে লগইন হয়েছে');
@@ -634,15 +634,37 @@ class AuthController
         $portal = $auth['portal'];
         $user = $auth['user'];
 
-        if ($portal === 'teacher' && strlen($newPass) < 12) {
-            api_err('শিক্ষকদের নতুন পাসওয়ার্ড কমপক্ষে ১২ অক্ষরের হতে হবে।', 422, 'PASSWORD_TOO_SHORT');
-        }
-        if ($portal === 'student' && strlen($newPass) < 6) {
-            api_err('নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।', 422, 'PASSWORD_TOO_SHORT');
+        if (strlen($newPass) < 12) {
+            api_err('নতুন পাসওয়ার্ড কমপক্ষে ১২ অক্ষরের হতে হবে।', 422, 'PASSWORD_TOO_SHORT');
         }
         if ($newPass !== $confirm) {
             api_err('নতুন পাসওয়ার্ড ও কনফার্ম পাসওয়ার্ড মেলেনি।', 422, 'PASSWORD_MISMATCH');
         }
+
+        if ($portal === 'admin') {
+            $isSuper = !empty($auth['admin']['is_super_admin']);
+            if ($isSuper) {
+                $st = $pdo->prepare('SELECT id, password FROM admin WHERE username = ? LIMIT 1');
+                $st->execute([(string) ($auth['admin']['username'] ?? '')]);
+                $row = $st->fetch(PDO::FETCH_ASSOC);
+                if (!$row || !password_verify($current, (string) ($row['password'] ?? ''))) {
+                    api_err('বর্তমান পাসওয়ার্ড সঠিক নয়।', 400, 'WRONG_CURRENT_PASSWORD');
+                }
+                $pdo->prepare('UPDATE admin SET password = ? WHERE id = ?')
+                    ->execute([password_hash($newPass, PASSWORD_DEFAULT), (int) $row['id']]);
+            } else {
+                $st = $pdo->prepare('SELECT id, password FROM system_users WHERE id = ? LIMIT 1');
+                $st->execute([(int) ($auth['admin']['id'] ?? 0)]);
+                $row = $st->fetch(PDO::FETCH_ASSOC);
+                if (!$row || !password_verify($current, (string) ($row['password'] ?? ''))) {
+                    api_err('বর্তমান পাসওয়ার্ড সঠিক নয়।', 400, 'WRONG_CURRENT_PASSWORD');
+                }
+                $pdo->prepare('UPDATE system_users SET password = ? WHERE id = ?')
+                    ->execute([password_hash($newPass, PASSWORD_DEFAULT), (int) $row['id']]);
+            }
+            api_ok(['must_change_password' => false], 'পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে');
+        }
+
         if (!password_verify($current, (string) ($user['password'] ?? ''))) {
             api_err('বর্তমান পাসওয়ার্ড সঠিক নয়।', 400, 'WRONG_CURRENT_PASSWORD');
         }
@@ -652,8 +674,13 @@ class AuthController
             $pdo->prepare('UPDATE employees SET password = ?, must_change_password = 0 WHERE id = ?')
                 ->execute([$hashed, (int) $user['id']]);
         } else {
-            $pdo->prepare('UPDATE students SET password = ? WHERE id = ?')
-                ->execute([$hashed, (int) $user['id']]);
+            try {
+                $pdo->prepare('UPDATE students SET password = ?, must_change_password = 0 WHERE id = ?')
+                    ->execute([$hashed, (int) $user['id']]);
+            } catch (Throwable $e) {
+                $pdo->prepare('UPDATE students SET password = ? WHERE id = ?')
+                    ->execute([$hashed, (int) $user['id']]);
+            }
         }
 
         api_ok(['must_change_password' => false], 'পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে');
@@ -891,7 +918,7 @@ class AuthController
                 ],
                 'enabled_modules' => $modules,
                 'enabled_pages' => $pages,
-                'must_change_password' => false,
+                'must_change_password' => !erp_is_demo() && !empty($auth['student']['must_change_password']),
                 'user' => self::studentSummaryPayload($pdo, $auth['student']),
                 'children' => self::childrenList($pdo, $auth['siblings']),
             ]);
@@ -912,10 +939,7 @@ class AuthController
                     'theme_palettes' => $themePalettes,
                 ],
                 'enabled_modules' => $modules,
-                'enabled_pages' => [
-                    'admin_panel' => true,
-                    'communication' => true,
-                ],
+                'enabled_pages' => api_admin_enabled_pages($pdo, $auth),
                 'must_change_password' => false,
                 'user' => null,
                 'admin' => $auth['admin'],

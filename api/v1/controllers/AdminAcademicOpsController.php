@@ -30,8 +30,19 @@ class AdminAcademicOpsController
     public static function studentsSave(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'student', 'current_student_list');
         $branchId = self::branchId($auth);
         $body = api_read_json_body();
+
+        $action = strtolower(trim((string) ($body['action'] ?? 'save')));
+        if ($action === 'delete') {
+            $delId = (int) ($body['id'] ?? 0);
+            if ($delId <= 0) {
+                api_err('সঠিক student id দিন।', 422, 'VALIDATION_ERROR');
+            }
+            $pdo->prepare("UPDATE students SET status = 'Inactive', is_current = 0 WHERE id = ?")->execute([$delId]);
+            api_ok(['id' => $delId], 'শিক্ষার্থী নিষ্ক্রিয় করা হয়েছে');
+        }
 
         $id = (int) ($body['id'] ?? 0);
         $nameEn = mb_substr(trim((string) ($body['name_en'] ?? '')), 0, 150);
@@ -54,8 +65,8 @@ class AdminAcademicOpsController
         $guardianPhone = mb_substr(trim((string) ($body['guardian_phone'] ?? '')), 0, 30);
         $mobile = mb_substr(trim((string) ($body['mobile'] ?? $guardianPhone)), 0, 30);
         $email = mb_substr(trim((string) ($body['email'] ?? '')), 0, 150);
-        $presentAddress = mb_substr(trim((string) ($body['present_address'] ?? '')), 0, 255);
-        $permanentAddress = mb_substr(trim((string) ($body['permanent_address'] ?? '')), 0, 255);
+        $presentAddress = mb_substr(trim((string) ($body['present_address'] ?? $body['address'] ?? '')), 0, 255);
+        $permanentAddress = mb_substr(trim((string) ($body['permanent_address'] ?? $presentAddress)), 0, 255);
         $status = trim((string) ($body['status'] ?? 'Active'));
         if (!in_array($status, ['Active', 'Inactive', 'Pending', 'Transfer'], true)) {
             $status = 'Active';
@@ -135,6 +146,7 @@ class AdminAcademicOpsController
     public static function admissions(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'admission', 'admission_applicants');
         $branchId = self::branchId($auth);
 
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
@@ -190,11 +202,21 @@ class AdminAcademicOpsController
         $q = trim((string) ($_GET['q'] ?? ''));
         $classId = (int) ($_GET['class_id'] ?? 0);
         $sessionId = (int) ($_GET['session_id'] ?? 0);
+        $statusFilter = trim((string) ($_GET['status'] ?? 'Pending'));
         $items = [];
         $summary = ['total_pending' => 0, 'selected' => 0, 'waitlisted' => 0, 'rejected' => 0];
         try {
-            $w = ["s.status = 'Pending'"];
+            $w = ['1=1'];
             $p = [];
+            if ($statusFilter === 'Approved' || $statusFilter === 'Selected') {
+                $w[] = "(s.admission_result = 'Selected' OR (s.status = 'Active' AND s.admission_result IS NOT NULL AND s.admission_result <> ''))";
+            } elseif ($statusFilter === 'Rejected') {
+                $w[] = "(s.admission_result = 'Rejected' OR s.status = 'Inactive')";
+            } elseif ($statusFilter === 'Waitlisted') {
+                $w[] = "s.admission_result = 'Waitlisted'";
+            } elseif ($statusFilter !== 'All') {
+                $w[] = "s.status = 'Pending'";
+            }
             if ($branchId > 0) {
                 $w[] = '(s.branch_id = ? OR s.branch_id IS NULL)';
                 $p[] = $branchId;
@@ -214,7 +236,7 @@ class AdminAcademicOpsController
             }
             $st = $pdo->prepare(
                 "SELECT s.id, s.student_id, s.roll_no, s.name_en, s.name_bn, s.class_id, s.section_id, s.session_id,
-                        s.gender, s.mobile, s.guardian_name, s.guardian_phone, s.status, s.photo_path,
+                        s.gender, s.mobile, s.guardian_name, s.guardian_phone, s.status, s.photo_path, s.created_at,
                         COALESCE(s.test_marks, NULL) AS test_marks,
                         COALESCE(s.admission_result, '') AS admission_result,
                         COALESCE(ac.class_name, '') AS class_name,
@@ -230,7 +252,9 @@ class AdminAcademicOpsController
             $st->execute($p);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $res = (string) ($r['admission_result'] ?? '');
-                $summary['total_pending']++;
+                if (($r['status'] ?? '') === 'Pending') {
+                    $summary['total_pending']++;
+                }
                 if ($res === 'Selected') {
                     $summary['selected']++;
                 } elseif ($res === 'Waitlisted') {
@@ -238,9 +262,11 @@ class AdminAcademicOpsController
                 } elseif ($res === 'Rejected') {
                     $summary['rejected']++;
                 }
+                $createdStr = (string) ($r['created_at'] ?? '');
                 $items[] = [
                     'id' => (int) $r['id'],
                     'student_id' => (string) ($r['student_id'] ?? ''),
+                    'tracking_no' => (string) ($r['student_id'] ?: ('ADM-' . (int) $r['id'])),
                     'roll_no' => (string) ($r['roll_no'] ?? ''),
                     'name_en' => (string) ($r['name_en'] ?? ''),
                     'name_bn' => (string) ($r['name_bn'] ?? ''),
@@ -255,6 +281,8 @@ class AdminAcademicOpsController
                     'test_marks' => $r['test_marks'] !== null ? (float) $r['test_marks'] : null,
                     'admission_result' => $res !== '' ? $res : 'Pending',
                     'status' => (string) ($r['status'] ?? 'Pending'),
+                    'created_at' => $createdStr,
+                    'applied_date' => $createdStr !== '' ? substr($createdStr, 0, 10) : '',
                     'photo_url' => api_abs_url($r['photo_path'] ?? null),
                 ];
             }
@@ -300,8 +328,18 @@ class AdminAcademicOpsController
     public static function employeesSave(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'hr', 'hr_employee_list');
         $branchId = self::branchId($auth);
         $body = api_read_json_body();
+
+        if (strtolower(trim((string) ($body['action'] ?? ''))) === 'delete') {
+            $delId = (int) ($body['id'] ?? 0);
+            if ($delId <= 0) {
+                api_err('সঠিক employee id দিন।', 422, 'VALIDATION_ERROR');
+            }
+            $pdo->prepare("UPDATE employees SET status = 'Inactive' WHERE id = ?")->execute([$delId]);
+            api_ok(['id' => $delId], 'কর্মী নিষ্ক্রিয় করা হয়েছে');
+        }
 
         $id = (int) ($body['id'] ?? 0);
         $name = mb_substr(trim((string) ($body['name'] ?? '')), 0, 150);
@@ -388,6 +426,7 @@ class AdminAcademicOpsController
     public static function attendanceMark(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'attendance', 'attendance_manual');
         $branchId = self::branchId($auth);
 
         try {
@@ -399,13 +438,17 @@ class AdminAcademicOpsController
                     section_id INT NULL,
                     shift_id INT NULL,
                     attendance_date DATE NOT NULL,
-                    status ENUM('Present','Absent') NOT NULL DEFAULT 'Absent',
+                    status ENUM('Present','Absent','Late','Leave') NOT NULL DEFAULT 'Absent',
                     marked_by VARCHAR(100) NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                     UNIQUE KEY uniq_student_date (student_id, attendance_date)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
             );
+            $colType = (string) ($pdo->query("SHOW COLUMNS FROM student_daily_attendance LIKE 'status'")->fetch(PDO::FETCH_ASSOC)['Type'] ?? '');
+            if ($colType !== '' && !str_contains($colType, "'Late'")) {
+                $pdo->exec("ALTER TABLE student_daily_attendance MODIFY COLUMN status ENUM('Present','Absent','Late','Leave') NOT NULL DEFAULT 'Absent'");
+            }
         } catch (Throwable $e) {
         }
 
@@ -458,7 +501,7 @@ class AdminAcademicOpsController
                     }
                     $sid = (int) ($rec['student_id'] ?? 0);
                     $status = (string) ($rec['status'] ?? '');
-                    if (!isset($allowed[$sid]) || !in_array($status, ['Present', 'Absent'], true)) {
+                    if (!isset($allowed[$sid]) || !in_array($status, ['Present', 'Absent', 'Late', 'Leave'], true)) {
                         continue;
                     }
                     $effSec = $sectionId > 0 ? $sectionId : (int) ($allowed[$sid]['section_id'] ?? 0);
@@ -491,6 +534,9 @@ class AdminAcademicOpsController
             $sections = $pdo->query("SELECT id, class_id, shift_id, section_name FROM academic_sections WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
         } catch (Throwable $e) {
         }
+        if ($classId <= 0 && !empty($classes)) {
+            $classId = (int) $classes[0]['id'];
+        }
 
         $students = [];
         if ($classId > 0) {
@@ -510,8 +556,11 @@ class AdminAcademicOpsController
                     $p[] = $branchId;
                 }
                 $st = $pdo->prepare(
-                    "SELECT s.id, s.student_id, s.roll_no, s.name_en, s.name_bn, s.photo_path, s.section_id, s.shift_id
-                     FROM students s WHERE " . implode(' AND ', $w) . '
+                    "SELECT s.id, s.student_id, s.roll_no, s.name_en, s.name_bn, s.photo_path, s.section_id, s.shift_id,
+                            COALESCE(ac.class_name, '') AS class_name
+                     FROM students s
+                     LEFT JOIN academic_classes ac ON ac.id = s.class_id
+                     WHERE " . implode(' AND ', $w) . '
                      ORDER BY CAST(s.roll_no AS UNSIGNED) ASC, s.id ASC'
                 );
                 $st->execute($p);
@@ -535,6 +584,7 @@ class AdminAcademicOpsController
                         'roll_no' => (string) ($r['roll_no'] ?? ''),
                         'name_en' => (string) ($r['name_en'] ?? ''),
                         'name_bn' => (string) ($r['name_bn'] ?? ''),
+                        'class_name' => (string) ($r['class_name'] ?? ''),
                         'photo_url' => api_abs_url($r['photo_path'] ?? null),
                         'status' => $existing[$sid] ?? null,
                     ];
@@ -556,6 +606,7 @@ class AdminAcademicOpsController
     public static function attendanceAbsent(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'attendance', 'attendance_absent_list');
         $branchId = self::branchId($auth);
         $date = trim((string) ($_GET['date'] ?? date('Y-m-d')));
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
@@ -613,6 +664,7 @@ class AdminAcademicOpsController
     public static function employeeAttendance(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'attendance', 'attendance_manual');
         $branchId = self::branchId($auth);
 
         try {
@@ -624,7 +676,7 @@ class AdminAcademicOpsController
                     shift_id INT NULL,
                     check_in_time DATETIME NULL,
                     check_out_time DATETIME NULL,
-                    status ENUM('Present','Absent') NOT NULL DEFAULT 'Present',
+                    status ENUM('Present','Absent','Late','Leave') NOT NULL DEFAULT 'Present',
                     marked_by VARCHAR(100) NULL,
                     source VARCHAR(30) NOT NULL DEFAULT 'device',
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -632,6 +684,10 @@ class AdminAcademicOpsController
                     UNIQUE KEY uniq_employee_date (employee_id, attendance_date)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
             );
+            $colType = (string) ($pdo->query("SHOW COLUMNS FROM employee_daily_attendance LIKE 'status'")->fetch(PDO::FETCH_ASSOC)['Type'] ?? '');
+            if ($colType !== '' && !str_contains($colType, "'Late'")) {
+                $pdo->exec("ALTER TABLE employee_daily_attendance MODIFY COLUMN status ENUM('Present','Absent','Late','Leave') NOT NULL DEFAULT 'Present'");
+            }
         } catch (Throwable $e) {
         }
 
@@ -655,8 +711,8 @@ class AdminAcademicOpsController
                         continue;
                     }
                     $eid = (int) ($rec['employee_id'] ?? 0);
-                    $status = ($rec['status'] ?? '') === 'Present' ? 'Present' : (($rec['status'] ?? '') === 'Absent' ? 'Absent' : '');
-                    if ($eid <= 0 || $status === '') {
+                    $status = (string) ($rec['status'] ?? '');
+                    if ($eid <= 0 || !in_array($status, ['Present', 'Absent', 'Late', 'Leave'], true)) {
                         continue;
                     }
                     $up->execute([$eid, $date, $status, $markedBy]);
@@ -739,6 +795,7 @@ class AdminAcademicOpsController
     public static function resultsViewMarks(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'result', 'result_marks_entry_subject');
         $branchId = self::branchId($auth);
         $classId = (int) ($_GET['class_id'] ?? 0);
         $sectionId = (int) ($_GET['section_id'] ?? 0);
@@ -747,21 +804,44 @@ class AdminAcademicOpsController
 
         $terms = [];
         $classes = [];
+        $bands = [];
         try {
             $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC, id ASC");
             $tSt->execute([$sessionId]);
             $terms = $tSt->fetchAll(PDO::FETCH_ASSOC);
             $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY `rank` ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $gSt = $pdo->prepare('SELECT grade_letter, gpa, mark_from, mark_to FROM exam_grade_points WHERE session_id = ? ORDER BY mark_from DESC');
+            $gSt->execute([$sessionId]);
+            $bands = $gSt->fetchAll(PDO::FETCH_ASSOC);
         } catch (Throwable $e) {
         }
+
+        $calcGrade = static function (float $pct) use ($bands): array {
+            foreach ($bands as $b) {
+                if ($pct >= (float) $b['mark_from'] && $pct <= (float) $b['mark_to'] + 0.99) {
+                    return [(string) $b['grade_letter'], (float) $b['gpa']];
+                }
+            }
+            if ($pct >= 80) return ['A+', 5.0];
+            if ($pct >= 70) return ['A', 4.0];
+            if ($pct >= 60) return ['A-', 3.5];
+            if ($pct >= 50) return ['B', 3.0];
+            if ($pct >= 40) return ['C', 2.0];
+            if ($pct >= 33) return ['D', 1.0];
+            return ['F', 0.0];
+        };
 
         $subjects = [];
         $students = [];
         if ($classId > 0 && $termId > 0) {
             try {
-                $subSt = $pdo->prepare("SELECT id, subject_name FROM academic_subjects WHERE class_id = ? AND status = 'Active' ORDER BY id ASC");
+                $subSt = $pdo->prepare("SELECT id, subject_name, COALESCE(full_marks, 100) AS full_marks FROM academic_subjects WHERE class_id = ? AND status = 'Active' ORDER BY id ASC");
                 $subSt->execute([$classId]);
                 $subjects = $subSt->fetchAll(PDO::FETCH_ASSOC);
+                $fullMap = [];
+                foreach ($subjects as $sb) {
+                    $fullMap[(int) $sb['id']] = max(1.0, (float) ($sb['full_marks'] ?? 100));
+                }
 
                 $sw = ['s.class_id = ?', "s.status = 'Active'"];
                 $sp = [$classId];
@@ -791,13 +871,36 @@ class AdminAcademicOpsController
                 foreach ($stuRows as $sr) {
                     $sid = (int) $sr['id'];
                     $sm = $marksByStu[$sid] ?? [];
+                    $grand = round(array_sum($sm), 2);
+                    $fullSum = 0.0;
+                    $gpaSum = 0.0;
+                    $subCnt = 0;
+                    $anyFail = false;
+                    foreach ($sm as $subId => $ob) {
+                        $fm = $fullMap[(int) $subId] ?? 100.0;
+                        $fullSum += $fm;
+                        $pct = ($ob / $fm) * 100.0;
+                        [$gl, $gp] = $calcGrade($pct);
+                        if ($gl === 'F' || $gp <= 0.0) {
+                            $anyFail = true;
+                        }
+                        $gpaSum += $gp;
+                        $subCnt++;
+                    }
+                    $avgGpa = ($subCnt > 0 && !$anyFail) ? round($gpaSum / $subCnt, 2) : 0.0;
+                    $overallPct = $fullSum > 0 ? ($grand / $fullSum) * 100.0 : 0.0;
+                    [$overallGl] = $anyFail ? ['F', 0.0] : ($subCnt > 0 ? $calcGrade($overallPct) : ['—', 0.0]);
                     $students[] = [
                         'id' => $sid,
                         'student_id' => (string) ($sr['student_id'] ?? ''),
                         'roll_no' => (string) ($sr['roll_no'] ?? ''),
                         'name_en' => (string) ($sr['name_en'] ?? ''),
                         'marks' => $sm,
-                        'grand_total' => round(array_sum($sm), 2),
+                        'grand_total' => $grand,
+                        'total_marks' => $grand,
+                        'gpa' => $subCnt > 0 ? $avgGpa : null,
+                        'grade' => $overallGl,
+                        'passed' => $subCnt > 0 && !$anyFail,
                     ];
                 }
             } catch (Throwable $e) {
@@ -818,17 +921,19 @@ class AdminAcademicOpsController
     public static function resultsReportCard(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'result', 'result_students_report_card');
         $branchId = self::branchId($auth);
-        $studentId = (int) ($_GET['student_id'] ?? 0);
+        $studentRaw = trim((string) ($_GET['student_id'] ?? ''));
         $termId = (int) ($_GET['term_id'] ?? 0);
 
-        if ($studentId <= 0) {
+        if ($studentRaw === '') {
             api_err('student_id আবশ্যক।', 422, 'VALIDATION_ERROR');
         }
+        $studentId = ctype_digit($studentRaw) ? (int) $studentRaw : 0;
 
         try {
-            $sw = ['s.id = ?'];
-            $sp = [$studentId];
+            $sw = ['(s.id = ? OR s.student_id = ?)'];
+            $sp = [$studentId, $studentRaw];
             if ($branchId > 0) {
                 $sw[] = '(s.branch_id = ? OR s.branch_id IS NULL)';
                 $sp[] = $branchId;
@@ -847,6 +952,7 @@ class AdminAcademicOpsController
             if (!$stu) {
                 api_err('শিক্ষার্থী পাওয়া যায়নি।', 404, 'NOT_FOUND');
             }
+            $studentId = (int) $stu['id'];
 
             $sessionId = (int) ($stu['session_id'] ?? 0) ?: self::currentSessionId($pdo);
             $classId = (int) ($stu['class_id'] ?? 0);
@@ -897,19 +1003,24 @@ class AdminAcademicOpsController
                     $attMap = $dPrep['att'][$studentId] ?? [];
                     $res = rc_student_result($defs, $marksMap, $attMap, $bands, rc_excluded_subjects($pdo, $defs, $termId, $studentId));
 
+                    $totOb = round((float) ($res['total_obtained'] ?? 0), 2);
                     $summary = [
                         'gpa' => !empty($res['overall_fail']) ? 0.0 : round((float) ($res['overall_gpa'] ?? 0), 2),
                         'grade' => (string) ($res['overall_gl'] ?? 'F'),
                         'percentage' => round((float) ($res['percentage'] ?? 0), 2),
                         'passed' => empty($res['overall_fail']),
-                        'total_obtained' => round((float) ($res['total_obtained'] ?? 0), 2),
+                        'total_obtained' => $totOb,
+                        'total_marks' => $totOb,
                         'total_full' => round((float) ($res['total_full'] ?? 0), 2),
+                        'merit_position' => null,
                     ];
                     foreach (($res['rows'] ?? []) as $sr) {
+                        $obVal = (float) ($sr['obtained'] ?? $sr['total'] ?? 0);
                         $subjects[] = [
                             'subject_name' => (string) ($sr['subject_name'] ?? $sr['name'] ?? ''),
                             'full_marks' => (float) ($sr['full'] ?? $sr['full_mark'] ?? 0),
-                            'obtained' => (float) ($sr['obtained'] ?? $sr['total'] ?? 0),
+                            'obtained' => $obVal,
+                            'obtained_marks' => $obVal,
                             'gpa' => (float) ($sr['gp'] ?? $sr['gpa'] ?? 0),
                             'grade' => (string) ($sr['gl'] ?? $sr['grade'] ?? ''),
                             'passed' => empty($sr['fail']),
@@ -944,6 +1055,7 @@ class AdminAcademicOpsController
     public static function resultsMeritList(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'result', 'result_students_merit_list');
         $branchId = self::branchId($auth);
         $classId = (int) ($_GET['class_id'] ?? 0);
         $sectionId = (int) ($_GET['section_id'] ?? 0);
@@ -953,6 +1065,31 @@ class AdminAcademicOpsController
         $items = [];
         if ($classId > 0 && $termId > 0) {
             try {
+                $gSt = $pdo->prepare('SELECT grade_letter, gpa, mark_from, mark_to FROM exam_grade_points WHERE session_id = ? ORDER BY mark_from DESC');
+                $gSt->execute([$sessionId]);
+                $bands = $gSt->fetchAll(PDO::FETCH_ASSOC);
+                $calcGrade = static function (float $pct) use ($bands): array {
+                    foreach ($bands as $b) {
+                        if ($pct >= (float) $b['mark_from'] && $pct <= (float) $b['mark_to'] + 0.99) {
+                            return [(string) $b['grade_letter'], (float) $b['gpa']];
+                        }
+                    }
+                    if ($pct >= 80) return ['A+', 5.0];
+                    if ($pct >= 70) return ['A', 4.0];
+                    if ($pct >= 60) return ['A-', 3.5];
+                    if ($pct >= 50) return ['B', 3.0];
+                    if ($pct >= 40) return ['C', 2.0];
+                    if ($pct >= 33) return ['D', 1.0];
+                    return ['F', 0.0];
+                };
+
+                $subSt = $pdo->prepare("SELECT id, COALESCE(full_marks, 100) AS full_marks FROM academic_subjects WHERE class_id = ? AND status = 'Active'");
+                $subSt->execute([$classId]);
+                $fullMap = [];
+                foreach ($subSt->fetchAll(PDO::FETCH_ASSOC) as $sb) {
+                    $fullMap[(int) $sb['id']] = max(1.0, (float) $sb['full_marks']);
+                }
+
                 $sw = ['s.class_id = ?', "s.status = 'Active'"];
                 $sp = [$classId];
                 if ($sectionId > 0) {
@@ -964,32 +1101,73 @@ class AdminAcademicOpsController
                     $sp[] = $branchId;
                 }
                 $st = $pdo->prepare(
-                    "SELECT s.id, s.student_id, s.roll_no, s.name_en, s.name_bn, COALESCE(asec.section_name, '') AS section_name,
-                            COALESCE(SUM(em.marks_obtained), 0) AS total_marks,
-                            COUNT(DISTINCT em.subject_id) AS subject_count
+                    "SELECT s.id, s.student_id, s.roll_no, s.name_en, s.name_bn, COALESCE(asec.section_name, '') AS section_name
                      FROM students s
                      LEFT JOIN academic_sections asec ON asec.id = s.section_id
-                     LEFT JOIN exam_marks em ON em.student_id = s.id AND em.term_id = ?
-                     WHERE " . implode(' AND ', $sw) . '
-                     GROUP BY s.id, s.student_id, s.roll_no, s.name_en, s.name_bn, asec.section_name
-                     HAVING subject_count > 0
-                     ORDER BY total_marks DESC, CAST(s.roll_no AS UNSIGNED) ASC
-                     LIMIT 200'
+                     WHERE " . implode(' AND ', $sw) . ' LIMIT 250'
                 );
-                $st->execute(array_merge([$termId], $sp));
-                $pos = 1;
-                foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-                    $items[] = [
-                        'merit_position' => $pos++,
-                        'id' => (int) $r['id'],
+                $st->execute($sp);
+                $stuRows = $st->fetchAll(PDO::FETCH_ASSOC);
+
+                $mSt = $pdo->prepare('SELECT student_id, subject_id, SUM(marks_obtained) AS total FROM exam_marks WHERE term_id = ? AND class_id = ? GROUP BY student_id, subject_id');
+                $mSt->execute([$termId, $classId]);
+                $marksByStu = [];
+                foreach ($mSt->fetchAll(PDO::FETCH_ASSOC) as $mr) {
+                    $marksByStu[(int) $mr['student_id']][(int) $mr['subject_id']] = (float) $mr['total'];
+                }
+
+                $scored = [];
+                foreach ($stuRows as $r) {
+                    $sid = (int) $r['id'];
+                    $sm = $marksByStu[$sid] ?? [];
+                    if (!$sm) {
+                        continue;
+                    }
+                    $tot = round(array_sum($sm), 2);
+                    $gpaSum = 0.0;
+                    $fullSum = 0.0;
+                    $anyFail = false;
+                    foreach ($sm as $subId => $ob) {
+                        $fm = $fullMap[(int) $subId] ?? 100.0;
+                        $fullSum += $fm;
+                        [$gl, $gp] = $calcGrade(($ob / $fm) * 100.0);
+                        if ($gl === 'F' || $gp <= 0.0) {
+                            $anyFail = true;
+                        }
+                        $gpaSum += $gp;
+                    }
+                    $gpa = $anyFail ? 0.0 : round($gpaSum / count($sm), 2);
+                    [$grade] = $anyFail ? ['F', 0.0] : $calcGrade($fullSum > 0 ? ($tot / $fullSum) * 100.0 : 0.0);
+                    $scored[] = [
+                        'id' => $sid,
                         'student_id' => (string) ($r['student_id'] ?? ''),
                         'roll_no' => (string) ($r['roll_no'] ?? ''),
                         'name_en' => (string) ($r['name_en'] ?? ''),
                         'name_bn' => (string) ($r['name_bn'] ?? ''),
                         'section_name' => (string) $r['section_name'],
-                        'subject_count' => (int) $r['subject_count'],
-                        'total_marks' => round((float) $r['total_marks'], 2),
+                        'subject_count' => count($sm),
+                        'total_marks' => $tot,
+                        'gpa' => $gpa,
+                        'grade' => $grade,
+                        'passed' => !$anyFail,
                     ];
+                }
+                usort($scored, static function (array $a, array $b): int {
+                    if ($a['passed'] !== $b['passed']) {
+                        return $a['passed'] ? -1 : 1;
+                    }
+                    if ($a['gpa'] !== $b['gpa']) {
+                        return $b['gpa'] <=> $a['gpa'];
+                    }
+                    if ($a['total_marks'] !== $b['total_marks']) {
+                        return $b['total_marks'] <=> $a['total_marks'];
+                    }
+                    return (int) $a['roll_no'] <=> (int) $b['roll_no'];
+                });
+                $pos = 1;
+                foreach ($scored as $row) {
+                    $row['merit_position'] = $row['passed'] ? $pos++ : null;
+                    $items[] = $row;
                 }
             } catch (Throwable $e) {
             }
@@ -1006,6 +1184,7 @@ class AdminAcademicOpsController
     public static function examDutyPlan(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'result', 'exam_duty_plan');
         $branchId = self::branchId($auth);
         try {
             require_once __DIR__ . '/../../../config/exam_duty_helper.php';
@@ -1027,8 +1206,18 @@ class AdminAcademicOpsController
 
             $sessionId = (int) ($body['session_id'] ?? 0) ?: self::currentSessionId($pdo);
             $termId = (int) ($body['term_id'] ?? 0);
+            if ($termId <= 0) {
+                $tQ = $pdo->prepare("SELECT id FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC, id ASC LIMIT 1");
+                $tQ->execute([$sessionId]);
+                $termId = (int) ($tQ->fetchColumn() ?: 0);
+            }
             $partId = (int) ($body['part_id'] ?? 0);
             $employeeId = (int) ($body['employee_id'] ?? 0);
+            if ($employeeId <= 0 && !empty($body['teacher_name'])) {
+                $eQ = $pdo->prepare('SELECT id FROM employees WHERE name LIKE ? LIMIT 1');
+                $eQ->execute(['%' . trim((string) $body['teacher_name']) . '%']);
+                $employeeId = (int) ($eQ->fetchColumn() ?: 0);
+            }
             $examDate = trim((string) ($body['exam_date'] ?? ''));
             $startTime = trim((string) ($body['start_time'] ?? '10:00:00'));
             $endTime = trim((string) ($body['end_time'] ?? '13:00:00'));
@@ -1039,7 +1228,7 @@ class AdminAcademicOpsController
             $remarks = mb_substr(trim((string) ($body['remarks'] ?? '')), 0, 255);
 
             if ($termId <= 0 || $employeeId <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $examDate) || $roomNo === '') {
-                api_err('term_id, employee_id, exam_date ও room_no আবশ্যক।', 422, 'VALIDATION_ERROR');
+                api_err('শিক্ষক, তারিখ (YYYY-MM-DD) ও রুম নম্বর আবশ্যক।', 422, 'VALIDATION_ERROR');
             }
 
             try {
@@ -1059,7 +1248,15 @@ class AdminAcademicOpsController
 
         $termId = (int) ($_GET['term_id'] ?? 0);
         $items = [];
+        $terms = [];
+        $teachers = [];
         try {
+            $sessionId = self::currentSessionId($pdo);
+            $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC, id ASC");
+            $tSt->execute([$sessionId]);
+            $terms = $tSt->fetchAll(PDO::FETCH_ASSOC);
+            $teachers = $pdo->query("SELECT id, name, employee_id FROM employees WHERE type = 'Teachers' AND status = 'Active' ORDER BY name ASC LIMIT 150")->fetchAll(PDO::FETCH_ASSOC);
+
             $w = ["dp.status = 'Active'"];
             $p = [];
             if ($termId > 0) {
@@ -1092,6 +1289,7 @@ class AdminAcademicOpsController
                     'duty_role' => (string) ($r['duty_role'] ?? 'Invigilator'),
                     'employee_id' => (int) ($r['employee_id'] ?? 0),
                     'employee_name' => (string) $r['employee_name'],
+                    'teacher_name' => (string) $r['employee_name'],
                     'term_name' => (string) $r['term_name'],
                     'class_name' => (string) $r['class_name'],
                     'subject_name' => (string) $r['subject_name'],
@@ -1101,12 +1299,13 @@ class AdminAcademicOpsController
         } catch (Throwable $e) {
         }
 
-        api_ok(['items' => $items]);
+        api_ok(['terms' => $terms, 'teachers' => $teachers, 'items' => $items]);
     }
 
     public static function examTermPublish(PDO $pdo): never
     {
-        api_require_auth($pdo, 'admin');
+        $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'result', 'result_exam_terms');
         $body = api_read_json_body();
         $termId = (int) ($body['term_id'] ?? $body['id'] ?? 0);
         if ($termId <= 0) {
@@ -1137,11 +1336,20 @@ class AdminAcademicOpsController
     public static function academic(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'academic', 'academic_class');
         $branchId = self::branchId($auth);
 
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $body = api_read_json_body();
-            $entity = strtolower(trim((string) ($body['entity'] ?? $body['type'] ?? '')));
+            $actionRaw = strtolower(trim((string) ($body['action'] ?? '')));
+            $actionMap = [
+                'add_holiday' => 'holiday',
+                'add_session' => 'session',
+                'add_class' => 'class',
+                'add_section' => 'section',
+                'add_subject' => 'subject',
+            ];
+            $entity = strtolower(trim((string) ($body['entity'] ?? $body['type'] ?? ($actionMap[$actionRaw] ?? ''))));
             try {
                 if ($entity === 'session') {
                     $name = mb_substr(trim((string) ($body['session_name'] ?? $body['name'] ?? '')), 0, 100);
@@ -1190,8 +1398,8 @@ class AdminAcademicOpsController
                     api_ok(['id' => (int) $pdo->lastInsertId(), 'subject_name' => $name], 'বিষয় যুক্ত হয়েছে', 201);
                 }
                 if ($entity === 'holiday') {
-                    $name = mb_substr(trim((string) ($body['holiday_name'] ?? $body['name'] ?? '')), 0, 150);
-                    $start = trim((string) ($body['start_date'] ?? ''));
+                    $name = mb_substr(trim((string) ($body['holiday_name'] ?? $body['title'] ?? $body['name'] ?? '')), 0, 150);
+                    $start = trim((string) ($body['start_date'] ?? $body['holiday_date'] ?? ''));
                     $end = trim((string) ($body['end_date'] ?? $start));
                     $hType = mb_substr(trim((string) ($body['holiday_type'] ?? 'General')), 0, 50);
                     $remarks = mb_substr(trim((string) ($body['remarks'] ?? '')), 0, 255);
@@ -1238,7 +1446,11 @@ class AdminAcademicOpsController
         } catch (Throwable $e) {
         }
         try {
-            $holidays = $pdo->query("SELECT id, holiday_name, start_date, end_date, holiday_type, remarks FROM academic_holidays WHERE status = 'Active' ORDER BY start_date DESC LIMIT 30")->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($pdo->query("SELECT id, holiday_name, start_date, end_date, holiday_type, remarks FROM academic_holidays WHERE status = 'Active' ORDER BY start_date DESC LIMIT 50")->fetchAll(PDO::FETCH_ASSOC) as $hr) {
+                $hr['title'] = (string) ($hr['holiday_name'] ?? '');
+                $hr['holiday_date'] = (string) ($hr['start_date'] ?? '');
+                $holidays[] = $hr;
+            }
         } catch (Throwable $e) {
         }
 
@@ -1254,17 +1466,62 @@ class AdminAcademicOpsController
     public static function routine(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'routine', 'routine_general');
         $branchId = self::branchId($auth);
+
+        if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
+            $body = api_read_json_body();
+            $action = strtolower(trim((string) ($body['action'] ?? 'create')));
+            if ($action === 'delete') {
+                $rid = (int) ($body['id'] ?? 0);
+                if ($rid <= 0) {
+                    api_err('সঠিক routine id দিন।', 422, 'VALIDATION_ERROR');
+                }
+                $pdo->prepare("UPDATE routines SET status = 'Inactive' WHERE id = ?")->execute([$rid]);
+                api_ok(['id' => $rid], 'রুটিন মুছে ফেলা হয়েছে');
+            }
+            $classId = (int) ($body['class_id'] ?? 0);
+            $sectionId = (int) ($body['section_id'] ?? 0);
+            $subjectId = (int) ($body['subject_id'] ?? 0);
+            $teacherId = (int) ($body['teacher_id'] ?? 0);
+            $daysStr = trim((string) ($body['routine_days'] ?? $body['day_name'] ?? 'Saturday'));
+            $start = trim((string) ($body['start_time'] ?? '09:00:00'));
+            $end = trim((string) ($body['end_time'] ?? '09:45:00'));
+            if ($classId <= 0 || $subjectId <= 0) {
+                api_err('শ্রেণি ও বিষয় নির্বাচন করুন।', 422, 'VALIDATION_ERROR');
+            }
+            if ($sectionId <= 0) {
+                $sQ = $pdo->prepare("SELECT id FROM academic_sections WHERE class_id = ? AND status = 'Active' ORDER BY id ASC LIMIT 1");
+                $sQ->execute([$classId]);
+                $sectionId = (int) ($sQ->fetchColumn() ?: 0);
+            }
+            if ($teacherId <= 0) {
+                $teacherId = (int) ($pdo->query("SELECT id FROM employees WHERE type = 'Teachers' AND status = 'Active' ORDER BY id ASC LIMIT 1")->fetchColumn() ?: 0);
+            }
+            $pdo->prepare(
+                "INSERT INTO routines (branch_id, class_id, section_id, subject_id, teacher_id, routine_days, start_time, end_time, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Active')"
+            )->execute([$branchId > 0 ? $branchId : null, $classId, $sectionId, $subjectId, $teacherId, mb_substr($daysStr, 0, 120), $start, $end]);
+            api_ok(['id' => (int) $pdo->lastInsertId()], 'রুটিন যুক্ত হয়েছে', 201);
+        }
+
         $classId = (int) ($_GET['class_id'] ?? 0);
         $sectionId = (int) ($_GET['section_id'] ?? 0);
+        $dayFilter = trim((string) ($_GET['day'] ?? ''));
 
         $classes = [];
+        $sections = [];
+        $subjects = [];
+        $teachers = [];
         $weekDays = ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
         $days = array_fill_keys($weekDays, []);
         $items = [];
 
         try {
             $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY `rank` ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $sections = $pdo->query("SELECT id, class_id, section_name FROM academic_sections WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $subjects = $pdo->query("SELECT id, class_id, subject_name FROM academic_subjects WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $teachers = $pdo->query("SELECT id, name FROM employees WHERE type = 'Teachers' AND status = 'Active' ORDER BY name ASC LIMIT 150")->fetchAll(PDO::FETCH_ASSOC);
             $w = ["r.status = 'Active'"];
             $p = [];
             if ($classId > 0) {
@@ -1295,6 +1552,10 @@ class AdminAcademicOpsController
             );
             $st->execute($p);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $rDaysArr = array_filter(array_map('trim', explode(',', (string) ($r['routine_days'] ?? ''))));
+                if ($dayFilter !== '' && $dayFilter !== 'All' && !in_array($dayFilter, $rDaysArr, true)) {
+                    continue;
+                }
                 $row = [
                     'id' => (int) $r['id'],
                     'class_id' => (int) ($r['class_id'] ?? 0),
@@ -1303,12 +1564,14 @@ class AdminAcademicOpsController
                     'subject_name' => (string) $r['subject_name'],
                     'teacher_name' => (string) $r['teacher_name'],
                     'routine_days' => (string) ($r['routine_days'] ?? ''),
+                    'day_name' => $dayFilter !== '' && $dayFilter !== 'All' ? $dayFilter : (string) ($r['routine_days'] ?? ''),
+                    'room_no' => '',
                     'start_time' => $r['start_time'] ? date('h:i A', strtotime((string) $r['start_time'])) : '',
                     'end_time' => $r['end_time'] ? date('h:i A', strtotime((string) $r['end_time'])) : '',
                     'has_break' => !empty($r['has_break']),
                 ];
                 $items[] = $row;
-                foreach (array_filter(array_map('trim', explode(',', $row['routine_days']))) as $d) {
+                foreach ($rDaysArr as $d) {
                     if (isset($days[$d])) {
                         $days[$d][] = $row;
                     }
@@ -1317,6 +1580,414 @@ class AdminAcademicOpsController
         } catch (Throwable $e) {
         }
 
-        api_ok(['classes' => $classes, 'today' => date('l'), 'days' => $days, 'items' => $items]);
+        api_ok([
+            'classes' => $classes,
+            'sections' => $sections,
+            'subjects' => $subjects,
+            'teachers' => $teachers,
+            'today' => date('l'),
+            'days' => $days,
+            'items' => $items,
+        ]);
+    }
+
+    public static function marksEntry(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'result', 'result_marks_entry_subject');
+        $branchId = self::branchId($auth);
+        $sessionId = self::currentSessionId($pdo);
+        require_once __DIR__ . '/../../../config/report_card_helpers.php';
+
+        if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
+            $body = api_read_json_body();
+            $classId = (int) ($body['class_id'] ?? 0);
+            $termId = (int) ($body['term_id'] ?? 0);
+            $partId = (int) ($body['part_id'] ?? 0);
+            $subjectId = (int) ($body['subject_id'] ?? 0);
+            $marks = is_array($body['marks'] ?? null) ? $body['marks'] : [];
+            if (!$classId || !$termId || !$partId || !$subjectId) {
+                api_err('Class, Term, Part ও Subject নির্বাচন করুন।', 422, 'VALIDATION_ERROR');
+            }
+            if (rc_is_result_locked($pdo, $sessionId, $classId, $termId)) {
+                api_err('এই Class ও Term-এর রেজাল্ট Lock করা আছে।', 423, 'RESULT_LOCKED');
+            }
+            $fmSt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' ORDER BY id DESC LIMIT 1");
+            $fmSt->execute([$classId, $termId, $partId, $subjectId]);
+            $fullMark = (float) ($fmSt->fetchColumn() ?: 100.0);
+
+            $up = $pdo->prepare(
+                "INSERT INTO exam_marks (session_id, term_id, part_id, subject_id, class_id, shift_id, section_id, student_id, marks_obtained)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE marks_obtained = VALUES(marks_obtained)"
+            );
+            $sQ = $pdo->prepare('SELECT shift_id, section_id FROM students WHERE id = ? LIMIT 1');
+            $saved = 0;
+            $pdo->beginTransaction();
+            try {
+                foreach ($marks as $sidRaw => $val) {
+                    $sid = (int) $sidRaw;
+                    if ($sid <= 0) {
+                        continue;
+                    }
+                    $sQ->execute([$sid]);
+                    $sRow = $sQ->fetch(PDO::FETCH_ASSOC);
+                    if (!$sRow) {
+                        continue;
+                    }
+                    $strVal = trim((string) ($val ?? ''));
+                    if ($strVal === '') {
+                        $up->execute([$sessionId, $termId, $partId, $subjectId, $classId, (int) ($sRow['shift_id'] ?? 0), (int) ($sRow['section_id'] ?? 0), $sid, null]);
+                        $saved++;
+                    } elseif (is_numeric($strVal) && (float) $strVal >= 0 && (float) $strVal <= $fullMark) {
+                        $up->execute([$sessionId, $termId, $partId, $subjectId, $classId, (int) ($sRow['shift_id'] ?? 0), (int) ($sRow['section_id'] ?? 0), $sid, (float) $strVal]);
+                        $saved++;
+                    }
+                }
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                api_err('নম্বর সংরক্ষণ করা যায়নি।', 500, 'SAVE_FAILED');
+            }
+            api_ok(['saved_count' => $saved, 'full_mark' => $fullMark], "{$saved} জন শিক্ষার্থীর নম্বর সংরক্ষিত হয়েছে");
+        }
+
+        $classes = [];
+        $terms = [];
+        $parts = [];
+        $subjects = [];
+        try {
+            $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY `rank` ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC, id ASC");
+            $tSt->execute([$sessionId]);
+            $terms = $tSt->fetchAll(PDO::FETCH_ASSOC);
+            $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC, id ASC");
+            $pSt->execute([$sessionId]);
+            $parts = $pSt->fetchAll(PDO::FETCH_ASSOC);
+            $subjects = $pdo->query("SELECT id, class_id, subject_name FROM academic_subjects WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
+
+        $classId = (int) ($_GET['class_id'] ?? 0);
+        $termId = (int) ($_GET['term_id'] ?? 0);
+        $partId = (int) ($_GET['part_id'] ?? 0);
+        $subjectId = (int) ($_GET['subject_id'] ?? 0);
+        $students = [];
+        $fullMark = 100.0;
+        $locked = false;
+
+        if ($classId > 0 && $termId > 0 && $partId > 0 && $subjectId > 0) {
+            try {
+                $locked = rc_is_result_locked($pdo, $sessionId, $classId, $termId);
+                $fmSt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' ORDER BY id DESC LIMIT 1");
+                $fmSt->execute([$classId, $termId, $partId, $subjectId]);
+                $fm = (float) ($fmSt->fetchColumn() ?: 0);
+                if ($fm > 0) {
+                    $fullMark = $fm;
+                }
+                $sw = ['class_id = ?', "status = 'Active'", 'COALESCE(is_current, 1) = 1'];
+                $sp = [$classId];
+                if ($branchId > 0) {
+                    $sw[] = '(branch_id IS NULL OR branch_id = ?)';
+                    $sp[] = $branchId;
+                }
+                $sSt = $pdo->prepare('SELECT id, student_id, roll_no, name_en FROM students WHERE ' . implode(' AND ', $sw) . ' ORDER BY CAST(roll_no AS UNSIGNED) ASC, id ASC LIMIT 200');
+                $sSt->execute($sp);
+                $mkMap = [];
+                $mSt = $pdo->prepare('SELECT student_id, marks_obtained FROM exam_marks WHERE term_id=? AND part_id=? AND subject_id=? AND class_id=?');
+                $mSt->execute([$termId, $partId, $subjectId, $classId]);
+                foreach ($mSt->fetchAll(PDO::FETCH_ASSOC) as $mr) {
+                    $mkMap[(int) $mr['student_id']] = $mr['marks_obtained'];
+                }
+                foreach ($sSt->fetchAll(PDO::FETCH_ASSOC) as $s) {
+                    $id = (int) $s['id'];
+                    $students[] = [
+                        'id' => $id,
+                        'student_id' => (string) ($s['student_id'] ?? ''),
+                        'roll_no' => (string) ($s['roll_no'] ?? ''),
+                        'name_en' => (string) ($s['name_en'] ?? ''),
+                        'marks_obtained' => isset($mkMap[$id]) && $mkMap[$id] !== null ? (float) $mkMap[$id] : null,
+                    ];
+                }
+            } catch (Throwable $e) {
+            }
+        }
+
+        api_ok([
+            'classes' => $classes,
+            'terms' => $terms,
+            'parts' => $parts,
+            'subjects' => $subjects,
+            'full_mark' => $fullMark,
+            'locked' => $locked,
+            'students' => $students,
+        ]);
+    }
+
+    public static function elearning(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'elearning', 'homework');
+        $branchId = self::branchId($auth);
+
+        if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
+            $body = api_read_json_body();
+            $action = strtolower(trim((string) ($body['action'] ?? '')));
+            $id = (int) ($body['id'] ?? 0);
+            try {
+                $bwAct = $branchId > 0 ? ' AND (branch_id IS NULL OR branch_id = ?)' : '';
+                if (in_array($action, ['approve_lesson_plan', 'reject_lesson_plan'], true) && $id > 0) {
+                    $st = $action === 'approve_lesson_plan' ? 'Approved' : 'Rejected';
+                    $remarks = mb_substr(trim((string) ($body['remarks'] ?? '')), 0, 500);
+                    try {
+                        $params = [$st, $remarks !== '' ? $remarks : null, self::actorName($auth), $id];
+                        if ($branchId > 0) { $params[] = $branchId; }
+                        $pdo->prepare("UPDATE elearning_lesson_plans SET status = ?, admin_remarks = ?, reviewed_by = ?, reviewed_at = NOW() WHERE id = ?{$bwAct}")
+                            ->execute($params);
+                    } catch (Throwable $eC) {
+                        $pdo->prepare('UPDATE elearning_lesson_plans SET status = ? WHERE id = ?')->execute([$st, $id]);
+                    }
+                    api_ok(['id' => $id, 'status' => $st], $st === 'Approved' ? 'লেসন প্ল্যান অনুমোদিত হয়েছে' : 'লেসন প্ল্যান প্রত্যাখ্যান করা হয়েছে');
+                }
+                if ($action === 'delete_homework' && $id > 0) {
+                    try {
+                        $params = $branchId > 0 ? [$id, $branchId] : [$id];
+                        $pdo->prepare("DELETE FROM elearning_homework WHERE id = ?{$bwAct}")->execute($params);
+                    } catch (Throwable $eD) {
+                        $pdo->prepare('DELETE FROM elearning_homework WHERE id = ?')->execute([$id]);
+                    }
+                    api_ok(['id' => $id], 'হোমওয়ার্ক মুছে ফেলা হয়েছে');
+                }
+                if ($action === 'delete_live_class' && $id > 0) {
+                    try {
+                        $params = $branchId > 0 ? [$id, $branchId] : [$id];
+                        $pdo->prepare("DELETE FROM elearning_live_classes WHERE id = ?{$bwAct}")->execute($params);
+                    } catch (Throwable $eD) {
+                        $pdo->prepare('DELETE FROM elearning_live_classes WHERE id = ?')->execute([$id]);
+                    }
+                    api_ok(['id' => $id], 'লাইভ ক্লাস মুছে ফেলা হয়েছে');
+                }
+                if ($action === 'delete_recorded_class' && $id > 0) {
+                    try {
+                        $params = $branchId > 0 ? [$id, $branchId] : [$id];
+                        $pdo->prepare("DELETE FROM elearning_recorded_classes WHERE id = ?{$bwAct}")->execute($params);
+                    } catch (Throwable $eD) {
+                        $pdo->prepare('DELETE FROM elearning_recorded_classes WHERE id = ?')->execute([$id]);
+                    }
+                    api_ok(['id' => $id], 'রেকর্ডেড ক্লাস মুছে ফেলা হয়েছে');
+                }
+                if ($action === 'create_homework') {
+                    $classId = (int) ($body['class_id'] ?? 0);
+                    $subjectId = (int) ($body['subject_id'] ?? 0);
+                    $title = mb_substr(trim((string) ($body['title'] ?? '')), 0, 200);
+                    $desc = trim((string) ($body['description'] ?? ''));
+                    $dlRaw = trim((string) ($body['deadline'] ?? ''));
+                    $dl = $dlRaw !== '' && strtotime($dlRaw) ? date('Y-m-d H:i:s', strtotime($dlRaw)) : null;
+                    if ($classId <= 0 || $subjectId <= 0 || $title === '') {
+                        api_err('শ্রেণি, বিষয় ও শিরোনাম আবশ্যক।', 422, 'VALIDATION_ERROR');
+                    }
+                    try {
+                        $pdo->prepare("INSERT INTO elearning_homework (branch_id, class_id, subject_id, title, description, deadline, status) VALUES (?, ?, ?, ?, ?, ?, 'Active')")
+                            ->execute([$branchId > 0 ? $branchId : null, $classId, $subjectId, $title, $desc, $dl]);
+                    } catch (Throwable $eHw) {
+                        $pdo->prepare("INSERT INTO elearning_homework (class_id, subject_id, title, description, deadline, status) VALUES (?, ?, ?, ?, ?, 'Active')")
+                            ->execute([$classId, $subjectId, $title, $desc, $dl]);
+                    }
+                    api_ok(['id' => (int) $pdo->lastInsertId()], 'হোমওয়ার্ক যুক্ত হয়েছে', 201);
+                }
+                if ($action === 'create_recorded_class') {
+                    $classId = (int) ($body['class_id'] ?? 0);
+                    $subjectId = (int) ($body['subject_id'] ?? 0);
+                    $title = mb_substr(trim((string) ($body['title'] ?? '')), 0, 200);
+                    $url = trim((string) ($body['video_url'] ?? ''));
+                    if ($classId <= 0 || $subjectId <= 0 || $title === '' || $url === '') {
+                        api_err('শ্রেণি, বিষয়, শিরোনাম ও ভিডিও লিংক আবশ্যক।', 422, 'VALIDATION_ERROR');
+                    }
+                    $vType = str_contains(strtolower($url), 'vimeo.com') ? 'vimeo' : 'youtube';
+                    try {
+                        $pdo->prepare("INSERT INTO elearning_recorded_classes (branch_id, class_id, subject_id, title, description, video_type, video_url, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'Active')")
+                            ->execute([$branchId > 0 ? $branchId : null, $classId, $subjectId, $title, trim((string) ($body['description'] ?? '')), $vType, mb_substr($url, 0, 500)]);
+                    } catch (Throwable $eRc) {
+                        $pdo->prepare("INSERT INTO elearning_recorded_classes (class_id, subject_id, title, description, video_type, video_url, status) VALUES (?, ?, ?, ?, ?, ?, 'Active')")
+                            ->execute([$classId, $subjectId, $title, trim((string) ($body['description'] ?? '')), $vType, mb_substr($url, 0, 500)]);
+                    }
+                    api_ok(['id' => (int) $pdo->lastInsertId()], 'রেকর্ডেড ক্লাস যুক্ত হয়েছে', 201);
+                }
+                api_err('সঠিক action দিন।', 422, 'VALIDATION_ERROR');
+            } catch (Throwable $e) {
+                api_err('ই-লার্নিং আপডেট করা যায়নি।', 500, 'UPDATE_FAILED');
+            }
+        }
+
+        $homeworks = [];
+        $lessonPlans = [];
+        $liveClasses = [];
+        $recordedClasses = [];
+        $classes = [];
+        $subjects = [];
+        try {
+            $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY `rank` ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            $subjects = $pdo->query("SELECT id, class_id, subject_name FROM academic_subjects WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
+        $bp = $branchId > 0 ? [$branchId] : [];
+        try {
+            $hwW = $branchId > 0 ? 'WHERE (h.branch_id IS NULL OR h.branch_id = ?)' : '';
+            $hwSt = $pdo->prepare(
+                "SELECT h.id, h.title, h.description, h.deadline, h.status, COALESCE(c.class_name,'') AS class_name, COALESCE(sub.subject_name,'') AS subject_name, COALESCE(e.name,'Admin') AS teacher_name
+                 FROM elearning_homework h
+                 LEFT JOIN academic_classes c ON c.id = h.class_id
+                 LEFT JOIN academic_subjects sub ON sub.id = h.subject_id
+                 LEFT JOIN employees e ON e.id = h.teacher_id
+                 {$hwW}
+                 ORDER BY h.id DESC LIMIT 60"
+            );
+            $hwSt->execute($bp);
+            $homeworks = $hwSt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
+        try {
+            $lpW = $branchId > 0 ? 'WHERE (p.branch_id IS NULL OR p.branch_id = ?)' : '';
+            $lpSt = $pdo->prepare(
+                "SELECT p.id, p.title, p.chapter, p.lesson_date, p.objectives, p.status, COALESCE(c.class_name,'') AS class_name, COALESCE(sub.subject_name,'') AS subject_name, COALESCE(e.name,'Teacher') AS teacher_name
+                 FROM elearning_lesson_plans p
+                 LEFT JOIN academic_classes c ON c.id = p.class_id
+                 LEFT JOIN academic_subjects sub ON sub.id = p.subject_id
+                 LEFT JOIN employees e ON e.id = p.teacher_id
+                 {$lpW}
+                 ORDER BY FIELD(p.status, 'Pending', 'Draft', 'Approved', 'Rejected'), p.id DESC LIMIT 60"
+            );
+            $lpSt->execute($bp);
+            $lessonPlans = $lpSt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
+        try {
+            $lcW = $branchId > 0 ? 'WHERE (lc.branch_id IS NULL OR lc.branch_id = ?)' : '';
+            $lcSt = $pdo->prepare(
+                "SELECT lc.id, lc.title, lc.scheduled_at, lc.duration_minutes, lc.status, COALESCE(c.class_name,'') AS class_name, COALESCE(sub.subject_name,'') AS subject_name, COALESCE(e.name,'Teacher') AS teacher_name
+                 FROM elearning_live_classes lc
+                 LEFT JOIN academic_classes c ON c.id = lc.class_id
+                 LEFT JOIN academic_subjects sub ON sub.id = lc.subject_id
+                 LEFT JOIN employees e ON e.id = lc.teacher_id
+                 {$lcW}
+                 ORDER BY lc.scheduled_at DESC LIMIT 60"
+            );
+            $lcSt->execute($bp);
+            $liveClasses = $lcSt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
+        try {
+            $rcW = $branchId > 0 ? 'WHERE (r.branch_id IS NULL OR r.branch_id = ?)' : '';
+            $rcSt = $pdo->prepare(
+                "SELECT r.id, r.title, r.description, r.video_type, r.video_url, r.status, COALESCE(c.class_name,'') AS class_name, COALESCE(sub.subject_name,'') AS subject_name
+                 FROM elearning_recorded_classes r
+                 LEFT JOIN academic_classes c ON c.id = r.class_id
+                 LEFT JOIN academic_subjects sub ON sub.id = r.subject_id
+                 {$rcW}
+                 ORDER BY r.id DESC LIMIT 60"
+            );
+            $rcSt->execute($bp);
+            $recordedClasses = $rcSt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
+
+        api_ok([
+            'classes' => $classes,
+            'subjects' => $subjects,
+            'homeworks' => $homeworks,
+            'lesson_plans' => $lessonPlans,
+            'live_classes' => $liveClasses,
+            'recorded_classes' => $recordedClasses,
+        ]);
+    }
+
+    public static function questions(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'question_management', 'teacher_questions');
+        $branchId = self::branchId($auth);
+        $admin = $auth['admin'] ?? [];
+        try {
+            require_once __DIR__ . '/../../../config/teacher_question_helpers.php';
+            tq_ensure_tables($pdo);
+        } catch (Throwable $e) {
+        }
+
+        if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
+            $body = api_read_json_body();
+            $id = (int) ($body['id'] ?? 0);
+            $action = strtolower(trim((string) ($body['action'] ?? '')));
+            $remarks = mb_substr(trim((string) ($body['remarks'] ?? $body['admin_remarks'] ?? '')), 0, 500);
+            if ($id <= 0 || !in_array($action, ['approve', 'reject', 'delete'], true)) {
+                api_err('সঠিক id ও action (approve/reject/delete) দিন।', 422, 'VALIDATION_ERROR');
+            }
+            if ($action === 'delete') {
+                $pdo->prepare('DELETE FROM teacher_question_papers WHERE id = ?')->execute([$id]);
+                api_ok(['id' => $id], 'প্রশ্নপত্র মুছে ফেলা হয়েছে');
+            }
+            $st = $action === 'approve' ? 'Approved' : 'Rejected';
+            try {
+                $pdo->prepare('UPDATE teacher_question_papers SET status = ?, admin_remarks = ?, reviewed_by = ?, reviewed_at = NOW() WHERE id = ?')
+                    ->execute([$st, $remarks !== '' ? $remarks : null, self::actorName($auth), $id]);
+            } catch (Throwable $eQ) {
+                $pdo->prepare('UPDATE teacher_question_papers SET status = ? WHERE id = ?')->execute([$st, $id]);
+            }
+            api_ok(['id' => $id, 'status' => $st], $st === 'Approved' ? 'প্রশ্নপত্র অনুমোদিত হয়েছে' : 'প্রশ্নপত্র প্রত্যাখ্যান করা হয়েছে');
+        }
+
+        $items = [];
+        try {
+            $qw = ['1=1'];
+            $qp = [];
+            if ($branchId > 0) {
+                $qw[] = '(e.branch_id IS NULL OR e.branch_id = ?)';
+                $qp[] = $branchId;
+            }
+            $st = $pdo->prepare(
+                "SELECT q.*, COALESCE(c.class_name,'') AS class_name, COALESCE(sub.subject_name,'') AS subject_name, COALESCE(e.name,'Teacher') AS teacher_name
+                 FROM teacher_question_papers q
+                 LEFT JOIN academic_classes c ON c.id = q.class_id
+                 LEFT JOIN academic_subjects sub ON sub.id = q.subject_id
+                 LEFT JOIN employees e ON e.id = q.teacher_id
+                 WHERE " . implode(' AND ', $qw) . "
+                 ORDER BY FIELD(q.status, 'Pending', 'Approved', 'Rejected'), q.id DESC LIMIT 80"
+            );
+            $st->execute($qp);
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $fUrl = null;
+                if (!empty($r['file_path'])) {
+                    $ft = api_issue_signed_ticket([
+                        'portal' => 'admin',
+                        'uid' => (int) ($admin['id'] ?? 0),
+                        'target' => 'question_file',
+                        'params' => [
+                            'id' => (int) $r['id'],
+                            'username' => (string) ($admin['username'] ?? ''),
+                            'is_super_admin' => !empty($admin['is_super_admin']),
+                            'branch_id' => $branchId > 0 ? $branchId : null,
+                        ],
+                    ], 600);
+                    $fUrl = api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($ft);
+                }
+                $items[] = [
+                    'id' => (int) $r['id'],
+                    'title' => (string) ($r['title'] ?? ''),
+                    'exam_name' => (string) ($r['exam_name'] ?? ''),
+                    'class_name' => (string) $r['class_name'],
+                    'subject_name' => (string) $r['subject_name'],
+                    'teacher_name' => (string) $r['teacher_name'],
+                    'question_text' => (string) ($r['question_text'] ?? ''),
+                    'file_name' => api_str_or_null($r['file_name'] ?? null),
+                    'file_url' => $fUrl,
+                    'admin_remarks' => api_str_or_null($r['admin_remarks'] ?? $r['remarks'] ?? null),
+                    'status' => (string) ($r['status'] ?? 'Pending'),
+                    'created_at' => (string) ($r['created_at'] ?? ''),
+                ];
+            }
+        } catch (Throwable $e) {
+        }
+        api_ok(['items' => $items]);
     }
 }

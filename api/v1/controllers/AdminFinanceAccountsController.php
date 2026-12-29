@@ -30,10 +30,12 @@ class AdminFinanceAccountsController
     public static function financeCollect(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'finance', 'finance_fees_collection');
         $branchId = self::branchId($auth);
         $body = api_read_json_body();
 
-        $studentPk = (int) ($body['student_id'] ?? 0);
+        $studentRaw = trim((string) ($body['student_id'] ?? ''));
+        $studentPk = ctype_digit($studentRaw) ? (int) $studentRaw : 0;
         $sessionId = (int) ($body['session_id'] ?? 0) ?: self::currentSessionId($pdo);
         $periodType = trim((string) ($body['period_type'] ?? 'Monthly'));
         if (!in_array($periodType, ['Admission', 'Monthly'], true)) {
@@ -44,17 +46,29 @@ class AdminFinanceAccountsController
             $month = 0;
         }
         $acHeadId = (int) ($body['ac_head_id'] ?? 0) ?: null;
+        $feeTitle = trim((string) ($body['fee_title'] ?? ''));
+        if ($acHeadId === null && $feeTitle !== '') {
+            try {
+                $hSt = $pdo->prepare('SELECT id FROM finance_account_heads WHERE ac_head LIKE ? LIMIT 1');
+                $hSt->execute(['%' . $feeTitle . '%']);
+                $hid = (int) ($hSt->fetchColumn() ?: 0);
+                if ($hid > 0) {
+                    $acHeadId = $hid;
+                }
+            } catch (Throwable $eH) {
+            }
+        }
         $amount = round((float) ($body['amount'] ?? 0), 2);
         $method = mb_substr(trim((string) ($body['payment_method'] ?? 'Cash')), 0, 30);
-        $trxId = mb_substr(trim((string) ($body['trx_id'] ?? '')), 0, 100) ?: null;
+        $trxId = mb_substr(trim((string) ($body['trx_id'] ?? $body['reference_no'] ?? '')), 0, 100) ?: null;
 
-        if ($studentPk <= 0 || $amount <= 0) {
+        if ($studentRaw === '' || $amount <= 0) {
             api_err('সঠিক student_id ও amount (> 0) দিন।', 422, 'VALIDATION_ERROR');
         }
 
         try {
-            $sw = ['id = ?'];
-            $sp = [$studentPk];
+            $sw = ['(id = ? OR student_id = ?)'];
+            $sp = [$studentPk, $studentRaw];
             if ($branchId > 0) {
                 $sw[] = '(branch_id = ? OR branch_id IS NULL)';
                 $sp[] = $branchId;
@@ -65,6 +79,7 @@ class AdminFinanceAccountsController
             if (!$stu) {
                 api_err('শিক্ষার্থী পাওয়া যায়নি।', 404, 'NOT_FOUND');
             }
+            $studentPk = (int) $stu['id'];
             if ($sessionId <= 0 && !empty($stu['session_id'])) {
                 $sessionId = (int) $stu['session_id'];
             }
@@ -106,8 +121,10 @@ class AdminFinanceAccountsController
     public static function financeDues(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'finance', 'finance_students_dues');
         $branchId = self::branchId($auth);
         $classId = (int) ($_GET['class_id'] ?? 0);
+        $studentFilter = trim((string) ($_GET['student_id'] ?? ''));
         $q = trim((string) ($_GET['q'] ?? ''));
         $uptoMonth = max(1, min(12, (int) ($_GET['month'] ?? (int) date('n'))));
         $sessionId = (int) ($_GET['session_id'] ?? 0) ?: self::currentSessionId($pdo);
@@ -131,7 +148,15 @@ class AdminFinanceAccountsController
                 $w[] = 's.class_id = ?';
                 $p[] = $classId;
             }
-            if ($q !== '') {
+            if ($studentFilter !== '') {
+                if (ctype_digit($studentFilter)) {
+                    $w[] = '(s.id = ? OR s.student_id = ?)';
+                    array_push($p, (int) $studentFilter, $studentFilter);
+                } else {
+                    $w[] = 's.student_id = ?';
+                    $p[] = $studentFilter;
+                }
+            } elseif ($q !== '') {
                 $like = '%' . $q . '%';
                 $w[] = '(s.name_en LIKE ? OR s.student_id LIKE ? OR s.roll_no LIKE ? OR s.guardian_phone LIKE ?)';
                 array_push($p, $like, $like, $like, $like);
@@ -162,6 +187,7 @@ class AdminFinanceAccountsController
                         'section_name' => (string) $stu['section_name'],
                         'guardian_phone' => (string) ($stu['guardian_phone'] ?? ''),
                         'total_due' => $due,
+                        'due_amount' => $due,
                         'due_till_current' => $tillCurr,
                         'total_paid' => round(max(0.0, $col - $due), 2),
                     ];
@@ -174,6 +200,7 @@ class AdminFinanceAccountsController
         api_ok([
             'session_id' => $sessionId,
             'month' => $uptoMonth,
+            'total_due' => round($totalDue, 2),
             'summary' => [
                 'total_due' => round($totalDue, 2),
                 'total_payable_checked' => round($totalCollected, 2),
@@ -186,6 +213,7 @@ class AdminFinanceAccountsController
     public static function financeOnlinePayments(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'finance', 'finance_fees_collection');
         $branchId = self::branchId($auth);
 
         try {
@@ -277,12 +305,13 @@ class AdminFinanceAccountsController
         } catch (Throwable $e) {
         }
 
-        api_ok(['pending' => $pending, 'recent' => $recent]);
+        api_ok(['pending' => $pending, 'recent' => $recent, 'items' => array_merge($pending, $recent)]);
     }
 
     public static function payroll(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'hr', 'payroll_generate_salary_sheet');
         $branchId = self::branchId($auth);
 
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
@@ -297,7 +326,7 @@ class AdminFinanceAccountsController
             $ref = mb_substr(trim((string) ($body['payment_reference'] ?? '')), 0, 100);
             $remarks = mb_substr(trim((string) ($body['payment_remarks'] ?? '')), 0, 255);
 
-            if ($action === 'pay' && $itemId > 0) {
+            if (in_array($action, ['pay', 'mark_paid'], true) && $itemId > 0) {
                 try {
                     $pdo->prepare(
                         "UPDATE payroll_salary_sheet_items
@@ -305,15 +334,72 @@ class AdminFinanceAccountsController
                              payment_remarks = ?, paid_by = ?, paid_at = NOW()
                          WHERE id = ?"
                     )->execute([$method, $payDate, $ref ?: null, $remarks ?: null, self::actorName($auth), $itemId]);
-                    api_ok(['id' => $itemId, 'payment_status' => 'Paid'], 'বেতন পরিশোধ হিসেবে চিহ্নিত হয়েছে');
+                    api_ok(['id' => $itemId, 'payment_status' => 'Paid', 'status' => 'Paid'], 'বেতন পরিশোধ হিসেবে চিহ্নিত হয়েছে');
                 } catch (Throwable $e) {
                     api_err('বেতন পরিশোধ আপডেট করা যায়নি।', 500, 'UPDATE_FAILED');
                 }
             }
-            api_err('সঠিক action (pay) ও item_id দিন।', 422, 'VALIDATION_ERROR');
+            if ($action === 'generate') {
+                $monthStr = trim((string) ($body['month'] ?? date('Y-m')));
+                $mParts = explode('-', $monthStr);
+                $gYear = count($mParts) >= 2 ? (int) $mParts[0] : (int) date('Y');
+                $gMonth = count($mParts) >= 2 ? (int) $mParts[1] : (int) date('n');
+                if ($gMonth < 1 || $gMonth > 12) {
+                    $gMonth = (int) date('n');
+                }
+                try {
+                    $ex = $pdo->prepare('SELECT id, payscale_id FROM payroll_salary_sheets WHERE month = ? AND year = ? LIMIT 1');
+                    $ex->execute([$gMonth, $gYear]);
+                    $exRow = $ex->fetch(PDO::FETCH_ASSOC) ?: [];
+                    $sid = (int) ($exRow['id'] ?? 0);
+                    $psId = (int) ($exRow['payscale_id'] ?? 0);
+                    if ($sid <= 0) {
+                        $psId = (int) ($pdo->query('SELECT id FROM payroll_payscales ORDER BY id ASC LIMIT 1')->fetchColumn() ?: 1);
+                        $pdo->prepare("INSERT INTO payroll_salary_sheets (branch_id, payscale_id, month, year, working_days, status) VALUES (?, ?, ?, ?, 26, 'Draft')")
+                            ->execute([$branchId > 0 ? $branchId : null, $psId, $gMonth, $gYear]);
+                        $sid = (int) $pdo->lastInsertId();
+                    }
+                    $emps = $pdo->query("SELECT id, employee_type_id, grade_id FROM employees WHERE status = 'Active'")->fetchAll(PDO::FETCH_ASSOC);
+                    $psRows = [];
+                    $defaultSal = 0.0;
+                    try {
+                        $psRows = $pdo->query('SELECT id, employee_type_id, grade_id, basic_salary FROM payroll_payscales')->fetchAll(PDO::FETCH_ASSOC);
+                        foreach ($psRows as $psr) {
+                            if ((int) $psr['id'] === $psId) {
+                                $defaultSal = (float) ($psr['basic_salary'] ?? 0);
+                            }
+                        }
+                    } catch (Throwable $ePs) {
+                    }
+                    $chkI = $pdo->prepare('SELECT id FROM payroll_salary_sheet_items WHERE sheet_id = ? AND employee_id = ? LIMIT 1');
+                    $insI = $pdo->prepare("INSERT INTO payroll_salary_sheet_items (sheet_id, employee_id, basic_salary, gross_addition, gross_deduction, net_salary, payment_status) VALUES (?, ?, ?, 0, 0, ?, 'Unpaid')");
+                    $added = 0;
+                    foreach ($emps as $em) {
+                        $eid = (int) $em['id'];
+                        $chkI->execute([$sid, $eid]);
+                        if (!$chkI->fetchColumn()) {
+                            $sal = $defaultSal;
+                            foreach ($psRows as $psr) {
+                                if ((int) ($psr['employee_type_id'] ?? 0) === (int) ($em['employee_type_id'] ?? -1)
+                                    && (int) ($psr['grade_id'] ?? 0) === (int) ($em['grade_id'] ?? -1)) {
+                                    $sal = (float) ($psr['basic_salary'] ?? 0);
+                                    break;
+                                }
+                            }
+                            $insI->execute([$sid, $eid, $sal, $sal]);
+                            $added++;
+                        }
+                    }
+                    api_ok(['sheet_id' => $sid, 'added' => $added], "বেতন শিট তৈরি হয়েছে ({$added} জন যুক্ত)");
+                } catch (Throwable $eG) {
+                    api_err('বেতন শিট তৈরি করা যায়নি।', 500, 'GENERATE_FAILED');
+                }
+            }
+            api_err('সঠিক action (pay/mark_paid/generate) দিন।', 422, 'VALIDATION_ERROR');
         }
 
         $sheetId = (int) ($_GET['sheet_id'] ?? 0);
+        $monthFilter = trim((string) ($_GET['month'] ?? ''));
         $itemId = (int) ($_GET['payslip_id'] ?? $_GET['item_id'] ?? 0);
 
         if ($itemId > 0) {
@@ -361,6 +447,14 @@ class AdminFinanceAccountsController
             $sSt->execute($sp);
             $sheets = $sSt->fetchAll(PDO::FETCH_ASSOC);
 
+            if ($sheetId <= 0 && $monthFilter !== '' && preg_match('/^(\d{4})-(\d{2})$/', $monthFilter, $mm)) {
+                foreach ($sheets as $sh) {
+                    if ((int) $sh['year'] === (int) $mm[1] && (int) $sh['month'] === (int) $mm[2]) {
+                        $sheetId = (int) $sh['id'];
+                        break;
+                    }
+                }
+            }
             if ($sheetId <= 0 && $sheets) {
                 $sheetId = (int) $sheets[0]['id'];
             }
@@ -375,7 +469,12 @@ class AdminFinanceAccountsController
                      ORDER BY si.id ASC"
                 );
                 $iSt->execute([$sheetId]);
-                $items = $iSt->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($iSt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                    $row['status'] = (string) ($row['payment_status'] ?? 'Unpaid');
+                    $row['allowance'] = (float) ($row['gross_addition'] ?? $row['total_addition'] ?? 0);
+                    $row['deduction'] = (float) ($row['gross_deduction'] ?? $row['total_deduction'] ?? 0);
+                    $items[] = $row;
+                }
             }
         } catch (Throwable $e) {
         }
@@ -386,6 +485,7 @@ class AdminFinanceAccountsController
     public static function accounts(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'accounts', 'accounts_journal_voucher');
         try {
             require_once __DIR__ . '/../../../config/accounts_helpers.php';
             ac_ensure_tables($pdo);
@@ -398,11 +498,11 @@ class AdminFinanceAccountsController
             if (!in_array($jType, ['Journal', 'Receipt', 'Payment', 'Contra'], true)) {
                 api_err('সঠিক journal_type (Journal/Receipt/Payment/Contra) দিন।', 422, 'VALIDATION_ERROR');
             }
-            $jDate = trim((string) ($body['journal_date'] ?? date('Y-m-d')));
+            $jDate = trim((string) ($body['journal_date'] ?? $body['voucher_date'] ?? date('Y-m-d')));
             if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $jDate)) {
                 $jDate = date('Y-m-d');
             }
-            $narration = mb_substr(trim((string) ($body['narration'] ?? '')), 0, 500);
+            $narration = mb_substr(trim((string) ($body['narration'] ?? $body['description'] ?? '')), 0, 500);
             $lines = is_array($body['lines'] ?? null) ? $body['lines'] : [];
 
             // Convenience support for single debit/credit pair
@@ -412,6 +512,55 @@ class AdminFinanceAccountsController
                     ['account_id' => (int) $body['debit_account_id'], 'debit' => $amt, 'credit' => 0, 'remarks' => $narration],
                     ['account_id' => (int) $body['credit_account_id'], 'debit' => 0, 'credit' => $amt, 'remarks' => $narration],
                 ];
+            }
+            // Convenience support for single-account Receipt/Payment/Journal/Contra by account_id OR account_head
+            if (!$lines && (!empty($body['account_id']) || !empty($body['account_head'])) && !empty($body['amount'])) {
+                $amt = round((float) $body['amount'], 2);
+                $accId = (int) ($body['account_id'] ?? 0);
+                if ($accId <= 0 && !empty($body['account_head'])) {
+                    $headName = mb_substr(trim((string) $body['account_head']), 0, 120);
+                    $fSt = $pdo->prepare("SELECT id FROM accounts_chart WHERE is_group = 0 AND (LOWER(name) = LOWER(?) OR code = ?) LIMIT 1");
+                    $fSt->execute([$headName, $headName]);
+                    $accId = (int) ($fSt->fetchColumn() ?: 0);
+                    if ($accId <= 0 && $headName !== '') {
+                        $accType = $jType === 'Receipt' ? 'Income' : ($jType === 'Contra' ? 'Asset' : 'Expense');
+                        $newCode = ($accType === 'Income' ? '4' : ($accType === 'Asset' ? '1' : '5')) . str_pad((string) random_int(100, 999), 3, '0', STR_PAD_LEFT);
+                        $pdo->prepare("INSERT INTO accounts_chart (code, name, account_type, is_group, status) VALUES (?, ?, ?, 0, 'Active')")
+                            ->execute([$newCode, $headName, $accType]);
+                        $accId = (int) $pdo->lastInsertId();
+                    }
+                }
+                $mode = strtolower(trim((string) ($body['payment_mode'] ?? 'cash')));
+                $contraQ = $mode === 'bank'
+                    ? "SELECT id FROM accounts_chart WHERE is_group = 0 AND (code = '1001' OR LOWER(name) LIKE '%bank%') ORDER BY id ASC LIMIT 1"
+                    : "SELECT id FROM accounts_chart WHERE is_group = 0 AND (code = '1000' OR LOWER(name) LIKE '%cash%') ORDER BY id ASC LIMIT 1";
+                $cashId = (int) ($pdo->query($contraQ)->fetchColumn() ?: 0);
+                if ($cashId <= 0 || $cashId === $accId) {
+                    $altQ = $mode === 'bank'
+                        ? "SELECT id FROM accounts_chart WHERE is_group = 0 AND id <> ? AND (code = '1000' OR LOWER(name) LIKE '%cash%') ORDER BY id ASC LIMIT 1"
+                        : "SELECT id FROM accounts_chart WHERE is_group = 0 AND id <> ? AND (code = '1001' OR LOWER(name) LIKE '%bank%') ORDER BY id ASC LIMIT 1";
+                    $altSt = $pdo->prepare($altQ);
+                    $altSt->execute([$accId]);
+                    $cashId = (int) ($altSt->fetchColumn() ?: 0);
+                    if ($cashId <= 0) {
+                        $anySt = $pdo->prepare('SELECT id FROM accounts_chart WHERE is_group = 0 AND id <> ? ORDER BY id ASC LIMIT 1');
+                        $anySt->execute([$accId]);
+                        $cashId = (int) ($anySt->fetchColumn() ?: 0);
+                    }
+                }
+                if ($cashId > 0 && $accId > 0 && $cashId !== $accId && $amt > 0) {
+                    if ($jType === 'Receipt') {
+                        $lines = [
+                            ['account_id' => $cashId, 'debit' => $amt, 'credit' => 0, 'remarks' => $narration],
+                            ['account_id' => $accId, 'debit' => 0, 'credit' => $amt, 'remarks' => $narration],
+                        ];
+                    } else {
+                        $lines = [
+                            ['account_id' => $accId, 'debit' => $amt, 'credit' => 0, 'remarks' => $narration],
+                            ['account_id' => $cashId, 'debit' => 0, 'credit' => $amt, 'remarks' => $narration],
+                        ];
+                    }
+                }
             }
 
             try {
@@ -435,13 +584,25 @@ class AdminFinanceAccountsController
 
             $vSt = $pdo->query(
                 "SELECT j.id, j.journal_no, j.journal_type, j.journal_date, j.narration, j.created_by,
-                        COALESCE(SUM(jl.debit), 0) AS total_amount
+                        COALESCE(SUM(jl.debit), 0) AS total_amount,
+                        MAX(CASE WHEN ac.code NOT IN ('1000','1001') THEN ac.name END) AS primary_head,
+                        MAX(CASE WHEN ac.code IN ('1000','1001') THEN ac.name END) AS cash_bank_head
                  FROM accounts_journals j
                  LEFT JOIN accounts_journal_lines jl ON jl.journal_id = j.id
+                 LEFT JOIN accounts_chart ac ON ac.id = jl.account_id
                  GROUP BY j.id, j.journal_no, j.journal_type, j.journal_date, j.narration, j.created_by
                  ORDER BY j.journal_date DESC, j.id DESC LIMIT 40"
             );
-            $vouchers = $vSt ? $vSt->fetchAll(PDO::FETCH_ASSOC) : [];
+            foreach ($vSt ? $vSt->fetchAll(PDO::FETCH_ASSOC) : [] as $vr) {
+                $vr['voucher_no'] = (string) ($vr['journal_no'] ?? '');
+                $vr['voucher_type'] = (string) ($vr['journal_type'] ?? 'Journal');
+                $vr['voucher_date'] = (string) ($vr['journal_date'] ?? '');
+                $vr['amount'] = round((float) ($vr['total_amount'] ?? 0), 2);
+                $vr['account_head'] = (string) ($vr['primary_head'] ?? $vr['cash_bank_head'] ?? $vr['narration'] ?? '—');
+                $cbName = strtolower((string) ($vr['cash_bank_head'] ?? ''));
+                $vr['payment_mode'] = str_contains($cbName, 'bank') ? 'Bank' : 'Cash';
+                $vouchers[] = $vr;
+            }
 
             $tbSt = $pdo->query(
                 "SELECT a.id, a.code, a.name, a.account_type,
@@ -489,11 +650,38 @@ class AdminFinanceAccountsController
         } catch (Throwable $e) {
         }
 
+        $cashBankAccounts = [];
+        $cashBal = 0.0;
+        $bankBal = 0.0;
+        foreach ($trialBalance as $tb) {
+            $isBank = $tb['code'] === '1001' || stripos($tb['name'], 'bank') !== false;
+            $isCash = $tb['code'] === '1000' || stripos($tb['name'], 'cash') !== false;
+            if ($isCash || $isBank) {
+                $bal = round($tb['debit'] - $tb['credit'], 2);
+                if ($isBank) {
+                    $bankBal += $bal;
+                } else {
+                    $cashBal += $bal;
+                }
+                $cashBankAccounts[] = [
+                    'id' => $tb['id'],
+                    'code' => $tb['code'],
+                    'name' => $tb['name'],
+                    'account_name' => $tb['name'],
+                    'account_type' => $isBank ? 'Bank' : 'Cash',
+                    'balance' => $bal,
+                ];
+            }
+        }
+        $summary['cash_balance'] = round($cashBal, 2);
+        $summary['bank_balance'] = round($bankBal, 2);
+
         api_ok([
             'summary' => $summary,
             'chart' => $chart,
             'vouchers' => $vouchers,
             'cash_bank_book' => $cashBook,
+            'cash_bank_accounts' => $cashBankAccounts,
             'trial_balance' => $trialBalance,
         ]);
     }
@@ -501,6 +689,7 @@ class AdminFinanceAccountsController
     public static function scholarships(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'scholarship', 'scholarship_applications');
         try {
             require_once __DIR__ . '/../../../config/scholarship_helpers.php';
             require_once __DIR__ . '/../../../config/scholarship_application_helpers.php';
@@ -511,15 +700,51 @@ class AdminFinanceAccountsController
 
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $body = api_read_json_body();
-            $appId = (int) ($body['application_id'] ?? $body['id'] ?? 0);
-            $action = strtolower(trim((string) ($body['action'] ?? $body['decision'] ?? '')));
-            if ($appId <= 0 || !in_array($action, ['approve', 'approved', 'reject', 'rejected'], true)) {
-                api_err('সঠিক application_id ও action (approve/reject) দিন।', 422, 'VALIDATION_ERROR');
+            $action = strtolower(trim((string) ($body['action'] ?? '')));
+
+            if ($action === 'create_scheme') {
+                $name = mb_substr(trim((string) ($body['name'] ?? $body['title'] ?? '')), 0, 150);
+                $catRaw = trim((string) ($body['category'] ?? 'School'));
+                $category = in_array($catRaw, ['Government', 'Board', 'NGO', 'School'], true) ? $catRaw : 'School';
+                $desc = mb_substr(trim((string) ($body['description'] ?? $body['criteria'] ?? '')), 0, 500);
+                if ($name === '') {
+                    api_err('বৃত্তি স্কিমের নাম আবশ্যক।', 422, 'VALIDATION_ERROR');
+                }
+                $pdo->prepare("INSERT INTO scholarship_types (name, category, description, status) VALUES (?, ?, ?, 'Active')")
+                    ->execute([$name, $category, $desc]);
+                api_ok(['id' => (int) $pdo->lastInsertId(), 'name' => $name], 'নতুন বৃত্তি স্কিম যুক্ত হয়েছে', 201);
             }
-            $newStatus = in_array($action, ['approve', 'approved'], true) ? 'Approved' : 'Rejected';
+
+            if ($action === 'poor_fund_aid') {
+                $stuRaw = trim((string) ($body['student_id'] ?? ''));
+                $amount = round((float) ($body['amount'] ?? 0), 2);
+                $reason = mb_substr(trim((string) ($body['reason'] ?? '')), 0, 255);
+                if ($stuRaw === '' || $amount <= 0) {
+                    api_err('সঠিক শিক্ষার্থী ও সহায়তার পরিমাণ দিন।', 422, 'VALIDATION_ERROR');
+                }
+                $sSt = $pdo->prepare('SELECT id FROM students WHERE id = ? OR student_id = ? LIMIT 1');
+                $sSt->execute([ctype_digit($stuRaw) ? (int) $stuRaw : 0, $stuRaw]);
+                $stuPk = (int) ($sSt->fetchColumn() ?: 0);
+                if ($stuPk <= 0) {
+                    api_err('শিক্ষার্থী খুঁজে পাওয়া যায়নি।', 404, 'NOT_FOUND');
+                }
+                $sessionId = self::currentSessionId($pdo) ?: 1;
+                $rcNo = 'PF-' . date('ymd') . '-' . strtoupper(bin2hex(random_bytes(2)));
+                $pdo->prepare('INSERT INTO poor_fund_aids (session_id, student_id, amount, reason, receipt_no, given_by, given_at) VALUES (?, ?, ?, ?, ?, ?, NOW())')
+                    ->execute([$sessionId, $stuPk, $amount, $reason, $rcNo, self::actorName($auth)]);
+                api_ok(['id' => (int) $pdo->lastInsertId(), 'receipt_no' => $rcNo], 'দরিদ্র তহবিল সহায়তা রেকর্ড হয়েছে', 201);
+            }
+
+            $appId = (int) ($body['application_id'] ?? $body['id'] ?? 0);
+            $decRaw = strtolower(trim((string) ($body['decision'] ?? $body['status'] ?? $action)));
+            if ($appId <= 0 || !in_array($decRaw, ['approve', 'approved', 'reject', 'rejected'], true)) {
+                api_err('সঠিক application_id ও decision (Approved/Rejected) দিন।', 422, 'VALIDATION_ERROR');
+            }
+            $newStatus = in_array($decRaw, ['approve', 'approved'], true) ? 'Approved' : 'Rejected';
             try {
                 $note = mb_substr(trim((string) ($body['remarks'] ?? $body['review_note'] ?? '')), 0, 255);
-                $pdo->prepare('UPDATE scholarship_applications SET status = ? WHERE id = ?')->execute([$newStatus, $appId]);
+                $pdo->prepare('UPDATE scholarship_applications SET status = ?, admin_remarks = COALESCE(NULLIF(?, \'\'), admin_remarks), reviewed_by = ?, reviewed_at = NOW() WHERE id = ?')
+                    ->execute([$newStatus, $note, self::actorName($auth), $appId]);
                 api_ok(['id' => $appId, 'status' => $newStatus, 'note' => $note], $newStatus === 'Approved' ? 'বৃত্তির আবেদন অনুমোদিত হয়েছে' : 'বৃত্তির আবেদন প্রত্যাখ্যান করা হয়েছে');
             } catch (Throwable $e) {
                 api_err('বৃত্তির আবেদন আপডেট করা যায়নি।', 500, 'UPDATE_FAILED');
@@ -528,7 +753,8 @@ class AdminFinanceAccountsController
 
         $schemes = [];
         $applications = [];
-        $poorFund = ['total_disbursed' => 0.0, 'records' => []];
+        $poorFundTotal = 0.0;
+        $poorFundRecords = [];
 
         try {
             $schemes = $pdo->query("SELECT id, name, category, description, status FROM scholarship_types ORDER BY id DESC")->fetchAll(PDO::FETCH_ASSOC);
@@ -537,17 +763,31 @@ class AdminFinanceAccountsController
         try {
             $applications = $pdo->query(
                 "SELECT a.*, COALESCE(s.name_en, 'Student') AS student_name, COALESCE(s.student_id, '') AS student_code,
-                        COALESCE(ac.class_name, '') AS class_name
+                        COALESCE(ac.class_name, '') AS class_name,
+                        COALESCE(st.name, 'School Scholarship') AS scheme_name,
+                        COALESCE(st.name, 'School Scholarship') AS scheme_title
                  FROM scholarship_applications a
                  LEFT JOIN students s ON s.id = a.student_id
                  LEFT JOIN academic_classes ac ON ac.id = a.class_id
+                 LEFT JOIN scholarship_types st ON st.id = a.scholarship_type_id
                  ORDER BY CASE WHEN a.status = 'Pending' THEN 0 ELSE 1 END, a.id DESC LIMIT 80"
             )->fetchAll(PDO::FETCH_ASSOC);
         } catch (Throwable $e) {
+            try {
+                $applications = $pdo->query(
+                    "SELECT a.*, COALESCE(s.name_en, 'Student') AS student_name, COALESCE(s.student_id, '') AS student_code,
+                            COALESCE(ac.class_name, '') AS class_name, 'School Scholarship' AS scheme_name, 'School Scholarship' AS scheme_title
+                     FROM scholarship_applications a
+                     LEFT JOIN students s ON s.id = a.student_id
+                     LEFT JOIN academic_classes ac ON ac.id = a.class_id
+                     ORDER BY CASE WHEN a.status = 'Pending' THEN 0 ELSE 1 END, a.id DESC LIMIT 80"
+                )->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $e2) {
+            }
         }
         try {
-            $poorFund['total_disbursed'] = round((float) $pdo->query('SELECT COALESCE(SUM(amount), 0) FROM poor_fund_aids')->fetchColumn(), 2);
-            $poorFund['records'] = $pdo->query(
+            $poorFundTotal = round((float) $pdo->query('SELECT COALESCE(SUM(amount), 0) FROM poor_fund_aids')->fetchColumn(), 2);
+            $poorFundRecords = $pdo->query(
                 "SELECT pf.id, pf.student_id, pf.amount, pf.reason, pf.receipt_no, pf.given_by, pf.given_at,
                         COALESCE(s.name_en, 'Student') AS student_name, COALESCE(s.student_id, '') AS student_code
                  FROM poor_fund_aids pf
@@ -560,7 +800,8 @@ class AdminFinanceAccountsController
         api_ok([
             'schemes' => $schemes,
             'applications' => $applications,
-            'poor_fund' => $poorFund,
+            'poor_fund_total' => $poorFundTotal,
+            'poor_fund' => $poorFundRecords,
         ]);
     }
 }
