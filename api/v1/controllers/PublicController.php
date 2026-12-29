@@ -83,7 +83,7 @@ class PublicController
             'school_name' => (string) ($inst['institute_name'] ?: ($tenant['school_name'] ?? 'School ERP')),
             'short_name' => (string) ($inst['short_name'] ?? ''),
             'address' => (string) ($inst['address'] ?? ''),
-            'phone' => (string) ($inst['phone'] ?? ''),
+            'phone' => (string) ($inst['phone_number'] ?? $inst['phone'] ?? ''),
             'email' => (string) ($inst['email'] ?? ''),
             'school_logo_url' => $schoolLogoUrl,
             'erp_logo_url' => api_abs_url('assets/erp-mark.svg'),

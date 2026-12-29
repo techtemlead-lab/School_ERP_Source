@@ -32,9 +32,17 @@ class AdminController
             $maleStudents = (int) ($sRow['m'] ?? 0);
             $femaleStudents = (int) ($sRow['f'] ?? 0);
 
-            $paSt = $pdo->prepare("SELECT COUNT(*) FROM students WHERE status = 'Pending'{$bwS}");
-            $paSt->execute($bpS);
-            $pendingAdmissions = (int) $paSt->fetchColumn();
+            try {
+                $paSt = $pdo->prepare("SELECT COUNT(*) FROM students WHERE status = 'Pending'{$bwS}");
+                $paSt->execute($bpS);
+                $pendingAdmissions += (int) $paSt->fetchColumn();
+            } catch (Throwable $ePa1) {
+            }
+            try {
+                $paSt2 = $pdo->query("SELECT COUNT(*) FROM admissions WHERE status = 'Pending'");
+                $pendingAdmissions += (int) ($paSt2 ? $paSt2->fetchColumn() : 0);
+            } catch (Throwable $ePa2) {
+            }
         } catch (Throwable $e) {
         }
 
@@ -559,7 +567,7 @@ class AdminController
                 api_ok(['id' => $nid], 'নোটিশ মুছে ফেলা হয়েছে');
             }
             $title = trim((string) ($body['title'] ?? ''));
-            $details = trim((string) ($body['body'] ?? $body['details'] ?? ''));
+            $details = trim((string) ($body['body'] ?? $body['details'] ?? $body['description'] ?? ''));
             $noticeDate = trim((string) ($body['notice_date'] ?? date('Y-m-d')));
             $target = strtolower(trim((string) ($body['target'] ?? 'all')));
             if ($title === '') {
@@ -788,8 +796,8 @@ class AdminController
                     $pdo->prepare("INSERT INTO branches (branch_name, short_name, city, zip_code, address, phone, status) VALUES (?, ?, ?, ?, ?, ?, 'Active')")
                         ->execute([$bName, $shortName, $city, $zip, $addr, $phone]);
                 } catch (Throwable $eBr) {
-                    $pdo->prepare("INSERT INTO branches (branch_name, short_name, city, zip_code, status) VALUES (?, ?, ?, ?, 'Active')")
-                        ->execute([$bName, $shortName, $city, $zip]);
+                    $pdo->prepare("INSERT INTO branches (branch_name, short_name, city, zip_code, address, phone) VALUES (?, ?, ?, ?, ?, ?)")
+                        ->execute([$bName, $shortName, $city, $zip, $addr, $phone]);
                 }
                 api_ok(['id' => (int) $pdo->lastInsertId(), 'branch_name' => $bName], 'নতুন ব্রাঞ্চ যুক্ত হয়েছে', 201);
             }

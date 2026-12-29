@@ -282,6 +282,37 @@ function api_ensure_tables(PDO $pdo): void
             KEY idx_typing_thread_time (thread_id, updated_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
     );
+
+    // Ensure multi-branch column exists on core tables used by API v1
+    try {
+        require_once __DIR__ . '/../../config/branch_scope.php';
+        foreach (['students', 'employees', 'notices', 'academic_sections', 'academic_shifts', 'routines'] as $bTbl) {
+            try {
+                branch_ensure_column($pdo, $bTbl);
+            } catch (Throwable $eB) {
+            }
+        }
+    } catch (Throwable $eBs) {
+    }
+
+    // Ensure notices has extended columns (added lazily by web admin/website.php)
+    foreach ([
+        'body' => 'LONGTEXT NULL AFTER notice_date',
+        'attachment_path' => 'VARCHAR(255) NULL',
+        'attachment_name' => 'VARCHAR(255) NULL',
+    ] as $nCol => $nDef) {
+        try {
+            $chkN = $pdo->prepare(
+                "SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'notices' AND COLUMN_NAME = ?"
+            );
+            $chkN->execute([$nCol]);
+            if (!$chkN->fetch()) {
+                $pdo->exec("ALTER TABLE notices ADD COLUMN `$nCol` $nDef");
+            }
+        } catch (Throwable $eN) {
+        }
+    }
 }
 
 function api_check_rate_limit(PDO $pdo, string $scope, ?string $account = null): void

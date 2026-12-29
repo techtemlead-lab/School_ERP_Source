@@ -671,8 +671,13 @@ class AuthController
 
         $hashed = password_hash($newPass, PASSWORD_DEFAULT);
         if ($portal === 'teacher') {
-            $pdo->prepare('UPDATE employees SET password = ?, must_change_password = 0 WHERE id = ?')
-                ->execute([$hashed, (int) $user['id']]);
+            try {
+                $pdo->prepare('UPDATE employees SET password = ?, must_change_password = 0 WHERE id = ?')
+                    ->execute([$hashed, (int) $user['id']]);
+            } catch (Throwable $e) {
+                $pdo->prepare('UPDATE employees SET password = ? WHERE id = ?')
+                    ->execute([$hashed, (int) $user['id']]);
+            }
         } else {
             try {
                 $pdo->prepare('UPDATE students SET password = ?, must_change_password = 0 WHERE id = ?')
@@ -832,7 +837,7 @@ class AuthController
 
         $inst = ['institute_name' => $tenant['school_name'] ?? 'School ERP', 'logo_path' => ''];
         try {
-            $row = $pdo->query("SELECT institute_name, short_name, logo_path FROM institute_settings WHERE id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+            $row = $pdo->query("SELECT * FROM institute_settings WHERE id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
             if ($row) {
                 $inst = array_merge($inst, $row);
             }

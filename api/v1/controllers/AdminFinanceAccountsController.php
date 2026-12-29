@@ -88,6 +88,11 @@ class AdminFinanceAccountsController
             $folioNo = 'FEE' . date('ymd') . strtoupper(bin2hex(random_bytes(3)));
             $collectedBy = self::actorName($auth);
             $effBranch = !empty($stu['branch_id']) ? (int) $stu['branch_id'] : ($branchId > 0 ? $branchId : null);
+            try {
+                require_once __DIR__ . '/../../../config/branch_scope.php';
+                branch_ensure_column($pdo, 'finance_fee_collections');
+            } catch (Throwable $eBr) {
+            }
 
             $ins = $pdo->prepare(
                 "INSERT INTO finance_fee_collections
@@ -346,6 +351,26 @@ class AdminFinanceAccountsController
                 $gMonth = count($mParts) >= 2 ? (int) $mParts[1] : (int) date('n');
                 if ($gMonth < 1 || $gMonth > 12) {
                     $gMonth = (int) date('n');
+                }
+                try {
+                    require_once __DIR__ . '/../../../config/branch_scope.php';
+                    branch_ensure_column($pdo, 'payroll_salary_sheets');
+                    foreach ([
+                        'payment_status' => "VARCHAR(20) NOT NULL DEFAULT 'Unpaid'",
+                        'payment_method' => 'VARCHAR(40) NULL',
+                        'payment_date' => 'DATE NULL',
+                        'payment_reference' => 'VARCHAR(120) NULL',
+                        'payment_remarks' => 'VARCHAR(255) NULL',
+                        'paid_by' => 'VARCHAR(100) NULL',
+                        'paid_at' => 'DATETIME NULL',
+                    ] as $pCol => $pDef) {
+                        $chkP = $pdo->prepare("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payroll_salary_sheet_items' AND COLUMN_NAME = ?");
+                        $chkP->execute([$pCol]);
+                        if (!$chkP->fetch()) {
+                            $pdo->exec("ALTER TABLE payroll_salary_sheet_items ADD COLUMN `$pCol` $pDef");
+                        }
+                    }
+                } catch (Throwable $ePCol) {
                 }
                 try {
                     $ex = $pdo->prepare('SELECT id, payscale_id FROM payroll_salary_sheets WHERE month = ? AND year = ? LIMIT 1');
@@ -707,12 +732,25 @@ class AdminFinanceAccountsController
                 $catRaw = trim((string) ($body['category'] ?? 'School'));
                 $category = in_array($catRaw, ['Government', 'Board', 'NGO', 'School'], true) ? $catRaw : 'School';
                 $desc = mb_substr(trim((string) ($body['description'] ?? $body['criteria'] ?? '')), 0, 500);
+                $amount = round(max(0.0, (float) ($body['amount'] ?? $body['default_amount'] ?? 0)), 2);
                 if ($name === '') {
                     api_err('বৃত্তি স্কিমের নাম আবশ্যক।', 422, 'VALIDATION_ERROR');
                 }
-                $pdo->prepare("INSERT INTO scholarship_types (name, category, description, status) VALUES (?, ?, ?, 'Active')")
-                    ->execute([$name, $category, $desc]);
-                api_ok(['id' => (int) $pdo->lastInsertId(), 'name' => $name], 'নতুন বৃত্তি স্কিম যুক্ত হয়েছে', 201);
+                try {
+                    $chkA = $pdo->query("SHOW COLUMNS FROM scholarship_types LIKE 'default_amount'")->fetch();
+                    if (!$chkA) {
+                        $pdo->exec('ALTER TABLE scholarship_types ADD COLUMN default_amount DECIMAL(10,2) NOT NULL DEFAULT 0');
+                    }
+                } catch (Throwable $eA) {
+                }
+                try {
+                    $pdo->prepare("INSERT INTO scholarship_types (name, category, description, default_amount, status) VALUES (?, ?, ?, ?, 'Active')")
+                        ->execute([$name, $category, $desc, $amount]);
+                } catch (Throwable $eIns) {
+                    $pdo->prepare("INSERT INTO scholarship_types (name, category, description, status) VALUES (?, ?, ?, 'Active')")
+                        ->execute([$name, $category, $desc]);
+                }
+                api_ok(['id' => (int) $pdo->lastInsertId(), 'name' => $name, 'amount' => $amount], 'নতুন বৃত্তি স্কিম যুক্ত হয়েছে', 201);
             }
 
             if ($action === 'poor_fund_aid') {
@@ -757,7 +795,18 @@ class AdminFinanceAccountsController
         $poorFundRecords = [];
 
         try {
-            $schemes = $pdo->query("SELECT id, name, category, description, status FROM scholarship_types ORDER BY id DESC")->fetchAll(PDO::FETCH_ASSOC);
+            $rawSchemes = $pdo->query("SELECT * FROM scholarship_types ORDER BY id DESC")->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($rawSchemes as $sc) {
+                $schemes[] = [
+                    'id' => (int) $sc['id'],
+                    'name' => (string) ($sc['name'] ?? ''),
+                    'title' => (string) ($sc['name'] ?? ''),
+                    'category' => (string) ($sc['category'] ?? 'School'),
+                    'description' => (string) ($sc['description'] ?? ''),
+                    'amount' => round((float) ($sc['default_amount'] ?? $sc['amount'] ?? 0), 2),
+                    'status' => (string) ($sc['status'] ?? 'Active'),
+                ];
+            }
         } catch (Throwable $e) {
         }
         try {

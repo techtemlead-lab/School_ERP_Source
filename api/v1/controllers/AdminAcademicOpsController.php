@@ -1740,10 +1740,87 @@ class AdminAcademicOpsController
         ];
         $adminUid = (int) ($admin['id'] ?? 0);
         require_once __DIR__ . '/../../../config/recorded_class_helpers.php';
+        require_once __DIR__ . '/../../../config/lesson_plan_helpers.php';
+        require_once __DIR__ . '/../../../config/branch_scope.php';
         try {
             rc_ensure_schema($pdo);
         } catch (Throwable $e) {
         }
+        try {
+            lp_ensure_tables($pdo);
+        } catch (Throwable $e) {
+        }
+        try {
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS elearning_homework (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    class_id INT NOT NULL,
+                    section_id INT NULL,
+                    subject_id INT NOT NULL,
+                    teacher_id INT NULL,
+                    title VARCHAR(200) NOT NULL,
+                    description TEXT NULL,
+                    attachment_path VARCHAR(255) NULL,
+                    deadline DATETIME NULL,
+                    status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+            branch_ensure_column($pdo, 'elearning_homework');
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS elearning_homework_submissions (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    homework_id INT NOT NULL,
+                    student_id INT NOT NULL,
+                    submission_text TEXT NULL,
+                    attachment_path VARCHAR(255) NULL,
+                    submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    marks DECIMAL(5,2) NULL,
+                    feedback TEXT NULL,
+                    status ENUM('Submitted','Checked') NOT NULL DEFAULT 'Submitted',
+                    UNIQUE KEY uniq_submission (homework_id, student_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+            $pdo->exec(
+                "CREATE TABLE IF NOT EXISTS elearning_live_classes (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    class_id INT NOT NULL,
+                    section_id INT NULL,
+                    subject_id INT NOT NULL,
+                    teacher_id INT NULL,
+                    title VARCHAR(200) NOT NULL,
+                    description TEXT NULL,
+                    scheduled_at DATETIME NOT NULL,
+                    duration_minutes INT NOT NULL DEFAULT 40,
+                    room_id VARCHAR(255) NULL,
+                    room_error VARCHAR(500) NULL,
+                    status ENUM('Scheduled','Live','Ended','Cancelled') NOT NULL DEFAULT 'Scheduled',
+                    branch_id INT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            );
+            branch_ensure_column($pdo, 'elearning_live_classes');
+        } catch (Throwable $e) {
+        }
+
+        $parseLiveMeta = static function (string $rawDesc): array {
+            $d = trim($rawDesc);
+            $plat = '100ms';
+            $mUrl = null;
+            if (preg_match('/^\[([^\]]+)\]\s*(https?:\/\/\S+)(?:\r?\n(.*))?$/s', $d, $m)) {
+                $plat = trim($m[1]) ?: '100ms';
+                $mUrl = trim($m[2]);
+                $d = trim((string) ($m[3] ?? ''));
+            } elseif (preg_match('/^(https?:\/\/\S+)(?:\r?\n(.*))?$/s', $d, $m)) {
+                $mUrl = trim($m[1]);
+                $d = trim((string) ($m[2] ?? ''));
+            } elseif (preg_match('#https?://[^\s]+#i', $d, $um)) {
+                $mUrl = $um[0];
+            }
+            return ['platform' => $plat, 'meeting_url' => $mUrl, 'clean_description' => $d];
+        };
 
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $body = api_read_json_body();
@@ -1912,9 +1989,10 @@ class AdminAcademicOpsController
                     if ($classId <= 0 || $subjectId <= 0 || $title === '' || $schedTs === false) {
                         api_err('শ্রেণি, বিষয়, শিরোনাম ও সঠিক সময় আবশ্যক।', 422, 'VALIDATION_ERROR');
                     }
-                    if ($meetingUrl !== '' && !str_contains($desc, $meetingUrl)) {
-                        $desc = trim(($platform ? "[{$platform}] " : '') . $meetingUrl . ($desc !== '' ? "\n" . $desc : ''));
-                    }
+                    $cleanDesc = $parseLiveMeta($desc)['clean_description'];
+                    $desc = $meetingUrl !== ''
+                        ? trim(($platform ? "[{$platform}] " : '') . $meetingUrl . ($cleanDesc !== '' ? "\n" . $cleanDesc : ''))
+                        : $cleanDesc;
                     $scheduledAt = date('Y-m-d H:i:s', $schedTs);
                     if ($action === 'update_live_class' && $id > 0) {
                         $params = [$classId, $sectionId, $subjectId, $teacherId, $title, $desc !== '' ? $desc : null, $scheduledAt, $duration, $id];
@@ -2092,16 +2170,33 @@ class AdminAcademicOpsController
         $bp = $branchId > 0 ? [$branchId] : [];
         try {
             $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY `rank` ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
+        try {
             $secSql = "SELECT id, class_id, section_name FROM academic_sections WHERE status = 'Active'" . ($branchId > 0 ? ' AND (branch_id IS NULL OR branch_id = ?)' : '') . ' ORDER BY id ASC';
             $secSt = $pdo->prepare($secSql);
             $secSt->execute($bp);
             $sections = $secSt->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+            try {
+                $sections = $pdo->query("SELECT id, class_id, section_name FROM academic_sections WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $e2) {
+            }
+        }
+        try {
             $subjects = $pdo->query("SELECT id, class_id, subject_name FROM academic_subjects WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
+        try {
             $tSql = "SELECT id, name FROM employees WHERE type = 'Teachers' AND status = 'Active'" . ($branchId > 0 ? ' AND (branch_id IS NULL OR branch_id = ?)' : '') . ' ORDER BY name ASC';
             $tSt = $pdo->prepare($tSql);
             $tSt->execute($bp);
             $teachers = $tSt->fetchAll(PDO::FETCH_ASSOC);
         } catch (Throwable $e) {
+            try {
+                $teachers = $pdo->query("SELECT id, name FROM employees WHERE type = 'Teachers' AND status = 'Active' ORDER BY name ASC")->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $e2) {
+            }
         }
         try {
             $hwW = $branchId > 0 ? 'WHERE (h.branch_id IS NULL OR h.branch_id = ?)' : '';
@@ -2171,17 +2266,16 @@ class AdminAcademicOpsController
             );
             $lcSt->execute($bp);
             foreach ($lcSt->fetchAll(PDO::FETCH_ASSOC) as $cr) {
-                $descTxt = (string) ($cr['description'] ?? '');
-                $customUrl = null;
-                if (preg_match('#https?://[^\s]+#i', $descTxt, $um)) {
-                    $customUrl = $um[0];
-                }
+                $parsedMeta = $parseLiveMeta((string) ($cr['description'] ?? ''));
+                $customUrl = $parsedMeta['meeting_url'];
                 $tkt = api_issue_signed_ticket([
                     'portal' => 'admin',
                     'uid' => $adminUid,
                     'target' => 'live_class_host',
                     'params' => array_merge($adminTicketBase, ['id' => (int) $cr['id']]),
                 ], 600);
+                $cr['platform'] = $parsedMeta['platform'];
+                $cr['description'] = $parsedMeta['clean_description'];
                 $cr['meeting_url'] = $customUrl;
                 $cr['host_url'] = $customUrl ?: (api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($tkt));
                 $liveClasses[] = $cr;
