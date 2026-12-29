@@ -19,14 +19,22 @@ class AdminController
         }
 
         $totalStudents = 0;
+        $maleStudents = 0;
+        $femaleStudents = 0;
+        $pendingAdmissions = 0;
         try {
-            if ($branchId > 0) {
-                $st = $pdo->prepare("SELECT COUNT(*) FROM students WHERE status = 'Active' AND (branch_id = ? OR branch_id IS NULL)");
-                $st->execute([$branchId]);
-            } else {
-                $st = $pdo->query("SELECT COUNT(*) FROM students WHERE status = 'Active'");
-            }
-            $totalStudents = (int) $st->fetchColumn();
+            $bwS = $branchId > 0 ? ' AND (branch_id = ? OR branch_id IS NULL)' : '';
+            $bpS = $branchId > 0 ? [$branchId] : [];
+            $st = $pdo->prepare("SELECT COUNT(*) AS tot, SUM(CASE WHEN LOWER(COALESCE(gender,'')) = 'male' THEN 1 ELSE 0 END) AS m, SUM(CASE WHEN LOWER(COALESCE(gender,'')) = 'female' THEN 1 ELSE 0 END) AS f FROM students WHERE status = 'Active'{$bwS}");
+            $st->execute($bpS);
+            $sRow = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+            $totalStudents = (int) ($sRow['tot'] ?? 0);
+            $maleStudents = (int) ($sRow['m'] ?? 0);
+            $femaleStudents = (int) ($sRow['f'] ?? 0);
+
+            $paSt = $pdo->prepare("SELECT COUNT(*) FROM students WHERE status = 'Pending'{$bwS}");
+            $paSt->execute($bpS);
+            $pendingAdmissions = (int) $paSt->fetchColumn();
         } catch (Throwable $e) {
         }
 
@@ -48,21 +56,25 @@ class AdminController
         }
 
         $todayPresent = 0;
+        $todayAbsent = 0;
         try {
             $today = date('Y-m-d');
             if ($branchId > 0) {
                 $st = $pdo->prepare(
-                    "SELECT COUNT(DISTINCT sda.student_id)
+                    "SELECT SUM(CASE WHEN sda.status IN ('Present','Late') THEN 1 ELSE 0 END) AS pr,
+                            SUM(CASE WHEN sda.status = 'Absent' THEN 1 ELSE 0 END) AS ab
                      FROM student_daily_attendance sda
                      JOIN students s ON s.id = sda.student_id
-                     WHERE sda.attendance_date = ? AND sda.status = 'Present' AND (s.branch_id = ? OR s.branch_id IS NULL)"
+                     WHERE sda.attendance_date = ? AND (s.branch_id = ? OR s.branch_id IS NULL)"
                 );
                 $st->execute([$today, $branchId]);
             } else {
-                $st = $pdo->prepare("SELECT COUNT(DISTINCT student_id) FROM student_daily_attendance WHERE attendance_date = ? AND status = 'Present'");
+                $st = $pdo->prepare("SELECT SUM(CASE WHEN status IN ('Present','Late') THEN 1 ELSE 0 END) AS pr, SUM(CASE WHEN status = 'Absent' THEN 1 ELSE 0 END) AS ab FROM student_daily_attendance WHERE attendance_date = ?");
                 $st->execute([$today]);
             }
-            $todayPresent = (int) $st->fetchColumn();
+            $ar = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+            $todayPresent = (int) ($ar['pr'] ?? 0);
+            $todayAbsent = (int) ($ar['ab'] ?? 0);
         } catch (Throwable $e) {
         }
 
@@ -140,16 +152,38 @@ class AdminController
         } catch (Throwable $e) {
         }
 
+        $totalDue = 0.0;
+        $smsSentCount = 0;
+        try {
+            $smsSentCount = (int) $pdo->query("SELECT COUNT(*) FROM sms_logs WHERE status = 'Sent'")->fetchColumn();
+        } catch (Throwable $e) {
+        }
+        try {
+            $duePendingClaims = (float) $pdo->query("SELECT COALESCE(SUM(amount), 0) FROM monthly_fee_online_claims WHERE status = 'Pending'")->fetchColumn();
+            $invDue = 0.0;
+            try {
+                $invDue = (float) $pdo->query("SELECT COALESCE(SUM(net_amount - paid_amount), 0) FROM hostel_fee_invoices WHERE status <> 'Paid'")->fetchColumn();
+            } catch (Throwable $eH) {
+            }
+            $totalDue = round(max(0.0, $duePendingClaims + $invDue), 2);
+        } catch (Throwable $e) {
+        }
+
         api_ok([
             'institute_name' => $instName,
             'total_students' => $totalStudents,
+            'male_students' => $maleStudents,
+            'female_students' => $femaleStudents,
+            'pending_admissions' => $pendingAdmissions,
             'total_teachers' => $totalTeachers,
             'total_staff' => $totalStaff,
             'today_present_students' => $todayPresent,
+            'today_absent_students' => $todayAbsent,
             'pending_leaves' => $pendingLeaves,
             'today_collection' => $todayCollection,
             'monthly_collection' => $monthlyCollection,
-            'total_due' => 0.0,
+            'total_due' => $totalDue,
+            'sms_sent_count' => $smsSentCount,
             'recent_payments' => $recentPayments,
             'comm_threads_count' => $commThreadsCount,
             'comm_routing_template' => $commTemplate,
@@ -161,15 +195,21 @@ class AdminController
     public static function students(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'student', 'current_student_list');
         $branchId = !empty($auth['admin']['branch_id']) ? (int) $auth['admin']['branch_id'] : 0;
         $q = trim((string) ($_GET['q'] ?? ''));
         $classId = (int) ($_GET['class_id'] ?? 0);
 
         $classes = [];
+        $sections = [];
         try {
-            $cSt = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY id ASC");
+            $cSt = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY `rank` ASC, id ASC");
             foreach ($cSt ? $cSt->fetchAll(PDO::FETCH_ASSOC) : [] as $cr) {
                 $classes[] = ['id' => (int) $cr['id'], 'class_name' => (string) $cr['class_name']];
+            }
+            $secSt = $pdo->query("SELECT id, class_id, section_name FROM academic_sections WHERE status = 'Active' ORDER BY id ASC");
+            foreach ($secSt ? $secSt->fetchAll(PDO::FETCH_ASSOC) : [] as $sr) {
+                $sections[] = ['id' => (int) $sr['id'], 'class_id' => (int) $sr['class_id'], 'section_name' => (string) $sr['section_name']];
             }
         } catch (Throwable $e) {
         }
@@ -192,26 +232,38 @@ class AdminController
                 array_push($p, $like, $like, $like, $like, $like);
             }
             $st = $pdo->prepare(
-                "SELECT s.id, s.student_id, s.roll_no, s.name_en, s.name_bn, s.guardian_phone, s.status, s.photo_path,
+                "SELECT s.id, s.student_id, s.roll_no, s.class_id, s.section_id, s.name_en, s.name_bn, s.gender, s.dob, s.blood_group,
+                        s.father_name, s.mother_name, s.guardian_name, s.guardian_phone, s.present_address, s.status, s.photo_path,
                         COALESCE(ac.class_name, '') AS class_name, COALESCE(asec.section_name, '') AS section_name
                  FROM students s
                  LEFT JOIN academic_classes ac ON ac.id = s.class_id
                  LEFT JOIN academic_sections asec ON asec.id = s.section_id
                  WHERE " . implode(' AND ', $w) . "
                  ORDER BY s.class_id ASC, CAST(s.roll_no AS UNSIGNED) ASC, s.id DESC
-                 LIMIT 100"
+                 LIMIT 150"
             );
             $st->execute($p);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $addr = (string) ($r['present_address'] ?? '');
                 $items[] = [
                     'id' => (int) $r['id'],
                     'student_id' => (string) ($r['student_id'] ?? ''),
                     'roll_no' => (string) ($r['roll_no'] ?? ''),
+                    'class_id' => (int) ($r['class_id'] ?? 0),
+                    'section_id' => !empty($r['section_id']) ? (int) $r['section_id'] : null,
                     'name_en' => (string) ($r['name_en'] ?? ''),
                     'name_bn' => (string) ($r['name_bn'] ?? ''),
+                    'gender' => (string) ($r['gender'] ?? ''),
+                    'dob' => api_str_or_null($r['dob'] ?? null),
+                    'blood_group' => (string) ($r['blood_group'] ?? ''),
+                    'father_name' => (string) ($r['father_name'] ?? ''),
+                    'mother_name' => (string) ($r['mother_name'] ?? ''),
+                    'guardian_name' => (string) ($r['guardian_name'] ?? ''),
+                    'guardian_phone' => (string) ($r['guardian_phone'] ?? ''),
+                    'present_address' => $addr,
+                    'address' => $addr,
                     'class_name' => (string) $r['class_name'],
                     'section_name' => (string) $r['section_name'],
-                    'guardian_phone' => (string) ($r['guardian_phone'] ?? ''),
                     'status' => (string) ($r['status'] ?? 'Active'),
                     'photo_url' => api_abs_url($r['photo_path'] ?? null),
                 ];
@@ -219,15 +271,24 @@ class AdminController
         } catch (Throwable $e) {
         }
 
-        api_ok(['classes' => $classes, 'items' => $items]);
+        api_ok(['classes' => $classes, 'sections' => $sections, 'items' => $items]);
     }
 
     public static function employees(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'hr', 'hr_employee_list');
         $branchId = !empty($auth['admin']['branch_id']) ? (int) $auth['admin']['branch_id'] : 0;
         $q = trim((string) ($_GET['q'] ?? ''));
-        $type = trim((string) ($_GET['type'] ?? ''));
+        $typeRaw = trim((string) ($_GET['type'] ?? ''));
+        $typeMap = ['Staff' => 'Staffs', 'Teacher' => 'Teachers'];
+        $type = $typeMap[$typeRaw] ?? $typeRaw;
+
+        $designations = [];
+        try {
+            $designations = $pdo->query("SELECT id, title FROM designations ORDER BY title ASC")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
 
         $items = [];
         try {
@@ -247,13 +308,13 @@ class AdminController
                 array_push($p, $like, $like, $like, $like);
             }
             $st = $pdo->prepare(
-                "SELECT e.id, e.employee_id, e.name, e.type, COALESCE(d.title, e.type) AS designation,
-                        e.mobile, e.email, e.status, e.photo_path
+                "SELECT e.id, e.employee_id, e.name, e.type, e.designation_id, COALESCE(d.title, e.type) AS designation,
+                        e.mobile, e.email, e.gender, e.blood_group, e.joining_date, e.present_address, e.status, e.photo_path
                  FROM employees e
                  LEFT JOIN designations d ON d.id = e.designation_id
                  WHERE " . implode(' AND ', $w) . "
                  ORDER BY CASE WHEN e.type = 'Teachers' THEN 1 ELSE 2 END, e.name ASC
-                 LIMIT 120"
+                 LIMIT 150"
             );
             $st->execute($p);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
@@ -262,9 +323,14 @@ class AdminController
                     'employee_id' => (string) ($r['employee_id'] ?? ''),
                     'name' => (string) ($r['name'] ?? ''),
                     'type' => (string) ($r['type'] ?? ''),
+                    'designation_id' => !empty($r['designation_id']) ? (int) $r['designation_id'] : null,
                     'designation' => (string) ($r['designation'] ?? ''),
                     'mobile' => (string) ($r['mobile'] ?? ''),
                     'email' => (string) ($r['email'] ?? ''),
+                    'gender' => (string) ($r['gender'] ?? ''),
+                    'blood_group' => (string) ($r['blood_group'] ?? ''),
+                    'joining_date' => api_str_or_null($r['joining_date'] ?? null),
+                    'present_address' => (string) ($r['present_address'] ?? ''),
                     'status' => (string) ($r['status'] ?? 'Active'),
                     'photo_url' => api_abs_url($r['photo_path'] ?? null),
                 ];
@@ -272,12 +338,13 @@ class AdminController
         } catch (Throwable $e) {
         }
 
-        api_ok(['items' => $items]);
+        api_ok(['designations' => $designations, 'items' => $items]);
     }
 
     public static function attendance(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'attendance', 'attendance_today');
         $branchId = !empty($auth['admin']['branch_id']) ? (int) $auth['admin']['branch_id'] : 0;
         $date = trim((string) ($_GET['date'] ?? date('Y-m-d')));
         if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
@@ -334,6 +401,7 @@ class AdminController
     public static function leaves(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'hr', 'leave_manage');
         $admin = $auth['admin'];
         $branchId = !empty($admin['branch_id']) ? (int) $admin['branch_id'] : 0;
 
@@ -427,7 +495,8 @@ class AdminController
 
     public static function finance(PDO $pdo): never
     {
-        api_require_auth($pdo, 'admin');
+        $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'finance', 'finance_fees_collection');
         $today = date('Y-m-d');
         $monthStart = date('Y-m-01');
         $todayCol = 0.0;
@@ -475,10 +544,20 @@ class AdminController
     public static function notices(PDO $pdo): never
     {
         $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'website', 'website_notice');
         $branchId = !empty($auth['admin']['branch_id']) ? (int) $auth['admin']['branch_id'] : 0;
 
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $body = api_read_json_body();
+            $action = strtolower(trim((string) ($body['action'] ?? 'create')));
+            if ($action === 'delete') {
+                $nid = (int) ($body['id'] ?? 0);
+                if ($nid <= 0) {
+                    api_err('সঠিক নোটিশ ID দিন।', 422, 'VALIDATION_ERROR');
+                }
+                $pdo->prepare('UPDATE notices SET is_active = 0 WHERE id = ?')->execute([$nid]);
+                api_ok(['id' => $nid], 'নোটিশ মুছে ফেলা হয়েছে');
+            }
             $title = trim((string) ($body['title'] ?? ''));
             $details = trim((string) ($body['body'] ?? $body['details'] ?? ''));
             $noticeDate = trim((string) ($body['notice_date'] ?? date('Y-m-d')));
@@ -488,6 +567,12 @@ class AdminController
             }
             if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $noticeDate)) {
                 $noticeDate = date('Y-m-d');
+            }
+            if ($action === 'update' && !empty($body['id'])) {
+                $nid = (int) $body['id'];
+                $pdo->prepare('UPDATE notices SET title = ?, body = ?, notice_date = ? WHERE id = ?')
+                    ->execute([mb_substr($title, 0, 250), $details, $noticeDate, $nid]);
+                api_ok(['id' => $nid, 'title' => $title], 'নোটিশ আপডেট হয়েছে');
             }
             $ins = $pdo->prepare('INSERT INTO notices (branch_id, title, body, notice_date, is_active) VALUES (?, ?, ?, ?, 1)');
             $ins->execute([$branchId > 0 ? $branchId : null, mb_substr($title, 0, 250), $details, $noticeDate]);
@@ -542,11 +627,12 @@ class AdminController
 
     public static function exams(PDO $pdo): never
     {
-        api_require_auth($pdo, 'admin');
+        $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, 'result', 'result_exam_terms');
         $terms = [];
         $routines = [];
         try {
-            $tSt = $pdo->query("SELECT id, term_name, status, website_result_publish FROM exam_terms WHERE status = 'Active' ORDER BY rank ASC, id DESC LIMIT 20");
+            $tSt = $pdo->query("SELECT id, term_name, status, website_result_publish FROM exam_terms WHERE status = 'Active' ORDER BY `rank` ASC, id DESC LIMIT 20");
             foreach ($tSt ? $tSt->fetchAll(PDO::FETCH_ASSOC) : [] as $tr) {
                 $cnt = 0;
                 try {
@@ -563,7 +649,7 @@ class AdminController
                 ];
             }
             $rSt = $pdo->query(
-                "SELECT er.exam_date, er.start_time, er.end_time, er.room_no,
+                "SELECT er.exam_date, er.start_time, er.end_time,
                         COALESCE(ac.class_name, '') AS class_name, COALESCE(sub.subject_name, '') AS subject_name
                  FROM exam_routines er
                  LEFT JOIN academic_classes ac ON ac.id = er.class_id
@@ -576,7 +662,7 @@ class AdminController
                     'exam_date' => (string) $rr['exam_date'],
                     'start_time' => (string) ($rr['start_time'] ?? ''),
                     'end_time' => (string) ($rr['end_time'] ?? ''),
-                    'room_no' => (string) ($rr['room_no'] ?? ''),
+                    'room_no' => '',
                     'class_name' => (string) $rr['class_name'],
                     'subject_name' => (string) $rr['subject_name'],
                 ];
@@ -589,10 +675,58 @@ class AdminController
 
     public static function users(PDO $pdo): never
     {
-        api_require_auth($pdo, 'admin');
+        $auth = api_require_auth($pdo, 'admin');
+        $isSuper = !empty($auth['admin']['is_super_admin']);
+        if (!$isSuper && (($auth['admin']['user_type'] ?? '') !== 'Admin')) {
+            api_err('ইউজার ম্যানেজমেন্টের অনুমতি নেই।', 403, 'FORBIDDEN');
+        }
 
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $body = api_read_json_body();
+            $action = strtolower(trim((string) ($body['action'] ?? 'update')));
+
+            if ($action === 'create') {
+                $uname = trim((string) ($body['username'] ?? ''));
+                $pass = (string) ($body['password'] ?? '');
+                $fullName = mb_substr(trim((string) ($body['full_name'] ?? '')), 0, 150);
+                $roleTitle = mb_substr(trim((string) ($body['role_title'] ?? '')), 0, 100);
+                $userType = mb_substr(trim((string) ($body['user_type'] ?? 'Admin')), 0, 40);
+                $uBranch = !empty($body['branch_id']) ? (int) $body['branch_id'] : null;
+                if ($uname === '' || strlen($pass) < 6) {
+                    api_err('সঠিক username ও কমপক্ষে ৬ অক্ষরের password দিন।', 422, 'VALIDATION_ERROR');
+                }
+                $dup = $pdo->prepare('SELECT id FROM system_users WHERE username = ? LIMIT 1');
+                $dup->execute([$uname]);
+                if ($dup->fetchColumn()) {
+                    api_err('এই username ইতিমধ্যে ব্যবহৃত হয়েছে।', 409, 'DUPLICATE_USER');
+                }
+                $pdo->prepare(
+                    "INSERT INTO system_users (username, password, full_name, role_title, user_type, branch_id, status)
+                     VALUES (?, ?, ?, ?, ?, ?, 'Active')"
+                )->execute([$uname, password_hash($pass, PASSWORD_DEFAULT), $fullName ?: $uname, $roleTitle ?: $userType, $userType, $uBranch]);
+                api_ok(['id' => (int) $pdo->lastInsertId(), 'username' => $uname], 'নতুন ইউজার তৈরি হয়েছে', 201);
+            }
+
+            if ($action === 'delete') {
+                $uid = (int) ($body['id'] ?? 0);
+                if ($uid <= 0) {
+                    api_err('সঠিক user id দিন।', 422, 'VALIDATION_ERROR');
+                }
+                $pdo->prepare('DELETE FROM system_users WHERE id = ?')->execute([$uid]);
+                api_ok(['id' => $uid], 'ইউজার মুছে ফেলা হয়েছে');
+            }
+
+            if ($action === 'reset_password') {
+                $uid = (int) ($body['id'] ?? 0);
+                $newPass = (string) ($body['new_password'] ?? '');
+                if ($uid <= 0 || strlen($newPass) < 6) {
+                    api_err('সঠিক user id ও কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন।', 422, 'VALIDATION_ERROR');
+                }
+                $pdo->prepare('UPDATE system_users SET password = ? WHERE id = ?')
+                    ->execute([password_hash($newPass, PASSWORD_DEFAULT), $uid]);
+                api_ok(['id' => $uid], 'পাসওয়ার্ড রিসেট সম্পন্ন হয়েছে');
+            }
+
             $uid = (int) ($body['id'] ?? 0);
             $fullName = trim((string) ($body['full_name'] ?? ''));
             $roleTitle = trim((string) ($body['role_title'] ?? ''));
@@ -631,7 +765,77 @@ class AdminController
 
     public static function settings(PDO $pdo): never
     {
-        api_require_auth($pdo, 'admin');
+        $auth = api_require_auth($pdo, 'admin');
+        api_admin_require_access($pdo, $auth, null, 'institute');
+
+        if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
+            $body = api_read_json_body();
+            $action = strtolower(trim((string) ($body['action'] ?? 'update_institute')));
+            if ($action === 'add_branch') {
+                if (empty($auth['admin']['is_super_admin'])) {
+                    api_err('শুধুমাত্র Super Admin নতুন ব্রাঞ্চ তৈরি করতে পারবেন।', 403, 'SUPER_ADMIN_ONLY');
+                }
+                $bName = mb_substr(trim((string) ($body['branch_name'] ?? '')), 0, 150);
+                if ($bName === '') {
+                    api_err('ব্রাঞ্চের নাম আবশ্যক।', 422, 'VALIDATION_ERROR');
+                }
+                $shortName = mb_substr(trim((string) ($body['short_name'] ?? $bName)), 0, 30);
+                $city = mb_substr(trim((string) ($body['city'] ?? 'Dhaka')), 0, 100);
+                $zip = mb_substr(trim((string) ($body['zip_code'] ?? '1000')), 0, 20);
+                $addr = mb_substr(trim((string) ($body['address'] ?? '')), 0, 255);
+                $phone = mb_substr(trim((string) ($body['phone'] ?? '')), 0, 40);
+                try {
+                    $pdo->prepare("INSERT INTO branches (branch_name, short_name, city, zip_code, address, phone, status) VALUES (?, ?, ?, ?, ?, ?, 'Active')")
+                        ->execute([$bName, $shortName, $city, $zip, $addr, $phone]);
+                } catch (Throwable $eBr) {
+                    $pdo->prepare("INSERT INTO branches (branch_name, short_name, city, zip_code, status) VALUES (?, ?, ?, ?, 'Active')")
+                        ->execute([$bName, $shortName, $city, $zip]);
+                }
+                api_ok(['id' => (int) $pdo->lastInsertId(), 'branch_name' => $bName], 'নতুন ব্রাঞ্চ যুক্ত হয়েছে', 201);
+            }
+            $name = mb_substr(trim((string) ($body['institute_name'] ?? '')), 0, 200);
+            $addr = mb_substr(trim((string) ($body['address'] ?? '')), 0, 300);
+            $phone = mb_substr(trim((string) ($body['phone'] ?? '')), 0, 60);
+            $email = mb_substr(trim((string) ($body['email'] ?? '')), 0, 150);
+            $eiin = mb_substr(trim((string) ($body['eiin'] ?? '')), 0, 40);
+            if ($name === '') {
+                api_err('প্রতিষ্ঠানের নাম আবশ্যক।', 422, 'VALIDATION_ERROR');
+            }
+            try {
+                $cols = $pdo->query("SHOW COLUMNS FROM institute_settings")->fetchAll(PDO::FETCH_COLUMN);
+                $sets = ['institute_name = ?'];
+                $vals = [$name];
+                if (in_array('phone_number', $cols, true)) {
+                    $sets[] = 'phone_number = ?';
+                    $vals[] = $phone;
+                } elseif (in_array('phone', $cols, true)) {
+                    $sets[] = 'phone = ?';
+                    $vals[] = $phone;
+                }
+                if (in_array('email', $cols, true)) {
+                    $sets[] = 'email = ?';
+                    $vals[] = $email;
+                }
+                if (in_array('eiin_no', $cols, true)) {
+                    $sets[] = 'eiin_no = ?';
+                    $vals[] = $eiin;
+                } elseif (in_array('eiin', $cols, true)) {
+                    $sets[] = 'eiin = ?';
+                    $vals[] = $eiin;
+                }
+                if (in_array('address', $cols, true)) {
+                    $sets[] = 'address = ?';
+                    $vals[] = $addr;
+                } elseif (in_array('location', $cols, true)) {
+                    $sets[] = 'location = ?';
+                    $vals[] = $addr;
+                }
+                $pdo->prepare('UPDATE institute_settings SET ' . implode(', ', $sets) . ' WHERE id = 1')->execute($vals);
+            } catch (Throwable $eInst) {
+                api_err('প্রতিষ্ঠানের তথ্য আপডেট করা যায়নি।', 500, 'UPDATE_FAILED');
+            }
+            api_ok(['institute_name' => $name], 'প্রতিষ্ঠানের তথ্য আপডেট হয়েছে');
+        }
         $tenant = $GLOBALS['tenant'] ?? [];
         $inst = [
             'institute_name' => (string) ($tenant['school_name'] ?? 'School ERP'),
@@ -644,10 +848,10 @@ class AdminController
             $row = $pdo->query('SELECT * FROM institute_settings WHERE id = 1 LIMIT 1')->fetch(PDO::FETCH_ASSOC);
             if ($row) {
                 $inst['institute_name'] = (string) ($row['institute_name'] ?? $inst['institute_name']);
-                $inst['address'] = (string) ($row['address'] ?? '');
-                $inst['phone'] = (string) ($row['phone'] ?? '');
+                $inst['address'] = (string) ($row['address'] ?? $row['location'] ?? '');
+                $inst['phone'] = (string) ($row['phone_number'] ?? $row['phone'] ?? '');
                 $inst['email'] = (string) ($row['email'] ?? '');
-                $inst['eiin'] = (string) ($row['eiin'] ?? $row['eiin_no'] ?? '');
+                $inst['eiin'] = (string) ($row['eiin_no'] ?? $row['eiin'] ?? '');
             }
         } catch (Throwable $e) {
         }
