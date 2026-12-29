@@ -25,7 +25,7 @@ function api_send_cors_headers(): void
     header('Access-Control-Allow-Origin: ' . $origin);
     header('Vary: Origin');
     header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-    header('Access-Control-Allow-Headers: Authorization, Content-Type, Accept, X-ERP-Token, X-Requested-With');
+    header('Access-Control-Allow-Headers: Authorization, Content-Type, Accept, X-ERP-Token, X-ERP-App-Version, X-ERP-App-Code, X-Requested-With');
     header('Access-Control-Max-Age: 86400');
 }
 

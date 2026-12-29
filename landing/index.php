@@ -19,10 +19,12 @@ foreach($features as [$number,$title,$copy]): ?><article class="feature-card"><s
 <section id="why" class="why-section"><div class="wrap why-grid"><div><span class="eyebrow">A WORKSPACE YOUR TEAM CAN USE</span><h2>Built around<br>real school routines.</h2><p>A good system should make everyday work easier to understand. Explore the actual panels before choosing your school's setup.</p><a class="text-link" href="/demo/">See how it works →</a></div><div class="why-list"><article><span>01</span><div><h3>Clear roles, clear entry points</h3><p>Superadmin manages the platform. School admins, teachers and students use their school's portals.</p></div></article><article><span>02</span><div><h3>Practical for Bangladesh</h3><p>Bangla and English content, familiar academic records and taka-based fee workflows.</p></div></article><article><span>03</span><div><h3>Try the workflow first</h3><p>Explore a fictional school in a private public demo, then request a walkthrough tailored to your team.</p></div></article><article><span>04</span><div><h3>Take your work with you</h3><p>Review reports, export your demo records and print the documents you need before the hourly reset.</p></div></article></div></div></section>
 <?php require __DIR__.'/plans.php'; ?>
 <?php
-$erpAppVer = erp_env('ERP_APP_VERSION', '0.2.4');
-$erpApkUrl = erp_env('ERP_APP_DOWNLOAD_ANDROID_URL', '/downloads/School-ERP-Android-' . $erpAppVer . '.apk');
-$erpWinSetupUrl = erp_env('ERP_APP_DOWNLOAD_WIN_SETUP_URL', '/downloads/School-ERP-Setup-' . $erpAppVer . '-x64.exe');
-$erpWinPortUrl = erp_env('ERP_APP_DOWNLOAD_WIN_PORTABLE_URL', '/downloads/School-ERP-Portable-' . $erpAppVer . '-x64.exe');
+require_once __DIR__ . '/../config/app_release.php';
+$erpAppRel = erp_app_release_info();
+$erpAppVer = (string) $erpAppRel['latest_version'];
+$erpApkUrl = (string) $erpAppRel['relative_downloads']['android'];
+$erpWinSetupUrl = (string) $erpAppRel['relative_downloads']['windows_setup'];
+$erpWinPortUrl = (string) $erpAppRel['relative_downloads']['windows_portable'];
 ?>
 <section id="download" class="dl-section">
   <div class="wrap">
