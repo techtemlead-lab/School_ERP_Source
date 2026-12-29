@@ -8,6 +8,13 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/_response.php';
+
+api_send_cors_headers();
+if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'OPTIONS') {
+    http_response_code(204);
+    exit();
+}
+
 require_once __DIR__ . '/_tenant_db.php';
 require_once __DIR__ . '/_schema.php';
 require_once __DIR__ . '/_jwt.php';
