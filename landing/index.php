@@ -24,31 +24,87 @@ $erpApkUrl = erp_env('ERP_APP_DOWNLOAD_ANDROID_URL', '/downloads/School-ERP-Andr
 $erpWinSetupUrl = erp_env('ERP_APP_DOWNLOAD_WIN_SETUP_URL', '/downloads/School-ERP-Setup-' . $erpAppVer . '-x64.exe');
 $erpWinPortUrl = erp_env('ERP_APP_DOWNLOAD_WIN_PORTABLE_URL', '/downloads/School-ERP-Portable-' . $erpAppVer . '-x64.exe');
 ?>
-<section id="download" class="section wrap">
-  <div class="section-heading">
-    <span class="eyebrow">DESKTOP &amp; MOBILE APPS</span>
-    <h2>Take School ERP with you.<br>Download for Android &amp; Windows.</h2>
-    <p>Install the standalone app for students, guardians, teachers and school admins. Connect directly to your school's domain with live sync and built-in communication.</p>
-  </div>
-  <div class="feature-grid">
-    <article class="feature-card">
-      <span class="feature-number">ANDROID</span>
-      <h3>Android App (APK)</h3>
-      <p>Fast native Android app with push notifications, offline attendance backup, dark mode and custom themes.</p>
-      <p style="margin-top:16px"><a class="btn small" href="<?= erp_e($erpApkUrl) ?>" download>Download APK (v<?= erp_e($erpAppVer) ?>) ↓</a></p>
-    </article>
-    <article class="feature-card">
-      <span class="feature-number">WINDOWS</span>
-      <h3>Windows Installer (Setup)</h3>
-      <p>Full desktop installation for Windows 10/11 (64-bit) with Start Menu &amp; Desktop shortcuts and A4 print support.</p>
-      <p style="margin-top:16px"><a class="btn small" href="<?= erp_e($erpWinSetupUrl) ?>" download>Download Setup (v<?= erp_e($erpAppVer) ?>) ↓</a></p>
-    </article>
-    <article class="feature-card">
-      <span class="feature-number">PORTABLE</span>
-      <h3>Windows Portable (.exe)</h3>
-      <p>No installation required. Run directly on any Windows 10/11 PC from a folder or USB drive.</p>
-      <p style="margin-top:16px"><a class="btn secondary small" href="<?= erp_e($erpWinPortUrl) ?>" download>Download Portable (v<?= erp_e($erpAppVer) ?>) ↓</a></p>
-    </article>
+<section id="download" class="dl-section">
+  <div class="wrap">
+    <div class="dl-head">
+      <div class="section-heading">
+        <span class="eyebrow">DESKTOP &amp; MOBILE APPS</span>
+        <h2>Take School ERP with you.<br>Download for Android &amp; Windows.</h2>
+        <p>Install the standalone app for students, guardians, teachers and school admins. Connect directly to your school's domain with live sync and built-in communication.</p>
+      </div>
+      <div class="dl-version-pill">
+        <span class="dl-version-dot" aria-hidden="true"></span>
+        <span>Latest release</span>
+        <strong>v<?= erp_e($erpAppVer) ?></strong>
+      </div>
+    </div>
+
+    <div class="dl-grid">
+      <article class="dl-card dl-card--featured" style="--dl-delay:0ms">
+        <div class="dl-card-top">
+          <div class="dl-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6" y="3" width="12" height="18" rx="2.5"></rect>
+              <line x1="10" y1="17.5" x2="14" y2="17.5"></line>
+            </svg>
+          </div>
+          <span class="dl-meta">APK · 5.5 MB</span>
+        </div>
+        <h3>Android App (APK)</h3>
+        <p>Fast native Android app with push notifications, offline attendance backup, dark mode and custom themes.</p>
+        <div class="dl-req">Android 7.0+ · Signed release</div>
+        <div class="dl-action">
+          <a class="btn dl-btn" href="<?= erp_e($erpApkUrl) ?>" download>
+            <span>Download APK</span>
+            <svg class="dl-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12"></path><path d="m7 11 5 5 5-5"></path><path d="M5 20h14"></path></svg>
+          </a>
+        </div>
+      </article>
+
+      <article class="dl-card" style="--dl-delay:90ms">
+        <div class="dl-card-top">
+          <div class="dl-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="12" rx="2"></rect>
+              <line x1="8" y1="20" x2="16" y2="20"></line>
+              <line x1="12" y1="16" x2="12" y2="20"></line>
+            </svg>
+          </div>
+          <span class="dl-meta">EXE · 97 MB</span>
+        </div>
+        <h3>Windows Installer (Setup)</h3>
+        <p>Full desktop installation for Windows 10/11 (64-bit) with Start Menu &amp; Desktop shortcuts and A4 print support.</p>
+        <div class="dl-req">Windows 10/11 · 64-bit</div>
+        <div class="dl-action">
+          <a class="btn dl-btn" href="<?= erp_e($erpWinSetupUrl) ?>" download>
+            <span>Download Setup</span>
+            <svg class="dl-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12"></path><path d="m7 11 5 5 5-5"></path><path d="M5 20h14"></path></svg>
+          </a>
+        </div>
+      </article>
+
+      <article class="dl-card" style="--dl-delay:180ms">
+        <div class="dl-card-top">
+          <div class="dl-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"></path>
+              <path d="M12 11v5"></path>
+              <path d="m9.5 13.5 2.5 2.5 2.5-2.5"></path>
+            </svg>
+          </div>
+          <span class="dl-meta">Portable · 97 MB</span>
+        </div>
+        <h3>Windows Portable (.exe)</h3>
+        <p>No installation required. Run directly on any Windows 10/11 PC from a folder or USB drive.</p>
+        <div class="dl-req">No installation needed</div>
+        <div class="dl-action">
+          <a class="btn secondary dl-btn" href="<?= erp_e($erpWinPortUrl) ?>" download>
+            <span>Download Portable</span>
+            <svg class="dl-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12"></path><path d="m7 11 5 5 5-5"></path><path d="M5 20h14"></path></svg>
+          </a>
+        </div>
+      </article>
+    </div>
   </div>
 </section>
 <section class="wrap cta"><div><span class="eyebrow">SEE IT FOR YOURSELF</span><h2>Your next school day<br>could feel more organised.</h2><p>Start with the public demo. No account registration needed.</p></div><a class="btn light" href="/demo/">Meet the demo school ↗</a></section>
