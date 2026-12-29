@@ -112,7 +112,8 @@ class AdminCampusModulesController
                     }
                     $breakfast = mb_substr(trim((string) ($body['breakfast'] ?? '')), 0, 255);
                     $lunch = mb_substr(trim((string) ($body['lunch'] ?? '')), 0, 255);
-                    $snacks = mb_substr(trim((string) ($body['snacks'] ?? '')), 0, 255);
+                    $hasSnacks = array_key_exists('snacks', $body);
+                    $snacks = $hasSnacks ? mb_substr(trim((string) ($body['snacks'] ?? '')), 0, 255) : '';
                     $dinner = mb_substr(trim((string) ($body['dinner'] ?? '')), 0, 255);
                     if ($day < 0 || $day > 6) {
                         api_err('সঠিক দিন (Saturday–Friday / 0–6) নির্বাচন করুন।', 422, 'VALIDATION_ERROR');
@@ -121,8 +122,13 @@ class AdminCampusModulesController
                     $ex->execute([$day]);
                     $mid = (int) ($ex->fetchColumn() ?: 0);
                     if ($mid > 0) {
-                        $pdo->prepare('UPDATE hostel_mess_menu SET breakfast = ?, lunch = ?, snacks = ?, dinner = ? WHERE id = ?')
-                            ->execute([$breakfast, $lunch, $snacks, $dinner, $mid]);
+                        if ($hasSnacks) {
+                            $pdo->prepare('UPDATE hostel_mess_menu SET breakfast = ?, lunch = ?, snacks = ?, dinner = ? WHERE id = ?')
+                                ->execute([$breakfast, $lunch, $snacks, $dinner, $mid]);
+                        } else {
+                            $pdo->prepare('UPDATE hostel_mess_menu SET breakfast = ?, lunch = ?, dinner = ? WHERE id = ?')
+                                ->execute([$breakfast, $lunch, $dinner, $mid]);
+                        }
                     } else {
                         $pdo->prepare('INSERT INTO hostel_mess_menu (branch_id, day_of_week, breakfast, lunch, snacks, dinner) VALUES (?, ?, ?, ?, ?, ?)')
                             ->execute([$branchId > 0 ? $branchId : null, $day, $breakfast, $lunch, $snacks, $dinner]);
@@ -231,12 +237,36 @@ class AdminCampusModulesController
             $body = api_read_json_body();
             $action = strtolower(trim((string) ($body['action'] ?? '')));
             try {
+                if (is_file(__DIR__ . '/../../../admin/transport_common.php')) {
+                    require_once __DIR__ . '/../../../admin/transport_common.php';
+                }
                 if ($action === 'create_route') {
                     $rName = mb_substr(trim((string) ($body['route_name'] ?? '')), 0, 150);
                     $vehicleId = (int) ($body['vehicle_id'] ?? 0) ?: null;
+                    $vehicleNo = mb_substr(trim((string) ($body['vehicle_no'] ?? '')), 0, 50);
+                    $driverName = mb_substr(trim((string) ($body['driver_name'] ?? '')), 0, 120);
+                    $driverPhone = mb_substr(trim((string) ($body['driver_phone'] ?? '')), 0, 30);
                     $fare = round((float) ($body['monthly_fee'] ?? $body['monthly_fare'] ?? $body['fare'] ?? 0), 2);
                     if ($rName === '') {
                         api_err('রুটের নাম আবশ্যক।', 422, 'VALIDATION_ERROR');
+                    }
+                    if ($vehicleId === null && $vehicleNo !== '') {
+                        try {
+                            $vChk = $pdo->prepare('SELECT id FROM transport_vehicles WHERE vehicle_no = ? LIMIT 1');
+                            $vChk->execute([$vehicleNo]);
+                            $foundVid = (int) ($vChk->fetchColumn() ?: 0);
+                            if ($foundVid > 0) {
+                                $vehicleId = $foundVid;
+                            } else {
+                                $remarksParts = [];
+                                if ($driverName !== '') { $remarksParts[] = 'Driver: ' . $driverName; }
+                                if ($driverPhone !== '') { $remarksParts[] = 'Phone: ' . $driverPhone; }
+                                $pdo->prepare("INSERT INTO transport_vehicles (vehicle_no, vehicle_name, status, remarks) VALUES (?, ?, 'Active', ?)")
+                                    ->execute([$vehicleNo, $vehicleNo, $remarksParts ? implode(' | ', $remarksParts) : null]);
+                                $vehicleId = (int) $pdo->lastInsertId();
+                            }
+                        } catch (Throwable $eVeh) {
+                        }
                     }
                     try {
                         $pdo->prepare("INSERT INTO transport_routes (route_name, vehicle_id, monthly_fee, status) VALUES (?, ?, ?, 'Active')")
@@ -245,7 +275,7 @@ class AdminCampusModulesController
                         $pdo->prepare("INSERT INTO transport_routes (route_name, vehicle_id, status) VALUES (?, ?, 'Active')")
                             ->execute([$rName, $vehicleId]);
                     }
-                    api_ok(['id' => (int) $pdo->lastInsertId(), 'route_name' => $rName], 'নতুন রুট যুক্ত হয়েছে', 201);
+                    api_ok(['id' => (int) $pdo->lastInsertId(), 'route_name' => $rName, 'vehicle_id' => $vehicleId], 'নতুন রুট যুক্ত হয়েছে', 201);
                 }
                 if ($action === 'assign_student') {
                     $stuRaw = trim((string) ($body['student_id'] ?? ''));
@@ -518,17 +548,49 @@ class AdminCampusModulesController
             $action = strtolower(trim((string) ($body['action'] ?? 'add_item')));
             try {
                 if ($action === 'add_item') {
+                    try {
+                        $pdo->exec("CREATE TABLE IF NOT EXISTS inv_categories (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100) NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'Active') ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                        foreach ([
+                            'item_code' => 'VARCHAR(50) NULL',
+                            'category_id' => 'INT NULL',
+                            'cost_price' => 'DECIMAL(12,2) NOT NULL DEFAULT 0',
+                            'sale_price' => 'DECIMAL(12,2) NOT NULL DEFAULT 0',
+                            'status' => "VARCHAR(20) NOT NULL DEFAULT 'Active'",
+                            'branch_id' => 'INT NULL',
+                        ] as $iCol => $iDef) {
+                            $chkI = $pdo->prepare("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'inventory_items' AND COLUMN_NAME = ?");
+                            $chkI->execute([$iCol]);
+                            if (!$chkI->fetch()) {
+                                $pdo->exec("ALTER TABLE inventory_items ADD COLUMN `$iCol` $iDef");
+                            }
+                        }
+                    } catch (Throwable $eInvCol) {
+                    }
                     $name = mb_substr(trim((string) ($body['name'] ?? $body['item_name'] ?? '')), 0, 150);
                     if ($name === '') {
                         api_err('পণ্যের নাম আবশ্যক।', 422, 'VALIDATION_ERROR');
                     }
                     $code = mb_substr(trim((string) ($body['item_code'] ?? '')), 0, 50) ?: null;
+                    $catName = mb_substr(trim((string) ($body['category'] ?? '')), 0, 100);
+                    $catId = (int) ($body['category_id'] ?? 0) ?: null;
+                    if ($catId === null && $catName !== '') {
+                        try {
+                            $cChk = $pdo->prepare('SELECT id FROM inv_categories WHERE name = ? LIMIT 1');
+                            $cChk->execute([$catName]);
+                            $catId = (int) ($cChk->fetchColumn() ?: 0) ?: null;
+                            if ($catId === null) {
+                                $pdo->prepare("INSERT INTO inv_categories (name, status) VALUES (?, 'Active')")->execute([$catName]);
+                                $catId = (int) $pdo->lastInsertId();
+                            }
+                        } catch (Throwable $eCat) {
+                        }
+                    }
                     $stock = max(0, (int) ($body['stock_qty'] ?? $body['quantity'] ?? 0));
                     $unitPrice = round(max(0.0, (float) ($body['unit_price'] ?? 0)), 2);
                     $cost = round(max(0.0, (float) ($body['cost_price'] ?? $unitPrice)), 2);
                     $sale = round(max(0.0, (float) ($body['sale_price'] ?? $unitPrice)), 2);
-                    $pdo->prepare("INSERT INTO inventory_items (name, item_code, stock_qty, cost_price, sale_price, status, branch_id) VALUES (?, ?, ?, ?, ?, 'Active', ?)")
-                        ->execute([$name, $code, $stock, $cost, $sale, $branchId > 0 ? $branchId : null]);
+                    $pdo->prepare("INSERT INTO inventory_items (name, item_code, category_id, stock_qty, cost_price, sale_price, status, branch_id) VALUES (?, ?, ?, ?, ?, ?, 'Active', ?)")
+                        ->execute([$name, $code, $catId, $stock, $cost, $sale, $branchId > 0 ? $branchId : null]);
                     api_ok(['id' => (int) $pdo->lastInsertId(), 'name' => $name], 'পণ্য যুক্ত হয়েছে', 201);
                 }
                 api_err('সঠিক action (add_item) দিন।', 422, 'VALIDATION_ERROR');
@@ -619,6 +681,9 @@ class AdminCampusModulesController
             $body = api_read_json_body();
             $action = strtolower(trim((string) ($body['action'] ?? 'pos_sale')));
             try {
+                require_once __DIR__ . '/../../../config/branch_scope.php';
+                try { branch_ensure_column($pdo, 'canteen_menu_items'); } catch (Throwable $eB1) {}
+                try { branch_ensure_column($pdo, 'canteen_sales'); } catch (Throwable $eB2) {}
                 if ($action === 'add_menu_item') {
                     $name = mb_substr(trim((string) ($body['name'] ?? '')), 0, 150);
                     $price = round(max(0.0, (float) ($body['price'] ?? 0)), 2);

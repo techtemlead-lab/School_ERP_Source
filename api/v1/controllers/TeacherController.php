@@ -12,32 +12,34 @@ class TeacherController
 
     private static function teacherAllowedMap(PDO $pdo, int $teacherId): array
     {
-        $rows = [];
-        try {
-            $st = $pdo->prepare(
-                "SELECT class_id, subject_id FROM teacher_subject_assignments WHERE employee_id = ?
-                 UNION
-                 SELECT class_id, subject_id FROM routines WHERE teacher_id = ? AND status = 'Active' AND class_id IS NOT NULL"
-            );
-            $st->execute([$teacherId, $teacherId]);
-            $rows = $st->fetchAll(PDO::FETCH_ASSOC);
-        } catch (Throwable $e) {
-            try {
-                $st = $pdo->prepare('SELECT class_id, subject_id FROM teacher_subject_assignments WHERE employee_id = ?');
-                $st->execute([$teacherId]);
-                $rows = $st->fetchAll(PDO::FETCH_ASSOC);
-            } catch (Throwable $e2) {
-            }
+        require_once __DIR__ . '/../../../config/teacher_assignment_helpers.php';
+        return erp_teacher_allowed_map($pdo, $teacherId);
+    }
+
+    /**
+     * Parses optional "[Platform] https://..." prefix stored in live class description.
+     * @return array{platform: string, meeting_url: ?string, clean_description: string}
+     */
+    private static function parseLiveClassMeta(string $rawDesc): array
+    {
+        $desc = trim($rawDesc);
+        $platform = '100ms';
+        $meetingUrl = null;
+        if (preg_match('/^\[([^\]]+)\]\s*(https?:\/\/\S+)(?:\r?\n(.*))?$/s', $desc, $m)) {
+            $platform = trim($m[1]) ?: '100ms';
+            $meetingUrl = trim($m[2]);
+            $desc = trim((string) ($m[3] ?? ''));
+        } elseif (preg_match('/^(https?:\/\/\S+)(?:\r?\n(.*))?$/s', $desc, $m)) {
+            $meetingUrl = trim($m[1]);
+            $desc = trim((string) ($m[2] ?? ''));
+        } elseif (preg_match('#https?://[^\s]+#i', $desc, $um)) {
+            $meetingUrl = $um[0];
         }
-        $map = [];
-        foreach ($rows as $r) {
-            $cid = (int) ($r['class_id'] ?? 0);
-            $sid = (int) ($r['subject_id'] ?? 0);
-            if ($cid > 0 && $sid > 0) {
-                $map[$cid][$sid] = true;
-            }
-        }
-        return $map;
+        return [
+            'platform' => $platform,
+            'meeting_url' => $meetingUrl,
+            'clean_description' => $desc,
+        ];
     }
 
     public static function dashboard(PDO $pdo): never
@@ -316,11 +318,11 @@ class TeacherController
         try {
             $sessionId = (int) ($pdo->query('SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1')->fetchColumn() ?: 0);
             if ($sessionId > 0) {
-                $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+                $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC");
                 $tSt->execute([$sessionId]);
                 $terms = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name']], $tSt->fetchAll(PDO::FETCH_ASSOC));
 
-                $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+                $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC");
                 $pSt->execute([$sessionId]);
                 $parts = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['part_name']], $pSt->fetchAll(PDO::FETCH_ASSOC));
             }
@@ -401,8 +403,13 @@ class TeacherController
 
         try {
             $sessionId = (int) ($pdo->query('SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1')->fetchColumn() ?: 0);
-            $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
-
+        } catch (Throwable $e) {
+        }
+        try {
+            $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY `rank` ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
+        try {
             $shSql = "SELECT id, shift_name FROM academic_shifts WHERE status = 'Active'";
             $shP = [];
             if ($branchId !== null) {
@@ -412,7 +419,13 @@ class TeacherController
             $shSt = $pdo->prepare($shSql . ' ORDER BY id ASC');
             $shSt->execute($shP);
             $shifts = $shSt->fetchAll(PDO::FETCH_ASSOC);
-
+        } catch (Throwable $e) {
+            try {
+                $shifts = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $e2) {
+            }
+        }
+        try {
             $secSql = "SELECT id, class_id, shift_id, section_name FROM academic_sections WHERE status = 'Active'";
             $secP = [];
             if ($branchId !== null) {
@@ -422,31 +435,41 @@ class TeacherController
             $secSt = $pdo->prepare($secSql . ' ORDER BY id ASC');
             $secSt->execute($secP);
             $sections = $secSt->fetchAll(PDO::FETCH_ASSOC);
-
+        } catch (Throwable $e) {
+            try {
+                $sections = $pdo->query("SELECT id, class_id, shift_id, section_name FROM academic_sections WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $e2) {
+            }
+        }
+        try {
             $subjects = $pdo->query("SELECT id, class_id, subject_name FROM academic_subjects WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
-
-            if ($sessionId > 0) {
-                $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+        } catch (Throwable $e) {
+        }
+        if ($sessionId > 0) {
+            try {
+                $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC, id ASC");
                 $tSt->execute([$sessionId]);
                 $terms = $tSt->fetchAll(PDO::FETCH_ASSOC);
-                $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+            } catch (Throwable $e) {
+            }
+            try {
+                $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC, id ASC");
                 $pSt->execute([$sessionId]);
                 $parts = $pSt->fetchAll(PDO::FETCH_ASSOC);
-
-                try {
-                    $eaSt = $pdo->prepare(
-                        "SELECT DISTINCT eas.class_id, eas.term_id, eas.part_id, eas.subject_id, eas.full_mark_exam, eas.pass_mark_exam
-                         FROM exam_assign_subjects eas
-                         JOIN academic_subjects sub ON sub.id = eas.subject_id AND sub.status = 'Active'
-                         WHERE eas.status = 'Active' AND eas.full_mark_exam > 0
-                         ORDER BY eas.class_id ASC, eas.term_id ASC, eas.part_id ASC, eas.subject_id ASC"
-                    );
-                    $eaSt->execute();
-                    $activeExamAssignments = $eaSt->fetchAll(PDO::FETCH_ASSOC);
-                } catch (Throwable $e2) {
-                }
+            } catch (Throwable $e) {
             }
-        } catch (Throwable $e) {
+            try {
+                $eaSt = $pdo->prepare(
+                    "SELECT DISTINCT eas.class_id, eas.term_id, eas.part_id, eas.subject_id, eas.full_mark_exam, eas.pass_mark_exam
+                     FROM exam_assign_subjects eas
+                     JOIN academic_subjects sub ON sub.id = eas.subject_id AND sub.status = 'Active'
+                     WHERE eas.status = 'Active' AND eas.full_mark_exam > 0
+                     ORDER BY eas.class_id ASC, eas.term_id ASC, eas.part_id ASC, eas.subject_id ASC"
+                );
+                $eaSt->execute();
+                $activeExamAssignments = $eaSt->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $e2) {
+            }
         }
 
         $allowedMap = self::teacherAllowedMap($pdo, (int) $t['id']);
@@ -708,6 +731,22 @@ class TeacherController
                 status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS elearning_homework_submissions (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                homework_id INT NOT NULL,
+                student_id INT NOT NULL,
+                submission_text TEXT NULL,
+                attachment_path VARCHAR(255) NULL,
+                submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                marks DECIMAL(5,2) NULL,
+                feedback TEXT NULL,
+                status ENUM('Submitted','Checked') NOT NULL DEFAULT 'Submitted',
+                UNIQUE KEY uniq_submission (homework_id, student_id),
+                KEY idx_homework (homework_id),
+                KEY idx_student (student_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
         require_once __DIR__ . '/../../../config/branch_scope.php';
@@ -1189,7 +1228,7 @@ class TeacherController
 
         $pdo->exec("CREATE TABLE IF NOT EXISTS formative_scores (id INT AUTO_INCREMENT PRIMARY KEY, session_id INT NOT NULL, term_id INT NOT NULL, subject_id INT NOT NULL, student_id INT NOT NULL, kind VARCHAR(12) NOT NULL, ref_id INT NOT NULL DEFAULT 0, score DECIMAL(6,2) NOT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, UNIQUE KEY uniq_score (term_id, subject_id, student_id, kind, ref_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $pdo->exec("CREATE TABLE IF NOT EXISTS formative_settings (id INT AUTO_INCREMENT PRIMARY KEY, session_id INT NOT NULL, class_id INT NOT NULL, subject_id INT NOT NULL DEFAULT 0, term_id INT NOT NULL DEFAULT 0, part_id INT NOT NULL DEFAULT 0, mode VARCHAR(20) NOT NULL DEFAULT 'Component', full_mark DECIMAL(6,2) NOT NULL DEFAULT 10, aggregate_method VARCHAR(20) NOT NULL DEFAULT 'Average', best_n INT NOT NULL DEFAULT 1, status VARCHAR(20) NOT NULL DEFAULT 'Active', updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, UNIQUE KEY uniq_scope (session_id, class_id, subject_id, term_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        $pdo->exec("CREATE TABLE IF NOT EXISTS formative_components (id INT AUTO_INCREMENT PRIMARY KEY, session_id INT NOT NULL, class_id INT NOT NULL, subject_id INT NOT NULL DEFAULT 0, name VARCHAR(100) NOT NULL, weight_percent DECIMAL(6,2) NOT NULL DEFAULT 0, source VARCHAR(20) NOT NULL DEFAULT 'Manual', rank INT NOT NULL DEFAULT 1, status VARCHAR(20) NOT NULL DEFAULT 'Active', KEY idx_scope (session_id, class_id, subject_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS formative_components (id INT AUTO_INCREMENT PRIMARY KEY, session_id INT NOT NULL, class_id INT NOT NULL, subject_id INT NOT NULL DEFAULT 0, name VARCHAR(100) NOT NULL, weight_percent DECIMAL(6,2) NOT NULL DEFAULT 0, source VARCHAR(20) NOT NULL DEFAULT 'Manual', `rank` INT NOT NULL DEFAULT 1, status VARCHAR(20) NOT NULL DEFAULT 'Active', KEY idx_scope (session_id, class_id, subject_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $pdo->exec("CREATE TABLE IF NOT EXISTS formative_tests (id INT AUTO_INCREMENT PRIMARY KEY, session_id INT NOT NULL, class_id INT NOT NULL, subject_id INT NOT NULL DEFAULT 0, test_name VARCHAR(100) NOT NULL, max_score DECIMAL(6,2) NOT NULL DEFAULT 10, status VARCHAR(20) NOT NULL DEFAULT 'Active', KEY idx_scope (session_id, class_id, subject_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $pdo->exec("CREATE TABLE IF NOT EXISTS formative_test_terms (test_id INT NOT NULL, term_id INT NOT NULL, PRIMARY KEY (test_id, term_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
@@ -1797,9 +1836,10 @@ class TeacherController
             if (!isset($allowed[$classId][$subjectId])) {
                 api_err('এই Class/Subject আপনাকে অ্যাসাইন করা হয়নি।', 403, 'NOT_ASSIGNED');
             }
-            if ($meetingUrl !== '' && !str_contains($desc, $meetingUrl)) {
-                $desc = trim(($platform ? "[{$platform}] " : '') . $meetingUrl . ($desc !== '' ? "\n" . $desc : ''));
-            }
+            $cleanDesc = self::parseLiveClassMeta($desc)['clean_description'];
+            $desc = $meetingUrl !== ''
+                ? trim(($platform ? "[{$platform}] " : '') . $meetingUrl . ($cleanDesc !== '' ? "\n" . $cleanDesc : ''))
+                : $cleanDesc;
             $scheduledAt = date('Y-m-d H:i:s', $schedTs);
             $branchId = !empty($t['branch_id']) ? (int) $t['branch_id'] : null;
 
@@ -1874,18 +1914,16 @@ class TeacherController
                     'target' => 'live_class_host',
                     'params' => ['id' => (int) $r['id']],
                 ], 600);
-                $descTxt = (string) ($r['description'] ?? '');
-                $customUrl = null;
-                if (preg_match('#https?://[^\s]+#i', $descTxt, $um)) {
-                    $customUrl = $um[0];
-                }
+                $parsedMeta = self::parseLiveClassMeta((string) ($r['description'] ?? ''));
+                $customUrl = $parsedMeta['meeting_url'];
                 $items[] = [
                     'id' => (int) $r['id'],
                     'class_id' => (int) ($r['class_id'] ?? 0),
                     'section_id' => !empty($r['section_id']) ? (int) $r['section_id'] : null,
                     'subject_id' => (int) ($r['subject_id'] ?? 0),
                     'title' => (string) $r['title'],
-                    'description' => $descTxt,
+                    'description' => $parsedMeta['clean_description'],
+                    'platform' => $parsedMeta['platform'],
                     'class_name' => (string) ($r['class_name'] ?? ''),
                     'section_name' => (string) ($r['section_name'] ?? 'All'),
                     'subject_name' => (string) ($r['subject_name'] ?? ''),
@@ -2211,7 +2249,7 @@ class TeacherController
         $sessionId = $sessionRow ? (int) $sessionRow['id'] : 0;
         $sessionName = (string) ($sessionRow['session_name'] ?? '—');
 
-        $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
+        $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC, id ASC");
         $tSt->execute([$sessionId]);
         $terms = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name']], $tSt->fetchAll(PDO::FETCH_ASSOC));
         $fTerm = (int) ($_GET['term_id'] ?? 0);

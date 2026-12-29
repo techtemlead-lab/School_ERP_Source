@@ -538,11 +538,11 @@ class StudentController
         $selPart = (int) ($_GET['part_id'] ?? 0);
 
         try {
-            $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+            $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC");
             $tSt->execute([$sessionId]);
             $terms = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name']], $tSt->fetchAll(PDO::FETCH_ASSOC));
 
-            $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+            $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC");
             $pSt->execute([$sessionId]);
             $parts = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['part_name']], $pSt->fetchAll(PDO::FETCH_ASSOC));
 
@@ -724,6 +724,29 @@ class StudentController
             } catch (Throwable $e) {
             }
 
+            try {
+                $p3 = [$classId];
+                $secCond = '';
+                if ($sectionId > 0) {
+                    $secCond = ' AND (ct.section_id IS NULL OR ct.section_id = 0 OR ct.section_id = ?)';
+                    $p3[] = $sectionId;
+                }
+                $b3 = $branchId !== null ? ' AND (e.branch_id IS NULL OR e.branch_id = ?)' : '';
+                if ($branchId !== null) {
+                    $p3[] = $branchId;
+                }
+                $st3 = $pdo->prepare(
+                    "SELECT DISTINCT e.id, e.name, e.mobile, e.email, e.photo_path, d.title AS designation, 'Class Teacher' AS subject_name
+                     FROM class_teachers ct
+                     INNER JOIN employees e ON e.id = ct.employee_id AND e.status = 'Active'
+                     LEFT JOIN designations d ON d.id = e.designation_id
+                     WHERE ct.class_id = ?{$secCond}{$b3}"
+                );
+                $st3->execute($p3);
+                $rows = array_merge($rows, $st3->fetchAll(PDO::FETCH_ASSOC));
+            } catch (Throwable $e) {
+            }
+
             foreach ($rows as $r) {
                 $tid = (int) $r['id'];
                 if (!isset($teachers[$tid])) {
@@ -810,6 +833,22 @@ class StudentController
         $auth = api_require_auth($pdo, 'student');
         $stu = $auth['student'];
         $body = api_read_json_body();
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS elearning_homework_submissions (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                homework_id INT NOT NULL,
+                student_id INT NOT NULL,
+                submission_text TEXT NULL,
+                attachment_path VARCHAR(255) NULL,
+                submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                marks DECIMAL(5,2) NULL,
+                feedback TEXT NULL,
+                status ENUM('Submitted','Checked') NOT NULL DEFAULT 'Submitted',
+                UNIQUE KEY uniq_submission (homework_id, student_id),
+                KEY idx_homework (homework_id),
+                KEY idx_student (student_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
         $hwId = (int) ($_POST['homework_id'] ?? $body['homework_id'] ?? 0);
         $text = trim((string) ($_POST['submission_text'] ?? $body['submission_text'] ?? ''));
 
@@ -957,10 +996,16 @@ class StudentController
                     'target' => 'live_class',
                     'params' => ['id' => (int) $r['id']],
                 ], 600);
+                $descTxt = (string) ($r['description'] ?? '');
+                $customUrl = null;
+                if (preg_match('#https?://[^\s]+#i', $descTxt, $um)) {
+                    $customUrl = $um[0];
+                }
+                $bridgeUrl = api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($ticket);
                 $items[] = [
                     'id' => (int) $r['id'],
                     'title' => (string) $r['title'],
-                    'description' => (string) ($r['description'] ?? ''),
+                    'description' => $descTxt,
                     'class_name' => (string) ($r['class_name'] ?? ''),
                     'section_name' => (string) ($r['section_name'] ?? ''),
                     'subject_name' => (string) ($r['subject_name'] ?? ''),
@@ -968,7 +1013,8 @@ class StudentController
                     'scheduled_at' => (string) $r['scheduled_at'],
                     'duration_minutes' => (int) ($r['duration_minutes'] ?? 40),
                     'status' => (string) $r['status'],
-                    'join_url' => $r['status'] === 'Live' ? api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($ticket) : null,
+                    'meeting_url' => $customUrl,
+                    'join_url' => $r['status'] === 'Live' ? ($customUrl ?: $bridgeUrl) : null,
                 ];
             }
         } catch (Throwable $e) {
@@ -1045,11 +1091,11 @@ class StudentController
             require_once __DIR__ . '/../../../config/exam_fee_helpers.php';
             pr_ensure_result_tables($pdo);
 
-            $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' AND website_result_publish = 1 ORDER BY rank ASC, id ASC");
+            $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' AND website_result_publish = 1 ORDER BY `rank` ASC, id ASC");
             $tSt->execute([$sessionId]);
             $terms = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name']], $tSt->fetchAll(PDO::FETCH_ASSOC));
 
-            $pSt = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
+            $pSt = $pdo->prepare("SELECT id, part_name, COALESCE(part_short_name, '') AS part_short_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC, id ASC");
             $pSt->execute([$sessionId]);
             $filteredParts = rc_filter_assignable_parts($pdo, $pSt->fetchAll(PDO::FETCH_ASSOC), $selTerm ?: ($terms[0]['id'] ?? 0), $classId, 0, true);
             $parts = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['part_name']], $filteredParts);
@@ -1568,11 +1614,11 @@ class StudentController
             'logo_url' => null,
         ];
         try {
-            $row = $pdo->query('SELECT institute_name, address, phone, email, logo_path FROM institute_settings WHERE id = 1 LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+            $row = $pdo->query('SELECT * FROM institute_settings WHERE id = 1 LIMIT 1')->fetch(PDO::FETCH_ASSOC);
             if ($row) {
                 $inst['institute_name'] = (string) ($row['institute_name'] ?? $inst['institute_name']);
                 $inst['address'] = (string) ($row['address'] ?? '');
-                $inst['phone'] = (string) ($row['phone'] ?? '');
+                $inst['phone'] = (string) ($row['phone_number'] ?? $row['phone'] ?? '');
                 $inst['email'] = (string) ($row['email'] ?? '');
                 $lp = trim((string) ($row['logo_path'] ?? ''));
                 if ($lp !== '' && is_file(__DIR__ . '/../../../' . ltrim($lp, '/'))) {
@@ -1615,10 +1661,10 @@ class StudentController
         $selTerm = (int) ($_GET['term_id'] ?? 0);
         $selPart = (int) ($_GET['part_id'] ?? 0);
         try {
-            $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+            $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC");
             $tSt->execute([$sessionId]);
             $terms = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name']], $tSt->fetchAll(PDO::FETCH_ASSOC));
-            $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+            $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC");
             $pSt->execute([$sessionId]);
             $parts = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['part_name']], $pSt->fetchAll(PDO::FETCH_ASSOC));
         } catch (Throwable $e) {
@@ -1737,10 +1783,10 @@ class StudentController
         $selTerm = (int) ($_GET['term_id'] ?? 0);
         $selPart = (int) ($_GET['part_id'] ?? 0);
         try {
-            $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+            $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC");
             $tSt->execute([$sessionId]);
             $terms = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name']], $tSt->fetchAll(PDO::FETCH_ASSOC));
-            $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+            $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC");
             $pSt->execute([$sessionId]);
             $parts = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['part_name']], $pSt->fetchAll(PDO::FETCH_ASSOC));
         } catch (Throwable $e) {

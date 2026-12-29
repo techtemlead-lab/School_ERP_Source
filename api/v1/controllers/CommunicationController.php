@@ -1127,7 +1127,7 @@ class CommunicationController
         return $base;
     }
 
-    private static function handleAttachmentUpload(): ?array
+    private static function handleAttachmentUpload(array $body = []): ?array
     {
         $file = null;
         foreach (['attachment', 'file', 'media'] as $cand) {
@@ -1136,15 +1136,46 @@ class CommunicationController
                 break;
             }
         }
-        if ($file === null) {
-            return null;
-        }
-        if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
-            api_err('ফাইল আপলোডে সমস্যা হয়েছে।', 400, 'UPLOAD_FAILED');
-        }
-        $size = (int) ($file['size'] ?? 0);
-        if ($size > 25 * 1024 * 1024) {
-            api_err('ফাইলের সাইজ ২৫ MB-এর বেশি হতে পারবে না।', 422, 'FILE_TOO_LARGE');
+        $bytes = null;
+        $origName = 'file';
+        $size = 0;
+
+        if ($file !== null) {
+            if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+                api_err('ফাইল আপলোডে সমস্যা হয়েছে।', 400, 'UPLOAD_FAILED');
+            }
+            $size = (int) ($file['size'] ?? 0);
+            if ($size > 25 * 1024 * 1024) {
+                api_err('ফাইলের সাইজ ২৫ MB-এর বেশি হতে পারবে না।', 422, 'FILE_TOO_LARGE');
+            }
+            $origName = basename((string) ($file['name'] ?? 'file'));
+        } else {
+            // Support JSON base64 uploads from Capacitor (Android) & Electron (Desktop)
+            foreach (['attachment', 'file', 'media'] as $cand) {
+                $b64Key = $cand . '_base64';
+                if (empty($body[$b64Key]) || !is_string($body[$b64Key])) {
+                    continue;
+                }
+                $raw = trim($body[$b64Key]);
+                if (str_contains($raw, ',')) {
+                    $parts = explode(',', $raw, 2);
+                    $raw = $parts[1];
+                }
+                $decoded = base64_decode($raw, true);
+                if ($decoded === false || $decoded === '') {
+                    api_err('আপলোডকৃত ফাইলটি সঠিক নয়।', 422, 'INVALID_UPLOAD_DATA');
+                }
+                $size = strlen($decoded);
+                if ($size > 25 * 1024 * 1024) {
+                    api_err('ফাইলের সাইজ ২৫ MB-এর বেশি হতে পারবে না।', 422, 'FILE_TOO_LARGE');
+                }
+                $bytes = $decoded;
+                $origName = basename((string) ($body[$cand . '_name'] ?? 'upload.bin'));
+                break;
+            }
+            if ($bytes === null) {
+                return null;
+            }
         }
 
         $allowed = [
@@ -1176,12 +1207,14 @@ class CommunicationController
             'audio/webm' => ['ext' => 'webm', 'type' => 'audio'],
         ];
         $fi = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = $fi ? strtolower((string) finfo_file($fi, (string) $file['tmp_name'])) : '';
+        $mime = '';
         if ($fi) {
+            $mime = $file !== null
+                ? strtolower((string) finfo_file($fi, (string) $file['tmp_name']))
+                : strtolower((string) finfo_buffer($fi, (string) $bytes));
             finfo_close($fi);
         }
-        $origName = basename((string) ($file['name'] ?? 'file'));
-        $requestedType = trim((string) ($_POST['message_type'] ?? ''));
+        $requestedType = trim((string) ($_POST['message_type'] ?? $body['message_type'] ?? ''));
         if ($mime === 'video/webm' && $requestedType === 'audio') {
             $meta = ['ext' => 'webm', 'type' => 'audio'];
         } elseif (!isset($allowed[$mime])) {
@@ -1194,8 +1227,14 @@ class CommunicationController
             api_err('আপলোড ফোল্ডার তৈরি করা যায়নি।', 500, 'UPLOAD_DIR_ERROR');
         }
         $fname = bin2hex(random_bytes(16)) . '.' . $meta['ext'];
-        if (!move_uploaded_file((string) $file['tmp_name'], $dir . $fname)) {
-            api_err('ফাইল সংরক্ষণ করা যায়নি।', 500, 'UPLOAD_MOVE_ERROR');
+        if ($file !== null) {
+            if (!move_uploaded_file((string) $file['tmp_name'], $dir . $fname)) {
+                api_err('ফাইল সংরক্ষণ করা যায়নি।', 500, 'UPLOAD_MOVE_ERROR');
+            }
+        } else {
+            if (file_put_contents($dir . $fname, (string) $bytes, LOCK_EX) === false) {
+                api_err('ফাইল সংরক্ষণ করা যায়নি।', 500, 'UPLOAD_WRITE_ERROR');
+            }
         }
         $relPath = tenant_upload_rel('comm') . '/' . $fname;
         return [
@@ -1308,7 +1347,7 @@ class CommunicationController
             api_err('ঘোষণা চ্যানেলে শুধুমাত্র অ্যাডমিন/প্রিন্সিপাল মেসেজ পাঠাতে পারবেন।', 403, 'BROADCAST_READ_ONLY');
         }
 
-        $attachment = self::handleAttachmentUpload();
+        $attachment = self::handleAttachmentUpload($body);
         $msgType = trim((string) ($_POST['message_type'] ?? $body['message_type'] ?? ($attachment['msg_type'] ?? 'text')));
         if ($attachment !== null && $msgType === 'text') {
             $msgType = $attachment['msg_type'];
