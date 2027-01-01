@@ -426,34 +426,38 @@ $mst = $pdo->prepare("SELECT " . implode(', ', $sel_cols) . " FROM students WHER
 $mst->execute($mp);
 $raw_students = $mst->fetchAll(PDO::FETCH_ASSOC);
 
-// Build compact JS dataset (anonymized short hash of normalized phone so raw phone list isn't dumped into HTML, while JS computes exact unique/total counts across any Session/Class/Shift/Section filter!)
+// Build compact JS dataset with normalized 11-digit BD phone numbers so admin can both see exact live counts
+// AND copy all numbers of any class / selected classes / all classes in 1 click!
 $js_students = [];
+$js_class_names = [];
 $class_summary = [];
 foreach ($classes as $c) {
-    $class_summary[(int) $c['id']] = ['students' => 0, 'valid_phones' => 0, 'unique_map' => []];
+    $cid_k = (int) $c['id'];
+    $js_class_names[$cid_k] = (string) $c['class_name'];
+    $class_summary[$cid_k] = ['students' => 0, 'valid_phones' => 0, 'unique_map' => []];
 }
 
 foreach ($raw_students as $rs) {
     $cid  = (int) ($rs['class_id'] ?? 0);
     $norm = pbs_resolve_student_phone($rs);
-    $phKey = $norm !== '' ? substr(md5($norm), 0, 10) : '';
+    $local11 = $norm !== '' ? sms_phone_to_local11($norm) : '';
     $js_students[] = [
         's'  => (int) ($rs['session_id'] ?? 0),
         'c'  => $cid,
         'sh' => (int) ($rs['shift_id'] ?? 0),
         'sc' => (int) ($rs['section_id'] ?? 0),
-        'p'  => $phKey,
+        'p'  => $local11,
     ];
     if (isset($class_summary[$cid])) {
         $class_summary[$cid]['students']++;
-        if ($norm !== '') {
+        if ($local11 !== '') {
             $class_summary[$cid]['valid_phones']++;
-            $class_summary[$cid]['unique_map'][$norm] = true;
+            $class_summary[$cid]['unique_map'][$local11] = true;
         }
     }
 }
 
-// Load active Teachers & Staffs phone keys for live counter
+// Load active Teachers & Staffs 11-digit phone numbers for live counter & 1-click copy
 $ew = ["employees.status = 'Active'"];
 $ep = [];
 branch_apply_filter($ew, $ep, 'employees.branch_id');
@@ -462,13 +466,12 @@ $est->execute($ep);
 $js_teacher_phones = [];
 $js_staff_phones   = [];
 foreach ($est->fetchAll(PDO::FETCH_ASSOC) as $er) {
-    $enorm = sms_normalize_bd_phone((string) ($er['mobile'] ?? ''));
-    if ($enorm === '') { continue; }
-    $ekey = substr(md5($enorm), 0, 10);
+    $elocal = sms_phone_to_local11((string) ($er['mobile'] ?? ''));
+    if ($elocal === '') { continue; }
     if (($er['type'] ?? '') === 'Teachers') {
-        $js_teacher_phones[] = $ekey;
+        $js_teacher_phones[] = $elocal;
     } else {
-        $js_staff_phones[] = $ekey;
+        $js_staff_phones[] = $elocal;
     }
 }
 
@@ -540,6 +543,30 @@ try {
         border: 1px solid #e2e8f0;
         border-radius: 8px;
         padding: 8px 12px;
+    }
+    .pbs-copy-chip {
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #1e293b;
+        border-radius: 7px;
+        padding: 4px 9px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.14s ease;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+    }
+    .pbs-copy-chip:hover {
+        border-color: #2563eb;
+        background: #eff6ff;
+        color: #1d4ed8;
+    }
+    .pbs-copy-chip.copied {
+        border-color: #16a34a;
+        background: #dcfce7;
+        color: #15803d;
     }
 </style>
 
@@ -739,7 +766,15 @@ try {
                                 <span class="fw-bold text-dark small text-truncate">
                                     <i class="fa-regular fa-circle-check text-success me-1"></i><?php echo pbs_e($cls['class_name']); ?>
                                 </span>
-                                <span class="badge bg-secondary-subtle text-dark border" data-cls-count="<?php echo $cid; ?>">0 জন</span>
+                                <span class="d-inline-flex align-items-center gap-1">
+                                    <span class="badge bg-secondary-subtle text-dark border" data-cls-count="<?php echo $cid; ?>">0 জন</span>
+                                    <button type="button" class="btn btn-outline-primary btn-sm py-0 px-1"
+                                            style="font-size:11px;line-height:1.35;"
+                                            title="<?php echo pbs_e($cls['class_name']); ?> ক্লাসের সকল নম্বর কপি করুন"
+                                            onclick="event.preventDefault(); event.stopPropagation(); pbsCopySingleClass(<?php echo $cid; ?>, this);">
+                                        <i class="fa-regular fa-copy"></i>
+                                    </button>
+                                </span>
                             </label>
                         </div>
                         <?php endforeach; ?>
@@ -765,6 +800,57 @@ try {
                                 <?php endforeach; ?>
                             </select>
                         </div>
+                    </div>
+                </div>
+
+                <!-- 1-Click Class-wise Phone Number Copy Panel (Always Accessible) -->
+                <div class="p-3 rounded border mb-3" style="background:#f8fafc; border-color:#bfdbfe !important;">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                        <div>
+                            <div class="small fw-bold text-primary">
+                                <i class="fa-regular fa-copy me-1"></i> এক ক্লিকে ক্লাস-ওয়াইজ সকল মোবাইল নম্বর কপি করুন
+                            </div>
+                            <div class="text-muted" style="font-size:11.5px;">
+                                যেকোনো ক্লাসের বাটনে ১ ক্লিক করলেই ওই ক্লাসের সব অভিভাবকের মোবাইল নম্বর কপি হয়ে যাবে।
+                            </div>
+                        </div>
+                        <div class="d-flex align-items-center gap-1 flex-wrap">
+                            <select id="pbsCopySep" class="form-select form-select-sm py-0 px-2" style="width:auto;font-size:11.5px;height:26px;" title="নম্বর আলাদা করার ধরন">
+                                <option value=", ">কমা দিয়ে (017.., 018..)</option>
+                                <option value="\n">প্রতি লাইনে ১টি</option>
+                            </select>
+                            <select id="pbsCopyFmt" class="form-select form-select-sm py-0 px-2" style="width:auto;font-size:11.5px;height:26px;" title="নম্বরের ফরম্যাট">
+                                <option value="11">01XXXXXXXXX (১১ ডিজিট)</option>
+                                <option value="88">8801XXXXXXXXX (৮৮ সহ)</option>
+                            </select>
+                            <button type="button" class="btn btn-primary btn-sm py-0 px-2 fw-bold" style="font-size:11.5px;height:26px;"
+                                    id="pbsCopyAllClassesBtn" onclick="pbsCopyAllClasses(this)">
+                                <i class="fa-solid fa-copy me-1"></i> সব ক্লাসের নম্বর কপি
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-1" id="pbsClassCopyBar">
+                        <?php foreach ($classes as $cls):
+                            $cid = (int) $cls['id'];
+                        ?>
+                        <button type="button" class="pbs-copy-chip" data-copy-cls="<?php echo $cid; ?>"
+                                onclick="pbsCopySingleClass(<?php echo $cid; ?>, this)">
+                            <i class="fa-regular fa-copy text-primary"></i>
+                            <span><?php echo pbs_e($cls['class_name']); ?></span>
+                            <span class="badge bg-primary-subtle text-primary border border-primary-subtle" data-copy-cls-cnt="<?php echo $cid; ?>">0</span>
+                        </button>
+                        <?php endforeach; ?>
+                    </div>
+
+                    <div id="pbsCopyFeedback" class="alert alert-success py-1 px-2 small mt-2 mb-0 d-flex justify-content-between align-items-center flex-wrap gap-2" style="display:none !important;">
+                        <span id="pbsCopyFeedbackText"></span>
+                        <button type="button" class="btn btn-link btn-sm p-0 text-success fw-bold text-decoration-none" onclick="pbsToggleCopiedPreview()">
+                            নম্বরগুলো দেখুন
+                        </button>
+                    </div>
+                    <div id="pbsCopiedPreviewWrap" class="mt-2" style="display:none;">
+                        <textarea id="pbsCopiedPreviewBox" class="form-control form-control-sm font-monospace" rows="3" readonly onclick="this.select()"></textarea>
                     </div>
                 </div>
 
@@ -841,9 +927,15 @@ try {
                         </div>
                     </div>
                     <div class="col-6">
-                        <div class="pbs-stat-pill">
-                            <div class="text-muted" style="font-size:11px;">মোট বৈধ প্রাপক নম্বর</div>
-                            <div class="fw-bold text-success" style="font-size:15px;"><span id="pbsRecipientCount">0</span> টি নম্বর</div>
+                        <div class="pbs-stat-pill d-flex justify-content-between align-items-center gap-1">
+                            <div>
+                                <div class="text-muted" style="font-size:11px;">মোট বৈধ প্রাপক নম্বর</div>
+                                <div class="fw-bold text-success" style="font-size:15px;"><span id="pbsRecipientCount">0</span> টি নম্বর</div>
+                            </div>
+                            <button type="button" class="btn btn-outline-success btn-sm py-0 px-2 fw-bold" style="font-size:11px;"
+                                    id="pbsCopyActiveSelectionBtn" onclick="pbsCopyActiveSelection(this)" title="বর্তমানে নির্বাচিত সকল প্রাপকের নম্বর এক ক্লিকে কপি করুন">
+                                <i class="fa-regular fa-copy"></i> কপি
+                            </button>
                         </div>
                     </div>
                     <div class="col-6">
@@ -940,6 +1032,7 @@ try {
 
 <script>
 const pbsStudents      = <?php echo json_encode($js_students); ?>;
+const pbsClassNames    = <?php echo json_encode($js_class_names, JSON_UNESCAPED_UNICODE); ?>;
 const pbsTeacherPhones = <?php echo json_encode($js_teacher_phones); ?>;
 const pbsStaffPhones   = <?php echo json_encode($js_staff_phones); ?>;
 const pbsSchoolName    = <?php echo json_encode($school_name, JSON_UNESCAPED_UNICODE); ?>;
@@ -971,14 +1064,168 @@ function pbsCountExtraValidNumbers(raw) {
     const out = [];
     tokens.forEach(function (t) {
         let d = t.replace(/[^0-9]/g, '');
-        if (d.length === 15 && d.indexOf('008801') === 0) d = d.slice(2);
-        else if (d.length === 11 && d.indexOf('01') === 0) d = '88' + d;
-        else if (d.length === 10 && /^1[3-9][0-9]{8}$/.test(d)) d = '880' + d;
+        if (d.length === 15 && d.indexOf('008801') === 0) d = d.slice(4);
+        else if (d.length === 14 && d.indexOf('08801') === 0) d = d.slice(3);
+        else if (d.length === 13 && d.indexOf('8801') === 0) d = d.slice(2);
+        else if (d.length === 10 && /^1[3-9][0-9]{8}$/.test(d)) d = '0' + d;
         if (d.length >= 10 && !/^0+$/.test(d)) {
-            out.push('ext_' + d);
+            out.push(d);
         }
     });
     return out;
+}
+
+let pbsLatestActivePool = [];
+
+function pbsFormatPhoneList(rawPhones) {
+    const dedup = document.getElementById('pbsDeduplicate') ? document.getElementById('pbsDeduplicate').checked : true;
+    const fmtEl = document.getElementById('pbsCopyFmt');
+    const sepEl = document.getElementById('pbsCopySep');
+    const use88 = fmtEl && fmtEl.value === '88';
+    const sep   = (sepEl && sepEl.value === '\\n') ? '\n' : ', ';
+
+    const list = dedup ? Array.from(new Set(rawPhones)) : rawPhones.slice();
+    const formatted = list.map(function (p) {
+        if (use88) {
+            return (p.length === 11 && p.indexOf('01') === 0) ? ('88' + p) : p;
+        }
+        return (p.length === 13 && p.indexOf('8801') === 0) ? p.slice(2) : p;
+    });
+    return { count: formatted.length, text: formatted.join(sep) };
+}
+
+function pbsWriteClipboard(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+        return navigator.clipboard.writeText(text).catch(function () {
+            return pbsFallbackCopy(text);
+        });
+    }
+    return pbsFallbackCopy(text);
+}
+
+function pbsFallbackCopy(text) {
+    return new Promise(function (resolve, reject) {
+        try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.top = '-9999px';
+            document.body.appendChild(ta);
+            ta.select();
+            ta.setSelectionRange(0, text.length);
+            const ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+            if (ok) resolve();
+            else reject(new Error('copy_failed'));
+        } catch (err) {
+            reject(err);
+        }
+    });
+}
+
+function pbsShowCopyFeedback(label, count, text, btnEl) {
+    const fbBox  = document.getElementById('pbsCopyFeedback');
+    const fbText = document.getElementById('pbsCopyFeedbackText');
+    const pvBox  = document.getElementById('pbsCopiedPreviewBox');
+    if (pvBox) {
+        pvBox.value = text;
+    }
+    if (fbBox && fbText) {
+        fbText.innerHTML = '<i class="fa-solid fa-circle-check me-1"></i><b>' + label + '</b>-এর মোট <b>' + count + ' টি</b> মোবাইল নম্বর ক্লিপবোর্ডে কপি হয়েছে! এখন যেকোনো জায়গায় Paste (Ctrl+V) করতে পারবেন।';
+        fbBox.style.setProperty('display', 'flex', 'important');
+    }
+    if (btnEl) {
+        const origHtml = btnEl.getAttribute('data-orig-html') || btnEl.innerHTML;
+        if (!btnEl.getAttribute('data-orig-html')) {
+            btnEl.setAttribute('data-orig-html', origHtml);
+        }
+        btnEl.classList.add('copied');
+        btnEl.innerHTML = '<i class="fa-solid fa-check text-success"></i> কপি হয়েছে (' + count + ')';
+        setTimeout(function () {
+            btnEl.classList.remove('copied');
+            btnEl.innerHTML = origHtml;
+        }, 2200);
+    }
+}
+
+function pbsToggleCopiedPreview() {
+    const wrap = document.getElementById('pbsCopiedPreviewWrap');
+    const box  = document.getElementById('pbsCopiedPreviewBox');
+    if (!wrap) return;
+    const nextShow = wrap.style.display === 'none';
+    wrap.style.display = nextShow ? 'block' : 'none';
+    if (nextShow && box) {
+        box.focus();
+        box.select();
+    }
+}
+
+function pbsCopySingleClass(classId, btnEl) {
+    const sessionId = parseInt(document.getElementById('pbsSessionSelect').value || '0', 10);
+    const shiftEl   = document.getElementById('pbsShiftSelect');
+    const modeAll   = document.getElementById('pbsModeAll').checked;
+    const shiftId   = (!modeAll && shiftEl) ? parseInt(shiftEl.value || '0', 10) : 0;
+
+    const phones = [];
+    pbsStudents.forEach(function (st) {
+        if (st.c !== classId || !st.p) return;
+        if (sessionId > 0 && st.s !== sessionId) return;
+        if (shiftId > 0 && st.sh !== shiftId) return;
+        phones.push(st.p);
+    });
+
+    const cname = pbsClassNames[classId] || ('Class #' + classId);
+    const res = pbsFormatPhoneList(phones);
+    if (res.count === 0) {
+        alert(cname + ' ক্লাসে বর্তমান ফিল্টারে কোনো মোবাইল নম্বর পাওয়া যায়নি।');
+        return;
+    }
+    pbsWriteClipboard(res.text).then(function () {
+        pbsShowCopyFeedback(cname + ' ক্লাস', res.count, res.text, btnEl);
+    }).catch(function () {
+        pbsShowCopyFeedback(cname + ' ক্লাস', res.count, res.text, btnEl);
+        pbsToggleCopiedPreview();
+    });
+}
+
+function pbsCopyAllClasses(btnEl) {
+    const sessionId = parseInt(document.getElementById('pbsSessionSelect').value || '0', 10);
+    const phones = [];
+    pbsStudents.forEach(function (st) {
+        if (!st.p) return;
+        if (sessionId > 0 && st.s !== sessionId) return;
+        phones.push(st.p);
+    });
+    const res = pbsFormatPhoneList(phones);
+    if (res.count === 0) {
+        alert('কোনো বৈধ মোবাইল নম্বর পাওয়া যায়নি।');
+        return;
+    }
+    pbsWriteClipboard(res.text).then(function () {
+        pbsShowCopyFeedback('সকল ক্লাস', res.count, res.text, btnEl);
+    }).catch(function () {
+        pbsShowCopyFeedback('সকল ক্লাস', res.count, res.text, btnEl);
+        pbsToggleCopiedPreview();
+    });
+}
+
+function pbsCopyActiveSelection(btnEl) {
+    pbsRecalculate();
+    const res = pbsFormatPhoneList(pbsLatestActivePool);
+    if (res.count === 0) {
+        alert('নির্বাচিত ক্লাস/ফিল্টারে কপি করার মতো কোনো মোবাইল নম্বর নেই।');
+        return;
+    }
+    const modeAll = document.getElementById('pbsModeAll').checked;
+    const selCnt  = document.querySelectorAll('.pbs-class-chk:checked').length;
+    const label   = modeAll ? 'নির্বাচিত সকল প্রাপক' : (selCnt > 0 ? (selCnt + ' টি নির্বাচিত ক্লাস') : 'নির্বাচিত প্রাপক');
+    pbsWriteClipboard(res.text).then(function () {
+        pbsShowCopyFeedback(label, res.count, res.text, btnEl);
+    }).catch(function () {
+        pbsShowCopyFeedback(label, res.count, res.text, btnEl);
+        pbsToggleCopiedPreview();
+    });
 }
 
 function pbsRecalculate() {
@@ -1016,8 +1263,9 @@ function pbsRecalculate() {
     }
     const sectionId = parseInt(secSelect.value || '0', 10);
 
-    // Update per-class counts for selected session (& shift)
+    // Update per-class counts (both total valid & unique per class) for selected session (& shift)
     const perClassValid = {};
+    const perClassPools = {};
     const allModePhones = [];
     const clsModePhones = [];
 
@@ -1027,6 +1275,8 @@ function pbsRecalculate() {
 
         if (modeAll || shiftId === 0 || st.sh === shiftId) {
             perClassValid[st.c] = (perClassValid[st.c] || 0) + 1;
+            if (!perClassPools[st.c]) perClassPools[st.c] = [];
+            perClassPools[st.c].push(st.p);
         }
         allModePhones.push(st.p);
 
@@ -1039,13 +1289,22 @@ function pbsRecalculate() {
 
     document.querySelectorAll('[data-cls-count]').forEach(function (badge) {
         const cid = parseInt(badge.getAttribute('data-cls-count'), 10);
-        badge.textContent = (perClassValid[cid] || 0) + ' জন';
+        const pool = perClassPools[cid] || [];
+        const cnt  = dedup ? Array.from(new Set(pool)).length : pool.length;
+        badge.textContent = cnt + ' টি';
+    });
+    document.querySelectorAll('[data-copy-cls-cnt]').forEach(function (badge) {
+        const cid = parseInt(badge.getAttribute('data-copy-cls-cnt'), 10);
+        const pool = perClassPools[cid] || [];
+        const cnt  = dedup ? Array.from(new Set(pool)).length : pool.length;
+        badge.textContent = cnt;
     });
 
     let activePool = modeAll ? allModePhones.slice() : clsModePhones.slice();
     if (incTeach) activePool = activePool.concat(pbsTeacherPhones);
     if (incStaff) activePool = activePool.concat(pbsStaffPhones);
     activePool = activePool.concat(pbsCountExtraValidNumbers(document.getElementById('pbsExtraNumbers').value));
+    pbsLatestActivePool = activePool;
 
     const finalRecipients = dedup ? Array.from(new Set(activePool)).length : activePool.length;
     const allUniqueCount  = Array.from(new Set(allModePhones)).length;

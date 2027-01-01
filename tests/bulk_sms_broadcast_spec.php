@@ -321,6 +321,36 @@ bsb_assert(
     'admin/promo_sms_report.php integrates live g_api.php balance/expiry/monthly stats bar'
 );
 
+// -------------------------------------------------------------------------
+// 5. One-Click Class-wise Phone Number Copy Specification
+// -------------------------------------------------------------------------
+bsb_assert(sms_phone_to_local11('০১৭৭৯-৮০২৯১২') === '01779802912', 'sms_phone_to_local11 normalizes Bangla digits to 11-digit 01XXXXXXXXX');
+bsb_assert(sms_phone_to_local11('+8801779802912') === '01779802912', 'sms_phone_to_local11 strips +88 prefix to 11-digit 01XXXXXXXXX');
+bsb_assert(sms_phone_to_local11('1812345678') === '01812345678', 'sms_phone_to_local11 restores stripped leading 0 to 01812345678');
+bsb_assert(sms_phone_to_local11('---') === '', 'sms_phone_to_local11 returns empty string for invalid phone');
+
+bsb_assert(
+    str_contains($bulkPageSrc, 'pbsClassCopyBar')
+    && str_contains($bulkPageSrc, 'pbsCopySingleClass')
+    && str_contains($bulkPageSrc, 'pbsCopyAllClasses')
+    && str_contains($bulkPageSrc, 'pbsCopyActiveSelection')
+    && str_contains($bulkPageSrc, 'pbsCopyFmt')
+    && str_contains($bulkPageSrc, 'pbsCopySep'),
+    'admin/promo_bulk_sms.php exposes 1-click class-wise phone copy buttons, all-classes copy, active-selection copy, and format/separator selectors'
+);
+
+$sendCustomSrc = (string) file_get_contents($root . '/admin/promo_send_sms.php');
+bsb_assert(
+    str_contains($sendCustomSrc, 'pssCopyNumbersBtn') && str_contains($sendCustomSrc, 'sms_phone_to_local11'),
+    'admin/promo_send_sms.php exposes 1-click Copy All Numbers button with normalized 11-digit BD phones'
+);
+
+$studentListSrc = (string) file_get_contents($root . '/admin/student_list.php');
+bsb_assert(
+    str_contains($studentListSrc, 'stlCopyPhonesBtn') && str_contains($studentListSrc, 'stlCopyFilteredPhones'),
+    'admin/student_list.php exposes 1-click Copy All Numbers button for filtered class/student list'
+);
+
 if ($failed > 0) {
     fwrite(STDERR, "FAILED: {$failed} assertion(s) failed ({$passed} passed).\n");
     exit(1);

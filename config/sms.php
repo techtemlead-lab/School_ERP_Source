@@ -164,6 +164,23 @@ if (!function_exists('sms_normalize_bd_phone')) {
     }
 }
 
+if (!function_exists('sms_phone_to_local11')) {
+    /**
+     * নরমালাইজ করা 8801XXXXXXXXX নম্বরকে ১১ ডিজিটের লোকাল 01XXXXXXXXX ফরম্যাটে রূপান্তর করে (কপি/পেস্ট ও ডিসপ্লের সুবিধার জন্য)।
+     */
+    function sms_phone_to_local11(string $rawOrNorm): string
+    {
+        $norm = sms_normalize_bd_phone($rawOrNorm);
+        if ($norm === '') {
+            return '';
+        }
+        if (strlen($norm) === 13 && str_starts_with($norm, '8801')) {
+            return substr($norm, 2);
+        }
+        return $norm;
+    }
+}
+
 if (!function_exists('sms_record_log')) {
     /**
      * সব ধরনের SMS পাঠানোর চেষ্টা sms_logs টেবিলে সংরক্ষণ করে (ডায়াগনস্টিক ও অডিটের জন্য)।
