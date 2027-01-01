@@ -673,10 +673,11 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
                 <i class="fa-solid fa-chevron-down small menu-text"></i>
             </a>
             <ul class="collapse submenu" id="promotionalModuleSubmenu">
+                <?php if (sb_page_ok($pdo, 'promo_bulk_sms')): ?><li><a href="index.php?page=promo_bulk_sms">Bulk SMS (All / Class-wise)</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'promo_send_sms')): ?><li><a href="index.php?page=promo_send_sms">Send Custom SMS</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'promo_groups')): ?><li><a href="index.php?page=promo_groups">My Groups</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'promo_contacts')): ?><li><a href="index.php?page=promo_contacts">My Contacts</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'promo_import_contacts')): ?><li><a href="index.php?page=promo_import_contacts">Import Contacts</a></li><?php endif; ?>
-                <?php if (sb_page_ok($pdo, 'promo_send_sms')): ?><li><a href="index.php?page=promo_send_sms">Send Custom SMS</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'promo_sms_report')): ?><li><a href="index.php?page=promo_sms_report">SMS Details Report</a></li><?php endif; ?>
             </ul>
         </li>

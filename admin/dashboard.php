@@ -390,6 +390,13 @@ $dash_has_right = $dash_can_sms || $dash_can_stu_absent || $dash_can_collection;
         <div class="side-stat-card" style="background: #ef4444;"><div class="side-stat-info"><h3><?php echo number_format($sms_sent); ?></h3><p>Total SMS Sent</p></div><div class="side-stat-icon"><i class="fa-solid fa-mobile-screen"></i></div></div>
         <div class="side-stat-card" style="background: #00bcd4;"><div class="side-stat-info"><h3><?php echo number_format($sms_buy); ?></h3><p>Total SMS Buy</p></div><div class="side-stat-icon"><i class="fa-solid fa-mobile-screen-button"></i></div></div>
         <div class="side-stat-card" style="background: #00b0ff;"><div class="side-stat-info"><h3><?php echo number_format($sms_balance); ?></h3><p>SMS Balance</p></div><div class="side-stat-icon"><i class="fa-solid fa-comment-sms"></i></div></div>
+        <?php if (sp_page_enabled('promo_bulk_sms') && (perm_page_allowed($pdo, 'promo_bulk_sms') || perm_page_allowed($pdo, 'promo_send_sms'))): ?>
+        <div class="mb-3">
+            <a href="index.php?page=promo_bulk_sms" class="btn btn-primary w-100 fw-bold py-2 shadow-sm" style="background-color:#1e3a8a;">
+                <i class="fa-solid fa-paper-plane me-1"></i> এক ক্লিকে বাল্ক SMS পাঠান (All / Class-wise)
+            </a>
+        </div>
+        <?php endif; ?>
         <?php endif; ?>
         <?php if ($dash_can_stu_absent): ?>
         <div class="side-stat-card" style="background: #3b5998;"><div class="side-stat-info"><h3><?php echo $today_absent; ?></h3><p>Today Students Absent</p></div><div class="side-stat-icon"><i class="fa-solid fa-user-xmark"></i></div></div>

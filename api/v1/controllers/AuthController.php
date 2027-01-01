@@ -54,7 +54,7 @@ class AuthController
             'section_name' => $lookup('academic_sections', 'section_name', $s['section_id'] ?? 0),
             'shift_name' => $lookup('academic_shifts', 'shift_name', $s['shift_id'] ?? 0),
             'session_name' => $lookup('academic_sessions', 'session_name', $s['session_id'] ?? 0),
-            'photo_url' => !empty($s['photo_path']) ? api_abs_url((string) $s['photo_path']) : null,
+            'photo_url' => !empty($s['photo_path']) ? api_photo_url((string) $s['photo_path']) : null,
             'guardian_phone' => (string) ($s['guardian_phone'] ?? ''),
         ];
     }
@@ -107,7 +107,7 @@ class AuthController
             'mobile' => (string) ($t['mobile'] ?? ''),
             'email' => (string) ($t['email'] ?? ''),
             'joining_date' => api_str_or_null($t['joining_date'] ?? null),
-            'photo_url' => !empty($t['photo_path']) ? api_abs_url((string) $t['photo_path']) : null,
+            'photo_url' => !empty($t['photo_path']) ? api_photo_url((string) $t['photo_path']) : null,
             'must_change_password' => !erp_is_demo() && !empty($t['must_change_password']),
         ];
     }
@@ -285,7 +285,7 @@ class AuthController
                 'refresh_token' => $tokens['refresh_token'],
                 'expires_in' => $tokens['expires_in'],
                 'portal' => 'student',
-                'must_change_password' => false,
+                'must_change_password' => !erp_is_demo() && !empty($row['must_change_password']),
                 'user' => self::studentSummaryPayload($pdo, $row),
                 'children' => self::childrenList($pdo, $siblings),
             ], 'সফলভাবে লগইন হয়েছে');
@@ -634,26 +634,58 @@ class AuthController
         $portal = $auth['portal'];
         $user = $auth['user'];
 
-        if ($portal === 'teacher' && strlen($newPass) < 12) {
-            api_err('শিক্ষকদের নতুন পাসওয়ার্ড কমপক্ষে ১২ অক্ষরের হতে হবে।', 422, 'PASSWORD_TOO_SHORT');
-        }
-        if ($portal === 'student' && strlen($newPass) < 6) {
-            api_err('নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।', 422, 'PASSWORD_TOO_SHORT');
+        if (strlen($newPass) < 12) {
+            api_err('নতুন পাসওয়ার্ড কমপক্ষে ১২ অক্ষরের হতে হবে।', 422, 'PASSWORD_TOO_SHORT');
         }
         if ($newPass !== $confirm) {
             api_err('নতুন পাসওয়ার্ড ও কনফার্ম পাসওয়ার্ড মেলেনি।', 422, 'PASSWORD_MISMATCH');
         }
+
+        if ($portal === 'admin') {
+            $isSuper = !empty($auth['admin']['is_super_admin']);
+            if ($isSuper) {
+                $st = $pdo->prepare('SELECT id, password FROM admin WHERE username = ? LIMIT 1');
+                $st->execute([(string) ($auth['admin']['username'] ?? '')]);
+                $row = $st->fetch(PDO::FETCH_ASSOC);
+                if (!$row || !password_verify($current, (string) ($row['password'] ?? ''))) {
+                    api_err('বর্তমান পাসওয়ার্ড সঠিক নয়।', 400, 'WRONG_CURRENT_PASSWORD');
+                }
+                $pdo->prepare('UPDATE admin SET password = ? WHERE id = ?')
+                    ->execute([password_hash($newPass, PASSWORD_DEFAULT), (int) $row['id']]);
+            } else {
+                $st = $pdo->prepare('SELECT id, password FROM system_users WHERE id = ? LIMIT 1');
+                $st->execute([(int) ($auth['admin']['id'] ?? 0)]);
+                $row = $st->fetch(PDO::FETCH_ASSOC);
+                if (!$row || !password_verify($current, (string) ($row['password'] ?? ''))) {
+                    api_err('বর্তমান পাসওয়ার্ড সঠিক নয়।', 400, 'WRONG_CURRENT_PASSWORD');
+                }
+                $pdo->prepare('UPDATE system_users SET password = ? WHERE id = ?')
+                    ->execute([password_hash($newPass, PASSWORD_DEFAULT), (int) $row['id']]);
+            }
+            api_ok(['must_change_password' => false], 'পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে');
+        }
+
         if (!password_verify($current, (string) ($user['password'] ?? ''))) {
             api_err('বর্তমান পাসওয়ার্ড সঠিক নয়।', 400, 'WRONG_CURRENT_PASSWORD');
         }
 
         $hashed = password_hash($newPass, PASSWORD_DEFAULT);
         if ($portal === 'teacher') {
-            $pdo->prepare('UPDATE employees SET password = ?, must_change_password = 0 WHERE id = ?')
-                ->execute([$hashed, (int) $user['id']]);
+            try {
+                $pdo->prepare('UPDATE employees SET password = ?, must_change_password = 0 WHERE id = ?')
+                    ->execute([$hashed, (int) $user['id']]);
+            } catch (Throwable $e) {
+                $pdo->prepare('UPDATE employees SET password = ? WHERE id = ?')
+                    ->execute([$hashed, (int) $user['id']]);
+            }
         } else {
-            $pdo->prepare('UPDATE students SET password = ? WHERE id = ?')
-                ->execute([$hashed, (int) $user['id']]);
+            try {
+                $pdo->prepare('UPDATE students SET password = ?, must_change_password = 0 WHERE id = ?')
+                    ->execute([$hashed, (int) $user['id']]);
+            } catch (Throwable $e) {
+                $pdo->prepare('UPDATE students SET password = ? WHERE id = ?')
+                    ->execute([$hashed, (int) $user['id']]);
+            }
         }
 
         api_ok(['must_change_password' => false], 'পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে');
@@ -722,41 +754,69 @@ class AuthController
         } catch (Throwable $e) {
         }
 
-        // 2) Recent communication messages visible to this portal
+        // 2) Recent unread communication messages visible to this portal
         try {
             if ($portal === 'admin') {
-                $mSt = $pdo->query(
+                $aid = (int) ($auth['admin']['id'] ?? 0);
+                $isSuper = !empty($auth['admin']['is_super_admin']) || $aid === 0;
+                $scopeSql = $isSuper
+                    ? ''
+                    : " AND (t.channel_type IN ('student_support', 'broadcast')
+                             OR (t.channel_type = 'staff_internal' AND (t.admin_user_id IS NULL OR t.admin_user_id = ?))
+                             OR (t.channel_type = 'group_room' AND EXISTS (SELECT 1 FROM comm_group_members gm WHERE gm.thread_id = t.id AND gm.member_portal = 'admin' AND gm.member_id = ?)))";
+                $mSt = $pdo->prepare(
                     "SELECT m.id, m.thread_id, m.sender_name, m.sender_role_title, m.body, m.message_type, m.created_at, t.subject
                      FROM comm_messages m
                      JOIN comm_threads t ON t.id = m.thread_id
+                     LEFT JOIN comm_thread_reads ctr ON ctr.thread_id = t.id AND ctr.actor_portal = 'admin' AND ctr.actor_id = ?
                      WHERE m.sender_portal <> 'admin'
+                       AND m.id > COALESCE(ctr.last_read_message_id, 0)
+                       AND (m.expires_at IS NULL OR m.expires_at > NOW() OR m.is_pinned = 1)
+                       {$scopeSql}
                      ORDER BY m.id DESC LIMIT 6"
                 );
-                $mRows = $mSt ? $mSt->fetchAll(PDO::FETCH_ASSOC) : [];
+                $mSt->execute($isSuper ? [$aid] : [$aid, $aid, $aid]);
+                $mRows = $mSt->fetchAll(PDO::FETCH_ASSOC);
             } elseif ($portal === 'teacher') {
                 $tid = (int) ($auth['teacher']['id'] ?? 0);
                 $mSt = $pdo->prepare(
                     "SELECT m.id, m.thread_id, m.sender_name, m.sender_role_title, m.body, m.message_type, m.created_at, t.subject
                      FROM comm_messages m
                      JOIN comm_threads t ON t.id = m.thread_id
+                     LEFT JOIN comm_thread_reads ctr ON ctr.thread_id = t.id AND ctr.actor_portal = 'teacher' AND ctr.actor_id = ?
                      WHERE m.sender_portal <> 'teacher'
-                       AND (t.channel_type = 'staff_internal' AND t.teacher_id = ?
-                            OR EXISTS (SELECT 1 FROM comm_dedicated_teachers dt WHERE dt.thread_id = t.id AND dt.employee_id = ?)
+                       AND m.id > COALESCE(ctr.last_read_message_id, 0)
+                       AND (m.expires_at IS NULL OR m.expires_at > NOW() OR m.is_pinned = 1)
+                       AND ((t.channel_type = 'staff_internal' AND (t.teacher_id = ? OR t.teacher_id IS NULL))
+                            OR (t.channel_type = 'group_room' AND EXISTS (SELECT 1 FROM comm_group_members gm WHERE gm.thread_id = t.id AND gm.member_portal = 'teacher' AND gm.member_id = ?))
+                            OR (t.channel_type = 'broadcast' AND COALESCE(NULLIF(t.broadcast_audience, ''), 'all') IN ('all', 'teachers'))
+                            OR EXISTS (SELECT 1 FROM comm_dedicated_teachers dt WHERE (dt.thread_id = t.id OR dt.thread_id IS NULL) AND dt.employee_id = ?)
                             OR EXISTS (SELECT 1 FROM comm_class_teachers ct WHERE ct.class_id = t.class_id AND ct.employee_id = ?))
                      ORDER BY m.id DESC LIMIT 6"
                 );
-                $mSt->execute([$tid, $tid, $tid]);
+                $mSt->execute([$tid, $tid, $tid, $tid, $tid]);
                 $mRows = $mSt->fetchAll(PDO::FETCH_ASSOC);
             } else {
                 $sid = (int) ($auth['student']['id'] ?? 0);
+                $siblings = array_values(array_filter(array_map('intval', (array) ($auth['siblings'] ?? [$sid])), static fn (int $v): bool => $v > 0));
+                if (!$siblings) {
+                    $siblings = [$sid];
+                }
+                $ph = implode(',', array_fill(0, count($siblings), '?'));
                 $mSt = $pdo->prepare(
                     "SELECT m.id, m.thread_id, m.sender_name, m.sender_role_title, m.body, m.message_type, m.created_at, t.subject
                      FROM comm_messages m
                      JOIN comm_threads t ON t.id = m.thread_id
-                     WHERE m.sender_portal <> 'student' AND t.student_id = ?
+                     LEFT JOIN comm_thread_reads ctr ON ctr.thread_id = t.id AND ctr.actor_portal = 'student' AND ctr.actor_id = ?
+                     WHERE m.sender_portal <> 'student'
+                       AND m.id > COALESCE(ctr.last_read_message_id, 0)
+                       AND (m.expires_at IS NULL OR m.expires_at > NOW() OR m.is_pinned = 1)
+                       AND ((t.channel_type = 'student_support' AND t.student_id IN ($ph))
+                            OR (t.channel_type = 'group_room' AND EXISTS (SELECT 1 FROM comm_group_members gm WHERE gm.thread_id = t.id AND gm.member_portal = 'student' AND gm.member_id IN ($ph)))
+                            OR t.channel_type = 'broadcast')
                      ORDER BY m.id DESC LIMIT 6"
                 );
-                $mSt->execute([$sid]);
+                $mSt->execute(array_merge([$sid], $siblings, $siblings));
                 $mRows = $mSt->fetchAll(PDO::FETCH_ASSOC);
             }
             foreach ($mRows as $mr) {
@@ -805,14 +865,15 @@ class AuthController
 
         $inst = ['institute_name' => $tenant['school_name'] ?? 'School ERP', 'logo_path' => ''];
         try {
-            $row = $pdo->query("SELECT institute_name, short_name, logo_path FROM institute_settings WHERE id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+            $row = $pdo->query("SELECT * FROM institute_settings WHERE id = 1 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
             if ($row) {
                 $inst = array_merge($inst, $row);
             }
         } catch (Throwable $e) {
         }
 
-        $wt = ['primary_color' => '#16285B', 'accent_color' => '#1DB5AC'];
+        $wt = ['primary_color' => '#16285B', 'accent_color' => '#1DB5AC', 'active_theme' => 'E-Learning', 'active_palette' => 'default'];
+        $themePalettes = [];
         try {
             $rwt = wt_resolve_state($pdo);
             if (!empty($rwt['primary_color'])) {
@@ -820,6 +881,22 @@ class AuthController
             }
             if (!empty($rwt['accent_color'])) {
                 $wt['accent_color'] = (string) $rwt['accent_color'];
+            }
+            if (!empty($rwt['active_theme'])) {
+                $wt['active_theme'] = (string) $rwt['active_theme'];
+            }
+            if (!empty($rwt['active_palette'])) {
+                $wt['active_palette'] = (string) $rwt['active_palette'];
+            }
+            if (function_exists('wt_palettes')) {
+                foreach (wt_palettes() as $pk => $pv) {
+                    $themePalettes[] = [
+                        'key' => (string) $pk,
+                        'name' => (string) ($pv['name'] ?? $pk),
+                        'primary_color' => (string) ($pv['primary'] ?? $pv['primary_color'] ?? '#16285B'),
+                        'accent_color' => (string) ($pv['accent'] ?? $pv['accent_color'] ?? '#1DB5AC'),
+                    ];
+                }
             }
         } catch (Throwable $e) {
         }
@@ -833,6 +910,9 @@ class AuthController
         $schoolLogoUrl = ($logoPath !== '' && is_file(__DIR__ . '/../../../' . ltrim($logoPath, '/')))
             ? api_abs_url($logoPath)
             : null;
+
+        require_once __DIR__ . '/../../../config/app_release.php';
+        $appRelease = erp_app_release_info();
 
         if ($auth['portal'] === 'student') {
             $pages = [];
@@ -868,12 +948,16 @@ class AuthController
                     'erp_logo_url' => api_abs_url('assets/erp-mark.svg'),
                     'primary_color' => $wt['primary_color'],
                     'accent_color' => $wt['accent_color'],
+                    'active_theme' => $wt['active_theme'],
+                    'active_palette' => $wt['active_palette'],
+                    'theme_palettes' => $themePalettes,
                 ],
                 'enabled_modules' => $modules,
                 'enabled_pages' => $pages,
-                'must_change_password' => false,
+                'must_change_password' => !erp_is_demo() && !empty($auth['student']['must_change_password']),
                 'user' => self::studentSummaryPayload($pdo, $auth['student']),
                 'children' => self::childrenList($pdo, $auth['siblings']),
+                'app_release' => $appRelease,
             ]);
         }
 
@@ -887,16 +971,18 @@ class AuthController
                     'erp_logo_url' => api_abs_url('assets/erp-mark.svg'),
                     'primary_color' => $wt['primary_color'],
                     'accent_color' => $wt['accent_color'],
+                    'active_theme' => $wt['active_theme'],
+                    'active_palette' => $wt['active_palette'],
+                    'theme_palettes' => $themePalettes,
                 ],
                 'enabled_modules' => $modules,
-                'enabled_pages' => [
-                    'admin_panel' => true,
-                    'communication' => true,
-                ],
+                'enabled_pages' => api_admin_enabled_pages($pdo, $auth),
+                'page_actions' => api_admin_page_actions_map($pdo, $auth),
                 'must_change_password' => false,
                 'user' => null,
                 'admin' => $auth['admin'],
                 'children' => [],
+                'app_release' => $appRelease,
             ]);
         }
 
@@ -929,12 +1015,16 @@ class AuthController
                 'erp_logo_url' => api_abs_url('assets/erp-mark.svg'),
                 'primary_color' => $wt['primary_color'],
                 'accent_color' => $wt['accent_color'],
+                'active_theme' => $wt['active_theme'],
+                'active_palette' => $wt['active_palette'],
+                'theme_palettes' => $themePalettes,
             ],
             'enabled_modules' => $modules,
             'enabled_pages' => $teacherPages,
             'must_change_password' => $teacherSummary['must_change_password'],
             'user' => $teacherSummary,
             'children' => [],
+            'app_release' => $appRelease,
         ]);
     }
 }

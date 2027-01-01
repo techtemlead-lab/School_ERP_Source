@@ -150,32 +150,15 @@ function lp_plan_scope(PDO $pdo, string $role, string $alias = 'p'): array
 
 function lp_teacher_class_subjects(PDO $pdo, int $teacher_id): array
 {
-    try {
-        $q = $pdo->prepare("SELECT class_id, subject_id FROM teacher_subject_assignments WHERE employee_id=? UNION SELECT class_id, subject_id FROM routines WHERE teacher_id=? AND status='Active' AND class_id IS NOT NULL");
-        $q->execute([$teacher_id, $teacher_id]);
-    } catch (PDOException $e) {
-        if (($e->errorInfo[1] ?? 0) !== 1146) { throw $e; }
-        $q = $pdo->prepare('SELECT class_id, subject_id FROM teacher_subject_assignments WHERE employee_id=?');
-        $q->execute([$teacher_id]);
-    }
-    $map = [];
-    foreach ($q->fetchAll() as $row) { $map[(int) $row['class_id']][] = (int) $row['subject_id']; }
-    return $map;
+    require_once __DIR__ . '/teacher_assignment_helpers.php';
+    return erp_teacher_allowed_class_subjects_list($pdo, $teacher_id);
 }
 
 function lp_teacher_can_teach(PDO $pdo, int $teacher_id, int $class, int $subject, ?int $section): bool
 {
-    $q = $pdo->prepare('SELECT 1 FROM teacher_subject_assignments WHERE employee_id=? AND class_id=? AND subject_id=? LIMIT 1');
-    $q->execute([$teacher_id, $class, $subject]);
-    if ($q->fetchColumn()) { return true; }
-    try {
-        $q = $pdo->prepare("SELECT 1 FROM routines WHERE teacher_id=? AND class_id=? AND subject_id=? AND status='Active' AND (section_id IS NULL OR section_id=?) LIMIT 1");
-        $q->execute([$teacher_id, $class, $subject, $section]);
-    } catch (PDOException $e) {
-        if (($e->errorInfo[1] ?? 0) !== 1146) { throw $e; }
-        return false;
-    }
-    return (bool) $q->fetchColumn();
+    require_once __DIR__ . '/teacher_assignment_helpers.php';
+    $map = erp_teacher_allowed_map($pdo, $teacher_id);
+    return isset($map[$class][$subject]);
 }
 
 /** Validate the destination as well as the source when a plan is edited. */

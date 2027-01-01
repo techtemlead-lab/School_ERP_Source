@@ -64,13 +64,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_sms'])) {
     $mobile_raw  = trim($_POST['mobile'] ?? '');
     $redirect_qs = $_POST['redirect_qs'] ?? '';
 
-    // মোবাইল নাম্বার পার্স (দুই চ্যানেলেই কমন)
-    $parts = preg_split('/[,\r\n\s]+/', $mobile_raw, -1, PREG_SPLIT_NO_EMPTY);
+    // মোবাইল নাম্বার পার্স (বাংলা ডিজিট, +880, ১০ ডিজিট সব সাপোর্ট সহ)
+    $parts = preg_split('/[,\r\n;|\/\s]+/', $mobile_raw, -1, PREG_SPLIT_NO_EMPTY) ?: [];
     $numbers = [];
     foreach ($parts as $p) {
-        $n = preg_replace('/[^0-9]/', '', $p);
-        if (strlen($n) === 13 && str_starts_with($n, '880')) { $n = substr($n, 2); }
-        if (strlen($n) === 11 && str_starts_with($n, '01')) { $numbers[$n] = true; }
+        $norm = sms_normalize_bd_phone((string) $p);
+        if ($norm !== '') {
+            $local11 = (strlen($norm) === 13 && str_starts_with($norm, '8801')) ? substr($norm, 2) : $norm;
+            $numbers[$local11] = true;
+        }
     }
     $numbers = array_keys($numbers);
 
@@ -109,16 +111,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_sms'])) {
         if ($body === '') {
             $_SESSION['pss_err'] = 'SMS Body আবশ্যক।';
         } else {
-            $log_stmt = $pdo->prepare(
-                "INSERT INTO sms_logs (student_id, phone, purpose, channel, message, status, response, sent_by) VALUES (NULL, ?, 'promo', 'SMS', ?, ?, ?, ?)"
-            );
-            $sent = 0; $failed = 0;
-            foreach ($numbers as $num) {
-                $res = send_sms($pdo, $num, $body);
-                $log_stmt->execute([$num, $body, $res['success'] ? 'Sent' : 'Failed', $res['response'], $sent_by]);
-                if ($res['success']) { $sent++; } else { $failed++; }
+            $bulkRes = send_sms_bulk($pdo, $numbers, $body, [
+                'deduplicate' => true,
+                'purpose'     => 'promo',
+                'sent_by'     => $sent_by,
+            ]);
+            $sent   = (int) $bulkRes['sent'];
+            $failed = (int) $bulkRes['failed'];
+            if ($sent > 0) {
+                $_SESSION['pss_msg'] = "{$sent} টি নাম্বারে সফলভাবে SMS পাঠানো হয়েছে।";
             }
-            $_SESSION['pss_msg'] = "{$sent} টি নাম্বারে SMS পাঠানো হয়েছে।" . ($failed > 0 ? " {$failed} টি ব্যর্থ হয়েছে।" : '');
+            if ($failed > 0) {
+                $rStr = !empty($bulkRes['reasons']) ? implode(' | ', array_slice($bulkRes['reasons'], 0, 2)) : 'গেটওয়ে সমস্যা';
+                $_SESSION['pss_err'] = ($sent === 0 ? '0 টি নাম্বারে SMS পাঠানো হয়েছে। ' : '') . "{$failed} টি ব্যর্থ হয়েছে — কারণ: {$rStr}";
+            }
             sec_log_activity($pdo, 'Promotional', 'Send', "{$sent} টি নাম্বারে SMS পাঠানো হয়েছে" . ($failed > 0 ? ", {$failed} টি ব্যর্থ" : ''));
         }
     }
@@ -151,7 +157,7 @@ $s_blood   = $_GET['s_blood'] ?? '';
 $s_sid     = trim($_GET['s_sid'] ?? '');
 
 if ($active_tab === 'students' && isset($_GET['s_search'])) {
-    $where = ["students.status = 'Active'"];
+    $where = ["students.status = 'Active'", "students.is_current = 1"];
     $params = [];
     if ($s_session !== '') { $where[] = 'students.session_id = ?'; $params[] = (int) $s_session; }
     if ($s_class !== '')   { $where[] = 'students.class_id = ?';   $params[] = (int) $s_class; }
@@ -208,6 +214,15 @@ $redirect_qs = pss_esc(http_build_query($_GET));
 <div class="card-custom mb-3">
     <?php if ($pss_msg): ?><div class="alert alert-success py-2"><?php echo pss_esc($pss_msg); ?></div><?php endif; ?>
     <?php if ($pss_err): ?><div class="alert alert-danger py-2"><?php echo pss_esc($pss_err); ?></div><?php endif; ?>
+    <div class="alert alert-primary d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 mb-3">
+        <div class="small">
+            <i class="fa-solid fa-bolt me-1"></i>
+            <strong>এক ক্লিকে বাল্ক SMS (সকল ক্লাস বা ক্লাস-ওয়াইজ):</strong> নম্বর আলাদাভাবে লোড না করে সরাসরি মেসেজ পেস্ট করে এক ক্লিকে সব ক্লাসে বা পছন্দের ক্লাসে পাঠান।
+        </div>
+        <a href="index.php?page=promo_bulk_sms" class="btn btn-sm btn-primary fw-bold">
+            <i class="fa-solid fa-paper-plane me-1"></i> Bulk SMS (All / Class-wise) পেজে যান
+        </a>
+    </div>
 
     <ul class="nav nav-tabs mb-3">
         <li class="nav-item">

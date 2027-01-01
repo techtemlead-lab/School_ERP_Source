@@ -74,18 +74,13 @@ function fe_compute(array $setting, array $components, array $tests, array $in):
 
 
 function fe_teacher_pairs(PDO $pdo, int $teacher_id): array {
-    $stmt = $pdo->prepare(
-        "SELECT class_id, subject_id FROM teacher_subject_assignments WHERE employee_id = ?
-         UNION
-         SELECT class_id, subject_id FROM routines WHERE teacher_id = ? AND status = 'Active' AND class_id IS NOT NULL"
-    );
-    try { $stmt->execute([$teacher_id, $teacher_id]); return $stmt->fetchAll(); } catch (Throwable $e) { return []; }
+    require_once __DIR__ . '/teacher_assignment_helpers.php';
+    return erp_teacher_allowed_pairs($pdo, $teacher_id);
 }
 function fe_teacher_allowed(PDO $pdo, int $teacher_id, int $class_id, int $subject_id): bool {
-    foreach (fe_teacher_pairs($pdo, $teacher_id) as $a) {
-        if ((int) $a['class_id'] === $class_id && (int) $a['subject_id'] === $subject_id) { return true; }
-    }
-    return false;
+    require_once __DIR__ . '/teacher_assignment_helpers.php';
+    $map = erp_teacher_allowed_map($pdo, $teacher_id);
+    return isset($map[$class_id][$subject_id]);
 }
 
 

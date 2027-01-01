@@ -24,25 +24,8 @@ $tq_root        = __DIR__ . '/..';
 if (!function_exists('tq_teacher_class_subjects')) {
     function tq_teacher_class_subjects(PDO $pdo, int $teacher_id): array
     {
-        // routines টেবিল (Routine Module থেকে তৈরি হয়) এখনো না থাকলে শুধু Assign Subject Teacher-এর তথ্য দিয়েই চলবে
-        $queries = [
-            "SELECT class_id, subject_id FROM teacher_subject_assignments WHERE employee_id = ?
-             UNION
-             SELECT class_id, subject_id FROM routines WHERE teacher_id = ? AND status = 'Active' AND class_id IS NOT NULL",
-            "SELECT class_id, subject_id FROM teacher_subject_assignments WHERE employee_id = ?",
-        ];
-        $rows = [];
-        foreach ($queries as $qi => $sql) {
-            try {
-                $stmt = $pdo->prepare($sql);
-                $stmt->execute($qi === 0 ? [$teacher_id, $teacher_id] : [$teacher_id]);
-                $rows = $stmt->fetchAll();
-                break;
-            } catch (\Throwable $e) { $rows = []; }
-        }
-        $map = [];
-        foreach ($rows as $row) { $map[(int) $row['class_id']][] = (int) $row['subject_id']; }
-        return $map;
+        require_once __DIR__ . '/../config/teacher_assignment_helpers.php';
+        return erp_teacher_allowed_class_subjects_list($pdo, $teacher_id);
     }
 }
 $tq_allowed_map = $is_teacher_ctx ? tq_teacher_class_subjects($pdo, $me_teacher_id) : [];

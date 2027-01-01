@@ -122,13 +122,8 @@ $me_teacher_id  = $is_teacher_ctx ? (int) ($_SESSION['teacher_id'] ?? 0) : 0;
 
 // টিচারের অ্যাক্সেসযোগ্য (class_id, subject_id) পেয়ার — Routine + Manual Assignment মিলিয়ে
 function teacher_allowed_class_subjects(PDO $pdo, int $teacher_id): array {
-    $stmt = $pdo->prepare(
-        "SELECT class_id, subject_id FROM teacher_subject_assignments WHERE employee_id = ?
-         UNION
-         SELECT class_id, subject_id FROM routines WHERE teacher_id = ? AND status = 'Active' AND class_id IS NOT NULL"
-    );
-    $stmt->execute([$teacher_id, $teacher_id]);
-    return $stmt->fetchAll();
+    require_once __DIR__ . '/../config/teacher_assignment_helpers.php';
+    return erp_teacher_allowed_pairs($pdo, $teacher_id);
 }
 
 $current_session = $pdo->query("SELECT * FROM academic_sessions WHERE is_current_session = 1 LIMIT 1")->fetch();

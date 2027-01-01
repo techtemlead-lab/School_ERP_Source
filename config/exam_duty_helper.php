@@ -108,20 +108,69 @@ if (!function_exists('edp_fmt_time')) {
 
 if (!function_exists('edp_teacher_exam_routine')) {
     /**
-     * Load a teacher's assigned subject exam schedule from teacher_subject_assignments + exam_routines.
+     * Load a teacher's assigned subject exam schedule across subject assignments,
+     * active routines, and class teacher assignments.
      */
     function edp_teacher_exam_routine(PDO $pdo, int $session_id, int $employee_id = 0, int $term_id = 0): array
     {
         try {
+            if ($employee_id > 0) {
+                require_once __DIR__ . '/teacher_assignment_helpers.php';
+                $allowedMap = erp_teacher_allowed_map($pdo, $employee_id);
+                if (!$allowedMap) {
+                    return [];
+                }
+                $empRow = null;
+                try {
+                    $eSt = $pdo->prepare("SELECT e.id, e.name, COALESCE(d.title, '') AS designation FROM employees e LEFT JOIN designations d ON d.id = e.designation_id WHERE e.id = ? LIMIT 1");
+                    $eSt->execute([$employee_id]);
+                    $empRow = $eSt->fetch(PDO::FETCH_ASSOC) ?: null;
+                } catch (Throwable $eEmp) {
+                }
+                $where = ["er.status = 'Active'", 'er.session_id = ?'];
+                $params = [$session_id];
+                if ($term_id > 0) {
+                    $where[] = 'er.term_id = ?';
+                    $params[] = $term_id;
+                }
+                $allowedClasses = array_map('intval', array_keys($allowedMap));
+                $inC = implode(',', array_fill(0, count($allowedClasses), '?'));
+                $where[] = "er.class_id IN ($inC)";
+                $params = array_merge($params, $allowedClasses);
+                $sql = "SELECT er.class_id, er.subject_id, er.exam_date, er.start_time, er.end_time,
+                               c.class_name, sh.shift_name, sec.section_name,
+                               t.term_name, p.part_name, sub.subject_name, sub.subject_code
+                        FROM exam_routines er
+                        LEFT JOIN academic_classes c ON c.id = er.class_id
+                        LEFT JOIN academic_shifts sh ON sh.id = er.shift_id
+                        LEFT JOIN academic_sections sec ON sec.id = er.section_id
+                        LEFT JOIN exam_terms t ON t.id = er.term_id
+                        LEFT JOIN exam_parts p ON p.id = er.part_id
+                        LEFT JOIN academic_subjects sub ON sub.id = er.subject_id
+                        WHERE " . implode(' AND ', $where) . "
+                        ORDER BY er.exam_date ASC, er.start_time ASC, c.`rank` ASC";
+                $st = $pdo->prepare($sql);
+                $st->execute($params);
+                $out = [];
+                foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                    $cid = (int) ($r['class_id'] ?? 0);
+                    $sid = (int) ($r['subject_id'] ?? 0);
+                    if (!isset($allowedMap[$cid][$sid])) {
+                        continue;
+                    }
+                    $r['employee_id'] = $employee_id;
+                    $r['teacher_name'] = (string) ($empRow['name'] ?? '');
+                    $r['designation'] = (string) ($empRow['designation'] ?? '');
+                    $out[] = $r;
+                }
+                return $out;
+            }
+
             $where = ["er.status = 'Active'", 'er.session_id = ?'];
             $params = [$session_id];
             if ($term_id > 0) {
                 $where[] = 'er.term_id = ?';
                 $params[] = $term_id;
-            }
-            if ($employee_id > 0) {
-                $where[] = 'tsa.employee_id = ?';
-                $params[] = $employee_id;
             }
             $sql = "SELECT er.exam_date, er.start_time, er.end_time,
                            c.class_name, sh.shift_name, sec.section_name,
@@ -139,7 +188,7 @@ if (!function_exists('edp_teacher_exam_routine')) {
                     LEFT JOIN exam_parts p ON p.id = er.part_id
                     LEFT JOIN academic_subjects sub ON sub.id = er.subject_id
                     WHERE " . implode(' AND ', $where) . "
-                    ORDER BY er.exam_date ASC, er.start_time ASC, emp.name ASC, c.rank ASC";
+                    ORDER BY er.exam_date ASC, er.start_time ASC, emp.name ASC, c.`rank` ASC";
             $st = $pdo->prepare($sql);
             $st->execute($params);
             return $st->fetchAll(PDO::FETCH_ASSOC);

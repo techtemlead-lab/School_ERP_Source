@@ -204,6 +204,12 @@ function api_require_auth(PDO $pdo, ?string $expectedPortal = null, bool $allowM
                 'is_super_admin' => true,
                 'branch_id' => !empty($claims['branch_id']) ? (int) $claims['branch_id'] : null,
             ];
+            $_SESSION['is_super_admin'] = true;
+            $_SESSION['system_user_id'] = 0;
+            $_SESSION['user_role'] = 'Super Admin';
+            if (!empty($user['branch_id'])) {
+                $_SESSION['active_branch_id'] = (int) $user['branch_id'];
+            }
             return [
                 'portal' => 'admin',
                 'claims' => $claims,
@@ -234,6 +240,9 @@ function api_require_auth(PDO $pdo, ?string $expectedPortal = null, bool $allowM
             'is_super_admin' => false,
             'branch_id' => !empty($su['branch_id']) ? (int) $su['branch_id'] : null,
         ];
+        $_SESSION['is_super_admin'] = false;
+        $_SESSION['system_user_id'] = (int) $su['id'];
+        $_SESSION['user_role'] = (string) $su['user_type'];
         if (!empty($user['branch_id'])) {
             $_SESSION['branch_id'] = (int) $user['branch_id'];
             $_SESSION['active_branch_id'] = (int) $user['branch_id'];
@@ -257,6 +266,9 @@ function api_require_auth(PDO $pdo, ?string $expectedPortal = null, bool $allowM
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$user) {
             api_err('শিক্ষার্থীর অ্যাকাউন্ট সক্রিয় পাওয়া যায়নি।', 401, 'USER_INACTIVE');
+        }
+        if (!$allowMustChangePassword && !erp_is_demo() && !empty($user['must_change_password'])) {
+            api_err('প্রথমে ডিফল্ট পাসওয়ার্ড পরিবর্তন করুন।', 403, 'PASSWORD_CHANGE_REQUIRED');
         }
         $GLOBALS['__sp_branch_id'] = (int) ($user['branch_id'] ?? 0);
         if (!empty($user['branch_id'])) {
@@ -328,4 +340,137 @@ function api_verify_signed_ticket(string $ticket): ?array
         return null;
     }
     return $data;
+}
+
+function api_admin_require_access(PDO $pdo, array $auth, ?string $moduleKey = null, ?string $pageKey = null, bool $superAdminOnly = false): void
+{
+    $admin = $auth['admin'] ?? [];
+    $isSuper = !empty($admin['is_super_admin']);
+    if ($moduleKey !== null && !sp_module_enabled($moduleKey)) {
+        api_err('এই মডিউলটি আপনার প্রতিষ্ঠানের জন্য বন্ধ রাখা হয়েছে।', 403, 'MODULE_DISABLED');
+    }
+    if ($pageKey !== null && !sp_page_enabled($pageKey)) {
+        api_err('এই পেজটি আপনার প্রতিষ্ঠানের জন্য বন্ধ রাখা হয়েছে।', 403, 'PAGE_DISABLED');
+    }
+    if ($superAdminOnly && !$isSuper) {
+        api_err('শুধুমাত্র Super Admin এই কাজটি করতে পারবেন।', 403, 'SUPER_ADMIN_ONLY');
+    }
+    if ($isSuper) {
+        return;
+    }
+    if ($pageKey !== null) {
+        require_once __DIR__ . '/../../config/permissions.php';
+        if (!perm_page_allowed($pdo, $pageKey)) {
+            api_err('আপনার এই পেজটি ব্যবহারের অনুমতি নেই।', 403, 'PERMISSION_DENIED');
+        }
+    }
+}
+
+function api_admin_enabled_pages(PDO $pdo, array $auth): array
+{
+    require_once __DIR__ . '/../../config/permissions.php';
+    $admin = $auth['admin'] ?? [];
+    $isSuper = !empty($admin['is_super_admin']);
+    $userRole = trim((string) ($admin['user_type'] ?? ''));
+
+    $appPageMap = [
+        'a_dashboard' => ['module' => null, 'page' => null],
+        'a_students' => ['module' => 'student', 'page' => 'current_student_list'],
+        'a_admissions' => ['module' => 'admission', 'page' => 'admission_applicants'],
+        'a_employees' => ['module' => 'hr', 'page' => 'hr_employee_list'],
+        'a_attendance' => ['module' => 'attendance', 'page' => 'attendance_today'],
+        'a_att_mark' => ['module' => 'attendance', 'page' => 'attendance_manual'],
+        'a_leaves' => ['module' => 'hr', 'page' => 'leave_manage'],
+        'a_payroll' => ['module' => 'hr', 'page' => 'payroll_generate_salary_sheet'],
+        'a_exams' => ['module' => 'result', 'page' => 'result_exam_terms'],
+        'a_exam_duty' => ['module' => 'result', 'page' => 'exam_duty_plan'],
+        'a_results_ctrl' => ['module' => 'result', 'page' => 'result_marks_entry_subject'],
+        'a_routine' => ['module' => 'routine', 'page' => 'routine_general'],
+        'a_elearning' => ['module' => 'elearning', 'page' => 'homework'],
+        'a_questions' => ['module' => 'question_management', 'page' => 'teacher_questions'],
+        'a_finance' => ['module' => 'finance', 'page' => 'finance_fees_collection'],
+        'a_quick_collect' => ['module' => 'finance', 'page' => 'finance_fees_collection'],
+        'a_accounts' => ['module' => 'accounts', 'page' => 'accounts_journal_voucher'],
+        'a_scholarships' => ['module' => 'scholarship', 'page' => 'scholarship_applications'],
+        'a_hostel' => ['module' => 'hostel', 'page' => 'hostel_rooms'],
+        'a_transport' => ['module' => 'transport', 'page' => 'transport_routes'],
+        'a_library' => ['module' => 'library', 'page' => 'library_books'],
+        'a_inventory_canteen' => ['module' => 'inventory', 'page' => 'inventory_items'],
+        'a_assets' => ['module' => 'assets', 'page' => 'asset_items'],
+        'a_notices' => ['module' => 'website', 'page' => 'website_notice'],
+        'a_sms' => ['module' => 'promotional', 'page' => 'promo_send_sms'],
+        'a_website_academic' => ['module' => 'academic', 'page' => 'academic_class'],
+        'a_print_studio' => ['module' => 'student', 'page' => 'print_student_id_card'],
+        'a_users' => ['module' => null, 'page' => null, 'role_guard' => true],
+        'a_security' => ['module' => null, 'page' => null, 'role_guard' => true],
+        'a_settings' => ['module' => null, 'page' => 'institute'],
+        'a_web_hub' => ['module' => null, 'page' => null],
+    ];
+
+    $pages = [
+        'admin_panel' => true,
+        'communication' => true,
+    ];
+    foreach ($appPageMap as $appKey => $rule) {
+        if (!empty($rule['super_only'])) {
+            $pages[$appKey] = $isSuper;
+            continue;
+        }
+        if (!empty($rule['role_guard'])) {
+            $pages[$appKey] = $isSuper || $userRole === 'Admin';
+            continue;
+        }
+        $modOk = $rule['module'] === null || sp_module_enabled($rule['module']);
+        if (!$modOk) {
+            // Inventory/canteen combined tab: allow if either inventory or canteen is enabled
+            if ($appKey === 'a_inventory_canteen' && sp_module_enabled('canteen')) {
+                $modOk = true;
+            } else {
+                $pages[$appKey] = false;
+                continue;
+            }
+        }
+        if ($isSuper || $rule['page'] === null) {
+            $pages[$appKey] = true;
+            continue;
+        }
+        $pages[$appKey] = perm_page_allowed($pdo, $rule['page']);
+    }
+
+    // Also expose raw valid web page keys for fine-grained checks
+    try {
+        foreach (perm_valid_page_keys() as $pk) {
+            $pages[$pk] = $isSuper ? sp_page_enabled($pk) : perm_page_allowed($pdo, $pk);
+        }
+    } catch (Throwable $e) {
+    }
+    return $pages;
+}
+
+function api_admin_page_actions_map(PDO $pdo, array $auth): array
+{
+    $isSuper = !empty($auth['admin']['is_super_admin']);
+    if ($isSuper) {
+        return ['*' => ['add' => true, 'edit' => true, 'delete' => true]];
+    }
+    $actions = [];
+    try {
+        require_once __DIR__ . '/../../config/permissions.php';
+        $loaded = perm_load($pdo);
+        if (!empty($loaded['unrestricted'])) {
+            return ['*' => ['add' => true, 'edit' => true, 'delete' => true]];
+        }
+        $rows = $loaded['actions'] ?? [];
+        if (is_array($rows)) {
+            foreach ($rows as $pk => $act) {
+                $actions[(string) $pk] = [
+                    'add' => !empty($act['add']),
+                    'edit' => !empty($act['edit']),
+                    'delete' => !empty($act['delete']),
+                ];
+            }
+        }
+    } catch (Throwable $e) {
+    }
+    return $actions;
 }

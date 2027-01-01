@@ -94,7 +94,7 @@ class CommunicationController
         $out = [];
         try {
             $st = $pdo->query(
-                "SELECT e.id, e.employee_id, e.name, e.branch_id, COALESCE(d.title, 'Teacher') AS designation
+                "SELECT e.id, e.employee_id, e.name, e.branch_id, e.photo_path, COALESCE(d.title, 'Teacher') AS designation
                  FROM employees e
                  LEFT JOIN designations d ON d.id = e.designation_id
                  WHERE e.type = 'Teachers' AND e.status = 'Active'
@@ -107,6 +107,7 @@ class CommunicationController
                     'name' => (string) ($r['name'] ?? ''),
                     'designation' => (string) ($r['designation'] ?? 'Teacher'),
                     'branch_id' => !empty($r['branch_id']) ? (int) $r['branch_id'] : null,
+                    'photo_url' => api_photo_url($r['photo_path'] ?? null),
                 ];
             }
         } catch (Throwable $e) {
@@ -148,6 +149,7 @@ class CommunicationController
             'full_name' => 'Super Admin Office',
             'role_title' => 'Super Admin',
             'user_type' => 'Super Admin',
+            'photo_url' => null,
         ]];
         try {
             $st = $pdo->query(
@@ -172,6 +174,7 @@ class CommunicationController
                     'full_name' => $fname,
                     'role_title' => $rtitle,
                     'user_type' => (string) ($r['user_type'] ?? 'Admin'),
+                    'photo_url' => null,
                 ];
             }
         } catch (Throwable $e) {
@@ -220,11 +223,23 @@ class CommunicationController
         return (bool) $dSt->fetchColumn();
     }
 
+    private static function isSuperAdminAuth(array $auth): bool
+    {
+        return (string) ($auth['portal'] ?? '') === 'admin'
+            && (!empty($auth['admin']['is_super_admin']) || (int) ($auth['admin']['id'] ?? 0) === 0);
+    }
+
     private static function assertCanAccessThread(PDO $pdo, array $auth, array $thread): string
     {
         $tpl = self::getRoutingTemplate($pdo);
         $portal = (string) $auth['portal'];
         if ($portal === 'admin') {
+            if (!self::isSuperAdminAuth($auth) && (string) ($thread['channel_type'] ?? '') === 'staff_internal') {
+                $targetAdminId = $thread['admin_user_id'];
+                if ($targetAdminId !== null && (int) $targetAdminId !== (int) ($auth['admin']['id'] ?? 0)) {
+                    api_err('এই কথোপকথনে আপনার অ্যাক্সেস নেই।', 403, 'THREAD_FORBIDDEN');
+                }
+            }
             return $tpl;
         }
         if ($portal === 'teacher') {
@@ -297,7 +312,8 @@ class CommunicationController
     {
         $channel = (string) ($thread['channel_type'] ?? '');
         if ($channel === 'group_room') {
-            if ($actor['portal'] !== 'admin' && !self::isGroupMember($pdo, (int) $thread['id'], $actor['portal'], $actor['id'])) {
+            $isSuper = self::isSuperAdminAuth($auth);
+            if (!$isSuper && !self::isGroupMember($pdo, (int) $thread['id'], $actor['portal'], $actor['id'])) {
                 api_err('এই গ্রুপে আপনার অ্যাক্সেস নেই।', 403, 'THREAD_FORBIDDEN');
             }
             return self::getRoutingTemplate($pdo);
@@ -327,10 +343,29 @@ class CommunicationController
         $tid = (int) $r['id'];
         $channelType = (string) $r['channel_type'];
         $dedicatedIds = [];
+        $dedicatedTeachers = [];
         try {
-            $dSt = $pdo->prepare('SELECT employee_id FROM comm_dedicated_teachers WHERE thread_id = ? ORDER BY id ASC');
+            $dSt = $pdo->prepare(
+                "SELECT dt.employee_id, e.name, e.photo_path, COALESCE(d.title, 'Teacher') AS designation
+                 FROM comm_dedicated_teachers dt
+                 LEFT JOIN employees e ON e.id = dt.employee_id
+                 LEFT JOIN designations d ON d.id = e.designation_id
+                 WHERE dt.thread_id = ?
+                 ORDER BY dt.id ASC"
+            );
             $dSt->execute([$tid]);
-            $dedicatedIds = array_map('intval', $dSt->fetchAll(PDO::FETCH_COLUMN));
+            foreach ($dSt->fetchAll(PDO::FETCH_ASSOC) as $dr) {
+                $eid = (int) ($dr['employee_id'] ?? 0);
+                if ($eid > 0) {
+                    $dedicatedIds[] = $eid;
+                    $dedicatedTeachers[] = [
+                        'id' => $eid,
+                        'name' => (string) ($dr['name'] ?? ''),
+                        'designation' => (string) ($dr['designation'] ?? 'Teacher'),
+                        'photo_url' => api_photo_url($dr['photo_path'] ?? null),
+                    ];
+                }
+            }
         } catch (Throwable $e) {
         }
 
@@ -417,8 +452,13 @@ class CommunicationController
             }
         } else {
             $tName = trim((string) ($r['teacher_name'] ?? ''));
-            $aName = trim((string) ($r['admin_full_name'] ?? '')) ?: trim((string) ($r['admin_username'] ?? ''));
-            $aRole = trim((string) ($r['admin_role_title'] ?? '')) ?: trim((string) ($r['admin_user_type'] ?? ''));
+            $isSuperTarget = $r['admin_user_id'] !== null && (int) $r['admin_user_id'] === 0;
+            $aName = $isSuperTarget
+                ? 'Super Admin Office'
+                : (trim((string) ($r['admin_full_name'] ?? '')) ?: trim((string) ($r['admin_username'] ?? '')));
+            $aRole = $isSuperTarget
+                ? 'Super Admin'
+                : (trim((string) ($r['admin_role_title'] ?? '')) ?: trim((string) ($r['admin_user_type'] ?? '')));
             if ($title === '') {
                 if (empty($r['teacher_id'])) {
                     $title = 'সকল শিক্ষকের মিটিং ও আপডেট';
@@ -433,6 +473,15 @@ class CommunicationController
             $subtitle = $aName !== ''
                 ? ($aName . ($aRole !== '' ? ' (' . $aRole . ')' : ''))
                 : 'Admin / Principal Office';
+        }
+
+        $stuPhotoUrl = api_photo_url($r['student_photo_path'] ?? null);
+        $teaPhotoUrl = api_photo_url($r['teacher_photo_path'] ?? null);
+        $avatarUrl = null;
+        if ($channelType === 'student_support') {
+            $avatarUrl = $stuPhotoUrl;
+        } elseif ($channelType === 'staff_internal') {
+            $avatarUrl = ($actor !== null && ($actor['portal'] ?? '') === 'teacher') ? null : $teaPhotoUrl;
         }
 
         return [
@@ -452,6 +501,10 @@ class CommunicationController
             'unread_count' => $unreadCount,
             'member_count' => $memberCount > 0 ? $memberCount : null,
             'dedicated_teacher_ids' => $dedicatedIds,
+            'dedicated_teachers' => $dedicatedTeachers,
+            'student_photo_url' => $stuPhotoUrl,
+            'teacher_photo_url' => $teaPhotoUrl,
+            'avatar_url' => $avatarUrl,
             'last_message' => $lastMsg,
             'last_message_at' => $r['last_message_at'] ? (string) $r['last_message_at'] : (string) $r['created_at'],
             'created_at' => (string) $r['created_at'],
@@ -581,9 +634,9 @@ class CommunicationController
         $channelFilter = trim((string) ($_GET['channel_type'] ?? ''));
 
         $sql = "SELECT t.*,
-                       s.student_id AS student_code, s.name_en AS student_name_en, s.name_bn AS student_name_bn,
+                       s.student_id AS student_code, s.name_en AS student_name_en, s.name_bn AS student_name_bn, s.photo_path AS student_photo_path,
                        c.class_name,
-                       e.name AS teacher_name,
+                       e.name AS teacher_name, e.photo_path AS teacher_photo_path,
                        su.username AS admin_username, su.full_name AS admin_full_name, su.role_title AS admin_role_title, su.user_type AS admin_user_type
                 FROM comm_threads t
                 LEFT JOIN students s ON s.id = t.student_id
@@ -602,6 +655,13 @@ class CommunicationController
             $ph = implode(',', array_fill(0, count($siblings), '?'));
             $where[] = "((t.channel_type = 'student_support' AND t.student_id IN ($ph)) OR (t.channel_type = 'group_room' AND EXISTS (SELECT 1 FROM comm_group_members gm WHERE gm.thread_id = t.id AND gm.member_portal = 'student' AND gm.member_id IN ($ph))) OR t.channel_type = 'broadcast')";
             $params = array_merge($params, $siblings, $siblings);
+        } elseif ($portal === 'admin' && !self::isSuperAdminAuth($auth)) {
+            $aid = (int) ($auth['admin']['id'] ?? 0);
+            $where[] = "(t.channel_type IN ('student_support', 'broadcast')
+                         OR (t.channel_type = 'staff_internal' AND (t.admin_user_id IS NULL OR t.admin_user_id = ?))
+                         OR (t.channel_type = 'group_room' AND EXISTS (SELECT 1 FROM comm_group_members gm WHERE gm.thread_id = t.id AND gm.member_portal = 'admin' AND gm.member_id = ?)))";
+            $params[] = $aid;
+            $params[] = $aid;
         }
 
         if ($where) {
@@ -634,6 +694,84 @@ class CommunicationController
         api_ok([
             'routing_template' => $template,
             'threads' => $threads,
+        ]);
+    }
+
+    public static function unreadCount(PDO $pdo): never
+    {
+        $auth = api_require_auth($pdo, null, true);
+        $actor = self::actorIdentity($pdo, $auth);
+        $portal = (string) $auth['portal'];
+        $template = self::getRoutingTemplate($pdo);
+
+        $where = [];
+        $params = [];
+        if ($portal === 'student') {
+            $siblings = array_map('intval', (array) ($auth['siblings'] ?? [(int) $auth['student']['id']]));
+            $ph = implode(',', array_fill(0, count($siblings), '?'));
+            $where[] = "((t.channel_type = 'student_support' AND t.student_id IN ($ph)) OR (t.channel_type = 'group_room' AND EXISTS (SELECT 1 FROM comm_group_members gm WHERE gm.thread_id = t.id AND gm.member_portal = 'student' AND gm.member_id IN ($ph))) OR t.channel_type = 'broadcast')";
+            $params = array_merge($params, $siblings, $siblings);
+        } elseif ($portal === 'admin' && !self::isSuperAdminAuth($auth)) {
+            $aid = (int) ($auth['admin']['id'] ?? 0);
+            $where[] = "(t.channel_type IN ('student_support', 'broadcast')
+                         OR (t.channel_type = 'staff_internal' AND (t.admin_user_id IS NULL OR t.admin_user_id = ?))
+                         OR (t.channel_type = 'group_room' AND EXISTS (SELECT 1 FROM comm_group_members gm WHERE gm.thread_id = t.id AND gm.member_portal = 'admin' AND gm.member_id = ?)))";
+            $params[] = $aid;
+            $params[] = $aid;
+        }
+
+        $sql = 'SELECT t.id, t.channel_type, t.student_id, t.class_id, t.teacher_id, t.admin_user_id, t.broadcast_audience FROM comm_threads t';
+        if ($where) {
+            $sql .= ' WHERE ' . implode(' AND ', $where);
+        }
+        $st = $pdo->prepare($sql . ' ORDER BY COALESCE(t.last_message_at, t.created_at) DESC LIMIT 250');
+        $st->execute($params);
+        $accessibleIds = [];
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            if ((string) $r['channel_type'] === 'broadcast') {
+                if (!self::canAccessBroadcast($pdo, $auth, $r)) {
+                    continue;
+                }
+            } elseif ($portal === 'teacher') {
+                if ((string) $r['channel_type'] === 'group_room') {
+                    if (!self::isGroupMember($pdo, (int) $r['id'], 'teacher', (int) $auth['teacher']['id'])) {
+                        continue;
+                    }
+                } elseif (!self::teacherCanAccessThread($pdo, (int) $auth['teacher']['id'], $r, $template)) {
+                    continue;
+                }
+            }
+            $accessibleIds[] = (int) $r['id'];
+        }
+
+        $unreadMessages = 0;
+        $unreadThreads = 0;
+        if ($accessibleIds) {
+            $ph = implode(',', array_fill(0, count($accessibleIds), '?'));
+            $uSt = $pdo->prepare(
+                "SELECT m.thread_id, COUNT(*) AS cnt
+                 FROM comm_messages m
+                 LEFT JOIN comm_thread_reads ctr
+                   ON ctr.thread_id = m.thread_id AND ctr.actor_portal = ? AND ctr.actor_id = ?
+                 WHERE m.thread_id IN ($ph)
+                   AND m.id > COALESCE(ctr.last_read_message_id, 0)
+                   AND NOT (m.sender_portal = ? AND m.sender_id = ?)
+                   AND (m.expires_at IS NULL OR m.expires_at > NOW() OR m.is_pinned = 1)
+                 GROUP BY m.thread_id"
+            );
+            $uSt->execute(array_merge([$actor['portal'], $actor['id']], $accessibleIds, [$actor['portal'], $actor['id']]));
+            foreach ($uSt->fetchAll(PDO::FETCH_ASSOC) as $ur) {
+                $cnt = (int) ($ur['cnt'] ?? 0);
+                if ($cnt > 0) {
+                    $unreadMessages += $cnt;
+                    $unreadThreads++;
+                }
+            }
+        }
+
+        api_ok([
+            'unread_messages' => $unreadMessages,
+            'unread_threads' => $unreadThreads,
         ]);
     }
 
@@ -815,16 +953,16 @@ class CommunicationController
         if ($initialMsg !== '') {
             self::insertMessage($pdo, $threadId, $actor, 'text', $initialMsg, null);
         }
-        api_ok(['thread' => self::loadFormattedThread($pdo, $threadId)], 'কথোপকথন তৈরি হয়েছে', 201);
+        api_ok(['thread' => self::loadFormattedThread($pdo, $threadId, $actor)], 'কথোপকথন তৈরি হয়েছে', 201);
     }
 
-    private static function loadFormattedThread(PDO $pdo, int $threadId): array
+    private static function loadFormattedThread(PDO $pdo, int $threadId, ?array $actor = null): array
     {
         $st = $pdo->prepare(
             "SELECT t.*,
-                    s.student_id AS student_code, s.name_en AS student_name_en, s.name_bn AS student_name_bn,
+                    s.student_id AS student_code, s.name_en AS student_name_en, s.name_bn AS student_name_bn, s.photo_path AS student_photo_path,
                     c.class_name,
-                    e.name AS teacher_name,
+                    e.name AS teacher_name, e.photo_path AS teacher_photo_path,
                     su.username AS admin_username, su.full_name AS admin_full_name, su.role_title AS admin_role_title, su.user_type AS admin_user_type
              FROM comm_threads t
              LEFT JOIN students s ON s.id = t.student_id
@@ -838,7 +976,7 @@ class CommunicationController
         if (!$r) {
             api_err('থ্রেড খুঁজে পাওয়া যায়নি।', 404, 'THREAD_NOT_FOUND');
         }
-        return self::formatThreadRow($pdo, $r);
+        return self::formatThreadRow($pdo, $r, $actor);
     }
 
     public static function listMessages(PDO $pdo): never
@@ -972,6 +1110,41 @@ class CommunicationController
         } catch (Throwable $e) {
         }
 
+        $senderPhotos = ['student' => [], 'teacher' => []];
+        $stuSenderIds = [];
+        $teaSenderIds = [];
+        foreach ($rawMsgs as $rm) {
+            $sp = (string) ($rm['sender_portal'] ?? '');
+            $sidVal = (int) ($rm['sender_id'] ?? 0);
+            if ($sp === 'student' && $sidVal > 0) {
+                $stuSenderIds[$sidVal] = $sidVal;
+            } elseif ($sp === 'teacher' && $sidVal > 0) {
+                $teaSenderIds[$sidVal] = $sidVal;
+            }
+        }
+        if ($stuSenderIds) {
+            try {
+                $ph = implode(',', array_fill(0, count($stuSenderIds), '?'));
+                $pSt = $pdo->prepare("SELECT id, photo_path FROM students WHERE id IN ($ph)");
+                $pSt->execute(array_values($stuSenderIds));
+                foreach ($pSt->fetchAll(PDO::FETCH_ASSOC) as $pr) {
+                    $senderPhotos['student'][(int) $pr['id']] = api_photo_url($pr['photo_path'] ?? null);
+                }
+            } catch (Throwable $e) {
+            }
+        }
+        if ($teaSenderIds) {
+            try {
+                $ph = implode(',', array_fill(0, count($teaSenderIds), '?'));
+                $pSt = $pdo->prepare("SELECT id, photo_path FROM employees WHERE id IN ($ph)");
+                $pSt->execute(array_values($teaSenderIds));
+                foreach ($pSt->fetchAll(PDO::FETCH_ASSOC) as $pr) {
+                    $senderPhotos['teacher'][(int) $pr['id']] = api_photo_url($pr['photo_path'] ?? null);
+                }
+            } catch (Throwable $e) {
+            }
+        }
+
         $messages = [];
         foreach ($rawMsgs as $m) {
             $mid = (int) $m['id'];
@@ -994,13 +1167,16 @@ class CommunicationController
                     $cardData = $decoded;
                 }
             }
+            $sp = (string) $m['sender_portal'];
+            $sId = (int) $m['sender_id'];
             $messages[] = [
                 'id' => $mid,
                 'thread_id' => (int) $m['thread_id'],
-                'sender_portal' => (string) $m['sender_portal'],
-                'sender_id' => (int) $m['sender_id'],
+                'sender_portal' => $sp,
+                'sender_id' => $sId,
                 'sender_name' => (string) $m['sender_name'],
                 'sender_role_title' => (string) $m['sender_role_title'],
+                'sender_photo_url' => $senderPhotos[$sp][$sId] ?? null,
                 'message_type' => (string) $m['message_type'],
                 'body' => $isDeleted ? '' : (string) $m['body'],
                 'meeting_url' => $isDeleted ? null : api_str_or_null($m['meeting_url'] ?? null),
@@ -1026,7 +1202,7 @@ class CommunicationController
         }
 
         api_ok([
-            'thread' => self::loadFormattedThread($pdo, $threadId),
+            'thread' => self::loadFormattedThread($pdo, $threadId, $actor),
             'messages' => $messages,
             'pinned_messages' => $pinnedMessages,
             'typing_users' => $typingUsers,
@@ -1127,7 +1303,7 @@ class CommunicationController
         return $base;
     }
 
-    private static function handleAttachmentUpload(): ?array
+    private static function handleAttachmentUpload(array $body = []): ?array
     {
         $file = null;
         foreach (['attachment', 'file', 'media'] as $cand) {
@@ -1136,15 +1312,46 @@ class CommunicationController
                 break;
             }
         }
-        if ($file === null) {
-            return null;
-        }
-        if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
-            api_err('ফাইল আপলোডে সমস্যা হয়েছে।', 400, 'UPLOAD_FAILED');
-        }
-        $size = (int) ($file['size'] ?? 0);
-        if ($size > 25 * 1024 * 1024) {
-            api_err('ফাইলের সাইজ ২৫ MB-এর বেশি হতে পারবে না।', 422, 'FILE_TOO_LARGE');
+        $bytes = null;
+        $origName = 'file';
+        $size = 0;
+
+        if ($file !== null) {
+            if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
+                api_err('ফাইল আপলোডে সমস্যা হয়েছে।', 400, 'UPLOAD_FAILED');
+            }
+            $size = (int) ($file['size'] ?? 0);
+            if ($size > 25 * 1024 * 1024) {
+                api_err('ফাইলের সাইজ ২৫ MB-এর বেশি হতে পারবে না।', 422, 'FILE_TOO_LARGE');
+            }
+            $origName = basename((string) ($file['name'] ?? 'file'));
+        } else {
+            // Support JSON base64 uploads from Capacitor (Android) & Electron (Desktop)
+            foreach (['attachment', 'file', 'media'] as $cand) {
+                $b64Key = $cand . '_base64';
+                if (empty($body[$b64Key]) || !is_string($body[$b64Key])) {
+                    continue;
+                }
+                $raw = trim($body[$b64Key]);
+                if (str_contains($raw, ',')) {
+                    $parts = explode(',', $raw, 2);
+                    $raw = $parts[1];
+                }
+                $decoded = base64_decode($raw, true);
+                if ($decoded === false || $decoded === '') {
+                    api_err('আপলোডকৃত ফাইলটি সঠিক নয়।', 422, 'INVALID_UPLOAD_DATA');
+                }
+                $size = strlen($decoded);
+                if ($size > 25 * 1024 * 1024) {
+                    api_err('ফাইলের সাইজ ২৫ MB-এর বেশি হতে পারবে না।', 422, 'FILE_TOO_LARGE');
+                }
+                $bytes = $decoded;
+                $origName = basename((string) ($body[$cand . '_name'] ?? 'upload.bin'));
+                break;
+            }
+            if ($bytes === null) {
+                return null;
+            }
         }
 
         $allowed = [
@@ -1176,12 +1383,14 @@ class CommunicationController
             'audio/webm' => ['ext' => 'webm', 'type' => 'audio'],
         ];
         $fi = finfo_open(FILEINFO_MIME_TYPE);
-        $mime = $fi ? strtolower((string) finfo_file($fi, (string) $file['tmp_name'])) : '';
+        $mime = '';
         if ($fi) {
+            $mime = $file !== null
+                ? strtolower((string) finfo_file($fi, (string) $file['tmp_name']))
+                : strtolower((string) finfo_buffer($fi, (string) $bytes));
             finfo_close($fi);
         }
-        $origName = basename((string) ($file['name'] ?? 'file'));
-        $requestedType = trim((string) ($_POST['message_type'] ?? ''));
+        $requestedType = trim((string) ($_POST['message_type'] ?? $body['message_type'] ?? ''));
         if ($mime === 'video/webm' && $requestedType === 'audio') {
             $meta = ['ext' => 'webm', 'type' => 'audio'];
         } elseif (!isset($allowed[$mime])) {
@@ -1194,8 +1403,14 @@ class CommunicationController
             api_err('আপলোড ফোল্ডার তৈরি করা যায়নি।', 500, 'UPLOAD_DIR_ERROR');
         }
         $fname = bin2hex(random_bytes(16)) . '.' . $meta['ext'];
-        if (!move_uploaded_file((string) $file['tmp_name'], $dir . $fname)) {
-            api_err('ফাইল সংরক্ষণ করা যায়নি।', 500, 'UPLOAD_MOVE_ERROR');
+        if ($file !== null) {
+            if (!move_uploaded_file((string) $file['tmp_name'], $dir . $fname)) {
+                api_err('ফাইল সংরক্ষণ করা যায়নি।', 500, 'UPLOAD_MOVE_ERROR');
+            }
+        } else {
+            if (file_put_contents($dir . $fname, (string) $bytes, LOCK_EX) === false) {
+                api_err('ফাইল সংরক্ষণ করা যায়নি।', 500, 'UPLOAD_WRITE_ERROR');
+            }
         }
         $relPath = tenant_upload_rel('comm') . '/' . $fname;
         return [
@@ -1255,6 +1470,19 @@ class CommunicationController
         $st = $pdo->prepare('SELECT * FROM comm_messages WHERE id = ? LIMIT 1');
         $st->execute([$msgId]);
         $m = $st->fetch(PDO::FETCH_ASSOC);
+        $senderPhotoUrl = null;
+        try {
+            if ((string) $m['sender_portal'] === 'student' && (int) $m['sender_id'] > 0) {
+                $pSt = $pdo->prepare('SELECT photo_path FROM students WHERE id = ? LIMIT 1');
+                $pSt->execute([(int) $m['sender_id']]);
+                $senderPhotoUrl = api_photo_url($pSt->fetchColumn() ?: null);
+            } elseif ((string) $m['sender_portal'] === 'teacher' && (int) $m['sender_id'] > 0) {
+                $pSt = $pdo->prepare('SELECT photo_path FROM employees WHERE id = ? LIMIT 1');
+                $pSt->execute([(int) $m['sender_id']]);
+                $senderPhotoUrl = api_photo_url($pSt->fetchColumn() ?: null);
+            }
+        } catch (Throwable $e) {
+        }
         return [
             'id' => (int) $m['id'],
             'thread_id' => (int) $m['thread_id'],
@@ -1262,6 +1490,7 @@ class CommunicationController
             'sender_id' => (int) $m['sender_id'],
             'sender_name' => (string) $m['sender_name'],
             'sender_role_title' => (string) $m['sender_role_title'],
+            'sender_photo_url' => $senderPhotoUrl,
             'message_type' => (string) $m['message_type'],
             'body' => (string) $m['body'],
             'meeting_url' => api_str_or_null($m['meeting_url'] ?? null),
@@ -1308,7 +1537,7 @@ class CommunicationController
             api_err('ঘোষণা চ্যানেলে শুধুমাত্র অ্যাডমিন/প্রিন্সিপাল মেসেজ পাঠাতে পারবেন।', 403, 'BROADCAST_READ_ONLY');
         }
 
-        $attachment = self::handleAttachmentUpload();
+        $attachment = self::handleAttachmentUpload($body);
         $msgType = trim((string) ($_POST['message_type'] ?? $body['message_type'] ?? ($attachment['msg_type'] ?? 'text')));
         if ($attachment !== null && $msgType === 'text') {
             $msgType = $attachment['msg_type'];
@@ -1389,13 +1618,30 @@ class CommunicationController
                     if ($targetTeachers) {
                         erp_fcm_notify_users($pdo, 'teacher', $targetTeachers, $notifTitle, $notifBody, $notifData);
                     }
+                    // Always notify Super Admin (0) & active system admins on student support messages
+                    $adminIds = [0];
+                    try {
+                        $aIds = array_map('intval', $pdo->query("SELECT id FROM system_users WHERE status = 'Active' AND user_type != 'Demo' LIMIT 50")->fetchAll(PDO::FETCH_COLUMN));
+                        $adminIds = array_values(array_unique(array_merge($adminIds, $aIds)));
+                    } catch (Throwable $e) {
+                    }
+                    erp_fcm_notify_users($pdo, 'admin', $adminIds, $notifTitle, $notifBody, $notifData);
                 }
             } elseif ((string) $thread['channel_type'] === 'staff_internal') {
                 if ($actor['portal'] !== 'teacher' && !empty($thread['teacher_id'])) {
                     erp_fcm_notify_users($pdo, 'teacher', [(int) $thread['teacher_id']], $notifTitle, $notifBody, $notifData);
                 } elseif ($actor['portal'] === 'teacher') {
-                    $targetAdmin = (int) ($thread['admin_user_id'] ?? 0);
-                    erp_fcm_notify_users($pdo, 'admin', [$targetAdmin], $notifTitle, $notifBody, $notifData);
+                    if ($thread['admin_user_id'] !== null) {
+                        erp_fcm_notify_users($pdo, 'admin', [(int) $thread['admin_user_id']], $notifTitle, $notifBody, $notifData);
+                    } else {
+                        $adminIds = [0];
+                        try {
+                            $aIds = array_map('intval', $pdo->query("SELECT id FROM system_users WHERE status = 'Active' AND user_type != 'Demo' LIMIT 50")->fetchAll(PDO::FETCH_COLUMN));
+                            $adminIds = array_values(array_unique(array_merge($adminIds, $aIds)));
+                        } catch (Throwable $e) {
+                        }
+                        erp_fcm_notify_users($pdo, 'admin', $adminIds, $notifTitle, $notifBody, $notifData);
+                    }
                 }
             }
         } catch (Throwable $e) {
@@ -1928,17 +2174,38 @@ class CommunicationController
             session_write_close();
         }
         @set_time_limit(35);
+        @ini_set('zlib.output_compression', '0');
+        @ini_set('output_buffering', 'off');
+        if (function_exists('apache_setenv')) {
+            @apache_setenv('no-gzip', '1');
+        }
         header('Content-Type: text/event-stream; charset=utf-8');
+        header('Content-Encoding: identity');
         header('Cache-Control: no-cache, no-transform');
         header('Connection: keep-alive');
         header('X-Accel-Buffering: no');
         while (ob_get_level() > 0) {
             @ob_end_flush();
         }
+        @ob_implicit_flush(true);
 
-        $msgStmt = $pdo->prepare(
-            'SELECT MAX(id) FROM comm_messages
-             WHERE thread_id = ? AND id > ? AND (expires_at IS NULL OR expires_at > NOW() OR is_pinned = 1)'
+        $sigStmt = $pdo->prepare(
+            "SELECT
+                COALESCE(MAX(id), 0) AS max_id,
+                COALESCE(SUM(is_deleted), 0) AS del_cnt,
+                COALESCE(SUM(is_pinned), 0) AS pin_cnt,
+                COALESCE(MAX(edited_at), '') AS max_edit
+             FROM comm_messages
+             WHERE thread_id = ? AND (expires_at IS NULL OR expires_at > NOW() OR is_pinned = 1)"
+        );
+        $rxSigStmt = $pdo->prepare(
+            'SELECT COUNT(*) FROM comm_message_reactions r
+             INNER JOIN comm_messages m ON m.id = r.message_id
+             WHERE m.thread_id = ?'
+        );
+        $rdSigStmt = $pdo->prepare(
+            'SELECT COALESCE(MAX(last_read_message_id), 0) FROM comm_thread_reads
+             WHERE thread_id = ? AND NOT (actor_portal = ? AND actor_id = ?)'
         );
         $tyStmt = $pdo->prepare(
             'SELECT actor_name FROM comm_typing_status
@@ -1948,24 +2215,36 @@ class CommunicationController
              ORDER BY updated_at DESC LIMIT 5'
         );
 
+        echo ':' . str_repeat(' ', 2048) . "\n";
         echo "retry: 1500\n\n";
         @flush();
 
         $deadline = time() + 25;
         $lastPing = time();
         $lastTypingJson = '';
+        $lastSig = '';
 
         while (time() < $deadline) {
             if (connection_aborted()) {
                 exit;
             }
             try {
-                $msgStmt->execute([$threadId, $lastId]);
-                $maxNewId = (int) ($msgStmt->fetchColumn() ?: 0);
-                if ($maxNewId > $lastId) {
-                    $lastId = $maxNewId;
+                $sigStmt->execute([$threadId]);
+                $sr = $sigStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+                $maxNewId = (int) ($sr['max_id'] ?? 0);
+                $rxSigStmt->execute([$threadId]);
+                $rxCnt = (int) ($rxSigStmt->fetchColumn() ?: 0);
+                $rdSigStmt->execute([$threadId, $actor['portal'], $actor['id']]);
+                $maxOtherRd = (int) ($rdSigStmt->fetchColumn() ?: 0);
+                $curSig = $maxNewId . '|' . ((int) ($sr['del_cnt'] ?? 0)) . '|' . ((int) ($sr['pin_cnt'] ?? 0)) . '|' . ((string) ($sr['max_edit'] ?? '')) . '|' . $rxCnt . '|' . $maxOtherRd;
+
+                if ($maxNewId > $lastId || ($lastSig !== '' && $curSig !== $lastSig)) {
+                    $lastId = max($lastId, $maxNewId);
+                    $lastSig = $curSig;
                     echo "event: messages\ndata: " . json_encode(['has_new' => true, 'last_id' => $lastId]) . "\n\n";
                     @flush();
+                } elseif ($lastSig === '') {
+                    $lastSig = $curSig;
                 }
 
                 $tyStmt->execute([$threadId, $actor['portal'], $actor['id']]);

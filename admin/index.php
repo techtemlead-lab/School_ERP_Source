@@ -890,8 +890,9 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                             'canteen_stock_adjustment' => 'Stock Adjustment', 'canteen_reports' => 'Reports', 'canteen_settings' => 'Settings',
                         ];
                         echo 'Canteen Module > ' . ($canteen_labels[$page] ?? 'Management');
-                    } elseif (in_array($page, ['promo_groups', 'promo_contacts', 'promo_import_contacts', 'promo_send_sms', 'promo_sms_report'], true)) {
+                    } elseif (in_array($page, ['promo_bulk_sms', 'promo_groups', 'promo_contacts', 'promo_import_contacts', 'promo_send_sms', 'promo_sms_report'], true)) {
                         $promo_labels = [
+                            'promo_bulk_sms' => 'Bulk SMS (All / Class-wise)',
                             'promo_groups' => 'My Groups', 'promo_contacts' => 'My Contacts',
                             'promo_import_contacts' => 'Import Contacts', 'promo_send_sms' => 'Send Custom SMS',
                             'promo_sms_report' => 'SMS Details Report',
@@ -1321,6 +1322,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'canteen_stock_adjustment' => 'canteen_stock_adjustment.php',
                 'canteen_reports'          => 'canteen_reports.php',
                 'canteen_settings'         => 'canteen_settings.php',
+                'promo_bulk_sms'           => 'promo_bulk_sms.php',
                 'promo_groups'             => 'promo_groups.php',
                 'promo_contacts'           => 'promo_contacts.php',
                 'promo_import_contacts'    => 'promo_import_contacts.php',

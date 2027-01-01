@@ -12,32 +12,34 @@ class TeacherController
 
     private static function teacherAllowedMap(PDO $pdo, int $teacherId): array
     {
-        $rows = [];
-        try {
-            $st = $pdo->prepare(
-                "SELECT class_id, subject_id FROM teacher_subject_assignments WHERE employee_id = ?
-                 UNION
-                 SELECT class_id, subject_id FROM routines WHERE teacher_id = ? AND status = 'Active' AND class_id IS NOT NULL"
-            );
-            $st->execute([$teacherId, $teacherId]);
-            $rows = $st->fetchAll(PDO::FETCH_ASSOC);
-        } catch (Throwable $e) {
-            try {
-                $st = $pdo->prepare('SELECT class_id, subject_id FROM teacher_subject_assignments WHERE employee_id = ?');
-                $st->execute([$teacherId]);
-                $rows = $st->fetchAll(PDO::FETCH_ASSOC);
-            } catch (Throwable $e2) {
-            }
+        require_once __DIR__ . '/../../../config/teacher_assignment_helpers.php';
+        return erp_teacher_allowed_map($pdo, $teacherId);
+    }
+
+    /**
+     * Parses optional "[Platform] https://..." prefix stored in live class description.
+     * @return array{platform: string, meeting_url: ?string, clean_description: string}
+     */
+    private static function parseLiveClassMeta(string $rawDesc): array
+    {
+        $desc = trim($rawDesc);
+        $platform = '100ms';
+        $meetingUrl = null;
+        if (preg_match('/^\[([^\]]+)\]\s*(https?:\/\/\S+)(?:\r?\n(.*))?$/s', $desc, $m)) {
+            $platform = trim($m[1]) ?: '100ms';
+            $meetingUrl = trim($m[2]);
+            $desc = trim((string) ($m[3] ?? ''));
+        } elseif (preg_match('/^(https?:\/\/\S+)(?:\r?\n(.*))?$/s', $desc, $m)) {
+            $meetingUrl = trim($m[1]);
+            $desc = trim((string) ($m[2] ?? ''));
+        } elseif (preg_match('#https?://[^\s]+#i', $desc, $um)) {
+            $meetingUrl = $um[0];
         }
-        $map = [];
-        foreach ($rows as $r) {
-            $cid = (int) ($r['class_id'] ?? 0);
-            $sid = (int) ($r['subject_id'] ?? 0);
-            if ($cid > 0 && $sid > 0) {
-                $map[$cid][$sid] = true;
-            }
-        }
-        return $map;
+        return [
+            'platform' => $platform,
+            'meeting_url' => $meetingUrl,
+            'clean_description' => $desc,
+        ];
     }
 
     public static function dashboard(PDO $pdo): never
@@ -124,6 +126,7 @@ class TeacherController
             'pending_leaves' => $pendingLeaves,
             'today_classes' => $todayClasses,
             'recent_notices' => $notices,
+            'notices' => $notices,
         ]);
     }
 
@@ -144,6 +147,7 @@ class TeacherController
             $marital = trim((string) ($body['marital_status'] ?? ($t['marital_status'] ?? '')));
             $presentAdd = mb_substr(trim((string) ($body['present_address'] ?? ($t['present_address'] ?? ''))), 0, 255);
             $permanentAdd = mb_substr(trim((string) ($body['permanent_address'] ?? ($t['permanent_address'] ?? ''))), 0, 255);
+            $fbLink = mb_substr(trim((string) ($body['facebook_link'] ?? ($t['facebook_link'] ?? ''))), 0, 255);
 
             if (!preg_match('/^01[3-9]\d{8}$/', $mobile)) {
                 api_err('সঠিক ১১ সংখ্যার মোবাইল নাম্বার দিন (01XXXXXXXXX)।', 422, 'INVALID_PHONE');
@@ -151,14 +155,29 @@ class TeacherController
             if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 api_err('সঠিক ইমেইল দিন।', 422, 'INVALID_EMAIL');
             }
-            $allowedBg = ['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+            $allowedBg = ['', 'Unknown', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
             $allowedMs = ['', 'Single', 'Married', 'Divorced', 'Widowed'];
             if (!in_array($bloodGroup, $allowedBg, true) || !in_array($marital, $allowedMs, true)) {
                 api_err('রক্তের গ্রুপ বা বৈবাহিক অবস্থার মান সঠিক নয়।', 422, 'VALIDATION_ERROR');
             }
-            $pdo->prepare(
-                'UPDATE employees SET mobile = ?, email = ?, blood_group = ?, marital_status = ?, present_address = ?, permanent_address = ? WHERE id = ?'
-            )->execute([$mobile, $email, $bloodGroup, $marital, $presentAdd, $permanentAdd, (int) $t['id']]);
+            if ($bloodGroup === 'Unknown') {
+                try {
+                    $bgCol = $pdo->query("SHOW COLUMNS FROM employees LIKE 'blood_group'")->fetch(PDO::FETCH_ASSOC);
+                    if ($bgCol && preg_match('/varchar\((\d+)\)/i', (string) ($bgCol['Type'] ?? ''), $bm) && (int) $bm[1] < 10) {
+                        $pdo->exec('ALTER TABLE employees MODIFY COLUMN blood_group VARCHAR(10) NULL');
+                    }
+                } catch (Throwable $eBg) {
+                }
+            }
+            try {
+                $pdo->prepare(
+                    'UPDATE employees SET mobile = ?, email = ?, blood_group = ?, marital_status = ?, present_address = ?, permanent_address = ?, facebook_link = ? WHERE id = ?'
+                )->execute([$mobile, $email, $bloodGroup, $marital, $presentAdd, $permanentAdd, $fbLink, (int) $t['id']]);
+            } catch (Throwable $eFb) {
+                $pdo->prepare(
+                    'UPDATE employees SET mobile = ?, email = ?, blood_group = ?, marital_status = ?, present_address = ?, permanent_address = ? WHERE id = ?'
+                )->execute([$mobile, $email, $bloodGroup, $marital, $presentAdd, $permanentAdd, (int) $t['id']]);
+            }
             $st = $pdo->prepare('SELECT * FROM employees WHERE id = ? LIMIT 1');
             $st->execute([(int) $t['id']]);
             $t = $st->fetch(PDO::FETCH_ASSOC) ?: $t;
@@ -166,15 +185,66 @@ class TeacherController
             self::requireEnabled('hr_view_info');
         }
 
+        $shiftName = '';
+        $gradeName = '';
+        try {
+            $empShiftId = (int) ($t['shift_id'] ?? $t['working_shift_id'] ?? 0);
+            if ($empShiftId > 0) {
+                $q = $pdo->prepare('SELECT name FROM employee_shifts WHERE id = ? LIMIT 1');
+                $q->execute([$empShiftId]);
+                $shiftName = (string) ($q->fetchColumn() ?: '');
+            }
+            if (!empty($t['grade_id'])) {
+                $q2 = $pdo->prepare('SELECT grade_name FROM employee_grades WHERE id = ? LIMIT 1');
+                $q2->execute([(int) $t['grade_id']]);
+                $gradeName = (string) ($q2->fetchColumn() ?: '');
+            }
+        } catch (Throwable $e) {
+        }
+
         $summary = AuthController::teacherSummaryPayload($pdo, $t);
         $summary['blood_group'] = (string) ($t['blood_group'] ?? '');
         $summary['marital_status'] = (string) ($t['marital_status'] ?? '');
         $summary['gender'] = (string) ($t['gender'] ?? '');
+        $summary['dob'] = api_str_or_null($t['dob'] ?? $t['date_of_birth'] ?? null);
+        $summary['religion'] = (string) ($t['religion'] ?? '');
+        $summary['national_id'] = (string) ($t['national_id'] ?? $t['nid'] ?? '');
+        $summary['fathers_name'] = (string) ($t['fathers_name'] ?? $t['father_name'] ?? '');
+        $summary['mothers_name'] = (string) ($t['mothers_name'] ?? $t['mother_name'] ?? '');
+        $summary['shift_name'] = $shiftName;
+        $summary['grade_name'] = $gradeName;
         $summary['present_address'] = (string) ($t['present_address'] ?? '');
         $summary['permanent_address'] = (string) ($t['permanent_address'] ?? '');
         $summary['qualification'] = (string) ($t['qualification'] ?? '');
+        $summary['facebook_link'] = (string) ($t['facebook_link'] ?? '');
+        $summary['status'] = (string) ($t['status'] ?? 'Active');
 
         api_ok($summary, ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' ? 'তথ্য সফলভাবে আপডেট হয়েছে' : 'OK');
+    }
+
+    public static function profilePhoto(PDO $pdo): never
+    {
+        self::requireEnabled('hr_update_info');
+        if (erp_is_demo()) {
+            api_err('পাবলিক ডেমোতে ছবি পরিবর্তন বন্ধ রাখা হয়েছে।', 403, 'DEMO_READ_ONLY');
+        }
+        $auth = api_require_auth($pdo, 'teacher');
+        $t = $auth['teacher'];
+        $body = api_read_json_body();
+        $upload = api_extract_upload(
+            ['photo', 'file'],
+            $body,
+            3 * 1024 * 1024,
+            ['jpg', 'jpeg', 'png', 'webp'],
+            ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp']
+        );
+        if (!$upload) {
+            api_err('আপলোড করার জন্য একটি ছবি নির্বাচন করুন (jpg/png/webp, সর্বোচ্চ 3MB)।', 422, 'MISSING_FILE');
+        }
+        $saved = api_save_extracted_upload($upload, tenant_upload_abs(__DIR__ . '/../../..', 'employees'), tenant_upload_rel('employees'));
+        $relPath = $saved['rel_path'];
+        $pdo->prepare('UPDATE employees SET photo_path = ? WHERE id = ?')->execute([$relPath, (int) $t['id']]);
+        api_ok(['photo_path' => $relPath, 'photo_url' => api_abs_url($relPath)], 'প্রোফাইল ছবি সফলভাবে আপডেট হয়েছে');
     }
 
     public static function routine(PDO $pdo): never
@@ -241,15 +311,18 @@ class TeacherController
         $rows = [];
         $selTerm = (int) ($_GET['term_id'] ?? 0);
         $selPart = (int) ($_GET['part_id'] ?? 0);
+        $selClass = (int) ($_GET['class_id'] ?? 0);
+        $selShift = (int) ($_GET['shift_id'] ?? 0);
+        $selSection = (int) ($_GET['section_id'] ?? 0);
 
         try {
             $sessionId = (int) ($pdo->query('SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1')->fetchColumn() ?: 0);
             if ($sessionId > 0) {
-                $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+                $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC");
                 $tSt->execute([$sessionId]);
                 $terms = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name']], $tSt->fetchAll(PDO::FETCH_ASSOC));
 
-                $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+                $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC");
                 $pSt->execute([$sessionId]);
                 $parts = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['part_name']], $pSt->fetchAll(PDO::FETCH_ASSOC));
             }
@@ -261,26 +334,46 @@ class TeacherController
             }
             if ($selTerm > 0 && $selPart > 0 && $allowedClasses) {
                 $inC = implode(',', array_fill(0, count($allowedClasses), '?'));
+                $ew = ["er.term_id = ?", "er.part_id = ?", "er.status = 'Active'", "er.class_id IN ($inC)"];
+                $ep = array_merge([$selTerm, $selPart], $allowedClasses);
+                if ($selClass > 0) {
+                    $ew[] = 'er.class_id = ?';
+                    $ep[] = $selClass;
+                }
+                if ($selShift > 0) {
+                    $ew[] = '(er.shift_id IS NULL OR er.shift_id = 0 OR er.shift_id = ?)';
+                    $ep[] = $selShift;
+                }
+                if ($selSection > 0) {
+                    $ew[] = '(er.section_id IS NULL OR er.section_id = 0 OR er.section_id = ?)';
+                    $ep[] = $selSection;
+                }
                 $eSt = $pdo->prepare(
-                    "SELECT er.*, c.class_name, s.section_name, sub.subject_name
+                    "SELECT er.*, c.class_name, s.section_name, COALESCE(sh.shift_name, '') AS shift_name, sub.subject_name, sub.subject_code
                      FROM exam_routines er
                      LEFT JOIN academic_classes c ON c.id = er.class_id
                      LEFT JOIN academic_sections s ON s.id = er.section_id
+                     LEFT JOIN academic_shifts sh ON sh.id = er.shift_id
                      LEFT JOIN academic_subjects sub ON sub.id = er.subject_id
-                     WHERE er.term_id = ? AND er.part_id = ? AND er.status = 'Active' AND er.class_id IN ($inC)
-                     ORDER BY er.exam_date ASC, er.start_time ASC"
+                     WHERE " . implode(' AND ', $ew) . '
+                     ORDER BY er.exam_date IS NULL, er.exam_date ASC, er.start_time ASC, sub.sort_order ASC'
                 );
-                $eSt->execute(array_merge([$selTerm, $selPart], $allowedClasses));
+                $eSt->execute($ep);
                 foreach ($eSt->fetchAll(PDO::FETCH_ASSOC) as $er) {
+                    $dRaw = trim((string) ($er['exam_date'] ?? ''));
                     $rows[] = [
                         'id' => (int) $er['id'],
+                        'class_id' => (int) ($er['class_id'] ?? 0),
                         'class_name' => (string) ($er['class_name'] ?? ''),
+                        'shift_name' => (string) ($er['shift_name'] ?? ''),
                         'section_name' => (string) ($er['section_name'] ?? ''),
                         'subject_name' => (string) ($er['subject_name'] ?? ''),
-                        'exam_date' => (string) ($er['exam_date'] ?? ''),
+                        'subject_code' => (string) ($er['subject_code'] ?? ''),
+                        'exam_date' => $dRaw,
+                        'exam_date_formatted' => $dRaw !== '' ? date('d M Y', strtotime($dRaw)) : '',
+                        'day' => $dRaw !== '' ? date('l', strtotime($dRaw)) : '',
                         'start_time' => !empty($er['start_time']) ? date('h:i A', strtotime((string) $er['start_time'])) : '',
                         'end_time' => !empty($er['end_time']) ? date('h:i A', strtotime((string) $er['end_time'])) : '',
-                        'room_no' => (string) ($er['room_no'] ?? ''),
                     ];
                 }
             }
@@ -308,12 +401,18 @@ class TeacherController
         $subjects = [];
         $terms = [];
         $parts = [];
+        $activeExamAssignments = [];
         $sessionId = 0;
 
         try {
             $sessionId = (int) ($pdo->query('SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1')->fetchColumn() ?: 0);
-            $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY rank ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
-
+        } catch (Throwable $e) {
+        }
+        try {
+            $classes = $pdo->query("SELECT id, class_name FROM academic_classes WHERE status = 'Active' ORDER BY `rank` ASC, id ASC")->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Throwable $e) {
+        }
+        try {
             $shSql = "SELECT id, shift_name FROM academic_shifts WHERE status = 'Active'";
             $shP = [];
             if ($branchId !== null) {
@@ -323,7 +422,13 @@ class TeacherController
             $shSt = $pdo->prepare($shSql . ' ORDER BY id ASC');
             $shSt->execute($shP);
             $shifts = $shSt->fetchAll(PDO::FETCH_ASSOC);
-
+        } catch (Throwable $e) {
+            try {
+                $shifts = $pdo->query("SELECT id, shift_name FROM academic_shifts WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $e2) {
+            }
+        }
+        try {
             $secSql = "SELECT id, class_id, shift_id, section_name FROM academic_sections WHERE status = 'Active'";
             $secP = [];
             if ($branchId !== null) {
@@ -333,18 +438,41 @@ class TeacherController
             $secSt = $pdo->prepare($secSql . ' ORDER BY id ASC');
             $secSt->execute($secP);
             $sections = $secSt->fetchAll(PDO::FETCH_ASSOC);
-
+        } catch (Throwable $e) {
+            try {
+                $sections = $pdo->query("SELECT id, class_id, shift_id, section_name FROM academic_sections WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $e2) {
+            }
+        }
+        try {
             $subjects = $pdo->query("SELECT id, class_id, subject_name FROM academic_subjects WHERE status = 'Active' ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
-
-            if ($sessionId > 0) {
-                $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+        } catch (Throwable $e) {
+        }
+        if ($sessionId > 0) {
+            try {
+                $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC, id ASC");
                 $tSt->execute([$sessionId]);
                 $terms = $tSt->fetchAll(PDO::FETCH_ASSOC);
-                $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC");
+            } catch (Throwable $e) {
+            }
+            try {
+                $pSt = $pdo->prepare("SELECT id, part_name FROM exam_parts WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC, id ASC");
                 $pSt->execute([$sessionId]);
                 $parts = $pSt->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $e) {
             }
-        } catch (Throwable $e) {
+            try {
+                $eaSt = $pdo->prepare(
+                    "SELECT DISTINCT eas.class_id, eas.term_id, eas.part_id, eas.subject_id, eas.full_mark_exam, eas.pass_mark_exam
+                     FROM exam_assign_subjects eas
+                     JOIN academic_subjects sub ON sub.id = eas.subject_id AND sub.status = 'Active'
+                     WHERE eas.status = 'Active' AND eas.full_mark_exam > 0
+                     ORDER BY eas.class_id ASC, eas.term_id ASC, eas.part_id ASC, eas.subject_id ASC"
+                );
+                $eaSt->execute();
+                $activeExamAssignments = $eaSt->fetchAll(PDO::FETCH_ASSOC);
+            } catch (Throwable $e2) {
+            }
         }
 
         $allowedMap = self::teacherAllowedMap($pdo, (int) $t['id']);
@@ -366,15 +494,30 @@ class TeacherController
             return $rows;
         };
 
+        $castedTerms = $castRows($terms, ['id']);
+        $castedParts = $castRows($parts, ['id']);
+        foreach ($activeExamAssignments as &$ea) {
+            $ea['class_id'] = (int) ($ea['class_id'] ?? 0);
+            $ea['term_id'] = (int) ($ea['term_id'] ?? 0);
+            $ea['part_id'] = (int) ($ea['part_id'] ?? 0);
+            $ea['subject_id'] = (int) ($ea['subject_id'] ?? 0);
+            $ea['full_mark_exam'] = (float) ($ea['full_mark_exam'] ?? 0);
+            $ea['pass_mark_exam'] = (float) ($ea['pass_mark_exam'] ?? 0);
+        }
+        unset($ea);
+
         api_ok([
             'current_session_id' => $sessionId,
             'classes' => $castRows($classes, ['id']),
             'shifts' => $castRows($shifts, ['id']),
             'sections' => $castRows($sections, ['id', 'class_id', 'shift_id']),
             'subjects' => $castRows($subjects, ['id', 'class_id']),
-            'exam_terms' => $castRows($terms, ['id']),
-            'exam_parts' => $castRows($parts, ['id']),
+            'exam_terms' => $castedTerms,
+            'exam_parts' => $castedParts,
+            'terms' => $castedTerms,
+            'parts' => $castedParts,
             'assigned_class_subjects' => $assignedPairs,
+            'active_exam_assignments' => $activeExamAssignments,
         ]);
     }
 
@@ -462,13 +605,20 @@ class TeacherController
                 section_id INT NULL,
                 shift_id INT NULL,
                 attendance_date DATE NOT NULL,
-                status ENUM('Present','Absent') NOT NULL DEFAULT 'Absent',
+                status ENUM('Present','Absent','Late','Leave') NOT NULL DEFAULT 'Absent',
                 marked_by VARCHAR(100) NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 UNIQUE KEY uniq_student_date (student_id, attendance_date)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
+        try {
+            $colType = (string) ($pdo->query("SHOW COLUMNS FROM student_daily_attendance LIKE 'status'")->fetch(PDO::FETCH_ASSOC)['Type'] ?? '');
+            if ($colType !== '' && !str_contains($colType, "'Late'")) {
+                $pdo->exec("ALTER TABLE student_daily_attendance MODIFY COLUMN status ENUM('Present','Absent','Late','Leave') NOT NULL DEFAULT 'Absent'");
+            }
+        } catch (Throwable $eCol) {
+        }
 
         $batches = isset($body['batches']) && is_array($body['batches']) ? $body['batches'] : [$body];
         $markedBy = 'Teacher:' . ($t['employee_id'] ?? $t['id']);
@@ -522,7 +672,7 @@ class TeacherController
                 foreach ($records as $rec) {
                     $sid = (int) ($rec['student_id'] ?? 0);
                     $status = (string) ($rec['status'] ?? '');
-                    if (!isset($allowed[$sid]) || !in_array($status, ['Present', 'Absent'], true)) {
+                    if (!isset($allowed[$sid]) || !in_array($status, ['Present', 'Absent', 'Late', 'Leave'], true)) {
                         continue;
                     }
                     $effSec = $sectionId > 0 ? $sectionId : (int) ($allowed[$sid]['section_id'] ?? 0);
@@ -586,11 +736,61 @@ class TeacherController
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
         );
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS elearning_homework_submissions (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                homework_id INT NOT NULL,
+                student_id INT NOT NULL,
+                submission_text TEXT NULL,
+                attachment_path VARCHAR(255) NULL,
+                submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                marks DECIMAL(5,2) NULL,
+                feedback TEXT NULL,
+                status ENUM('Submitted','Checked') NOT NULL DEFAULT 'Submitted',
+                UNIQUE KEY uniq_submission (homework_id, student_id),
+                KEY idx_homework (homework_id),
+                KEY idx_student (student_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
         require_once __DIR__ . '/../../../config/branch_scope.php';
         branch_ensure_column($pdo, 'elearning_homework');
 
         if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $body = api_read_json_body();
+            $action = trim((string) ($_POST['action'] ?? $body['action'] ?? 'create'));
+            $allowed = self::teacherAllowedMap($pdo, $tid);
+
+            if ($action === 'delete') {
+                $hwId = (int) ($body['id'] ?? $_POST['id'] ?? 0);
+                $del = $pdo->prepare('DELETE FROM elearning_homework WHERE id = ? AND teacher_id = ?');
+                $del->execute([$hwId, $tid]);
+                if ($del->rowCount() === 0) {
+                    api_err('হোমওয়ার্ক পাওয়া যায়নি বা মুছে ফেলার অনুমতি নেই।', 404, 'NOT_FOUND');
+                }
+                api_ok([], 'হোমওয়ার্ক মুছে ফেলা হয়েছে');
+            }
+
+            if ($action === 'grade_submission') {
+                $subId = (int) ($body['submission_id'] ?? 0);
+                $marks = isset($body['marks']) && $body['marks'] !== '' ? (float) $body['marks'] : null;
+                $feedback = mb_substr(trim((string) ($body['feedback'] ?? '')), 0, 1000);
+                $chk = $pdo->prepare(
+                    'SELECT s.id, h.class_id, h.subject_id, h.teacher_id
+                     FROM elearning_homework_submissions s
+                     JOIN elearning_homework h ON h.id = s.homework_id
+                     WHERE s.id = ? LIMIT 1'
+                );
+                $chk->execute([$subId]);
+                $sRow = $chk->fetch(PDO::FETCH_ASSOC);
+                if (!$sRow || ((int) $sRow['teacher_id'] !== $tid && !isset($allowed[(int) $sRow['class_id']][(int) $sRow['subject_id']]))) {
+                    api_err('এই সাবমিশন মূল্যায়নের অনুমতি নেই।', 403, 'FORBIDDEN');
+                }
+                $pdo->prepare("UPDATE elearning_homework_submissions SET marks = ?, feedback = ?, status = 'Checked' WHERE id = ?")
+                    ->execute([$marks, $feedback !== '' ? $feedback : null, $subId]);
+                api_ok(['submission_id' => $subId, 'status' => 'Checked'], 'সাবমিশন মূল্যায়ন সম্পন্ন হয়েছে');
+            }
+
+            $hwEditId = (int) ($_POST['id'] ?? $body['id'] ?? 0);
             $classId = (int) ($_POST['class_id'] ?? $body['class_id'] ?? 0);
             $sectionId = (int) ($_POST['section_id'] ?? $body['section_id'] ?? 0) ?: null;
             $subjectId = (int) ($_POST['subject_id'] ?? $body['subject_id'] ?? 0);
@@ -599,7 +799,6 @@ class TeacherController
             $deadlineRaw = trim((string) ($_POST['deadline'] ?? $body['deadline'] ?? ''));
             $deadline = $deadlineRaw !== '' && strtotime($deadlineRaw) ? date('Y-m-d H:i:s', strtotime($deadlineRaw)) : null;
 
-            $allowed = self::teacherAllowedMap($pdo, $tid);
             if ($classId <= 0 || $subjectId <= 0 || $title === '') {
                 api_err('Class, Subject ও শিরোনাম অবশ্যই দিতে হবে।', 422, 'VALIDATION_ERROR');
             }
@@ -608,21 +807,23 @@ class TeacherController
             }
 
             $attPath = null;
-            $file = $_FILES['attachment'] ?? null;
-            if ($file && ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
-                if (($file['size'] ?? 0) <= 10 * 1024 * 1024) {
-                    $ext = strtolower(pathinfo((string) $file['name'], PATHINFO_EXTENSION));
-                    if (in_array($ext, ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png', 'webp'], true)) {
-                        $dir = tenant_upload_abs(__DIR__ . '/../../..', 'homework');
-                        if (!is_dir($dir)) {
-                            @mkdir($dir, 0755, true);
-                        }
-                        $fname = bin2hex(random_bytes(16)) . '.' . $ext;
-                        if (move_uploaded_file((string) $file['tmp_name'], $dir . $fname)) {
-                            $attPath = tenant_upload_rel('homework') . '/' . $fname;
-                        }
-                    }
-                }
+            $upload = api_extract_upload(
+                ['attachment'],
+                $body,
+                10 * 1024 * 1024,
+                ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'jpg', 'jpeg', 'png', 'webp', 'zip']
+            );
+            if ($upload) {
+                $saved = api_save_extracted_upload($upload, tenant_upload_abs(__DIR__ . '/../../..', 'homework'), tenant_upload_rel('homework'));
+                $attPath = $saved['rel_path'];
+            }
+
+            if ($action === 'update' && $hwEditId > 0) {
+                $upd = $pdo->prepare(
+                    'UPDATE elearning_homework SET class_id = ?, section_id = ?, subject_id = ?, title = ?, description = ?, deadline = ?, attachment_path = COALESCE(?, attachment_path) WHERE id = ? AND teacher_id = ?'
+                );
+                $upd->execute([$classId, $sectionId, $subjectId, $title, $desc, $deadline, $attPath, $hwEditId, $tid]);
+                api_ok(['id' => $hwEditId], 'হোমওয়ার্ক আপডেট হয়েছে');
             }
 
             $branchId = !empty($t['branch_id']) ? (int) $t['branch_id'] : null;
@@ -634,20 +835,73 @@ class TeacherController
             api_ok(['id' => (int) $pdo->lastInsertId()], 'হোমওয়ার্ক সফলভাবে তৈরি হয়েছে', 201);
         }
 
+        // Optional submissions listing for a specific homework_id
+        $hwSubFor = (int) ($_GET['homework_id'] ?? 0);
+        if ($hwSubFor > 0) {
+            $allowed = self::teacherAllowedMap($pdo, $tid);
+            $chkHw = $pdo->prepare('SELECT id, teacher_id, class_id, subject_id FROM elearning_homework WHERE id = ? LIMIT 1');
+            $chkHw->execute([$hwSubFor]);
+            $hwRow = $chkHw->fetch(PDO::FETCH_ASSOC);
+            if (!$hwRow || ((int) ($hwRow['teacher_id'] ?? 0) !== $tid && !isset($allowed[(int) $hwRow['class_id']][(int) $hwRow['subject_id']]))) {
+                api_err('এই হোমওয়ার্কের সাবমিশন দেখার অনুমতি নেই।', 403, 'FORBIDDEN');
+            }
+            $subItems = [];
+            try {
+                $sSt = $pdo->prepare(
+                    "SELECT s.*, st.name_en, st.student_id AS student_code, st.roll_no
+                     FROM elearning_homework_submissions s
+                     JOIN students st ON st.id = s.student_id
+                     WHERE s.homework_id = ?
+                     ORDER BY s.submitted_at DESC"
+                );
+                $sSt->execute([$hwSubFor]);
+                foreach ($sSt->fetchAll(PDO::FETCH_ASSOC) as $sr) {
+                    $subItems[] = [
+                        'id' => (int) $sr['id'],
+                        'student_id' => (int) $sr['student_id'],
+                        'student_code' => (string) ($sr['student_code'] ?? ''),
+                        'roll_no' => (string) ($sr['roll_no'] ?? ''),
+                        'student_name' => (string) ($sr['name_en'] ?? ''),
+                        'submission_text' => (string) ($sr['submission_text'] ?? ''),
+                        'attachment_url' => api_abs_url($sr['attachment_path'] ?? null),
+                        'status' => (string) ($sr['status'] ?? 'Submitted'),
+                        'marks' => $sr['marks'] !== null ? (float) $sr['marks'] : null,
+                        'feedback' => api_str_or_null($sr['feedback'] ?? null),
+                        'submitted_at' => api_str_or_null($sr['submitted_at'] ?? null),
+                    ];
+                }
+            } catch (Throwable $e) {
+            }
+            api_ok(['homework_id' => $hwSubFor, 'submissions' => $subItems]);
+        }
+
+        $allowed = self::teacherAllowedMap($pdo, $tid);
+        $allowedClasses = array_keys($allowed);
+        $whereParts = ['h.teacher_id = ?'];
+        $params = [$tid];
+        if ($allowedClasses) {
+            $inC = implode(',', array_fill(0, count($allowedClasses), '?'));
+            $whereParts[] = "(h.teacher_id IS NULL AND h.class_id IN ($inC))";
+            $params = array_merge($params, $allowedClasses);
+        }
         $st = $pdo->prepare(
-            "SELECT h.*, c.class_name, s.section_name, sub.subject_name
+            "SELECT h.*, c.class_name, s.section_name, sub.subject_name,
+                    (SELECT COUNT(*) FROM elearning_homework_submissions hs WHERE hs.homework_id = h.id) AS submission_count
              FROM elearning_homework h
              LEFT JOIN academic_classes c ON c.id = h.class_id
              LEFT JOIN academic_sections s ON s.id = h.section_id
              LEFT JOIN academic_subjects sub ON sub.id = h.subject_id
-             WHERE h.teacher_id = ?
+             WHERE (" . implode(' OR ', $whereParts) . ")
              ORDER BY h.id DESC LIMIT 100"
         );
-        $st->execute([$tid]);
+        $st->execute($params);
         $items = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $items[] = [
                 'id' => (int) $r['id'],
+                'class_id' => (int) ($r['class_id'] ?? 0),
+                'section_id' => !empty($r['section_id']) ? (int) $r['section_id'] : null,
+                'subject_id' => (int) ($r['subject_id'] ?? 0),
                 'title' => (string) $r['title'],
                 'description' => (string) ($r['description'] ?? ''),
                 'class_name' => (string) ($r['class_name'] ?? ''),
@@ -655,6 +909,8 @@ class TeacherController
                 'subject_name' => (string) ($r['subject_name'] ?? ''),
                 'deadline' => api_str_or_null($r['deadline'] ?? null),
                 'status' => (string) ($r['status'] ?? 'Active'),
+                'submission_count' => (int) ($r['submission_count'] ?? 0),
+                'is_owner' => (int) ($r['teacher_id'] ?? 0) === $tid,
                 'attachment_url' => api_abs_url($r['attachment_path'] ?? null),
             ];
         }
@@ -672,6 +928,29 @@ class TeacherController
 
         if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $body = api_read_json_body();
+            $action = trim((string) ($body['action'] ?? 'create'));
+
+            if ($action === 'delete') {
+                $lpId = (int) ($body['id'] ?? 0);
+                $del = $pdo->prepare("DELETE FROM elearning_lesson_plans WHERE id = ? AND teacher_id = ? AND status IN ('Draft','Rejected')");
+                $del->execute([$lpId, $tid]);
+                if ($del->rowCount() === 0) {
+                    api_err('শুধুমাত্র Draft বা Rejected লেসন প্ল্যান মুছে ফেলা যাবে।', 404, 'CANNOT_DELETE');
+                }
+                api_ok([], 'লেসন প্ল্যান মুছে ফেলা হয়েছে');
+            }
+
+            if ($action === 'submit') {
+                $lpId = (int) ($body['id'] ?? 0);
+                $upd = $pdo->prepare("UPDATE elearning_lesson_plans SET status = 'Pending', submitted_at = NOW() WHERE id = ? AND teacher_id = ? AND status IN ('Draft','Rejected')");
+                $upd->execute([$lpId, $tid]);
+                if ($upd->rowCount() === 0) {
+                    api_err('লেসন প্ল্যান সাবমিট করা যায়নি।', 400, 'CANNOT_SUBMIT');
+                }
+                api_ok(['id' => $lpId, 'status' => 'Pending'], 'অনুমোদনের জন্য সাবমিট করা হয়েছে');
+            }
+
+            $lpEditId = (int) ($body['id'] ?? 0);
             $classId = (int) ($body['class_id'] ?? 0);
             $sectionId = (int) ($body['section_id'] ?? 0) ?: null;
             $subjectId = (int) ($body['subject_id'] ?? 0);
@@ -680,8 +959,12 @@ class TeacherController
             $dateRaw = trim((string) ($body['lesson_date'] ?? ''));
             $lessonDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateRaw) ? $dateRaw : null;
             $duration = (int) ($body['duration_minutes'] ?? 0) ?: null;
-            $objectives = mb_substr(trim((string) ($body['objectives'] ?? '')), 0, 5000);
+            $objectives = mb_substr(trim((string) ($body['objectives'] ?? $body['description'] ?? '')), 0, 5000);
+            $methods = mb_substr(trim((string) ($body['methods'] ?? '')), 0, 5000);
+            $materials = mb_substr(trim((string) ($body['materials'] ?? '')), 0, 5000);
             $activities = mb_substr(trim((string) ($body['activities'] ?? '')), 0, 5000);
+            $assessment = mb_substr(trim((string) ($body['assessment'] ?? '')), 0, 5000);
+            $homework = mb_substr(trim((string) ($body['homework'] ?? '')), 0, 5000);
             $submit = !empty($body['submit_for_approval']);
 
             $allowed = self::teacherAllowedMap($pdo, $tid);
@@ -694,24 +977,32 @@ class TeacherController
 
             $status = $submit ? 'Pending' : 'Draft';
             $submittedAt = $submit ? date('Y-m-d H:i:s') : null;
+
+            if ($action === 'update' && $lpEditId > 0) {
+                $pdo->prepare(
+                    "UPDATE elearning_lesson_plans
+                     SET class_id = ?, section_id = ?, subject_id = ?, title = ?, chapter = ?, lesson_date = ?, duration_minutes = ?,
+                         objectives = ?, methods = ?, materials = ?, activities = ?, assessment = ?, homework = ?,
+                         status = ?, submitted_at = COALESCE(?, submitted_at)
+                     WHERE id = ? AND teacher_id = ? AND status IN ('Draft','Rejected')"
+                )->execute([
+                    $classId, $sectionId, $subjectId, $title, $chapter, $lessonDate, $duration,
+                    $objectives, $methods, $materials, $activities, $assessment, $homework,
+                    $status, $submittedAt, $lpEditId, $tid,
+                ]);
+                api_ok(['id' => $lpEditId, 'status' => $status, 'approval_status' => $status], 'Lesson Plan আপডেট হয়েছে');
+            }
+
             $ins = $pdo->prepare(
-                "INSERT INTO elearning_lesson_plans (branch_id, class_id, section_id, subject_id, teacher_id, title, chapter, lesson_date, duration_minutes, objectives, activities, status, submitted_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "INSERT INTO elearning_lesson_plans
+                 (branch_id, class_id, section_id, subject_id, teacher_id, title, chapter, lesson_date, duration_minutes,
+                  objectives, methods, materials, activities, assessment, homework, status, submitted_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
             $ins->execute([
                 !empty($t['branch_id']) ? (int) $t['branch_id'] : null,
-                $classId,
-                $sectionId,
-                $subjectId,
-                $tid,
-                $title,
-                $chapter,
-                $lessonDate,
-                $duration,
-                $objectives,
-                $activities,
-                $status,
-                $submittedAt,
+                $classId, $sectionId, $subjectId, $tid, $title, $chapter, $lessonDate, $duration,
+                $objectives, $methods, $materials, $activities, $assessment, $homework, $status, $submittedAt,
             ]);
             api_ok(['id' => (int) $pdo->lastInsertId(), 'status' => $status, 'approval_status' => $status], 'Lesson Plan সংরক্ষণ করা হয়েছে', 201);
         }
@@ -729,16 +1020,35 @@ class TeacherController
         $items = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $lpStatus = (string) ($r['status'] ?? 'Draft');
+            $tkt = api_issue_signed_ticket([
+                'portal' => 'teacher',
+                'uid' => $tid,
+                'target' => 'lesson_plan_print',
+                'params' => ['id' => (int) $r['id']],
+            ], 600);
             $items[] = [
                 'id' => (int) $r['id'],
+                'class_id' => (int) ($r['class_id'] ?? 0),
+                'section_id' => !empty($r['section_id']) ? (int) $r['section_id'] : null,
+                'subject_id' => (int) ($r['subject_id'] ?? 0),
                 'title' => (string) $r['title'],
                 'chapter' => (string) ($r['chapter'] ?? ''),
                 'class_name' => (string) ($r['class_name'] ?? ''),
                 'section_name' => (string) ($r['section_name'] ?? 'All'),
                 'subject_name' => (string) ($r['subject_name'] ?? ''),
                 'lesson_date' => api_str_or_null($r['lesson_date'] ?? null),
+                'duration_minutes' => !empty($r['duration_minutes']) ? (int) $r['duration_minutes'] : null,
+                'objectives' => (string) ($r['objectives'] ?? ''),
+                'description' => (string) ($r['objectives'] ?? ''),
+                'methods' => (string) ($r['methods'] ?? ''),
+                'materials' => (string) ($r['materials'] ?? ''),
+                'activities' => (string) ($r['activities'] ?? ''),
+                'assessment' => (string) ($r['assessment'] ?? ''),
+                'homework' => (string) ($r['homework'] ?? ''),
+                'admin_remarks' => api_str_or_null($r['admin_remarks'] ?? $r['remarks'] ?? null),
                 'status' => $lpStatus,
                 'approval_status' => $lpStatus,
+                'print_url' => api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($tkt),
             ];
         }
         api_ok(['items' => $items]);
@@ -778,7 +1088,7 @@ class TeacherController
                 api_err('এই Class ও Term-এর রেজাল্ট Lock করা আছে।', 423, 'RESULT_LOCKED');
             }
 
-            $fmSt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' ORDER BY id DESC LIMIT 1");
+            $fmSt = $pdo->prepare("SELECT full_mark_exam FROM exam_assign_subjects WHERE class_id=? AND term_id=? AND part_id=? AND subject_id=? AND status='Active' AND full_mark_exam > 0 ORDER BY id DESC LIMIT 1");
             $fmSt->execute([$classId, $termId, $partId, $subjectId]);
             $fmRow = $fmSt->fetch(PDO::FETCH_ASSOC);
             if (!$fmRow) {
@@ -850,13 +1160,28 @@ class TeacherController
 
         $w = ['s.class_id = ?', 's.shift_id = ?', 's.section_id = ?', "s.status = 'Active'", 'COALESCE(s.is_current, 1) = 1'];
         $p = [$classId, $shiftId, $sectionId];
+        $groupId = (int) ($_GET['group_id'] ?? 0);
+        if ($groupId > 0) {
+            $w[] = 's.group_id = ?';
+            $p[] = $groupId;
+        }
         if (!empty($t['branch_id'])) {
             $w[] = '(s.branch_id IS NULL OR s.branch_id = ?)';
             $p[] = (int) $t['branch_id'];
         }
-        $sSt = $pdo->prepare('SELECT s.id, s.student_id, s.roll_no, s.name_en, s.name_bn FROM students s WHERE ' . implode(' AND ', $w) . ' ORDER BY CAST(s.roll_no AS UNSIGNED) ASC, s.id ASC');
+        $sSt = $pdo->prepare('SELECT s.id, s.student_id, s.roll_no, s.name_en, s.name_bn, s.religion FROM students s WHERE ' . implode(' AND ', $w) . ' ORDER BY CAST(s.roll_no AS UNSIGNED) ASC, s.id ASC');
         $sSt->execute($p);
         $students = $sSt->fetchAll(PDO::FETCH_ASSOC);
+
+        require_once __DIR__ . '/../../../config/subject_religion.php';
+        sr_ensure($pdo);
+        $subRel = '';
+        try {
+            $srQ = $pdo->prepare('SELECT religion FROM academic_subjects WHERE id = ? LIMIT 1');
+            $srQ->execute([$subjectId]);
+            $subRel = (string) ($srQ->fetchColumn() ?: '');
+        } catch (Throwable $e) {
+        }
 
         $mkMap = [];
         try {
@@ -874,12 +1199,14 @@ class TeacherController
         $rows = [];
         foreach ($students as $s) {
             $id = (int) $s['id'];
-            $stState = $gate['state'][$id][$subjectId] ?? 'open';
+            $relOk = sr_applicable($subRel, (string) ($s['religion'] ?? ''));
+            $stState = $relOk ? ($gate['state'][$id][$subjectId] ?? 'open') : 'norel';
             $rows[] = [
                 'id' => $id,
                 'student_id' => (string) $s['student_id'],
                 'roll_no' => (string) $s['roll_no'],
                 'name_en' => (string) $s['name_en'],
+                'name_bn' => (string) ($s['name_bn'] ?? ''),
                 'marks_obtained' => isset($mkMap[$id]) && $mkMap[$id] !== null ? (float) $mkMap[$id] : null,
                 'editable' => !$locked && $fullMark > 0 && $stState === 'open',
                 'gate_state' => $stState,
@@ -904,7 +1231,7 @@ class TeacherController
 
         $pdo->exec("CREATE TABLE IF NOT EXISTS formative_scores (id INT AUTO_INCREMENT PRIMARY KEY, session_id INT NOT NULL, term_id INT NOT NULL, subject_id INT NOT NULL, student_id INT NOT NULL, kind VARCHAR(12) NOT NULL, ref_id INT NOT NULL DEFAULT 0, score DECIMAL(6,2) NOT NULL, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, UNIQUE KEY uniq_score (term_id, subject_id, student_id, kind, ref_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $pdo->exec("CREATE TABLE IF NOT EXISTS formative_settings (id INT AUTO_INCREMENT PRIMARY KEY, session_id INT NOT NULL, class_id INT NOT NULL, subject_id INT NOT NULL DEFAULT 0, term_id INT NOT NULL DEFAULT 0, part_id INT NOT NULL DEFAULT 0, mode VARCHAR(20) NOT NULL DEFAULT 'Component', full_mark DECIMAL(6,2) NOT NULL DEFAULT 10, aggregate_method VARCHAR(20) NOT NULL DEFAULT 'Average', best_n INT NOT NULL DEFAULT 1, status VARCHAR(20) NOT NULL DEFAULT 'Active', updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, UNIQUE KEY uniq_scope (session_id, class_id, subject_id, term_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        $pdo->exec("CREATE TABLE IF NOT EXISTS formative_components (id INT AUTO_INCREMENT PRIMARY KEY, session_id INT NOT NULL, class_id INT NOT NULL, subject_id INT NOT NULL DEFAULT 0, name VARCHAR(100) NOT NULL, weight_percent DECIMAL(6,2) NOT NULL DEFAULT 0, source VARCHAR(20) NOT NULL DEFAULT 'Manual', rank INT NOT NULL DEFAULT 1, status VARCHAR(20) NOT NULL DEFAULT 'Active', KEY idx_scope (session_id, class_id, subject_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS formative_components (id INT AUTO_INCREMENT PRIMARY KEY, session_id INT NOT NULL, class_id INT NOT NULL, subject_id INT NOT NULL DEFAULT 0, name VARCHAR(100) NOT NULL, weight_percent DECIMAL(6,2) NOT NULL DEFAULT 0, source VARCHAR(20) NOT NULL DEFAULT 'Manual', `rank` INT NOT NULL DEFAULT 1, status VARCHAR(20) NOT NULL DEFAULT 'Active', KEY idx_scope (session_id, class_id, subject_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $pdo->exec("CREATE TABLE IF NOT EXISTS formative_tests (id INT AUTO_INCREMENT PRIMARY KEY, session_id INT NOT NULL, class_id INT NOT NULL, subject_id INT NOT NULL DEFAULT 0, test_name VARCHAR(100) NOT NULL, max_score DECIMAL(6,2) NOT NULL DEFAULT 10, status VARCHAR(20) NOT NULL DEFAULT 'Active', KEY idx_scope (session_id, class_id, subject_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         $pdo->exec("CREATE TABLE IF NOT EXISTS formative_test_terms (test_id INT NOT NULL, term_id INT NOT NULL, PRIMARY KEY (test_id, term_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
@@ -948,11 +1275,11 @@ class TeacherController
             if ($locked) {
                 api_err('এই Class ও Term-এর রেজাল্ট Lock করা আছে।', 423, 'RESULT_LOCKED');
             }
-            $scoresInput = is_array($body['scores'] ?? null) ? $body['scores'] : [];
+            $mode = (string) ($setting['mode'] ?? 'Direct');
             $partId = (int) ($setting['part_id'] ?? 0);
             $upScore = $pdo->prepare(
                 "INSERT INTO formative_scores (session_id, term_id, subject_id, student_id, kind, ref_id, score)
-                 VALUES (?, ?, ?, ?, 'direct', 0, ?)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)
                  ON DUPLICATE KEY UPDATE score = VALUES(score)"
             );
             $upExam = $partId > 0 ? $pdo->prepare(
@@ -961,24 +1288,85 @@ class TeacherController
                  ON DUPLICATE KEY UPDATE marks_obtained = VALUES(marks_obtained)"
             ) : null;
 
+            $matrixInput = is_array($body['matrix'] ?? null) ? $body['matrix'] : null;
+            $scoresInput = is_array($body['scores'] ?? null) ? $body['scores'] : [];
             $saved = 0;
             $pdo->beginTransaction();
             try {
-                foreach ($scoresInput as $sidRaw => $val) {
-                    $sid = (int) $sidRaw;
-                    if (!isset($studentIds[$sid])) {
-                        continue;
+                if ($mode === 'Component' && $components && $matrixInput !== null) {
+                    foreach ($matrixInput as $sidRaw => $cols) {
+                        $sid = (int) $sidRaw;
+                        if (!isset($studentIds[$sid]) || !is_array($cols)) {
+                            continue;
+                        }
+                        $inComp = [];
+                        foreach ($components as $c) {
+                            $cid = (int) $c['id'];
+                            if (!array_key_exists((string) $cid, $cols) && !array_key_exists($cid, $cols)) {
+                                continue;
+                            }
+                            $rawV = $cols[(string) $cid] ?? $cols[$cid] ?? '';
+                            if (trim((string) $rawV) === '' || !is_numeric($rawV)) {
+                                continue;
+                            }
+                            $v = min(100.0, max(0.0, (float) $rawV));
+                            $inComp[$cid] = $v;
+                            $upScore->execute([$sessionId, $termId, $subjectId, $sid, 'comp', $cid, $v]);
+                        }
+                        $tot = fe_compute($setting, $components, $tests, ['c' => $inComp]);
+                        if ($tot !== null) {
+                            if ($upExam) {
+                                $upExam->execute([$sessionId, $termId, $partId, $subjectId, $classId, $shiftId, $sectionId, $sid, $tot]);
+                            }
+                            $saved++;
+                        }
                     }
-                    $strVal = trim((string) ($val ?? ''));
-                    if ($strVal === '' || !is_numeric($strVal)) {
-                        continue;
+                } elseif ($tests && $matrixInput !== null) {
+                    foreach ($matrixInput as $sidRaw => $cols) {
+                        $sid = (int) $sidRaw;
+                        if (!isset($studentIds[$sid]) || !is_array($cols)) {
+                            continue;
+                        }
+                        $inTest = [];
+                        foreach ($tests as $tst) {
+                            $tidRef = (int) $tst['id'];
+                            $tMax = (float) ($tst['max_score'] ?? 10);
+                            if (!array_key_exists((string) $tidRef, $cols) && !array_key_exists($tidRef, $cols)) {
+                                continue;
+                            }
+                            $rawV = $cols[(string) $tidRef] ?? $cols[$tidRef] ?? '';
+                            if (trim((string) $rawV) === '' || !is_numeric($rawV)) {
+                                continue;
+                            }
+                            $v = min($tMax, max(0.0, (float) $rawV));
+                            $inTest[$tidRef] = $v;
+                            $upScore->execute([$sessionId, $termId, $subjectId, $sid, 'test', $tidRef, $v]);
+                        }
+                        $tot = fe_compute($setting, $components, $tests, ['t' => $inTest]);
+                        if ($tot !== null) {
+                            if ($upExam) {
+                                $upExam->execute([$sessionId, $termId, $partId, $subjectId, $classId, $shiftId, $sectionId, $sid, $tot]);
+                            }
+                            $saved++;
+                        }
                     }
-                    $num = min($fullMark, max(0.0, (float) $strVal));
-                    $upScore->execute([$sessionId, $termId, $subjectId, $sid, $num]);
-                    if ($upExam) {
-                        $upExam->execute([$sessionId, $termId, $partId, $subjectId, $classId, $shiftId, $sectionId, $sid, $num]);
+                } else {
+                    foreach ($scoresInput as $sidRaw => $val) {
+                        $sid = (int) $sidRaw;
+                        if (!isset($studentIds[$sid])) {
+                            continue;
+                        }
+                        $strVal = trim((string) ($val ?? ''));
+                        if ($strVal === '' || !is_numeric($strVal)) {
+                            continue;
+                        }
+                        $num = min($fullMark, max(0.0, (float) $strVal));
+                        $upScore->execute([$sessionId, $termId, $subjectId, $sid, 'direct', 0, $num]);
+                        if ($upExam) {
+                            $upExam->execute([$sessionId, $termId, $partId, $subjectId, $classId, $shiftId, $sectionId, $sid, $num]);
+                        }
+                        $saved++;
                     }
-                    $saved++;
                 }
                 $pdo->commit();
             } catch (Throwable $e) {
@@ -990,30 +1378,47 @@ class TeacherController
             api_ok(['saved_count' => $saved, 'full_mark' => $fullMark], "{$saved} জন শিক্ষার্থীর Formative মার্ক সেভ হয়েছে");
         }
 
-        $scoreMap = [];
-        $fsSt = $pdo->prepare("SELECT student_id, score FROM formative_scores WHERE term_id=? AND subject_id=? AND kind='direct' AND ref_id=0");
+        $allScores = [];
+        $fsSt = $pdo->prepare('SELECT student_id, kind, ref_id, score FROM formative_scores WHERE term_id=? AND subject_id=?');
         $fsSt->execute([$termId, $subjectId]);
         foreach ($fsSt->fetchAll(PDO::FETCH_ASSOC) as $fr) {
-            $scoreMap[(int) $fr['student_id']] = (float) $fr['score'];
+            $sid = (int) $fr['student_id'];
+            $kind = (string) $fr['kind'];
+            $refId = (int) $fr['ref_id'];
+            $val = (float) $fr['score'];
+            if ($kind === 'comp') {
+                $allScores[$sid]['c'][$refId] = $val;
+            } elseif ($kind === 'test') {
+                $allScores[$sid]['t'][$refId] = $val;
+            } else {
+                $allScores[$sid]['d'] = $val;
+            }
         }
 
         $rows = [];
         foreach ($students as $s) {
             $id = (int) $s['id'];
+            $in = $allScores[$id] ?? ['c' => [], 't' => [], 'd' => null];
+            $computed = fe_compute($setting, $components, $tests, $in);
             $rows[] = [
                 'id' => $id,
                 'student_id' => (string) $s['student_id'],
                 'roll_no' => (string) $s['roll_no'],
                 'name_en' => (string) $s['name_en'],
-                'score' => $scoreMap[$id] ?? null,
+                'score' => $computed ?? ($in['d'] ?? null),
+                'comp_scores' => $in['c'] ?? [],
+                'test_scores' => $in['t'] ?? [],
                 'editable' => !$locked,
             ];
         }
 
         api_ok([
             'mode' => (string) ($setting['mode'] ?? 'Direct'),
+            'aggregate_method' => (string) ($setting['aggregate_method'] ?? 'Average'),
             'full_mark' => $fullMark,
             'locked' => $locked,
+            'components' => array_map(fn($c) => ['id' => (int) $c['id'], 'name' => (string) $c['name'], 'weight_percent' => (float) $c['weight_percent'], 'source' => (string) ($c['source'] ?? 'Manual')], $components),
+            'tests' => array_map(fn($x) => ['id' => (int) $x['id'], 'test_name' => (string) $x['test_name'], 'max_score' => (float) $x['max_score']], $tests),
             'students' => $rows,
         ]);
     }
@@ -1030,49 +1435,9 @@ class TeacherController
         $empTypeId = (int) ($t['employee_type_id'] ?? 0);
 
         require_once __DIR__ . '/../../../config/branch_scope.php';
-        $pdo->exec(
-            "CREATE TABLE IF NOT EXISTS leave_types (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                employee_type_id INT NULL,
-                title VARCHAR(150) NOT NULL,
-                short_title VARCHAR(30) NOT NULL,
-                leave_days INT NOT NULL DEFAULT 0,
-                status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
-        $pdo->exec(
-            "CREATE TABLE IF NOT EXISTS leave_registers (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                branch_id INT NULL DEFAULT NULL,
-                employee_type_id INT NULL,
-                employee_id INT NOT NULL,
-                leave_type_id INT NULL,
-                from_date DATE NOT NULL,
-                to_date DATE NOT NULL,
-                total_days INT NOT NULL DEFAULT 0,
-                status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-        );
-        branch_ensure_column($pdo, 'leave_registers');
-        $lrCols = $pdo->query('SHOW COLUMNS FROM leave_registers')->fetchAll(PDO::FETCH_COLUMN);
-        foreach ([
-            'approval_status' => "ENUM('Approved','Pending','Rejected') NOT NULL DEFAULT 'Approved'",
-            'reason' => 'TEXT NULL',
-            'applied_by_teacher' => 'TINYINT(1) NOT NULL DEFAULT 0',
-            'reviewed_by' => 'VARCHAR(100) NULL',
-            'reviewed_at' => 'DATETIME NULL',
-        ] as $col => $def) {
-            if (!in_array($col, $lrCols, true)) {
-                try {
-                    $pdo->exec("ALTER TABLE leave_registers ADD COLUMN `$col` $def");
-                } catch (Throwable $e) {
-                }
-            }
-        }
+        require_once __DIR__ . '/../../../config/leave_application_helpers.php';
+        la_ensure_schema($pdo);
+        la_ensure_default_leave_types($pdo);
 
         if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $body = api_read_json_body();
@@ -1092,8 +1457,22 @@ class TeacherController
             $fromDate = trim((string) ($body['from_date'] ?? ''));
             $toDate = trim((string) ($body['to_date'] ?? ''));
             $reason = mb_substr(trim((string) ($body['reason'] ?? '')), 0, 1000);
+            $applicationDate = trim((string) ($body['application_date'] ?? date('Y-m-d')));
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $applicationDate)) {
+                $applicationDate = date('Y-m-d');
+            }
+            $recipientDesig = mb_substr(trim((string) ($body['recipient_designation'] ?? 'অধ্যক্ষ')), 0, 100);
+            $desigSnapshot = mb_substr(trim((string) ($body['designation_snapshot'] ?? '')), 0, 120);
+            $departmentOffice = mb_substr(trim((string) ($body['department_office'] ?? '')), 0, 180);
+            $leaveAddressPhone = mb_substr(trim((string) ($body['leave_address_phone'] ?? '')), 0, 255);
+            $relieverInfo = mb_substr(trim((string) ($body['reliever_info'] ?? '')), 0, 255);
+            $leaveCategoryBox = mb_substr(trim((string) ($body['leave_category_box'] ?? '')), 0, 60);
+            $payCategoryBox = mb_substr(trim((string) ($body['pay_category_box'] ?? 'বৈতনিক')), 0, 40);
+            $leaveTimeText = mb_substr(trim((string) ($body['leave_time_text'] ?? '')), 0, 120);
+            $leaveDueText = mb_substr(trim((string) ($body['leave_due_text'] ?? '')), 0, 120);
+            $rejoiningDateText = mb_substr(trim((string) ($body['rejoining_date_text'] ?? '')), 0, 100);
 
-            $ltSt = $pdo->prepare("SELECT id, employee_type_id FROM leave_types WHERE id = ? AND status = 'Active' LIMIT 1");
+            $ltSt = $pdo->prepare("SELECT id, title, employee_type_id FROM leave_types WHERE id = ? AND status = 'Active' LIMIT 1");
             $ltSt->execute([$leaveTypeId]);
             $ltRow = $ltSt->fetch(PDO::FETCH_ASSOC);
             if (!$ltRow || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $fromDate) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $toDate)) {
@@ -1105,36 +1484,72 @@ class TeacherController
             if ($reason === '') {
                 api_err('ছুটির কারণ লিখুন।', 422, 'REASON_REQUIRED');
             }
+            if ($leaveCategoryBox === '') {
+                $leaveCategoryBox = la_infer_category_box((string) ($ltRow['title'] ?? ''));
+            }
             $totalDays = (int) ((strtotime($toDate) - strtotime($fromDate)) / 86400) + 1;
             $effTypeId = $empTypeId > 0 ? $empTypeId : (!empty($ltRow['employee_type_id']) ? (int) $ltRow['employee_type_id'] : null);
             $pdo->prepare(
-                "INSERT INTO leave_registers (branch_id, employee_type_id, employee_id, leave_type_id, from_date, to_date, total_days, status, approval_status, reason, applied_by_teacher)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 'Active', 'Pending', ?, 1)"
+                "INSERT INTO leave_registers (
+                    branch_id, employee_type_id, employee_id, leave_type_id,
+                    from_date, to_date, total_days, status, approval_status, reason, applied_by_teacher,
+                    application_date, recipient_designation, applicant_name_snapshot, designation_snapshot, department_office,
+                    leave_address_phone, reliever_info, leave_category_box, pay_category_box, leave_time_text, leave_due_text, rejoining_date_text
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Active', 'Pending', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             )->execute([
                 !empty($t['branch_id']) ? (int) $t['branch_id'] : null,
-                $effTypeId,
-                $tid,
-                $leaveTypeId,
-                $fromDate,
-                $toDate,
-                $totalDays,
-                $reason,
+                $effTypeId, $tid, $leaveTypeId, $fromDate, $toDate, $totalDays, $reason,
+                $applicationDate, $recipientDesig, mb_substr((string) ($t['name'] ?? ''), 0, 180),
+                $desigSnapshot, $departmentOffice, $leaveAddressPhone, $relieverInfo,
+                $leaveCategoryBox, $payCategoryBox, $leaveTimeText, $leaveDueText, $rejoiningDateText,
             ]);
             api_ok(['id' => (int) $pdo->lastInsertId()], 'ছুটির আবেদন জমা হয়েছে (Approval Pending)', 201);
         }
 
         $types = [];
+        $balances = [];
+        $colleagues = [];
         $applications = [];
         try {
+            $usedMap = [];
+            $uSt = $pdo->prepare("SELECT leave_type_id, SUM(total_days) AS used_days FROM leave_registers WHERE employee_id = ? AND approval_status = 'Approved' AND YEAR(from_date) = YEAR(CURDATE()) GROUP BY leave_type_id");
+            $uSt->execute([$tid]);
+            foreach ($uSt->fetchAll(PDO::FETCH_ASSOC) as $ur) {
+                $usedMap[(int) $ur['leave_type_id']] = (int) $ur['used_days'];
+            }
+
             $ltSt = $pdo->prepare("SELECT id, title, short_title, leave_days FROM leave_types WHERE status = 'Active' AND (employee_type_id IS NULL OR employee_type_id = 0 OR employee_type_id = ?) ORDER BY title ASC");
             $ltSt->execute([$empTypeId]);
             foreach ($ltSt->fetchAll(PDO::FETCH_ASSOC) as $lt) {
+                $ltId = (int) $lt['id'];
+                $quota = (int) $lt['leave_days'];
+                $used = $usedMap[$ltId] ?? 0;
                 $types[] = [
-                    'id' => (int) $lt['id'],
+                    'id' => $ltId,
                     'title' => (string) $lt['title'],
                     'short_title' => (string) $lt['short_title'],
-                    'leave_days' => (int) $lt['leave_days'],
+                    'leave_days' => $quota,
                 ];
+                $balances[] = [
+                    'leave_type_id' => $ltId,
+                    'title' => (string) $lt['title'],
+                    'short_title' => (string) $lt['short_title'],
+                    'quota' => $quota,
+                    'used' => $used,
+                    'remaining' => max(0, $quota - $used),
+                ];
+            }
+
+            $cW = ["type = 'Teachers'", "status = 'Active'", 'id <> ?'];
+            $cP = [$tid];
+            if (!empty($t['branch_id'])) {
+                $cW[] = '(branch_id IS NULL OR branch_id = ?)';
+                $cP[] = (int) $t['branch_id'];
+            }
+            $cSt = $pdo->prepare('SELECT id, name, mobile FROM employees WHERE ' . implode(' AND ', $cW) . ' ORDER BY name ASC LIMIT 100');
+            $cSt->execute($cP);
+            foreach ($cSt->fetchAll(PDO::FETCH_ASSOC) as $cr) {
+                $colleagues[] = ['id' => (int) $cr['id'], 'name' => (string) $cr['name'], 'mobile' => (string) ($cr['mobile'] ?? '')];
             }
 
             $lrSt = $pdo->prepare(
@@ -1146,20 +1561,32 @@ class TeacherController
             );
             $lrSt->execute([$tid]);
             foreach ($lrSt->fetchAll(PDO::FETCH_ASSOC) as $lr) {
+                $pt = api_issue_signed_ticket([
+                    'portal' => 'teacher',
+                    'uid' => $tid,
+                    'target' => 'leave_print',
+                    'params' => ['id' => (int) $lr['id']],
+                ], 600);
                 $applications[] = [
                     'id' => (int) $lr['id'],
                     'leave_type_title' => (string) ($lr['leave_type_title'] ?? 'Leave'),
+                    'leave_category_box' => (string) ($lr['leave_category_box'] ?? ''),
+                    'pay_category_box' => (string) ($lr['pay_category_box'] ?? ''),
+                    'sanction_pay_type' => api_str_or_null($lr['sanction_pay_type'] ?? null),
                     'from_date' => (string) $lr['from_date'],
                     'to_date' => (string) $lr['to_date'],
                     'total_days' => (int) $lr['total_days'],
                     'approval_status' => (string) ($lr['approval_status'] ?? 'Pending'),
                     'reason' => (string) ($lr['reason'] ?? ''),
+                    'admin_review_note' => api_str_or_null($lr['admin_review_note'] ?? null),
+                    'reviewed_by' => api_str_or_null($lr['reviewed_by'] ?? null),
+                    'print_url' => api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($pt),
                 ];
             }
         } catch (Throwable $e) {
         }
 
-        api_ok(['leave_types' => $types, 'applications' => $applications]);
+        api_ok(['leave_types' => $types, 'balances' => $balances, 'colleagues' => $colleagues, 'applications' => $applications]);
     }
 
     public static function questions(PDO $pdo): never
@@ -1173,9 +1600,26 @@ class TeacherController
 
         if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $body = api_read_json_body();
+            $action = trim((string) ($_POST['action'] ?? $body['action'] ?? 'create'));
+
+            if ($action === 'delete') {
+                $qId = (int) ($body['id'] ?? $_POST['id'] ?? 0);
+                $del = $pdo->prepare("DELETE FROM teacher_question_papers WHERE id = ? AND teacher_id = ? AND status IN ('Pending','Rejected')");
+                $del->execute([$qId, $tid]);
+                if ($del->rowCount() === 0) {
+                    api_err('শুধুমাত্র Pending বা Rejected প্রশ্নপত্র মুছে ফেলা যাবে।', 404, 'CANNOT_DELETE');
+                }
+                api_ok([], 'প্রশ্নপত্র মুছে ফেলা হয়েছে');
+            }
+
+            $qEditId = (int) ($_POST['id'] ?? $body['id'] ?? 0);
             $classId = (int) ($_POST['class_id'] ?? $body['class_id'] ?? 0);
             $subjectId = (int) ($_POST['subject_id'] ?? $body['subject_id'] ?? 0);
             $examName = mb_substr(trim((string) ($_POST['exam_name'] ?? $body['exam_name'] ?? '')), 0, 150);
+            $examDateRaw = trim((string) ($_POST['exam_date'] ?? $body['exam_date'] ?? ''));
+            $examDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $examDateRaw) ? $examDateRaw : null;
+            $fullMarks = (float) ($_POST['full_marks'] ?? $body['full_marks'] ?? 100);
+            $duration = (int) ($_POST['duration_minutes'] ?? $body['duration_minutes'] ?? 0) ?: null;
             $title = mb_substr(trim((string) ($_POST['title'] ?? $body['title'] ?? '')), 0, 200);
             $qText = mb_substr(trim((string) ($_POST['question_text'] ?? $body['question_text'] ?? '')), 0, 60000);
 
@@ -1191,37 +1635,85 @@ class TeacherController
             $fileName = null;
             $fileExt = null;
             $file = $_FILES['question_file'] ?? null;
-            if ($file && ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
-                $ext = strtolower(pathinfo((string) $file['name'], PATHINFO_EXTENSION));
-                if (in_array($ext, ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png'], true) && ($file['size'] ?? 0) <= 10 * 1024 * 1024) {
-                    $dir = tenant_upload_abs(__DIR__ . '/../../..', 'teacher_questions');
-                    if (!is_dir($dir)) {
-                        @mkdir($dir, 0755, true);
+            if ($file && ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                $upRes = tq_handle_upload($file, __DIR__ . '/../../..');
+                if (empty($upRes['ok'])) {
+                    api_err((string) ($upRes['error'] ?? 'ফাইল আপলোড ব্যর্থ হয়েছে।'), 422, 'UPLOAD_ERROR');
+                }
+                $filePath = $upRes['file_path'];
+                $fileName = $upRes['file_name'];
+                $fileExt = $upRes['file_ext'];
+            } else {
+                $allowedExts = array_keys(tq_allowed_types());
+                $upload = api_extract_upload(['question_file'], $body, 10 * 1024 * 1024, $allowedExts);
+                if ($upload) {
+                    $ext = (string) $upload['ext'];
+                    $bytes = (string) ($upload['bytes'] ?? '');
+                    if (function_exists('finfo_open')) {
+                        $fi = finfo_open(FILEINFO_MIME_TYPE);
+                        $mime = $fi ? (string) finfo_buffer($fi, $bytes) : '';
+                        if ($fi) {
+                            finfo_close($fi);
+                        }
+                        $mimeMap = [
+                            'pdf' => ['application/pdf'],
+                            'jpg' => ['image/jpeg'],
+                            'jpeg' => ['image/jpeg'],
+                            'png' => ['image/png'],
+                            'doc' => ['application/msword', 'application/octet-stream', 'application/CDFV2'],
+                            'docx' => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/zip', 'application/octet-stream'],
+                        ];
+                        if (!isset($mimeMap[$ext]) || !in_array($mime, $mimeMap[$ext], true)) {
+                            api_err('ফাইলের ধরন ও কনটেন্ট মিলছে না। শুধু PDF, Word (doc/docx) বা JPG/PNG দিন।', 422, 'INVALID_FILE_TYPE');
+                        }
                     }
-                    $fname = bin2hex(random_bytes(10)) . '.' . $ext;
-                    if (move_uploaded_file((string) $file['tmp_name'], $dir . $fname)) {
-                        $filePath = mb_substr(tenant_upload_rel('teacher_questions') . '/' . $fname, 0, 100);
-                        $fileName = mb_substr(basename((string) $file['name']), 0, 200);
-                        $fileExt = mb_substr($ext, 0, 10);
+                    $storageDir = tq_storage_dir(__DIR__ . '/../../..');
+                    $fname = 'q_' . bin2hex(random_bytes(16)) . '.' . $ext;
+                    if (file_put_contents($storageDir . $fname, $bytes, LOCK_EX) === false) {
+                        api_err('প্রশ্নপত্র ফাইল সেভ করা যায়নি।', 500, 'UPLOAD_WRITE_ERROR');
                     }
+                    $filePath = $fname;
+                    $fileName = mb_substr((string) ($upload['name'] ?? $fname), 0, 200);
+                    $fileExt = $ext;
                 }
             }
 
-            $pdo->prepare(
-                "INSERT INTO teacher_question_papers (branch_id, class_id, subject_id, teacher_id, exam_name, title, question_text, file_path, file_name, file_ext, status, submitted_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', NOW())"
-            )->execute([
-                !empty($t['branch_id']) ? (int) $t['branch_id'] : null,
-                $classId,
-                $subjectId,
-                $tid,
-                $examName,
-                $title,
-                $qText,
-                $filePath,
-                $fileName,
-                $fileExt,
-            ]);
+            if ($action === 'update' && $qEditId > 0) {
+                try {
+                    $pdo->prepare(
+                        "UPDATE teacher_question_papers
+                         SET class_id = ?, subject_id = ?, exam_name = ?, exam_date = ?, full_marks = ?, duration_minutes = ?, title = ?, question_text = ?,
+                             file_path = COALESCE(?, file_path), file_name = COALESCE(?, file_name), file_ext = COALESCE(?, file_ext), status = 'Pending'
+                         WHERE id = ? AND teacher_id = ? AND status IN ('Pending','Rejected')"
+                    )->execute([$classId, $subjectId, $examName, $examDate, $fullMarks, $duration, $title, $qText, $filePath, $fileName, $fileExt, $qEditId, $tid]);
+                } catch (Throwable $eU) {
+                    $pdo->prepare(
+                        "UPDATE teacher_question_papers SET class_id = ?, subject_id = ?, exam_name = ?, title = ?, question_text = ?, status = 'Pending'
+                         WHERE id = ? AND teacher_id = ? AND status IN ('Pending','Rejected')"
+                    )->execute([$classId, $subjectId, $examName, $title, $qText, $qEditId, $tid]);
+                }
+                api_ok(['id' => $qEditId], 'প্রশ্নপত্র আপডেট হয়েছে');
+            }
+
+            try {
+                $pdo->prepare(
+                    "INSERT INTO teacher_question_papers
+                     (branch_id, class_id, subject_id, teacher_id, exam_name, exam_date, full_marks, duration_minutes, title, question_text, file_path, file_name, file_ext, status, submitted_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', NOW())"
+                )->execute([
+                    !empty($t['branch_id']) ? (int) $t['branch_id'] : null,
+                    $classId, $subjectId, $tid, $examName, $examDate, $fullMarks, $duration,
+                    $title, $qText, $filePath, $fileName, $fileExt,
+                ]);
+            } catch (Throwable $eI) {
+                $pdo->prepare(
+                    "INSERT INTO teacher_question_papers (branch_id, class_id, subject_id, teacher_id, exam_name, title, question_text, file_path, file_name, file_ext, status, submitted_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', NOW())"
+                )->execute([
+                    !empty($t['branch_id']) ? (int) $t['branch_id'] : null,
+                    $classId, $subjectId, $tid, $examName, $title, $qText, $filePath, $fileName, $fileExt,
+                ]);
+            }
             api_ok(['id' => (int) $pdo->lastInsertId()], 'প্রশ্নপত্র আপলোড হয়েছে', 201);
         }
 
@@ -1236,10 +1728,29 @@ class TeacherController
         $st->execute([$tid]);
         $items = [];
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $fileUrl = null;
+            if (!empty($r['file_path'])) {
+                $ft = api_issue_signed_ticket([
+                    'portal' => 'teacher',
+                    'uid' => $tid,
+                    'target' => 'question_file',
+                    'params' => ['id' => (int) $r['id']],
+                ], 600);
+                $fileUrl = api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($ft);
+            }
             $items[] = [
                 'id' => (int) $r['id'],
+                'class_id' => (int) ($r['class_id'] ?? 0),
+                'subject_id' => (int) ($r['subject_id'] ?? 0),
                 'title' => (string) $r['title'],
                 'exam_name' => (string) ($r['exam_name'] ?? ''),
+                'exam_date' => api_str_or_null($r['exam_date'] ?? null),
+                'full_marks' => isset($r['full_marks']) ? (float) $r['full_marks'] : null,
+                'duration_minutes' => !empty($r['duration_minutes']) ? (int) $r['duration_minutes'] : null,
+                'question_text' => (string) ($r['question_text'] ?? ''),
+                'file_name' => api_str_or_null($r['file_name'] ?? null),
+                'file_url' => $fileUrl,
+                'admin_remarks' => api_str_or_null($r['admin_remarks'] ?? $r['remarks'] ?? null),
                 'class_name' => (string) ($r['class_name'] ?? ''),
                 'subject_name' => (string) ($r['subject_name'] ?? ''),
                 'status' => (string) ($r['status'] ?? 'Pending'),
@@ -1286,11 +1797,37 @@ class TeacherController
 
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $body = api_read_json_body();
+            $action = trim((string) ($body['action'] ?? 'create'));
+
+            if ($action === 'delete') {
+                $lcId = (int) ($body['id'] ?? 0);
+                $del = $pdo->prepare('DELETE FROM elearning_live_classes WHERE id = ? AND teacher_id = ?');
+                $del->execute([$lcId, $tid]);
+                if ($del->rowCount() === 0) {
+                    api_err('লাইভ ক্লাস পাওয়া যায়নি।', 404, 'NOT_FOUND');
+                }
+                api_ok([], 'লাইভ ক্লাস মুছে ফেলা হয়েছে');
+            }
+
+            if ($action === 'set_status') {
+                $lcId = (int) ($body['id'] ?? 0);
+                $stVal = trim((string) ($body['status'] ?? ''));
+                if (!in_array($stVal, ['Scheduled', 'Live', 'Ended', 'Cancelled'], true)) {
+                    api_err('অবৈধ স্ট্যাটাস।', 422, 'VALIDATION_ERROR');
+                }
+                $pdo->prepare('UPDATE elearning_live_classes SET status = ? WHERE id = ? AND teacher_id = ?')
+                    ->execute([$stVal, $lcId, $tid]);
+                api_ok(['id' => $lcId, 'status' => $stVal], 'লাইভ ক্লাস স্ট্যাটাস আপডেট হয়েছে');
+            }
+
+            $lcEditId = (int) ($body['id'] ?? 0);
             $classId = (int) ($body['class_id'] ?? 0);
             $sectionId = (int) ($body['section_id'] ?? 0) ?: null;
             $subjectId = (int) ($body['subject_id'] ?? 0);
             $title = mb_substr(trim((string) ($body['title'] ?? '')), 0, 200);
             $desc = trim((string) ($body['description'] ?? ''));
+            $meetingUrl = trim((string) ($body['meeting_url'] ?? ''));
+            $platform = trim((string) ($body['platform'] ?? '100ms'));
             $schedRaw = trim((string) ($body['scheduled_at'] ?? ''));
             $schedTs = $schedRaw !== '' ? strtotime($schedRaw) : false;
             $duration = max(10, min(240, (int) ($body['duration_minutes'] ?? 40)));
@@ -1302,13 +1839,43 @@ class TeacherController
             if (!isset($allowed[$classId][$subjectId])) {
                 api_err('এই Class/Subject আপনাকে অ্যাসাইন করা হয়নি।', 403, 'NOT_ASSIGNED');
             }
+            $cleanDesc = self::parseLiveClassMeta($desc)['clean_description'];
+            $desc = $meetingUrl !== ''
+                ? trim(($platform ? "[{$platform}] " : '') . $meetingUrl . ($cleanDesc !== '' ? "\n" . $cleanDesc : ''))
+                : $cleanDesc;
             $scheduledAt = date('Y-m-d H:i:s', $schedTs);
             $branchId = !empty($t['branch_id']) ? (int) $t['branch_id'] : null;
 
+            if ($action === 'update' && $lcEditId > 0) {
+                $pdo->prepare(
+                    'UPDATE elearning_live_classes SET class_id = ?, section_id = ?, subject_id = ?, title = ?, description = ?, scheduled_at = ?, duration_minutes = ? WHERE id = ? AND teacher_id = ?'
+                )->execute([$classId, $sectionId, $subjectId, $title, $desc !== '' ? $desc : null, $scheduledAt, $duration, $lcEditId, $tid]);
+                api_ok(['id' => $lcEditId], 'লাইভ ক্লাস আপডেট হয়েছে');
+            }
+
+            $roomId = null;
+            $roomErr = null;
+            if ($meetingUrl === '' && is_file(__DIR__ . '/../../../config/live_class_100ms.php')) {
+                try {
+                    require_once __DIR__ . '/../../../config/live_class_100ms.php';
+                    lc_ensure_settings_table($pdo);
+                    if (function_exists('lc_create_room')) {
+                        $res = lc_create_room($pdo, ['title' => $title]);
+                        if (!empty($res['room_id'])) {
+                            $roomId = (string) $res['room_id'];
+                        } elseif (!empty($res['error'])) {
+                            $roomErr = mb_substr((string) $res['error'], 0, 500);
+                        }
+                    }
+                } catch (Throwable $eRoom) {
+                    $roomErr = mb_substr($eRoom->getMessage(), 0, 500);
+                }
+            }
+
             $pdo->prepare(
-                "INSERT INTO elearning_live_classes (branch_id, class_id, section_id, subject_id, teacher_id, title, description, scheduled_at, duration_minutes, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Scheduled')"
-            )->execute([$branchId, $classId, $sectionId, $subjectId, $tid, $title, $desc !== '' ? $desc : null, $scheduledAt, $duration]);
+                "INSERT INTO elearning_live_classes (branch_id, class_id, section_id, subject_id, teacher_id, title, description, scheduled_at, duration_minutes, room_id, room_error, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Scheduled')"
+            )->execute([$branchId, $classId, $sectionId, $subjectId, $tid, $title, $desc !== '' ? $desc : null, $scheduledAt, $duration, $roomId, $roomErr]);
             $id = (int) $pdo->lastInsertId();
             $ticket = api_issue_signed_ticket([
                 'portal' => 'teacher',
@@ -1319,13 +1886,15 @@ class TeacherController
             api_ok([
                 'id' => $id,
                 'title' => $title,
+                'description' => $desc,
                 'class_id' => $classId,
                 'section_id' => $sectionId,
                 'subject_id' => $subjectId,
                 'scheduled_at' => $scheduledAt,
                 'duration_minutes' => $duration,
                 'status' => 'Scheduled',
-                'host_url' => api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($ticket),
+                'meeting_url' => $meetingUrl !== '' ? $meetingUrl : null,
+                'host_url' => $meetingUrl !== '' ? $meetingUrl : (api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($ticket)),
             ], 'লাইভ ক্লাস নির্ধারণ করা হয়েছে', 201);
         }
 
@@ -1337,8 +1906,8 @@ class TeacherController
                  LEFT JOIN academic_classes c ON c.id = lc.class_id
                  LEFT JOIN academic_sections s ON s.id = lc.section_id
                  LEFT JOIN academic_subjects sub ON sub.id = lc.subject_id
-                 WHERE lc.teacher_id = ? AND lc.status IN ('Scheduled','Live')
-                 ORDER BY FIELD(lc.status, 'Live', 'Scheduled'), lc.scheduled_at ASC LIMIT 50"
+                 WHERE lc.teacher_id = ?
+                 ORDER BY FIELD(lc.status, 'Live', 'Scheduled', 'Ended', 'Cancelled'), lc.scheduled_at DESC LIMIT 50"
             );
             $st->execute([$tid]);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
@@ -1348,16 +1917,24 @@ class TeacherController
                     'target' => 'live_class_host',
                     'params' => ['id' => (int) $r['id']],
                 ], 600);
+                $parsedMeta = self::parseLiveClassMeta((string) ($r['description'] ?? ''));
+                $customUrl = $parsedMeta['meeting_url'];
                 $items[] = [
                     'id' => (int) $r['id'],
+                    'class_id' => (int) ($r['class_id'] ?? 0),
+                    'section_id' => !empty($r['section_id']) ? (int) $r['section_id'] : null,
+                    'subject_id' => (int) ($r['subject_id'] ?? 0),
                     'title' => (string) $r['title'],
+                    'description' => $parsedMeta['clean_description'],
+                    'platform' => $parsedMeta['platform'],
                     'class_name' => (string) ($r['class_name'] ?? ''),
                     'section_name' => (string) ($r['section_name'] ?? 'All'),
                     'subject_name' => (string) ($r['subject_name'] ?? ''),
                     'scheduled_at' => (string) $r['scheduled_at'],
                     'duration_minutes' => (int) ($r['duration_minutes'] ?? 40),
                     'status' => (string) $r['status'],
-                    'host_url' => api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($ticket),
+                    'meeting_url' => $customUrl,
+                    'host_url' => $customUrl ?: (api_base_url() . '/api/v1/web_bridge.php?ticket=' . urlencode($ticket)),
                 ];
             }
         } catch (Throwable $e) {
@@ -1372,57 +1949,103 @@ class TeacherController
         $t = $auth['teacher'];
         $tid = (int) $t['id'];
 
+        require_once __DIR__ . '/../../../config/recorded_class_helpers.php';
         try {
-            $pdo->exec(
-                "CREATE TABLE IF NOT EXISTS elearning_recorded_classes (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    class_id INT NOT NULL,
-                    section_id INT NULL,
-                    subject_id INT NOT NULL,
-                    teacher_id INT NULL,
-                    title VARCHAR(200) NOT NULL,
-                    description TEXT NULL,
-                    video_type ENUM('youtube','vimeo') NOT NULL DEFAULT 'youtube',
-                    video_url VARCHAR(500) NOT NULL,
-                    status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-                    branch_id INT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                    KEY idx_class_section (class_id, section_id),
-                    KEY idx_subject (subject_id),
-                    KEY idx_teacher (teacher_id)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-            );
-            require_once __DIR__ . '/../../../config/branch_scope.php';
-            branch_ensure_column($pdo, 'elearning_recorded_classes');
+            rc_ensure_schema($pdo);
         } catch (Throwable $e) {
         }
 
         if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'POST') {
             $body = api_read_json_body();
+            $action = trim((string) ($_POST['action'] ?? $body['action'] ?? 'create'));
+
+            if ($action === 'upload_video_chunk') {
+                $res = rc_handle_video_chunk(__DIR__ . '/../../..', 'teacher:' . $tid, array_merge($body, $_POST), $_FILES['chunk'] ?? null);
+                if (empty($res['ok'])) {
+                    api_err((string) ($res['error'] ?? 'ভিডিও আপলোড ব্যর্থ হয়েছে।'), 422, 'VIDEO_UPLOAD_ERROR');
+                }
+                api_ok($res, !empty($res['done']) ? 'ভিডিও আপলোড সম্পন্ন হয়েছে' : 'চাঙ্ক গৃহীত');
+            }
+
+            if ($action === 'delete') {
+                $rcId = (int) ($body['id'] ?? 0);
+                $oldSt = $pdo->prepare('SELECT video_type, video_url FROM elearning_recorded_classes WHERE id = ? AND teacher_id = ? LIMIT 1');
+                $oldSt->execute([$rcId, $tid]);
+                $old = $oldSt->fetch(PDO::FETCH_ASSOC);
+                $del = $pdo->prepare('DELETE FROM elearning_recorded_classes WHERE id = ? AND teacher_id = ?');
+                $del->execute([$rcId, $tid]);
+                if ($del->rowCount() === 0) {
+                    api_err('রেকর্ডেড ক্লাস পাওয়া যায়নি।', 404, 'NOT_FOUND');
+                }
+                if ($old && ($old['video_type'] ?? '') === 'upload') {
+                    rc_delete_local_video_if_unreferenced($pdo, __DIR__ . '/../../..', (string) ($old['video_url'] ?? ''));
+                }
+                api_ok([], 'রেকর্ডেড ক্লাস মুছে ফেলা হয়েছে');
+            }
+
+            if ($action === 'toggle_status') {
+                $rcId = (int) ($body['id'] ?? 0);
+                $pdo->prepare("UPDATE elearning_recorded_classes SET status = IF(status = 'Active', 'Inactive', 'Active') WHERE id = ? AND teacher_id = ?")
+                    ->execute([$rcId, $tid]);
+                api_ok(['id' => $rcId], 'স্ট্যাটাস পরিবর্তন হয়েছে');
+            }
+
+            $rcEditId = (int) ($body['id'] ?? 0);
             $classId = (int) ($body['class_id'] ?? 0);
             $sectionId = (int) ($body['section_id'] ?? 0) ?: null;
             $subjectId = (int) ($body['subject_id'] ?? 0);
             $title = mb_substr(trim((string) ($body['title'] ?? '')), 0, 200);
             $desc = trim((string) ($body['description'] ?? ''));
-            $videoUrl = trim((string) ($body['video_url'] ?? ''));
+            $vp = trim((string) ($body['video_path'] ?? ''));
+            $videoUrl = $vp !== '' ? $vp : trim((string) ($body['video_url'] ?? ''));
             $videoType = strtolower(trim((string) ($body['video_type'] ?? 'youtube')));
-            if (!in_array($videoType, ['youtube', 'vimeo'], true)) {
+            if (!in_array($videoType, ['youtube', 'vimeo', 'upload'], true)) {
                 $videoType = str_contains(strtolower($videoUrl), 'vimeo.com') ? 'vimeo' : 'youtube';
             }
 
             $allowed = self::teacherAllowedMap($pdo, $tid);
-            if ($classId <= 0 || $subjectId <= 0 || $title === '' || $videoUrl === '') {
-                api_err('Class, Subject, শিরোনাম ও ভিডিও লিংক আবশ্যক।', 422, 'VALIDATION_ERROR');
+            if ($classId <= 0 || $subjectId <= 0 || $title === '') {
+                api_err('Class, Subject ও শিরোনাম আবশ্যক।', 422, 'VALIDATION_ERROR');
             }
             if (!isset($allowed[$classId][$subjectId])) {
                 api_err('এই Class/Subject আপনাকে অ্যাসাইন করা হয়নি।', 403, 'NOT_ASSIGNED');
             }
-            $parsed = parse_url($videoUrl);
-            $scheme = strtolower((string) ($parsed['scheme'] ?? ''));
-            if (!in_array($scheme, ['https', 'http'], true)) {
-                api_err('সঠিক YouTube বা Vimeo লিংক দিন।', 422, 'INVALID_VIDEO_URL');
+
+            $old = null;
+            if ($action === 'update' && $rcEditId > 0) {
+                $oldSt = $pdo->prepare('SELECT video_type, video_url FROM elearning_recorded_classes WHERE id = ? AND teacher_id = ? LIMIT 1');
+                $oldSt->execute([$rcEditId, $tid]);
+                $old = $oldSt->fetch(PDO::FETCH_ASSOC) ?: null;
             }
+
+            if ($videoType === 'upload') {
+                $cleanRel = ltrim(str_replace('\\', '/', $videoUrl), '/');
+                if ($cleanRel === '' && $old && ($old['video_type'] ?? '') === 'upload') {
+                    $cleanRel = (string) ($old['video_url'] ?? '');
+                }
+                if (rc_resolve_local_abs(__DIR__ . '/../../..', $cleanRel) === null) {
+                    api_err('আপলোডকৃত ভিডিও ফাইল পাওয়া যায়নি। অনুগ্রহ করে আবার আপলোড করুন।', 422, 'INVALID_VIDEO_UPLOAD');
+                }
+                if (rc_video_claimed_by_other($pdo, $cleanRel, $rcEditId)) {
+                    api_err('এই ভিডিও ফাইলটি ইতিমধ্যে অন্য ক্লাসে যুক্ত আছে।', 403, 'VIDEO_ALREADY_CLAIMED');
+                }
+                $videoUrl = $cleanRel;
+            } else {
+                if ($videoUrl === '' || rc_embed_url($videoUrl, $videoType) === '') {
+                    api_err('সঠিক YouTube বা Vimeo লিংক দিন।', 422, 'INVALID_VIDEO_URL');
+                }
+            }
+
+            if ($action === 'update' && $rcEditId > 0) {
+                $pdo->prepare(
+                    'UPDATE elearning_recorded_classes SET class_id = ?, section_id = ?, subject_id = ?, title = ?, description = ?, video_type = ?, video_url = ? WHERE id = ? AND teacher_id = ?'
+                )->execute([$classId, $sectionId, $subjectId, $title, $desc !== '' ? $desc : null, $videoType, mb_substr($videoUrl, 0, 500), $rcEditId, $tid]);
+                if ($old && ($old['video_type'] ?? '') === 'upload' && (string) ($old['video_url'] ?? '') !== $videoUrl) {
+                    rc_delete_local_video_if_unreferenced($pdo, __DIR__ . '/../../..', (string) $old['video_url']);
+                }
+                api_ok(['id' => $rcEditId], 'রেকর্ডেড ক্লাস আপডেট হয়েছে');
+            }
+
             $branchId = !empty($t['branch_id']) ? (int) $t['branch_id'] : null;
 
             $pdo->prepare(
@@ -1433,7 +2056,8 @@ class TeacherController
                 'id' => (int) $pdo->lastInsertId(),
                 'title' => $title,
                 'video_type' => $videoType,
-                'video_url' => $videoUrl,
+                'video_url' => $videoType === 'upload' ? (api_abs_url($videoUrl) ?? '') : $videoUrl,
+                'video_path' => $videoUrl,
                 'status' => 'Active',
             ], 'রেকর্ডেড ক্লাস যুক্ত হয়েছে', 201);
         }
@@ -1441,22 +2065,32 @@ class TeacherController
         $items = [];
         try {
             $st = $pdo->prepare(
-                "SELECT r.*, c.class_name, sub.subject_name
+                "SELECT r.*, c.class_name, s.section_name, sub.subject_name
                  FROM elearning_recorded_classes r
                  LEFT JOIN academic_classes c ON c.id = r.class_id
+                 LEFT JOIN academic_sections s ON s.id = r.section_id
                  LEFT JOIN academic_subjects sub ON sub.id = r.subject_id
                  WHERE r.teacher_id = ?
                  ORDER BY r.created_at DESC LIMIT 50"
             );
             $st->execute([$tid]);
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                $vType = (string) ($r['video_type'] ?? 'youtube');
+                $rawUrl = (string) ($r['video_url'] ?? '');
                 $items[] = [
                     'id' => (int) $r['id'],
+                    'class_id' => (int) ($r['class_id'] ?? 0),
+                    'section_id' => !empty($r['section_id']) ? (int) $r['section_id'] : null,
+                    'subject_id' => (int) ($r['subject_id'] ?? 0),
                     'title' => (string) $r['title'],
+                    'description' => (string) ($r['description'] ?? ''),
                     'class_name' => (string) ($r['class_name'] ?? ''),
+                    'section_name' => (string) ($r['section_name'] ?? 'All'),
                     'subject_name' => (string) ($r['subject_name'] ?? ''),
-                    'video_type' => (string) ($r['video_type'] ?? 'youtube'),
-                    'video_url' => (string) ($r['video_url'] ?? ''),
+                    'video_type' => $vType,
+                    'video_url' => $vType === 'upload' ? (api_abs_url($rawUrl) ?? '') : $rawUrl,
+                    'video_path' => $rawUrl,
+                    'status' => (string) ($r['status'] ?? 'Active'),
                     'created_at' => (string) ($r['created_at'] ?? ''),
                 ];
             }
@@ -1467,6 +2101,7 @@ class TeacherController
 
     public static function blankSheet(PDO $pdo): never
     {
+        self::requireEnabled('result_marks_entry_subject');
         $auth = api_require_auth($pdo, 'teacher');
         $t = $auth['teacher'];
         $tid = (int) $t['id'];
@@ -1536,7 +2171,7 @@ class TeacherController
                 $fullMark = (float) ($sbRow['full_marks'] ?? 100);
             }
             if ($termId > 0 && $partId > 0) {
-                $fm = $pdo->prepare("SELECT full_mark_exam, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND part_id = ? AND subject_id = ? AND status = 'Active' ORDER BY id DESC LIMIT 1");
+                $fm = $pdo->prepare("SELECT full_mark_exam, pass_mark_exam FROM exam_assign_subjects WHERE class_id = ? AND term_id = ? AND part_id = ? AND subject_id = ? AND status = 'Active' AND full_mark_exam > 0 ORDER BY id DESC LIMIT 1");
                 $fm->execute([$classId, $termId, $partId, $subjectId]);
                 $fmRow = $fm->fetch(PDO::FETCH_ASSOC);
                 if ($fmRow) {
@@ -1578,6 +2213,15 @@ class TeacherController
         }
 
         api_ok([
+            'institute_name' => $instName,
+            'class_name' => $className,
+            'shift_name' => $shiftName,
+            'section_name' => $sectionName,
+            'term_name' => $termName,
+            'part_name' => $partName,
+            'subject_name' => $subjectName,
+            'full_mark' => $fullMark,
+            'pass_mark' => $passMark,
             'header' => [
                 'institute_name' => $instName,
                 'class_id' => $classId,
@@ -1598,6 +2242,7 @@ class TeacherController
 
     public static function examDutyPlan(PDO $pdo): never
     {
+        self::requireEnabled('teacher_exam_duty_plan');
         $auth = api_require_auth($pdo, 'teacher');
         $teacherId = (int) $auth['teacher']['id'];
         require_once __DIR__ . '/../../../config/exam_duty_helper.php';
@@ -1607,7 +2252,7 @@ class TeacherController
         $sessionId = $sessionRow ? (int) $sessionRow['id'] : 0;
         $sessionName = (string) ($sessionRow['session_name'] ?? '—');
 
-        $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY rank ASC, id ASC");
+        $tSt = $pdo->prepare("SELECT id, term_name FROM exam_terms WHERE session_id = ? AND status = 'Active' ORDER BY `rank` ASC, id ASC");
         $tSt->execute([$sessionId]);
         $terms = array_map(fn($r) => ['id' => (int) $r['id'], 'name' => (string) $r['term_name']], $tSt->fetchAll(PDO::FETCH_ASSOC));
         $fTerm = (int) ($_GET['term_id'] ?? 0);
@@ -1676,6 +2321,7 @@ class TeacherController
 
     public static function formativeReport(PDO $pdo): never
     {
+        self::requireEnabled('result_formative_report');
         $auth = api_require_auth($pdo, 'teacher');
         $t = $auth['teacher'];
         $tid = (int) $t['id'];
@@ -1695,29 +2341,47 @@ class TeacherController
 
         $items = [];
         $fullMark = 10.0;
+        $mode = 'Direct';
         try {
+            require_once __DIR__ . '/../../../config/formative_helpers.php';
             $sessionId = (int) ($pdo->query('SELECT id FROM academic_sessions WHERE is_current_session = 1 LIMIT 1')->fetchColumn() ?: 0);
-            $fm = $pdo->prepare('SELECT full_mark FROM formative_settings WHERE session_id = ? AND class_id = ? AND (subject_id = ? OR subject_id = 0) AND (term_id = ? OR term_id = 0) ORDER BY (subject_id > 0) DESC, (term_id > 0) DESC LIMIT 1');
-            $fm->execute([$sessionId, $classId, $subjectId, $termId]);
-            $v = $fm->fetchColumn();
-            if ($v !== false && (float) $v > 0) {
-                $fullMark = (float) $v;
+            [$setting, $components, $tests] = fe_resolve($pdo, $sessionId, $classId, $subjectId, $termId);
+            if ($setting) {
+                $fullMark = (float) ($setting['full_mark'] ?? 10.0);
+                $mode = (string) ($setting['mode'] ?? 'Direct');
             }
 
-            $sSt = $pdo->prepare("SELECT id, student_id, roll_no, name_en FROM students WHERE class_id = ? AND shift_id = ? AND section_id = ? AND status = 'Active' AND COALESCE(is_current, 1) = 1 ORDER BY CAST(roll_no AS UNSIGNED) ASC, id ASC");
-            $sSt->execute([$classId, $shiftId, $sectionId]);
+            $sw = ['class_id = ?', 'shift_id = ?', 'section_id = ?', "status = 'Active'", 'COALESCE(is_current, 1) = 1'];
+            $sp = [$classId, $shiftId, $sectionId];
+            if (!empty($t['branch_id'])) {
+                $sw[] = '(branch_id IS NULL OR branch_id = ?)';
+                $sp[] = (int) $t['branch_id'];
+            }
+            $sSt = $pdo->prepare('SELECT id, student_id, roll_no, name_en FROM students WHERE ' . implode(' AND ', $sw) . ' ORDER BY CAST(roll_no AS UNSIGNED) ASC, id ASC');
+            $sSt->execute($sp);
             $students = $sSt->fetchAll(PDO::FETCH_ASSOC);
 
-            $scores = [];
-            $scSt = $pdo->prepare("SELECT student_id, score FROM formative_scores WHERE term_id = ? AND subject_id = ? AND kind = 'direct' AND ref_id = 0");
+            $allScores = [];
+            $scSt = $pdo->prepare('SELECT student_id, kind, ref_id, score FROM formative_scores WHERE term_id = ? AND subject_id = ?');
             $scSt->execute([$termId, $subjectId]);
             foreach ($scSt->fetchAll(PDO::FETCH_ASSOC) as $sr) {
-                $scores[(int) $sr['student_id']] = (float) $sr['score'];
+                $sid = (int) $sr['student_id'];
+                $k = (string) $sr['kind'];
+                $ref = (int) $sr['ref_id'];
+                $v = (float) $sr['score'];
+                if ($k === 'comp') {
+                    $allScores[$sid]['c'][$ref] = $v;
+                } elseif ($k === 'test') {
+                    $allScores[$sid]['t'][$ref] = $v;
+                } else {
+                    $allScores[$sid]['d'] = $v;
+                }
             }
 
             foreach ($students as $s) {
                 $sid = (int) $s['id'];
-                $sc = $scores[$sid] ?? null;
+                $in = $allScores[$sid] ?? ['c' => [], 't' => [], 'd' => null];
+                $sc = $setting ? fe_compute($setting, $components, $tests, $in) : ($in['d'] ?? null);
                 $items[] = [
                     'id' => $sid,
                     'student_id' => (string) $s['student_id'],
@@ -1730,6 +2394,6 @@ class TeacherController
         } catch (Throwable $e) {
         }
 
-        api_ok(['full_mark' => $fullMark, 'items' => $items]);
+        api_ok(['mode' => $mode, 'full_mark' => $fullMark, 'items' => $items]);
     }
 }

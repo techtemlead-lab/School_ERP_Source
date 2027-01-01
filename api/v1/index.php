@@ -8,6 +8,38 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../config/runtime.php';
 erp_session_start();
 require_once __DIR__ . '/_response.php';
+require_once __DIR__ . '/../../config/app_release.php';
+
+api_send_cors_headers();
+$method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+if ($method === 'OPTIONS') {
+    http_response_code(204);
+    exit();
+}
+
+$uriPath = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?: '');
+$route = '';
+if (preg_match('#/api/v1/(.*)$#i', $uriPath, $m)) {
+    $route = trim($m[1], '/');
+}
+if ($route === '') {
+    $route = trim((string) ($_GET['_route'] ?? ''), '/');
+}
+
+// Public release manifest — works on both primary domain (www.schoolmng.com) and every tenant domain with zero DB overhead
+if ($method === 'GET' && strcasecmp($route, 'app-version') === 0) {
+    api_ok(erp_app_release_info());
+}
+
+// Never fall through to tenant DB or routes on the primary platform domain
+if (erp_host() === erp_primary_host()) {
+    api_err(
+        'এটি মূল ERP ডোমেইন। অনুগ্রহ করে আপনার স্কুলের নিজস্ব ওয়েবসাইট ঠিকানা (URL) দিন।',
+        404,
+        'PRIMARY_HOST_NOT_TENANT'
+    );
+}
+
 require_once __DIR__ . '/_tenant_db.php';
 require_once __DIR__ . '/_schema.php';
 require_once __DIR__ . '/_jwt.php';
@@ -34,16 +66,12 @@ set_exception_handler(static function (Throwable $e): never {
 $pdo = api_resolve_tenant_pdo();
 api_ensure_tables($pdo);
 
-$method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
-$route = trim((string) ($_GET['_route'] ?? ''), '/');
-if ($route === '') {
-    $uriPath = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?: '');
-    if (preg_match('#/api/v1/(.*)$#', $uriPath, $m)) {
-        $route = trim($m[1], '/');
-    }
-}
-
 $key = $method . ' ' . $route;
+
+// Enforce mandatory minimum app version on all API routes except public discovery
+if ($key !== 'GET school-info') {
+    erp_enforce_app_version_headers();
+}
 
 switch ($key) {
     // Public school discovery
@@ -106,6 +134,12 @@ switch ($key) {
         StudentController::dues($pdo);
     case 'POST student/fees/pay-init':
         StudentController::payInit($pdo);
+    case 'POST student/fees/manual-claim':
+        StudentController::manualFeeClaim($pdo);
+    case 'POST student/exam-fee/pay-init':
+        StudentController::examFeePayInit($pdo);
+    case 'POST student/exam-fee/manual-claim':
+        StudentController::examFeeManualClaim($pdo);
     case 'GET student/documents/url':
         StudentController::documentUrl($pdo);
     case 'GET student/transport':
@@ -131,6 +165,8 @@ switch ($key) {
     case 'GET teacher/profile':
     case 'POST teacher/profile':
         TeacherController::profile($pdo);
+    case 'POST teacher/profile/photo':
+        TeacherController::profilePhoto($pdo);
     case 'GET teacher/routine':
         TeacherController::routine($pdo);
     case 'GET teacher/exam-routine':
@@ -190,11 +226,13 @@ switch ($key) {
     case 'POST admin/notices':
         AdminController::notices($pdo);
     case 'GET admin/exams':
+    case 'POST admin/exams':
         AdminController::exams($pdo);
     case 'GET admin/users':
     case 'POST admin/users':
         AdminController::users($pdo);
     case 'GET admin/settings':
+    case 'POST admin/settings':
         AdminController::settings($pdo);
     case 'GET admin/web-ticket':
         AdminController::webTicket($pdo);
@@ -230,7 +268,17 @@ switch ($key) {
     case 'POST admin/academic':
         AdminAcademicOpsController::academic($pdo);
     case 'GET admin/routine':
+    case 'POST admin/routine':
         AdminAcademicOpsController::routine($pdo);
+    case 'GET admin/marks-entry':
+    case 'POST admin/marks-entry':
+        AdminAcademicOpsController::marksEntry($pdo);
+    case 'GET admin/elearning':
+    case 'POST admin/elearning':
+        AdminAcademicOpsController::elearning($pdo);
+    case 'GET admin/questions':
+    case 'POST admin/questions':
+        AdminAcademicOpsController::questions($pdo);
 
     // Admin Full Parity — Finance, Payroll, Accounts & Scholarships
     case 'POST admin/finance/collect':
@@ -275,7 +323,11 @@ switch ($key) {
     case 'POST admin/sms':
         AdminCmsSecurityController::sms($pdo);
     case 'GET admin/print-studio':
+    case 'POST admin/print-studio':
         AdminCmsSecurityController::printStudio($pdo);
+    case 'GET admin/transfer-certificates':
+    case 'POST admin/transfer-certificates':
+        AdminCmsSecurityController::transferCertificates($pdo);
     case 'GET admin/website':
     case 'POST admin/website':
         AdminCmsSecurityController::website($pdo);
@@ -292,6 +344,8 @@ switch ($key) {
         CommunicationController::directory($pdo);
     case 'GET comm/threads':
         CommunicationController::listThreads($pdo);
+    case 'GET comm/unread-count':
+        CommunicationController::unreadCount($pdo);
     case 'POST comm/threads':
         CommunicationController::createThread($pdo);
     case 'GET comm/messages':

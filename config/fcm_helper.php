@@ -82,7 +82,10 @@ if (!function_exists('erp_fcm_notify_users')) {
         string $body,
         array $data = []
     ): void {
-        $userIds = array_values(array_unique(array_filter(array_map('intval', $userIds), fn(int $v): bool => $v > 0)));
+        $userIds = array_values(array_unique(array_filter(
+            array_map('intval', $userIds),
+            fn(int $v): bool => $portal === 'admin' ? $v >= 0 : $v > 0
+        )));
         if (!$userIds) {
             return;
         }

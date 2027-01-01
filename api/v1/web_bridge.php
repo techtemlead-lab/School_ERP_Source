@@ -60,6 +60,7 @@ if ($portal === 'student') {
         case 'seat_plan':
             $qs = ['page' => 'seat_plan'];
             if (!empty($params['term_id'])) { $qs['term_id'] = (int) $params['term_id']; }
+            if (!empty($params['part_id'])) { $qs['part_id'] = (int) $params['part_id']; }
             header('Location: ../../student/index.php?' . http_build_query($qs));
             exit();
         case 'money_receipt':
@@ -67,7 +68,18 @@ if ($portal === 'student') {
             if ($receiptNo === '') {
                 erp_stop(400, 'Receipt number required.');
             }
-            header('Location: ../../money_receipt.php?' . http_build_query(['receipt_no' => $receiptNo]));
+            $tok = '';
+            try {
+                $tkSt = $pdo->prepare("SELECT receipt_token FROM finance_fee_collections WHERE receipt_no = ? AND receipt_token IS NOT NULL AND receipt_token <> '' LIMIT 1");
+                $tkSt->execute([$receiptNo]);
+                $tok = (string) ($tkSt->fetchColumn() ?: '');
+            } catch (Throwable $e) {
+            }
+            if ($tok !== '') {
+                header('Location: ../../money_receipt.php?' . http_build_query(['token' => $tok]));
+            } else {
+                header('Location: ../../money_receipt.php?' . http_build_query(['receipt_no' => $receiptNo]));
+            }
             exit();
         case 'fee_pay':
             $month = (int) ($params['month'] ?? 0);
@@ -76,6 +88,29 @@ if ($portal === 'student') {
             }
             $_SESSION['erp_mobile_return'] = 1;
             header('Location: ../../student/fee_payment_init.php?month=' . $month);
+            exit();
+        case 'exam_fee_pay':
+            $termId = (int) ($params['term_id'] ?? 0);
+            $ret = in_array((string) ($params['return'] ?? ''), ['admit_card', 'seat_plan', 'report_card'], true)
+                ? (string) $params['return']
+                : 'admit_card';
+            if ($termId <= 0) {
+                erp_stop(400, 'Invalid exam term.');
+            }
+            $_SESSION['erp_mobile_return'] = 1;
+            header('Location: ../../student/exam_fee_payment_init.php?' . http_build_query(['term_id' => $termId, 'return' => $ret]));
+            exit();
+        case 'lesson_plan_print':
+            $lpId = (int) ($params['id'] ?? 0);
+            header('Location: ../../lesson_plan_print.php?' . http_build_query(['id' => $lpId, 'portal' => 'student']));
+            exit();
+        case 'scholarship_application_print':
+            $saId = (int) ($params['id'] ?? 0);
+            header('Location: ../../scholarship_application_print.php?' . http_build_query(['portal' => 'student', 'id' => $saId]));
+            exit();
+        case 'scholarship_receipt_print':
+            $saId = (int) ($params['id'] ?? 0);
+            header('Location: ../../scholarship_receipt_print.php?' . http_build_query(['portal' => 'student', 'app' => $saId]));
             exit();
         case 'live_class':
             $cid = (int) ($params['id'] ?? 0);
@@ -106,10 +141,25 @@ if ($portal === 'teacher') {
         header('Location: ../../teacher/index.php?' . http_build_query(['page' => 'live_class_host', 'id' => $cid]));
         exit();
     }
+    if ($target === 'leave_print') {
+        $lid = (int) ($params['id'] ?? 0);
+        header('Location: ../../teacher/index.php?' . http_build_query(['page' => 'leave_applications', 'view' => 'print', 'id' => $lid]));
+        exit();
+    }
+    if ($target === 'lesson_plan_print') {
+        $lpId = (int) ($params['id'] ?? 0);
+        header('Location: ../../lesson_plan_print.php?' . http_build_query(['id' => $lpId, 'portal' => 'teacher']));
+        exit();
+    }
+    if ($target === 'question_file') {
+        $qid = (int) ($params['id'] ?? 0);
+        header('Location: ../../teacher_question_file.php?' . http_build_query(['id' => $qid, 'portal' => 'teacher']));
+        exit();
+    }
     erp_stop(404, 'Unknown teacher bridge target.');
 }
 
-if ($portal === 'admin' && $target === 'admin_panel') {
+if ($portal === 'admin' && in_array($target, ['admin_panel', 'question_file', 'lesson_plan_print', 'live_class_host'], true)) {
     $isSuper = !empty($params['is_super_admin']);
     $uname = trim((string) ($params['username'] ?? ''));
     $branchId = !empty($params['branch_id']) ? (int) $params['branch_id'] : null;
@@ -166,6 +216,21 @@ if ($portal === 'admin' && $target === 'admin_panel') {
         }
     }
 
+    if ($target === 'question_file') {
+        $qid = (int) ($params['id'] ?? 0);
+        header('Location: ../../teacher_question_file.php?' . http_build_query(['id' => $qid, 'portal' => 'admin']));
+        exit();
+    }
+    if ($target === 'lesson_plan_print') {
+        $lpId = (int) ($params['id'] ?? 0);
+        header('Location: ../../lesson_plan_print.php?' . http_build_query(['id' => $lpId, 'portal' => 'admin']));
+        exit();
+    }
+    if ($target === 'live_class_host') {
+        $cid = (int) ($params['id'] ?? 0);
+        header('Location: ../../admin/index.php?' . http_build_query(['page' => 'live_class_host', 'id' => $cid]));
+        exit();
+    }
     $page = trim((string) ($params['page'] ?? ''));
     $loc = '../../admin/index.php' . ($page !== '' ? '?' . http_build_query(['page' => $page]) : '');
     header('Location: ' . $loc);
