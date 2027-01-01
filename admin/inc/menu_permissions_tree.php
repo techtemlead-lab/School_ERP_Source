@@ -303,10 +303,11 @@ return [
         'id' => 'promotionalModuleSubmenu',
         'label' => 'Promotional Module',
         'children' => [
+            ['type'=>'leaf','key'=>'promo_bulk_sms','label'=>'Bulk SMS (All / Class-wise)'],
+            ['type'=>'leaf','key'=>'promo_send_sms','label'=>'Send Custom SMS'],
             ['type'=>'leaf','key'=>'promo_groups','label'=>'My Groups'],
             ['type'=>'leaf','key'=>'promo_contacts','label'=>'My Contacts'],
             ['type'=>'leaf','key'=>'promo_import_contacts','label'=>'Import Contacts'],
-            ['type'=>'leaf','key'=>'promo_send_sms','label'=>'Send Custom SMS'],
             ['type'=>'leaf','key'=>'promo_sms_report','label'=>'SMS Details Report'],
         ],
     ],

@@ -302,6 +302,7 @@ function perm_child_page_map(): array
         'transport_stops'                  => 'transport_routes',
         'result_merit_tiebreaker'          => 'result_settings',
         'website_directory'                => 'website_settings',
+        'promo_bulk_sms'                   => 'promo_send_sms',
     ];
     return $map;
 }

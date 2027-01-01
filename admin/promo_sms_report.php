@@ -21,11 +21,14 @@ wa_ensure_schema($pdo); // sms_logs.channel কলাম self-heal হয়ে 
 function psr_esc($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
 $purpose_labels = [
-    'absent'    => 'Absent',
-    'due'       => 'Accounts',
-    'promo'     => 'Promotional',
-    'result'    => 'Result',
-    'admission' => 'Admission',
+    'absent'         => 'Absent',
+    'due'            => 'Accounts',
+    'promo'          => 'Promotional',
+    'bulk_sms'       => 'Bulk SMS (All / Class-wise)',
+    'result'         => 'Result',
+    'admission'      => 'Admission',
+    'employee_login' => 'Employee Login',
+    'student_login'  => 'Student Login',
 ];
 
 $types = $pdo->query("SELECT DISTINCT purpose FROM sms_logs ORDER BY purpose ASC")->fetchAll(PDO::FETCH_COLUMN, 0);
