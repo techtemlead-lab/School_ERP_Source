@@ -8,41 +8,43 @@ require_once __DIR__ . '/../config/sms.php'; // send_sms(), sms_apply_template()
 require_once __DIR__ . '/../config/whatsapp.php'; // send_whatsapp_template(), send_whatsapp_text()
 sms_ensure_schema($pdo);
 
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS sms_logs (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        student_id INT NULL,
-        phone VARCHAR(20) NOT NULL,
-        purpose VARCHAR(50) NOT NULL DEFAULT 'absent',
-        message TEXT NULL,
-        status ENUM('Sent','Failed') NOT NULL DEFAULT 'Failed',
-        response TEXT NULL,
-        sent_by VARCHAR(100) NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
-wa_ensure_schema($pdo); // sms_logs টেবিল তৈরি হওয়ার পর — channel কলাম এখান থেকেই self-heal হয়ে যোগ হয়
-
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS promo_groups (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        group_name VARCHAR(150) NOT NULL,
-        image_path VARCHAR(255) NULL,
-        status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS promo_contacts (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        group_id INT NOT NULL,
-        mobile VARCHAR(20) NOT NULL,
-        status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        INDEX idx_group (group_id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
+try {
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS sms_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            student_id INT NULL,
+            phone VARCHAR(30) NOT NULL,
+            purpose VARCHAR(50) NOT NULL DEFAULT 'absent',
+            message TEXT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'Failed',
+            response TEXT NULL,
+            sent_by VARCHAR(100) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+    wa_ensure_schema($pdo);
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS promo_groups (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            group_name VARCHAR(150) NOT NULL,
+            image_path VARCHAR(255) NULL,
+            status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS promo_contacts (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            group_id INT NOT NULL,
+            mobile VARCHAR(20) NOT NULL,
+            status ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_group (group_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+} catch (Throwable $e) {
+}
 
 function pss_esc($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -168,10 +170,24 @@ if ($active_tab === 'students' && isset($_GET['s_search'])) {
     if ($s_sid !== '')     { $where[] = '(students.student_id LIKE ? OR students.name_en LIKE ?)'; $params[] = "%$s_sid%"; $params[] = "%$s_sid%"; }
     branch_apply_filter($where, $params, 'students.branch_id');
 
-    $sql = "SELECT DISTINCT COALESCE(NULLIF(students.mobile,''), students.guardian_phone) AS num FROM students WHERE " . implode(' AND ', $where) . " LIMIT 2000";
+    $stuColsPss = $pdo->query("SHOW COLUMNS FROM students")->fetchAll(PDO::FETCH_COLUMN);
+    $selPss = ['students.guardian_phone', 'students.mobile'];
+    if (in_array('father_phone', $stuColsPss, true)) { $selPss[] = 'students.father_phone'; }
+    if (in_array('mother_phone', $stuColsPss, true)) { $selPss[] = 'students.mother_phone'; }
+    $sql = "SELECT " . implode(', ', $selPss) . " FROM students WHERE " . implode(' AND ', $where) . " LIMIT 3000";
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
-    $mobile_prefill = implode(', ', array_filter(array_column($stmt->fetchAll(), 'num')));
+    $uniqPss = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $prow) {
+        foreach (['guardian_phone', 'mobile', 'father_phone', 'mother_phone'] as $pf) {
+            $loc = sms_phone_to_local11((string) ($prow[$pf] ?? ''));
+            if ($loc !== '') {
+                $uniqPss[$loc] = true;
+                break;
+            }
+        }
+    }
+    $mobile_prefill = implode(', ', array_keys($uniqPss));
 }
 
 // -- Employees Info ট্যাব --
@@ -403,7 +419,12 @@ $redirect_qs = pss_esc(http_build_query($_GET));
 
         <div class="row g-3">
             <div class="col-md-6">
-                <label class="form-label fw-bold">Mobile <span class="text-danger">*</span></label>
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <label class="form-label fw-bold mb-0">Mobile <span class="text-danger">*</span></label>
+                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 fw-bold" id="pssCopyNumbersBtn">
+                        <i class="fa-regular fa-copy me-1"></i> এক ক্লিকে সব নম্বর কপি করুন
+                    </button>
+                </div>
                 <textarea name="mobile" id="pssMobile" class="form-control" rows="8" required placeholder="01717xxxxxx, 01625xxxxxx"><?php echo pss_esc($mobile_prefill); ?></textarea>
             </div>
             <div class="col-md-6">
@@ -467,6 +488,39 @@ $redirect_qs = pss_esc(http_build_query($_GET));
         chSms.addEventListener('change', toggleChannel);
         chWa.addEventListener('change', toggleChannel);
         toggleChannel();
+    }
+
+    var copyBtn = document.getElementById('pssCopyNumbersBtn');
+    var mobBox  = document.getElementById('pssMobile');
+    if (copyBtn && mobBox) {
+        copyBtn.addEventListener('click', function () {
+            var val = mobBox.value.trim();
+            if (!val) {
+                alert('কপি করার জন্য আগে ক্লাস সিলেক্ট করে Load Mobile Numbers চাপুন অথবা নম্বর বসান।');
+                return;
+            }
+            var cnt = val.split(/[\r\n,;|\s]+/).filter(Boolean).length;
+            var done = function () {
+                var orig = copyBtn.innerHTML;
+                copyBtn.classList.replace('btn-outline-primary', 'btn-success');
+                copyBtn.innerHTML = '<i class="fa-solid fa-check me-1"></i> কপি হয়েছে (' + cnt + ' টি)';
+                setTimeout(function () {
+                    copyBtn.classList.replace('btn-success', 'btn-outline-primary');
+                    copyBtn.innerHTML = orig;
+                }, 2200);
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+                navigator.clipboard.writeText(val).then(done).catch(function () {
+                    mobBox.select();
+                    document.execCommand('copy');
+                    done();
+                });
+            } else {
+                mobBox.select();
+                document.execCommand('copy');
+                done();
+            }
+        });
     }
 })();
 </script>

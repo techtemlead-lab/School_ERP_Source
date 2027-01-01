@@ -5,6 +5,7 @@
 require_once __DIR__ . '/../config/table_print.php';
 require_once __DIR__ . '/../config/school_policy.php';
 require_once __DIR__ . '/../config/fees_period_resolver.php';
+require_once __DIR__ . '/../config/sms.php';
 if (!sp_module_enabled('student')) {
     echo '<div class="alert alert-warning">Student মডিউলটি বর্তমানে সক্রিয় নয়।</div>';
     return;
@@ -367,6 +368,31 @@ if ($missing_opt_ids) {
     } catch (Throwable $e) { /* exam_eligibility table may not exist yet */ }
 }
 
+// ফিল্টারকৃত সকল শিক্ষার্থীর বৈধ মোবাইল নম্বর (সব পেজ মিলিয়ে, এক ক্লিকে ক্লাস-ওয়াইজ বা ফিল্টার-ওয়াইজ কপি করার জন্য)
+$stl_copy_phones = [];
+try {
+    $stl_ph_cols = ['students.guardian_phone', 'students.mobile'];
+    if (in_array('father_phone', $stl_cols, true)) { $stl_ph_cols[] = 'students.father_phone'; }
+    if (in_array('mother_phone', $stl_cols, true)) { $stl_ph_cols[] = 'students.mother_phone'; }
+    $stl_ph_sql = "SELECT " . implode(', ', $stl_ph_cols) . " FROM students" . ($where ? (' WHERE ' . implode(' AND ', $where)) : '')
+        . " ORDER BY students.class_id ASC, students.section_id ASC, CAST(students.roll_no AS UNSIGNED) ASC, students.id ASC LIMIT 5000";
+    $stl_ph_st = $pdo->prepare($stl_ph_sql);
+    $stl_ph_st->execute($params);
+    $stl_seen_ph = [];
+    foreach ($stl_ph_st->fetchAll(PDO::FETCH_ASSOC) as $prow) {
+        foreach (['guardian_phone', 'mobile', 'father_phone', 'mother_phone'] as $pf) {
+            $loc11 = sms_phone_to_local11((string) ($prow[$pf] ?? ''));
+            if ($loc11 !== '') {
+                $stl_seen_ph[$loc11] = true;
+                break;
+            }
+        }
+    }
+    $stl_copy_phones = array_keys($stl_seen_ph);
+} catch (Throwable $e) {
+    $stl_copy_phones = [];
+}
+
 // প্রিন্ট হেডারের জন্য সক্রিয় ফিল্টারের সারাংশ
 $stl_find = function (array $list, $id, string $col): string {
     foreach ($list as $item) {
@@ -434,6 +460,48 @@ function stl_type_url(string $type): string {
             <?php endif; ?>
         </div>
         <div class="d-flex align-items-center gap-2 flex-wrap">
+            <?php if ($stl_copy_phones): ?>
+            <button type="button" class="btn btn-sm btn-outline-primary fw-bold no-print" id="stlCopyPhonesBtn"
+                    onclick="stlCopyFilteredPhones(this)"
+                    title="বর্তমান ক্লাস/ফিল্টারের সকল শিক্ষার্থীর অভিভাবকের মোবাইল নম্বর এক ক্লিকে কপি করুন">
+                <i class="fa-regular fa-copy me-1"></i> সকল নম্বর কপি (<?php echo count($stl_copy_phones); ?> টি)
+            </button>
+            <script>
+            const stlFilteredPhonesList = <?php echo json_encode($stl_copy_phones); ?>;
+            function stlCopyFilteredPhones(btn) {
+                if (!stlFilteredPhonesList || !stlFilteredPhonesList.length) return;
+                const txt = stlFilteredPhonesList.join(', ');
+                const done = function () {
+                    const orig = btn.getAttribute('data-orig') || btn.innerHTML;
+                    if (!btn.getAttribute('data-orig')) btn.setAttribute('data-orig', orig);
+                    btn.classList.remove('btn-outline-primary');
+                    btn.classList.add('btn-success');
+                    btn.innerHTML = '<i class="fa-solid fa-check me-1"></i> কপি হয়েছে (' + stlFilteredPhonesList.length + ' টি)!';
+                    setTimeout(function () {
+                        btn.classList.remove('btn-success');
+                        btn.classList.add('btn-outline-primary');
+                        btn.innerHTML = orig;
+                    }, 2400);
+                };
+                const fallback = function () {
+                    const ta = document.createElement('textarea');
+                    ta.value = txt;
+                    ta.style.position = 'fixed';
+                    ta.style.top = '-9999px';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(ta);
+                    done();
+                };
+                if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+                    navigator.clipboard.writeText(txt).then(done).catch(fallback);
+                } else {
+                    fallback();
+                }
+            }
+            </script>
+            <?php endif; ?>
             <span class="text-muted small no-print">Showing <?php echo $total_count ? ($offset + 1) : 0; ?>-<?php echo $offset + count($rows); ?> of <?php echo $total_count; ?> items.</span>
             <?php echo tprint_controls([
                 'orient'        => 'landscape',
