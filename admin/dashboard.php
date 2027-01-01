@@ -93,10 +93,15 @@ if (perm_page_allowed($pdo, 'finance_fees_collection') || perm_page_allowed($pdo
         $today_collection = (float) $q->fetchColumn();
     } catch (PDOException $e) { $today_collection = 0.0; }
 }
-// এসএমএস ক্রয়/ব্যালেন্স ট্র্যাক করার মতো কোনো টেবিল এখনো সিস্টেমে নেই,
-// তাই আপাতত sms_settings টেবিল থেকে (থাকলে) রিড করা হচ্ছে, না থাকলে 0
-$sms_buy     = (int) db_safe_scalar($pdo, "SELECT COALESCE(sms_buy,0) FROM sms_settings WHERE id = 1");
-$sms_balance = (int) db_safe_scalar($pdo, "SELECT COALESCE(sms_balance,0) FROM sms_settings WHERE id = 1");
+// ড্যাশবোর্ডে প্রতি ৫ মিনিটে একবার স্বয়ংক্রিয়ভাবে গেটওয়ের লাইভ ব্যালেন্স সিঙ্ক করে নেওয়া
+try {
+    sms_sync_live_balance($pdo, false, 300);
+} catch (Throwable $e) {
+}
+$sms_buy          = (int) db_safe_scalar($pdo, "SELECT COALESCE(sms_buy,0) FROM sms_settings WHERE id = 1");
+$sms_balance      = (int) db_safe_scalar($pdo, "SELECT COALESCE(sms_balance,0) FROM sms_settings WHERE id = 1");
+$sms_balance_taka = (float) db_safe_scalar($pdo, "SELECT COALESCE(sms_balance_taka,0) FROM sms_settings WHERE id = 1");
+$sms_expiry_dash  = trim((string) db_safe_scalar($pdo, "SELECT COALESCE(sms_expiry,'') FROM sms_settings WHERE id = 1", ''));
 
 // -----------------------------------------------------------
 // আজকের Students/Staffs Attendance (dashboard widget) — student_daily_attendance /
@@ -389,7 +394,13 @@ $dash_has_right = $dash_can_sms || $dash_can_stu_absent || $dash_can_collection;
         <?php if ($dash_can_sms): ?>
         <div class="side-stat-card" style="background: #ef4444;"><div class="side-stat-info"><h3><?php echo number_format($sms_sent); ?></h3><p>Total SMS Sent</p></div><div class="side-stat-icon"><i class="fa-solid fa-mobile-screen"></i></div></div>
         <div class="side-stat-card" style="background: #00bcd4;"><div class="side-stat-info"><h3><?php echo number_format($sms_buy); ?></h3><p>Total SMS Buy</p></div><div class="side-stat-icon"><i class="fa-solid fa-mobile-screen-button"></i></div></div>
-        <div class="side-stat-card" style="background: #00b0ff;"><div class="side-stat-info"><h3><?php echo number_format($sms_balance); ?></h3><p>SMS Balance</p></div><div class="side-stat-icon"><i class="fa-solid fa-comment-sms"></i></div></div>
+        <div class="side-stat-card" style="background: #00b0ff;">
+            <div class="side-stat-info">
+                <h3><?php echo number_format($sms_balance); ?></h3>
+                <p>SMS Balance<?php if ($sms_balance_taka > 0): ?> (<?php echo number_format($sms_balance_taka, 2); ?> BDT)<?php endif; ?><?php if ($sms_expiry_dash !== ''): ?> · Exp: <?php echo dash_att_esc($sms_expiry_dash); ?><?php endif; ?></p>
+            </div>
+            <div class="side-stat-icon"><i class="fa-solid fa-comment-sms"></i></div>
+        </div>
         <?php if (sp_page_enabled('promo_bulk_sms') && (perm_page_allowed($pdo, 'promo_bulk_sms') || perm_page_allowed($pdo, 'promo_send_sms'))): ?>
         <div class="mb-3">
             <a href="index.php?page=promo_bulk_sms" class="btn btn-primary w-100 fw-bold py-2 shadow-sm" style="background-color:#1e3a8a;">

@@ -47,12 +47,18 @@ function sms_ensure_schema(PDO $pdo): void
         'show_section_filter' => "TINYINT(1) NOT NULL DEFAULT 0",
         // ব্রেকিং নিউজ বার হোমপেজের হিরো/স্লাইডার সেকশনের উপরে না নিচে দেখাবে
         'breaking_news_position' => "VARCHAR(20) NOT NULL DEFAULT 'above_hero'",
-        // SMS ব্যালেন্স চেক করার জন্য (গেটওয়ের নিজস্ব ব্যালেন্স API, sending API থেকে আলাদা)
-        'balance_api_url'    => "TEXT NULL",
-        'sms_balance'        => "BIGINT NOT NULL DEFAULT 0",
-        'sms_balance_taka'   => "DECIMAL(12,2) NOT NULL DEFAULT 0",
-        'sms_buy'            => "BIGINT NOT NULL DEFAULT 0",
-        'balance_checked_at' => "TIMESTAMP NULL DEFAULT NULL",
+        // SMS ব্যালেন্স ও GreenWeb/BDBulkSMS g_api.php লাইভ স্ট্যাটাস ক্যাশ করার কলামসমূহ
+        'balance_api_url'          => "TEXT NULL",
+        'sms_balance'              => "BIGINT NOT NULL DEFAULT 0",
+        'sms_balance_taka'         => "DECIMAL(12,2) NOT NULL DEFAULT 0",
+        'sms_rate'                 => "DECIMAL(10,4) NULL DEFAULT NULL",
+        'sms_expiry'               => "VARCHAR(120) NULL DEFAULT NULL",
+        'sms_token_sent'           => "BIGINT NOT NULL DEFAULT 0",
+        'sms_account_total_sent'   => "BIGINT NOT NULL DEFAULT 0",
+        'sms_account_monthly_sent' => "BIGINT NOT NULL DEFAULT 0",
+        'sms_token_monthly_sent'   => "BIGINT NOT NULL DEFAULT 0",
+        'sms_buy'                  => "BIGINT NOT NULL DEFAULT 0",
+        'balance_checked_at'       => "TIMESTAMP NULL DEFAULT NULL",
     ];
     foreach ($needed as $col => $def) {
         if (!in_array($col, $existing, true)) {
@@ -455,6 +461,11 @@ function send_sms(PDO $pdo, string $phone, string $message): array
         return ['success' => false, 'response' => 'গেটওয়ে এরর — ' . $reason];
     }
 
+    try {
+        $pdo->exec("UPDATE sms_settings SET balance_checked_at = NULL WHERE id = 1");
+    } catch (Throwable $e) {
+    }
+
     return ['success' => true, 'response' => $httpRes['body']];
 }
 
@@ -471,16 +482,44 @@ if (!function_exists('sms_is_account_fatal_error')) {
     }
 }
 
+if (!function_exists('sms_calc_affordable_subbatch')) {
+    /**
+     * GreenWeb/BDBulkSMS যখন ৩০ জনের ব্যাচে "Your Balance: 39.60 BDT, SMS Cost: 64.8 BDT" এরর দেয়,
+     * তখন অবশিষ্ট ব্যালেন্স দিয়ে ওই ব্যাচের যতজনকে পাঠানো সম্ভব (যেমন ৩৯.৬০ ÷ ২.১৬ = ১৮ জন) সেই সংখ্যা বের করে।
+     */
+    function sms_calc_affordable_subbatch(string $reason, int $chunkCount): int
+    {
+        if ($chunkCount <= 1) {
+            return 0;
+        }
+        if (!preg_match('/your\s+balance\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*bdt\s*,\s*sms\s+cost\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*bdt/i', $reason, $m)) {
+            return 0;
+        }
+        $availBdt  = (float) $m[1];
+        $batchCost = (float) $m[2];
+        if ($availBdt <= 0.0 || $batchCost <= 0.0 || $batchCost <= $availBdt) {
+            return 0;
+        }
+        $perRecipientCost = $batchCost / $chunkCount;
+        if ($perRecipientCost <= 0.0) {
+            return 0;
+        }
+        $affordable = (int) floor(($availBdt + 1e-4) / $perRecipientCost);
+        return ($affordable >= 1 && $affordable < $chunkCount) ? $affordable : 0;
+    }
+}
+
 if (!function_exists('send_sms_bulk')) {
     /**
      * এক ক্লিকে শত শত শিক্ষার্থী/অভিভাবক বা কাস্টম নম্বরে দ্রুত বাল্ক SMS পাঠানোর ইঞ্জিন।
      * - বাংলা/ইংরেজি সব নম্বর নরমালাইজ ও ডুপ্লিকেট ফিল্টার করে
-     * - GreenWeb / BDBulkSMS / BulkSMSBD / Alpha SMS গেটওয়েতে ৩০টি করে নম্বরের ব্যাচে পাঠায় (ফলে ৫০০ জনেও মাত্র কয়েক সেকেন্ড লাগে, টাইমআউট হয় না)
-     * - প্রতিটি প্রাপকের জন্য sms_logs টেবিলে লগ সংরক্ষণ করে
+     * - GreenWeb / BDBulkSMS / BulkSMSBD / Alpha SMS গেটওয়েতে ৩০টি করে নম্বরের ব্যাচে পাঠায়
+     * - কোনো ব্যাচে আংশিক ব্যালেন্স থাকলে অবশিষ্ট ব্যালেন্স অনুযায়ী সাব-ব্যাচে পাঠিয়ে ব্যালেন্সের সর্বোচ্চ ব্যবহার নিশ্চিত করে
+     * - পাঠানো শেষে স্বয়ংক্রিয়ভাবে গেটওয়ের লাইভ ব্যালেন্স সিঙ্ক করে এবং ব্যর্থ নম্বরগুলোর তালিকা ফেরত দেয়
      *
      * @param array<int, string|array{phone?:string,student_id?:int|null}> $recipients
      * @param array{deduplicate?:bool,purpose?:string,sent_by?:string} $options
-     * @return array{sent:int,failed:int,invalid_skipped:int,duplicate_merged:int,simulated:bool,reasons:array<int,string>}
+     * @return array{sent:int,failed:int,invalid_skipped:int,duplicate_merged:int,simulated:bool,reasons:array<int,string>,failed_phones:array<int,string>}
      */
     function send_sms_bulk(PDO $pdo, array $recipients, string $message, array $options = []): array
     {
@@ -523,6 +562,7 @@ if (!function_exists('send_sms_bulk')) {
                 'duplicate_merged' => $duplicate_merged,
                 'simulated'        => false,
                 'reasons'          => ['ফাঁকা মেসেজ পাঠানো যাবে না।'],
+                'failed_phones'    => array_column($queue, 'phone'),
             ];
         }
 
@@ -534,6 +574,7 @@ if (!function_exists('send_sms_bulk')) {
                 'duplicate_merged' => $duplicate_merged,
                 'simulated'        => false,
                 'reasons'          => ['পাঠানোর মতো কোনো বৈধ মোবাইল নম্বর পাওয়া যায়নি।'],
+                'failed_phones'    => [],
             ];
         }
 
@@ -548,6 +589,7 @@ if (!function_exists('send_sms_bulk')) {
                 'duplicate_merged' => $duplicate_merged,
                 'simulated'        => true,
                 'reasons'          => [],
+                'failed_phones'    => [],
             ];
         }
 
@@ -563,6 +605,7 @@ if (!function_exists('send_sms_bulk')) {
                 'duplicate_merged' => $duplicate_merged,
                 'simulated'        => false,
                 'reasons'          => [$errReason],
+                'failed_phones'    => array_column($queue, 'phone'),
             ];
         }
 
@@ -573,9 +616,10 @@ if (!function_exists('send_sms_bulk')) {
             || str_contains($urlLower, 'sms.net.bd')
             || strtolower($gw['provider']) === 'greenweb';
 
-        $sent    = 0;
-        $failed  = 0;
-        $reasons = [];
+        $sent          = 0;
+        $failed        = 0;
+        $reasons       = [];
+        $failed_phones = [];
 
         if ($supportsCsvBatch && count($queue) > 1) {
             $chunks = array_chunk($queue, 30);
@@ -585,6 +629,7 @@ if (!function_exists('send_sms_bulk')) {
                 if ($fatalReason !== null) {
                     foreach ($chunk as $item) {
                         $failed++;
+                        $failed_phones[] = $item['phone'];
                         sms_record_log($pdo, $item['student_id'], $item['phone'], $purpose, $message, false, $fatalReason, $sent_by);
                     }
                     continue;
@@ -599,6 +644,7 @@ if (!function_exists('send_sms_bulk')) {
                     $fatalReason = $errTxt;
                     foreach ($chunk as $item) {
                         $failed++;
+                        $failed_phones[] = $item['phone'];
                         sms_record_log($pdo, $item['student_id'], $item['phone'], $purpose, $message, false, $errTxt, $sent_by);
                     }
                     continue;
@@ -626,6 +672,7 @@ if (!function_exists('send_sms_bulk')) {
                                     sms_record_log($pdo, $item['student_id'], $item['phone'], $purpose, $message, true, $pInfo['msg'] ?: 'SENT', $sent_by);
                                 } else {
                                     $failed++;
+                                    $failed_phones[] = $item['phone'];
                                     $rTxt = 'গেটওয়ে এরর — ' . ($pInfo['msg'] ?: 'FAILED');
                                     $reasons[] = $rTxt;
                                     sms_record_log($pdo, $item['student_id'], $item['phone'], $purpose, $message, false, $rTxt, $sent_by);
@@ -649,6 +696,33 @@ if (!function_exists('send_sms_bulk')) {
                         sms_record_log($pdo, $item['student_id'], $item['phone'], $purpose, $message, true, $httpRes['body'], $sent_by);
                     }
                 } else {
+                    // আংশিক ব্যালেন্স থাকলে (যেমন ৩০ জনের খরচ ৬৪.৮০ টাকা কিন্তু ব্যালেন্স ৩৯.৬০ টাকা আছে -> ১৮ জনকে পাঠানো সম্ভব)
+                    $affordable = sms_calc_affordable_subbatch($reason, count($chunk));
+                    if ($affordable > 0) {
+                        $subSend = array_slice($chunk, 0, $affordable);
+                        $subRest = array_slice($chunk, $affordable);
+                        $subCsv  = implode(',', array_column($subSend, 'phone'));
+                        $subHttp = sms_dispatch_gateway_payload($gw, $subCsv, $message, 25);
+                        if ($subHttp['ok']) {
+                            [$subOk, ] = sms_interpret_response($subHttp['body'], $subHttp['http_code']);
+                            if ($subOk) {
+                                foreach ($subSend as $item) {
+                                    $sent++;
+                                    sms_record_log($pdo, $item['student_id'], $item['phone'], $purpose, $message, true, $subHttp['body'], $sent_by);
+                                }
+                                $errTxt = 'গেটওয়ে এরর — ' . $reason;
+                                $reasons[] = $errTxt;
+                                $fatalReason = $errTxt;
+                                foreach ($subRest as $item) {
+                                    $failed++;
+                                    $failed_phones[] = $item['phone'];
+                                    sms_record_log($pdo, $item['student_id'], $item['phone'], $purpose, $message, false, $errTxt, $sent_by);
+                                }
+                                continue;
+                            }
+                        }
+                    }
+
                     $errTxt = 'গেটওয়ে এরর — ' . $reason;
                     $reasons[] = $errTxt;
                     if (sms_is_account_fatal_error($reason)) {
@@ -656,6 +730,7 @@ if (!function_exists('send_sms_bulk')) {
                     }
                     foreach ($chunk as $item) {
                         $failed++;
+                        $failed_phones[] = $item['phone'];
                         sms_record_log($pdo, $item['student_id'], $item['phone'], $purpose, $message, false, $errTxt, $sent_by);
                     }
                 }
@@ -665,6 +740,7 @@ if (!function_exists('send_sms_bulk')) {
             foreach ($queue as $item) {
                 if ($fatalReason !== null) {
                     $failed++;
+                    $failed_phones[] = $item['phone'];
                     sms_record_log($pdo, $item['student_id'], $item['phone'], $purpose, $message, false, $fatalReason, $sent_by);
                     continue;
                 }
@@ -676,6 +752,7 @@ if (!function_exists('send_sms_bulk')) {
                     $sent++;
                 } else {
                     $failed++;
+                    $failed_phones[] = $item['phone'];
                     if ($respTxt !== '') {
                         $reasons[] = $respTxt;
                         if (sms_is_account_fatal_error($respTxt)) {
@@ -686,6 +763,14 @@ if (!function_exists('send_sms_bulk')) {
             }
         }
 
+        // পাঠানো বা ব্যালেন্স পরিবর্তন হলে সাথে সাথেই গেটওয়ের লাইভ ব্যালেন্স সিঙ্ক করে নেওয়া
+        if ($sent > 0 || $failed > 0) {
+            try {
+                sms_check_balance($pdo);
+            } catch (Throwable $e) {
+            }
+        }
+
         return [
             'sent'             => $sent,
             'failed'           => $failed,
@@ -693,6 +778,7 @@ if (!function_exists('send_sms_bulk')) {
             'duplicate_merged' => $duplicate_merged,
             'simulated'        => false,
             'reasons'          => array_values(array_unique($reasons)),
+            'failed_phones'    => array_values(array_unique($failed_phones)),
         ];
     }
 }
@@ -708,65 +794,203 @@ function sms_apply_template(string $template, array $data): string
 }
 
 /**
- * গেটওয়ের নিজস্ব "Balance Check" API কল করে বর্তমান SMS ব্যালেন্স বের করা।
- * (এটা sending API থেকে আলাদা — SMS Settings > SMS Gateway Settings ট্যাবে
- * "Balance Check API URL" ফিল্ডে বসাতে হবে, {token}/{user} প্লেসহোল্ডার সাপোর্ট করে)
- *
- * GreenWeb-এর &balance আসলে টাকার ব্যালেন্স দেয়, SMS সংখ্যা না — তাই URL-এ
- * &rate ও দেওয়া থাকলে (প্রতি SMS-এর দাম) টাকা ÷ রেট করে বাকি SMS সংখ্যা বের
- * করা হয়। শুধু &balance দেওয়া থাকলে টাকার অঙ্কটাই sms_balance-এ সেভ হয়।
- * সফল হলে sms_settings টেবিলে ক্যাশ করে রাখে।
- *
- * রিটার্ন করে ['success' => bool, 'balance' => int|null, 'response' => string]
+ * মাস-বছর স্ট্রিং (MM-YYYY যেমন 01-2027 অথবা HTML month ইনপুট YYYY-MM যেমন 2027-01) কে
+ * GreenWeb g_api.php-এর স্ট্যান্ডার্ড MM-YYYY ফরম্যাটে নরমালাইজ করে।
  */
-function sms_check_balance(PDO $pdo): array
+function sms_normalize_month_year(?string $raw): ?string
 {
-    if (sms_integrations_disabled()) { return ['success'=>true,'simulated'=>true,'balance'=>500,'response'=>'DEMO: simulated balance']; }
-    sms_ensure_schema($pdo);
-    $row = $pdo->query("SELECT api_token, api_user, api_sender_id, balance_api_url FROM sms_settings WHERE id = 1")->fetch();
-    $url = trim($row['balance_api_url'] ?? '');
-    if ($url === '') {
-        return ['success' => false, 'balance' => null, 'response' => 'Balance Check API URL সেট করা নেই — SMS Settings > SMS Gateway Settings-এ বসান।'];
+    $s = trim((string) ($raw ?? ''));
+    if ($s === '') {
+        return null;
     }
+    if (preg_match('/^(0[1-9]|1[0-2])-(\d{4})$/', $s, $m)) {
+        return $m[1] . '-' . $m[2];
+    }
+    if (preg_match('/^(\d{4})-(0[1-9]|1[0-2])$/', $s, $m)) {
+        return $m[2] . '-' . $m[1];
+    }
+    return null;
+}
 
+/**
+ * sms_settings row থেকে ডিক্রিপ্ট করা API Token বের করে (অথবা URL-এ হার্ডকোডেড token=... থাকলে সেটি উদ্ধার করে)।
+ */
+function sms_extract_token_from_row(array $row): string
+{
     $tok = trim((string) erp_secret_decrypt($row['api_token'] ?? ''));
     if (strlen($tok) > 2 && str_starts_with($tok, '{') && str_ends_with($tok, '}')) {
         $tok = trim(substr($tok, 1, -1));
     }
-    $final_url = strtr($url, [
+    if ($tok !== '') {
+        return $tok;
+    }
+    foreach (['balance_api_url', 'api_url'] as $urlField) {
+        $u = trim((string) ($row[$urlField] ?? ''));
+        if ($u !== '' && preg_match('/[?&](?:token|api_key|apikey|key)=(?!\{[a-z_]+\})([^&#\s]+)/i', $u, $m)) {
+            return trim(rawurldecode($m[1]));
+        }
+    }
+    return '';
+}
+
+/**
+ * গেটওয়েটি GreenWeb / BDBulkSMS কিনা শনাক্ত করা।
+ */
+function sms_is_greenweb_gateway(array $row): bool
+{
+    $prov = strtolower(trim((string) ($row['api_provider'] ?? '')));
+    $urls = strtolower(trim((string) ($row['api_url'] ?? '')) . ' ' . trim((string) ($row['balance_api_url'] ?? '')));
+    if (str_contains($urls, 'bdbulksms.net') || str_contains($urls, 'greenweb.com.bd')) {
+        return true;
+    }
+    if ($prov === 'greenweb') {
+        // যদি অন্য কোনো নন-GreenWeb ডোমেইন স্পষ্টভাবে সেট করা না থাকে
+        if ($urls === '' || (!str_contains($urls, 'bulksmsbd') && !str_contains($urls, 'hostmybd') && !str_contains($urls, 'sms.net.bd'))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * GreenWeb / BDBulkSMS হলে স্বয়ংক্রিয়ভাবে সব একত্রে JSON স্ট্যাটাস URL তৈরি করে:
+ * https://api.bdbulksms.net/g_api.php?token={token}&balance&expiry&rate&tokensms&totalsms&monthlysms&tokenmonthlysms&json
+ * (নির্দিষ্ট মাস দিলে &monthlysms=MM-YYYY&tokenmonthlysms=MM-YYYY যোগ করে)।
+ * অন্য গেটওয়ে হলে সেভ করা balance_api_url টেমপ্লেট ফিল করে রিটার্ন করে।
+ */
+function sms_build_balance_stats_url(array $row, ?string $monthYear = null): string
+{
+    $tok       = sms_extract_token_from_row($row);
+    $balUrl    = trim((string) ($row['balance_api_url'] ?? ''));
+    $apiUrl    = trim((string) ($row['api_url'] ?? ''));
+    $normMonth = sms_normalize_month_year($monthYear);
+    $isGw      = sms_is_greenweb_gateway($row);
+
+    if ($isGw && ($balUrl === '' || stripos($balUrl, 'g_api.php') !== false)) {
+        if ($tok === '') {
+            return '';
+        }
+        $base = 'https://api.bdbulksms.net/g_api.php';
+        if ($balUrl !== '' && preg_match('~^(https?://[^/?#]+/g_api\.php)~i', $balUrl, $m)) {
+            $base = $m[1];
+            if (stripos($base, 'http://api.bdbulksms.net/') === 0) {
+                $base = 'https://' . substr($base, 7);
+            }
+        } elseif ($balUrl === '' && stripos($apiUrl, 'greenweb.com.bd') !== false && stripos($apiUrl, 'bdbulksms.net') === false) {
+            $scheme = stripos($apiUrl, 'http://') === 0 ? 'http' : 'https';
+            $base = $scheme . '://api.greenweb.com.bd/g_api.php';
+        }
+        $mSuffix = $normMonth !== null ? ('=' . rawurlencode($normMonth)) : '';
+        return $base
+            . '?token=' . rawurlencode($tok)
+            . '&balance&expiry&rate&tokensms&totalsms'
+            . '&monthlysms' . $mSuffix
+            . '&tokenmonthlysms' . $mSuffix
+            . '&json';
+    }
+
+    if ($balUrl === '') {
+        return '';
+    }
+
+    return strtr($balUrl, [
         '{token}'     => rawurlencode($tok),
         '{api_key}'   => rawurlencode($tok),
         '{apikey}'    => rawurlencode($tok),
         '{key}'       => rawurlencode($tok),
-        '{user}'      => rawurlencode($row['api_user'] ?? ''),
-        '{sender_id}' => rawurlencode($row['api_sender_id'] ?? ''),
-        '{senderid}'  => rawurlencode($row['api_sender_id'] ?? ''),
+        '{user}'      => rawurlencode((string) ($row['api_user'] ?? '')),
+        '{sender_id}' => rawurlencode((string) ($row['api_sender_id'] ?? '')),
+        '{senderid}'  => rawurlencode((string) ($row['api_sender_id'] ?? '')),
     ]);
+}
 
-    $balRes = erp_safe_curl_exec($final_url, ['method' => 'GET', 'timeout' => 12]);
-    if (!$balRes['ok']) {
-        return ['success' => false, 'balance' => null, 'response' => 'Balance API সংযোগ ত্রুটি: ' . ($balRes['error'] ?: 'রেসপন্স করেনি।')];
+/**
+ * সংখ্যা স্ট্রিং (যেমন "104.40", "1,250", "0.36 BDT") থেকে নিরাপদ float বের করে।
+ */
+function sms_parse_numeric_metric(mixed $val): ?float
+{
+    if (is_int($val) || is_float($val)) {
+        return (float) $val;
     }
-    $resp = $balRes['body'];
+    $clean = str_replace(',', '', trim((string) ($val ?? '')));
+    if ($clean === '') {
+        return null;
+    }
+    if (is_numeric($clean)) {
+        return (float) $clean;
+    }
+    if (preg_match('/-?\d+(?:\.\d+)?/', $clean, $m)) {
+        return (float) $m[0];
+    }
+    return null;
+}
 
-    $decoded = json_decode($resp, true);
+/**
+ * GreenWeb / BDBulkSMS g_api.php (JSON array বা টেক্সট) এবং অন্যান্য গেটওয়ের ব্যালেন্স/স্ট্যাটাস রেসপন্স পার্স করে।
+ *
+ * @return array{
+ *   success:bool,
+ *   balance:?int,
+ *   balance_taka:?float,
+ *   rate:?float,
+ *   expiry:?string,
+ *   tokensms:?int,
+ *   totalsms:?int,
+ *   monthlysms:?int,
+ *   tokenmonthlysms:?int,
+ *   response:string
+ * }
+ */
+function sms_parse_g_api_response(string $resp, int $httpCode = 200): array
+{
+    $empty = [
+        'success'         => false,
+        'balance'         => null,
+        'balance_taka'    => null,
+        'rate'            => null,
+        'expiry'          => null,
+        'tokensms'        => null,
+        'totalsms'        => null,
+        'monthlysms'      => null,
+        'tokenmonthlysms' => null,
+        'response'        => '',
+    ];
 
-    // GreenWeb "everything together" স্টাইলে একাধিক {"action":"balance","response":"111.37"}
-    // অবজেক্টের লিস্ট রিটার্ন করে — সেগুলোকে action => value ম্যাপে নরমালাইজ করা
+    $trimmed = trim($resp);
+    if ($httpCode >= 400) {
+        $empty['response'] = 'Balance API HTTP ' . $httpCode . ' দিয়েছে।';
+        return $empty;
+    }
+    if ($trimmed === '') {
+        $empty['response'] = 'Balance API ফাঁকা উত্তর দিয়েছে।';
+        return $empty;
+    }
+    if (preg_match('/^\s*error\s*:/i', $trimmed) || preg_match('/invalid\s+token/i', $trimmed)) {
+        $empty['response'] = 'গেটওয়ে এরর দিয়েছেঃ ' . mb_substr(preg_replace('/\s+/', ' ', strip_tags($trimmed)) ?: $trimmed, 0, 180);
+        return $empty;
+    }
+
+    $decoded = json_decode($trimmed, true);
     $map = [];
     if (is_array($decoded)) {
         $items = (isset($decoded[0]) && is_array($decoded[0])) ? $decoded : [$decoded];
         foreach ($items as $item) {
-            if (!is_array($item)) continue;
+            if (!is_array($item)) { continue; }
             if (isset($item['status']) && strtoupper((string) $item['status']) === 'FAILED') {
-                $msg = $item['statusmsg'] ?? $item['status'];
-                return ['success' => false, 'balance' => null, 'response' => 'গেটওয়ে এরর দিয়েছেঃ ' . $msg . ' — Token ফিল্ডে অতিরিক্ত { } ব্র্যাকেট বা স্পেস আছে কিনা চেক করুন।'];
+                $msg = (string) ($item['statusmsg'] ?? $item['status']);
+                $empty['response'] = 'গেটওয়ে এরর দিয়েছেঃ ' . $msg . ' — Token ফিল্ডে অতিরিক্ত { } ব্র্যাকেট বা স্পেস আছে কিনা চেক করুন।';
+                return $empty;
             }
-            if (isset($item['action']) && isset($item['response'])) {
-                $map[strtolower((string) $item['action'])] = $item['response'];
+            if (isset($item['error']) && $item['error'] !== false && $item['error'] !== 0 && $item['error'] !== '0' && trim((string) $item['error']) !== '') {
+                $empty['response'] = 'গেটওয়ে এরর দিয়েছেঃ ' . trim((string) $item['error']);
+                return $empty;
             }
-            foreach (['balance', 'rate', 'credit', 'remaining', 'sms_balance'] as $key) {
-                if (isset($item[$key])) {
+            if (isset($item['action']) && array_key_exists('response', $item)) {
+                $actKey = strtolower(trim((string) $item['action']));
+                $map[$actKey] = $item['response'];
+            }
+            foreach (['balance', 'rate', 'credit', 'remaining', 'sms_balance', 'expiry', 'expire', 'tokensms', 'totalsms', 'monthlysms', 'tokenmonthlysms'] as $key) {
+                if (array_key_exists($key, $item)) {
                     $map[$key] = $item[$key];
                 }
             }
@@ -775,39 +999,296 @@ function sms_check_balance(PDO $pdo): array
 
     $balance_taka = null;
     foreach (['balance', 'credit', 'remaining', 'sms_balance'] as $key) {
-        if (isset($map[$key]) && is_numeric($map[$key])) {
-            $balance_taka = (float) $map[$key];
-            break;
+        if (isset($map[$key])) {
+            $num = sms_parse_numeric_metric($map[$key]);
+            if ($num !== null) {
+                $balance_taka = $num;
+                break;
+            }
         }
     }
-    $rate = isset($map['rate']) && is_numeric($map['rate']) ? (float) $map['rate'] : null;
 
-    // JSON-এ কিছু না মিললে টেক্সট থেকে চেষ্টা (fallback)
-    if ($balance_taka === null && preg_match('/balance["\']?\s*[:=]\s*["\']?(-?\d+(\.\d+)?)/i', (string) $resp, $m)) {
+    $rate            = isset($map['rate']) ? sms_parse_numeric_metric($map['rate']) : null;
+    $expiry          = null;
+    $tokensms        = null;
+    $totalsms        = null;
+    $monthlysms      = null;
+    $tokenmonthlysms = null;
+
+    foreach ($map as $k => $v) {
+        if ($expiry === null && ($k === 'expiry' || $k === 'expire' || str_contains($k, 'expir'))) {
+            $expStr = trim(preg_replace('/\s+/', ' ', strip_tags((string) $v)) ?? '');
+            if ($expStr !== '') {
+                $expiry = mb_substr($expStr, 0, 120);
+            }
+        } elseif ($tokensms === null && ($k === 'tokensms' || $k === 'token_sms')) {
+            $n = sms_parse_numeric_metric($v);
+            if ($n !== null) { $tokensms = max(0, (int) round($n)); }
+        } elseif ($totalsms === null && ($k === 'totalsms' || $k === 'total_sms')) {
+            $n = sms_parse_numeric_metric($v);
+            if ($n !== null) { $totalsms = max(0, (int) round($n)); }
+        } elseif ($tokenmonthlysms === null && str_starts_with($k, 'tokenmonthlysms')) {
+            $n = sms_parse_numeric_metric($v);
+            if ($n !== null) { $tokenmonthlysms = max(0, (int) round($n)); }
+        } elseif ($monthlysms === null && str_starts_with($k, 'monthlysms')) {
+            $n = sms_parse_numeric_metric($v);
+            if ($n !== null) { $monthlysms = max(0, (int) round($n)); }
+        }
+    }
+
+    // JSON-এ কিছু না মিললে প্লেইন টেক্সট থেকে চেষ্টা (fallback)
+    if ($balance_taka === null && preg_match('/balance["\']?\s*[:=]\s*["\']?(-?\d+(?:\.\d+)?)/i', $trimmed, $m)) {
         $balance_taka = (float) $m[1];
     }
-    if ($balance_taka === null && preg_match('/^\s*-?\d+(\.\d+)?\s*$/', (string) $resp)) {
-        $balance_taka = (float) trim((string) $resp);
+    if ($balance_taka === null && preg_match('/^\s*(-?\d+(?:\.\d+)?)\s*(?:BDT|TK)?\s*$/i', $trimmed, $m)) {
+        $balance_taka = (float) $m[1];
     }
 
-    if ($balance_taka === null) {
-        return ['success' => false, 'balance' => null, 'response' => 'রেসপন্স থেকে ব্যালেন্স সংখ্যা বোঝা যায়নি।'];
+    // যদি শুধু মাসভিত্তিক রিপোর্ট বা রেট/মেয়াদ কুয়েরি করা হয় এবং balance না থাকে, তবুও বৈধ মেট্রিক থাকলে সফল ধরা
+    $hasOtherMetrics = ($rate !== null || $expiry !== null || $tokensms !== null || $totalsms !== null || $monthlysms !== null || $tokenmonthlysms !== null);
+    if ($balance_taka === null && !$hasOtherMetrics) {
+        $empty['response'] = 'রেসপন্স থেকে ব্যালেন্স সংখ্যা বোঝা যায়নি।';
+        return $empty;
     }
-    if ($balance_taka < -1000000 || $balance_taka > 100000000) {
-        return ['success' => false, 'balance' => null, 'response' => 'রেসপন্স থেকে পাওয়া মান বাস্তবসম্মত মনে হচ্ছে না।'];
+    if ($balance_taka !== null && ($balance_taka < -1000000 || $balance_taka > 100000000)) {
+        $empty['response'] = 'রেসপন্স থেকে পাওয়া মান বাস্তবসম্মত মনে হচ্ছে না।';
+        return $empty;
     }
 
-    // রেট পাওয়া গেলে টাকা ÷ রেট = বাকি SMS সংখ্যা, নাহলে টাকার অঙ্কটাই sms_balance-এ রাখা
-    $sms_count = ($rate !== null && $rate > 0) ? (int) floor($balance_taka / $rate) : (int) round($balance_taka);
+    $sms_count = null;
+    if ($balance_taka !== null) {
+        // IEEE-754 float drift প্রতিরোধে +1e-6 যোগ করা হয়েছে (যেমন 39.599999999999913 / 0.36 যেন 109 না হয়ে ঠিক 110 SMS হয়)
+        $sms_count = ($rate !== null && $rate > 0)
+            ? max(0, (int) floor(($balance_taka + 1e-6) / $rate))
+            : max(0, (int) round($balance_taka));
+    }
 
-    $pdo->prepare("UPDATE sms_settings SET sms_balance = ?, sms_balance_taka = ?, balance_checked_at = NOW() WHERE id = 1")
-        ->execute([$sms_count, $balance_taka]);
+    $parts = [];
+    if ($balance_taka !== null) {
+        $parts[] = 'টাকা ব্যালেন্সঃ ' . number_format($balance_taka, 2) . ' BDT';
+    }
+    if ($rate !== null && $rate > 0) {
+        $parts[] = 'রেটঃ ' . rtrim(rtrim(number_format($rate, 4, '.', ''), '0'), '.') . ' BDT/SMS';
+    }
+    if ($sms_count !== null) {
+        $parts[] = 'আনুমানিক বাকিঃ ' . number_format($sms_count) . ' SMS';
+    }
+    if ($expiry !== null) {
+        $parts[] = 'মেয়াদঃ ' . $expiry;
+    }
 
-    $summary = $rate !== null
-        ? "টাকা ব্যালেন্সঃ {$balance_taka}, রেটঃ {$rate}/SMS → আনুমানিক {$sms_count} SMS বাকি"
-        : "টাকা ব্যালেন্সঃ {$balance_taka} (রেট পাওয়া যায়নি, তাই SMS সংখ্যা হিসাব করা যায়নি — URL-এ &rate যোগ করুন)";
+    return [
+        'success'         => true,
+        'balance'         => $sms_count,
+        'balance_taka'    => $balance_taka !== null ? round($balance_taka, 2) : null,
+        'rate'            => $rate,
+        'expiry'          => $expiry,
+        'tokensms'        => $tokensms,
+        'totalsms'        => $totalsms,
+        'monthlysms'      => $monthlysms,
+        'tokenmonthlysms' => $tokenmonthlysms,
+        'response'        => $parts ? implode(' · ', $parts) : 'স্ট্যাটাস আপডেট হয়েছে।',
+    ];
+}
 
-    return ['success' => true, 'balance' => $sms_count, 'response' => $summary];
+/**
+ * গেটওয়ের নিজস্ব "Balance & Stats Check" API কল করে বর্তমান SMS ব্যালেন্স, রেট, মেয়াদ ও মাসিক/মোট পাঠানো SMS বের করা।
+ * GreenWeb / BDBulkSMS হলে এক কলেই সবগুলো তথ্য (balance, expiry, rate, tokensms, totalsms, monthlysms, tokenmonthlysms) আনে।
+ *
+ * @param ?string $monthYear নির্দিষ্ট মাসের হিসাব দেখতে চাইলে 'MM-YYYY' বা 'YYYY-MM' (যেমন '01-2027')
+ */
+function sms_check_balance(PDO $pdo, ?string $monthYear = null): array
+{
+    $normMonth = sms_normalize_month_year($monthYear);
+    if (sms_integrations_disabled()) {
+        return [
+            'success'         => true,
+            'simulated'       => true,
+            'balance'         => 500,
+            'balance_taka'    => 180.00,
+            'rate'            => 0.36,
+            'expiry'          => date('d-m-Y', strtotime('+30 days')),
+            'tokensms'        => 120,
+            'totalsms'        => 350,
+            'monthlysms'      => 45,
+            'tokenmonthlysms' => 45,
+            'month_year'      => $normMonth ?? date('m-Y'),
+            'response'        => 'DEMO: simulated balance',
+        ];
+    }
+
+    sms_ensure_schema($pdo);
+    $row = $pdo->query("SELECT api_provider, api_url, api_token, api_user, api_sender_id, balance_api_url, sms_rate FROM sms_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC) ?: [];
+    $final_url = sms_build_balance_stats_url($row, $normMonth);
+    if ($final_url === '') {
+        return [
+            'success'  => false,
+            'balance'  => null,
+            'response' => 'Balance Check API URL বা API Token সেট করা নেই — SMS Settings > SMS Gateway Settings-এ বসান।',
+        ];
+    }
+
+    $balRes = erp_safe_curl_exec($final_url, ['method' => 'GET', 'timeout' => 12]);
+    if (!$balRes['ok']) {
+        return [
+            'success'  => false,
+            'balance'  => null,
+            'response' => 'Balance API সংযোগ ত্রুটি: ' . ($balRes['error'] ?: 'রেসপন্স করেনি।'),
+        ];
+    }
+
+    $parsed = sms_parse_g_api_response((string) $balRes['body'], (int) ($balRes['http_code'] ?? 200));
+    if (!$parsed['success']) {
+        return $parsed;
+    }
+
+    // যদি কাস্টম URL-এ &rate না থাকায় এই কলে rate না আসে কিন্তু আগে sms_rate সেভ করা থাকে, তবে সেটি দিয়ে SMS সংখ্যা বের করা
+    $effectiveRate = $parsed['rate'];
+    if (($effectiveRate === null || $effectiveRate <= 0) && !empty($row['sms_rate']) && (float) $row['sms_rate'] > 0) {
+        $effectiveRate = (float) $row['sms_rate'];
+        if ($parsed['balance_taka'] !== null) {
+            $parsed['balance'] = max(0, (int) floor(($parsed['balance_taka'] + 1e-6) / $effectiveRate));
+        }
+    }
+
+    // ডাটাবেজে সর্বশেষ লাইভ ব্যালেন্স ও স্ট্যাটাস ক্যাশ করে রাখা
+    $sets = ['balance_checked_at = NOW()'];
+    $vals = [];
+    if ($parsed['balance'] !== null) {
+        $sets[] = 'sms_balance = ?';
+        $vals[] = (int) $parsed['balance'];
+    }
+    if ($parsed['balance_taka'] !== null) {
+        $sets[] = 'sms_balance_taka = ?';
+        $vals[] = (float) $parsed['balance_taka'];
+    }
+    if ($effectiveRate !== null && $effectiveRate > 0) {
+        $sets[] = 'sms_rate = ?';
+        $vals[] = $effectiveRate;
+    }
+    if ($parsed['expiry'] !== null) {
+        $sets[] = 'sms_expiry = ?';
+        $vals[] = $parsed['expiry'];
+    }
+    if ($parsed['tokensms'] !== null) {
+        $sets[] = 'sms_token_sent = ?';
+        $vals[] = (int) $parsed['tokensms'];
+    }
+    if ($parsed['totalsms'] !== null) {
+        $sets[] = 'sms_account_total_sent = ?';
+        $vals[] = (int) $parsed['totalsms'];
+    }
+    $isCurrentMonthQuery = ($normMonth === null || $normMonth === date('m-Y'));
+    if ($isCurrentMonthQuery) {
+        if ($parsed['monthlysms'] !== null) {
+            $sets[] = 'sms_account_monthly_sent = ?';
+            $vals[] = (int) $parsed['monthlysms'];
+        }
+        if ($parsed['tokenmonthlysms'] !== null) {
+            $sets[] = 'sms_token_monthly_sent = ?';
+            $vals[] = (int) $parsed['tokenmonthlysms'];
+        }
+    }
+
+    try {
+        $pdo->prepare('UPDATE sms_settings SET ' . implode(', ', $sets) . ' WHERE id = 1')->execute($vals);
+    } catch (Throwable $e) {
+        error_log('sms_check_balance cache update failed: ' . $e->getMessage());
+    }
+
+    $parsed['month_year'] = $normMonth ?? date('m-Y');
+    return $parsed;
+}
+
+/**
+ * sms_settings টেবিলে সংরক্ষিত সর্বশেষ গেটওয়ে ব্যালেন্স ও g_api স্ট্যাটাস রিটার্ন করে।
+ */
+function sms_get_cached_stats(PDO $pdo): array
+{
+    sms_ensure_schema($pdo);
+    $row = $pdo->query(
+        "SELECT api_provider, api_url, api_token, balance_api_url, api_enabled,
+                sms_balance, sms_balance_taka, sms_rate, sms_expiry,
+                sms_token_sent, sms_account_total_sent, sms_account_monthly_sent, sms_token_monthly_sent,
+                sms_buy, balance_checked_at
+         FROM sms_settings WHERE id = 1"
+    )->fetch(PDO::FETCH_ASSOC) ?: [];
+
+    return [
+        'is_greenweb'              => sms_is_greenweb_gateway($row),
+        'can_check_live'           => sms_build_balance_stats_url($row) !== '',
+        'api_enabled'              => !empty($row['api_enabled']),
+        'sms_balance'              => (int) ($row['sms_balance'] ?? 0),
+        'sms_balance_taka'         => (float) ($row['sms_balance_taka'] ?? 0.0),
+        'sms_rate'                 => isset($row['sms_rate']) && $row['sms_rate'] !== null ? (float) $row['sms_rate'] : null,
+        'sms_expiry'               => trim((string) ($row['sms_expiry'] ?? '')),
+        'sms_token_sent'           => (int) ($row['sms_token_sent'] ?? 0),
+        'sms_account_total_sent'   => (int) ($row['sms_account_total_sent'] ?? 0),
+        'sms_account_monthly_sent' => (int) ($row['sms_account_monthly_sent'] ?? 0),
+        'sms_token_monthly_sent'   => (int) ($row['sms_token_monthly_sent'] ?? 0),
+        'sms_buy'                  => (int) ($row['sms_buy'] ?? 0),
+        'balance_checked_at'       => $row['balance_checked_at'] ?? null,
+    ];
+}
+
+/**
+ * ক্যাশ পুরনো হলে (ডিফল্ট ৯০ সেকেন্ডের বেশি) বা $force=true দিলে গেটওয়ে থেকে লাইভ ব্যালেন্স ও সব g_api স্ট্যাটাস সিঙ্ক করে আনে।
+ */
+function sms_sync_live_balance(PDO $pdo, bool $force = false, int $ttlSeconds = 90, ?string $monthYear = null): array
+{
+    $stats = sms_get_cached_stats($pdo);
+    $normMonth = sms_normalize_month_year($monthYear);
+    $checkRes = null;
+    $refreshed = false;
+
+    if ($normMonth !== null) {
+        $checkRes = sms_check_balance($pdo, $normMonth);
+        $refreshed = !empty($checkRes['success']);
+        $stats = sms_get_cached_stats($pdo);
+        return [
+            'stats'        => $stats,
+            'refreshed'    => $refreshed,
+            'month_query'  => $normMonth,
+            'month_result' => $checkRes,
+        ];
+    }
+
+    if (sms_integrations_disabled() || !$stats['can_check_live']) {
+        return [
+            'stats'        => $stats,
+            'refreshed'    => false,
+            'month_query'  => null,
+            'month_result' => null,
+        ];
+    }
+
+    $needsRefresh = $force;
+    if (!$needsRefresh) {
+        if (empty($stats['balance_checked_at'])) {
+            $needsRefresh = true;
+        } else {
+            $checkedTs = strtotime((string) $stats['balance_checked_at']);
+            if ($checkedTs === false || (time() - $checkedTs) >= max(10, $ttlSeconds)) {
+                $needsRefresh = true;
+            }
+        }
+    }
+
+    if ($needsRefresh) {
+        $checkRes = sms_check_balance($pdo);
+        $refreshed = !empty($checkRes['success']);
+        if ($refreshed) {
+            $stats = sms_get_cached_stats($pdo);
+        }
+    }
+
+    return [
+        'stats'        => $stats,
+        'refreshed'    => $refreshed,
+        'check_result' => $checkRes,
+        'month_query'  => null,
+        'month_result' => null,
+    ];
 }
 
 // প্রতিটা SMS ইভেন্টের আলাদা টেমপ্লেট (SMS Settings > SMS Template Settings)
