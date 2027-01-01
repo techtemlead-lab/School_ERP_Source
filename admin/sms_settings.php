@@ -159,6 +159,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     if (isset($_POST['save_sms_api_settings'])) {
         save_sms_section($pdo, [], $api_fields, true, 'SMS Gateway Settings');
+        if (csrf_verify($_POST['csrf_token'] ?? null) && empty($_SESSION['sms_err'])) {
+            try {
+                $pdo->exec("UPDATE sms_settings SET balance_checked_at = NULL WHERE id = 1");
+                sms_check_balance($pdo);
+            } catch (Throwable $e) {
+            }
+        }
         header('Location: index.php?page=sms_settings&tab=api');
         exit();
     }
@@ -170,12 +177,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!empty($result['simulated'])) {
                 $_SESSION['sms_err'] = 'ব্যালেন্স আসল নয় — এই সার্ভারে SMS/Integration বন্ধ আছে (ERP_INTEGRATIONS_ENABLED=0), তাই গেটওয়ে থেকে আসলে ব্যালেন্স আনা হয়নি। সার্ভারের Administrator-কে চালু করতে বলুন।';
             } elseif ($result['success']) {
-                $_SESSION['sms_msg'] = 'বর্তমান SMS ব্যালেন্সঃ ' . $result['balance'];
+                $_SESSION['sms_msg'] = 'লাইভ গেটওয়ে স্ট্যাটাস আপডেট হয়েছে — ' . ($result['response'] ?? ('বর্তমান SMS ব্যালেন্সঃ ' . $result['balance']));
             } else {
                 $_SESSION['sms_err'] = 'ব্যালেন্স চেক করা যায়নি — ' . $result['response'];
             }
         }
         header('Location: index.php?page=sms_settings&tab=api');
+        exit();
+    }
+    if (isset($_POST['check_monthly_sms_usage'])) {
+        if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+            $_SESSION['sms_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+        } else {
+            $reqMonth = sms_normalize_month_year((string) ($_POST['usage_month'] ?? ''));
+            if ($reqMonth === null) {
+                $_SESSION['sms_err'] = 'সঠিক মাস-বছর নির্বাচন করুন (যেমন 01-2027)।';
+            } else {
+                $mRes = sms_check_balance($pdo, $reqMonth);
+                if (!empty($mRes['success'])) {
+                    $_SESSION['sms_month_usage_result'] = [
+                        'month_year'      => $reqMonth,
+                        'monthlysms'      => $mRes['monthlysms'] ?? 0,
+                        'tokenmonthlysms' => $mRes['tokenmonthlysms'] ?? 0,
+                        'simulated'       => !empty($mRes['simulated']),
+                    ];
+                    $_SESSION['sms_msg'] = "{$reqMonth} মাসের গেটওয়ে SMS রিপোর্ট লোড হয়েছে।";
+                } else {
+                    $_SESSION['sms_err'] = "{$reqMonth} মাসের রিপোর্ট আনা যায়নি — " . ($mRes['response'] ?? '');
+                }
+            }
+        }
+        header('Location: index.php?page=sms_settings&tab=api#gatewayStatsSection');
         exit();
     }
 }
@@ -205,6 +237,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_test_sms'])) {
     header('Location: index.php?page=sms_settings&tab=api');
     exit();
 }
+
+if ($active_tab === 'api') {
+    try {
+        sms_sync_live_balance($pdo, false, 120);
+    } catch (Throwable $e) {
+    }
+}
+$sms_month_usage_result = $_SESSION['sms_month_usage_result'] ?? null;
+unset($_SESSION['sms_month_usage_result']);
 
 $settings = $pdo->query("SELECT * FROM sms_settings WHERE id = 1")->fetch();
 if (!$settings) {
@@ -570,9 +611,9 @@ foreach (sms_template_registry() as $tk => $tdef) { $tpl_groups[$tdef['group']][
                 <input type="text" name="api_user" class="form-control" value="<?php echo sv($settings['api_user'] ?? ''); ?>">
             </div>
             <div class="col-md-9 mb-3">
-                <label class="fw-bold small mb-1">Balance Check API URL <span class="text-muted fw-normal">(ঐচ্ছিক)</span></label>
-                <input type="text" name="balance_api_url" class="form-control" placeholder="http://api.greenweb.com.bd/g_api.php?token={token}&balance&rate&json" value="<?php echo sv($settings['balance_api_url'] ?? ''); ?>">
-                <div class="form-text">GreenWeb-এর জন্যঃ <code>http://api.greenweb.com.bd/g_api.php?token={token}&amp;balance&amp;rate&amp;json</code> — <code>&amp;rate</code> ছাড়া শুধু টাকার ব্যালেন্স আসবে, সাথে দিলে টাকা ÷ রেট করে বাকি SMS সংখ্যা বের করে দেখানো হয়। <code>{token}</code> এখানে অক্ষরে অক্ষরে এভাবেই থাকবে — নিজের টোকেন এখানে বসাবেন না, সেটা নিচের Token ফিল্ডে বসান।</div>
+                <label class="fw-bold small mb-1">Balance &amp; Stats API URL <span class="text-muted fw-normal">(ঐচ্ছিক — GreenWeb/BDBulkSMS হলে অটোমেটিক সব স্ট্যাটাস আনে)</span></label>
+                <input type="text" name="balance_api_url" class="form-control" placeholder="https://api.bdbulksms.net/g_api.php?token={token}&balance&expiry&rate&tokensms&totalsms&monthlysms&tokenmonthlysms&json" value="<?php echo sv($settings['balance_api_url'] ?? ''); ?>">
+                <div class="form-text">GreenWeb / BDBulkSMS-এর সব তথ্য একত্রে (JSON) আনার অফিশিয়াল URL: <code>https://api.bdbulksms.net/g_api.php?token={token}&amp;balance&amp;expiry&amp;rate&amp;tokensms&amp;totalsms&amp;monthlysms&amp;tokenmonthlysms&amp;json</code> — Provider হিসেবে <b>GreenWeb</b> সিলেক্ট করা থাকলে এই ঘর ফাঁকা রাখলেও সিস্টেম স্বয়ংক্রিয়ভাবে ব্যালেন্স, রেট, মেয়াদ এবং মাসিক/মোট পাঠানো SMS এক কলেই সিঙ্ক করে নেয়।</div>
             </div>
             <div class="col-md-3 mb-3">
                 <label class="fw-bold small mb-1">Total SMS Buy <span class="text-muted fw-normal">(ম্যানুয়াল)</span></label>
@@ -594,25 +635,97 @@ foreach (sms_template_registry() as $tk => $tdef) { $tpl_groups[$tdef['group']][
         <?php endif; ?>
     </form>
 
-    <!-- Balance Check -->
-    <hr class="my-4">
-    <h6 class="fw-bold text-primary mb-3"><i class="fa-solid fa-wallet"></i> SMS ব্যালেন্স</h6>
-    <div class="d-flex align-items-center gap-3 flex-wrap">
+    <!-- Live Gateway Balance, Rate, Expiry & Usage Stats (g_api.php) -->
+    <hr class="my-4" id="gatewayStatsSection">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <div>
-            <div class="fw-bold" style="font-size: 1.4rem;"><?php echo (int) ($settings['sms_balance'] ?? 0); ?> <span class="small text-muted fw-normal">SMS</span></div>
+            <h6 class="fw-bold text-primary mb-0"><i class="fa-solid fa-wallet me-1"></i> SMS গেটওয়ে লাইভ ব্যালেন্স, মেয়াদ ও পরিসংখ্যান (g_api.php)</h6>
             <div class="small text-muted">
-                টাকা ব্যালেন্সঃ <?php echo number_format((float) ($settings['sms_balance_taka'] ?? 0), 2); ?> টাকা ·
-                সর্বশেষ চেক করা হয়েছে:
-                <?php echo !empty($settings['balance_checked_at']) ? htmlspecialchars($settings['balance_checked_at']) : 'এখনো চেক করা হয়নি'; ?>
+                সর্বশেষ সিঙ্ক: <?php echo !empty($settings['balance_checked_at']) ? htmlspecialchars($settings['balance_checked_at']) : 'এখনো চেক করা হয়নি'; ?>
             </div>
         </div>
         <?php if (perm_can_edit($pdo, 'sms_settings')): ?>
-        <form method="POST" action="index.php?page=sms_settings&tab=api">
+        <form method="POST" action="index.php?page=sms_settings&tab=api" class="m-0">
             <?php echo csrf_field(); ?>
-            <button type="submit" name="check_sms_balance" class="btn btn-outline-primary fw-bold"><i class="fa-solid fa-rotate"></i> Check Balance Now</button>
+            <button type="submit" name="check_sms_balance" class="btn btn-outline-primary btn-sm fw-bold">
+                <i class="fa-solid fa-rotate me-1"></i> Check Live Balance &amp; Stats Now
+            </button>
         </form>
         <?php endif; ?>
     </div>
+
+    <div class="row g-2 mb-3">
+        <div class="col-sm-6 col-lg-3">
+            <div class="p-3 rounded border bg-light h-100">
+                <div class="small text-muted">বর্তমান ব্যালেন্স (Remaining)</div>
+                <div class="fw-bold text-primary" style="font-size:1.35rem;"><?php echo number_format((int) ($settings['sms_balance'] ?? 0)); ?> <span class="small text-dark fw-normal">SMS</span></div>
+                <div class="small fw-semibold text-dark"><?php echo number_format((float) ($settings['sms_balance_taka'] ?? 0), 2); ?> BDT</div>
+            </div>
+        </div>
+        <div class="col-sm-6 col-lg-3">
+            <div class="p-3 rounded border bg-light h-100">
+                <div class="small text-muted">SMS রেট ও মেয়াদ (Rate &amp; Expiry)</div>
+                <div class="fw-bold text-dark" style="font-size:1.15rem;">
+                    <?php echo !empty($settings['sms_rate']) && (float) $settings['sms_rate'] > 0
+                        ? (rtrim(rtrim(number_format((float) $settings['sms_rate'], 4, '.', ''), '0'), '.') . ' BDT / SMS')
+                        : 'রেট সিঙ্ক হয়নি'; ?>
+                </div>
+                <div class="small text-danger fw-semibold">
+                    মেয়াদ: <?php echo !empty($settings['sms_expiry']) ? sv($settings['sms_expiry']) : '—'; ?>
+                </div>
+            </div>
+        </div>
+        <div class="col-sm-6 col-lg-3">
+            <div class="p-3 rounded border bg-light h-100">
+                <div class="small text-muted">চলতি মাসে পাঠানো (Current Month)</div>
+                <div class="fw-bold text-success" style="font-size:1.15rem;">
+                    টোকেন: <?php echo number_format((int) ($settings['sms_token_monthly_sent'] ?? 0)); ?> SMS
+                </div>
+                <div class="small text-muted">
+                    মূল অ্যাকাউন্ট: <b><?php echo number_format((int) ($settings['sms_account_monthly_sent'] ?? 0)); ?> SMS</b>
+                </div>
+            </div>
+        </div>
+        <div class="col-sm-6 col-lg-3">
+            <div class="p-3 rounded border bg-light h-100">
+                <div class="small text-muted">সর্বমোট পাঠানো (All-Time Sent)</div>
+                <div class="fw-bold text-dark" style="font-size:1.15rem;">
+                    টোকেন: <?php echo number_format((int) ($settings['sms_token_sent'] ?? 0)); ?> SMS
+                </div>
+                <div class="small text-muted">
+                    মূল অ্যাকাউন্ট: <b><?php echo number_format((int) ($settings['sms_account_total_sent'] ?? 0)); ?> SMS</b>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Month-wise Usage Query (monthlysms=MM-YYYY & tokenmonthlysms=MM-YYYY) -->
+    <?php if (perm_can_edit($pdo, 'sms_settings')): ?>
+    <div class="p-3 rounded border bg-white mb-2">
+        <form method="POST" action="index.php?page=sms_settings&tab=api" class="row g-2 align-items-end">
+            <?php echo csrf_field(); ?>
+            <div class="col-sm-5 col-md-4">
+                <label class="form-label small fw-bold mb-1">নির্দিষ্ট মাসের গেটওয়ে SMS হিসাব দেখুন (MM-YYYY)</label>
+                <input type="month" name="usage_month" class="form-control form-control-sm" value="<?php echo sv(isset($sms_month_usage_result['month_year']) ? preg_replace('/^(\d{2})-(\d{4})$/', '$2-$1', (string) $sms_month_usage_result['month_year']) : date('Y-m')); ?>" required>
+            </div>
+            <div class="col-sm-4 col-md-3">
+                <button type="submit" name="check_monthly_sms_usage" class="btn btn-sm btn-primary fw-bold w-100" style="background-color:#1e3a8a;">
+                    <i class="fa-solid fa-calendar-check me-1"></i> মাসের হিসাব দেখুন
+                </button>
+            </div>
+            <?php if (is_array($sms_month_usage_result)): ?>
+            <div class="col-12 mt-2">
+                <div class="alert alert-info py-2 px-3 small mb-0">
+                    <i class="fa-solid fa-chart-column me-1"></i>
+                    <b><?php echo sv($sms_month_usage_result['month_year']); ?></b> মাসের গেটওয়ে রিপোর্ট —
+                    এই টোকেন থেকে পাঠানো: <b><?php echo number_format((int) $sms_month_usage_result['tokenmonthlysms']); ?> SMS</b> ·
+                    মূল অ্যাকাউন্ট থেকে পাঠানো: <b><?php echo number_format((int) $sms_month_usage_result['monthlysms']); ?> SMS</b>
+                </div>
+            </div>
+            <?php endif; ?>
+        </form>
+    </div>
+    <?php endif; ?>
 
     <!-- Test SMS -->
     <?php if (perm_can_edit($pdo, 'sms_settings')): ?>

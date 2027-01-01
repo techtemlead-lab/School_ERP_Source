@@ -2,21 +2,36 @@
 // admin/promo_sms_report.php - Promotional Module > SMS Details Report
 // sms_logs টেবিল থেকে (Absent/Due/Promo/Result/Admission SMS সহ সবগুলোর) ফিল্টার করে রিপোর্ট দেখায়
 
-$pdo->exec(
-    "CREATE TABLE IF NOT EXISTS sms_logs (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        student_id INT NULL,
-        phone VARCHAR(20) NOT NULL,
-        purpose VARCHAR(50) NOT NULL DEFAULT 'absent',
-        message TEXT NULL,
-        status ENUM('Sent','Failed') NOT NULL DEFAULT 'Failed',
-        response TEXT NULL,
-        sent_by VARCHAR(100) NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-);
+try {
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS sms_logs (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            student_id INT NULL,
+            phone VARCHAR(30) NOT NULL,
+            purpose VARCHAR(50) NOT NULL DEFAULT 'absent',
+            message TEXT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'Failed',
+            response TEXT NULL,
+            sent_by VARCHAR(100) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
+} catch (Throwable $e) {
+}
+require_once __DIR__ . '/../config/sms.php';
 require_once __DIR__ . '/../config/whatsapp.php';
-wa_ensure_schema($pdo); // sms_logs.channel কলাম self-heal হয়ে যোগ হয়ে যাবে
+sms_ensure_schema($pdo);
+try {
+    wa_ensure_schema($pdo); // sms_logs.channel কলাম self-heal হয়ে যোগ হয়ে যাবে
+} catch (Throwable $e) {
+}
+
+$psr_gw_month_raw = trim((string) ($_GET['gw_month'] ?? ''));
+$psr_gw_month     = sms_normalize_month_year($psr_gw_month_raw);
+$psr_force_sync   = !empty($_GET['refresh_gw']);
+$psr_sync         = sms_sync_live_balance($pdo, $psr_force_sync, 120, $psr_gw_month);
+$psr_live         = $psr_sync['stats'];
+$psr_month_res    = $psr_sync['month_result'] ?? null;
 
 function psr_esc($val): string { return htmlspecialchars((string) ($val ?? ''), ENT_QUOTES, 'UTF-8'); }
 
@@ -70,6 +85,72 @@ if ($fr_bid2 !== null) {
 }
 $site_url = (isset($_SERVER['HTTPS']) ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? '');
 ?>
+
+<div class="card-custom mb-3 no-print">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2 pb-2 border-bottom">
+        <div>
+            <h6 class="fw-bold text-primary mb-0">
+                <i class="fa-solid fa-satellite-dish me-1"></i> লাইভ SMS গেটওয়ে ব্যালেন্স, মেয়াদ ও মাসভিত্তিক রিপোর্ট (g_api.php)
+            </h6>
+            <div class="small text-muted">
+                সর্বশেষ সিঙ্ক: <?php echo !empty($psr_live['balance_checked_at']) ? psr_esc($psr_live['balance_checked_at']) : 'এখনো সিঙ্ক হয়নি'; ?>
+            </div>
+        </div>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <form method="GET" action="index.php" class="d-flex align-items-center gap-1 m-0">
+                <input type="hidden" name="page" value="promo_sms_report">
+                <input type="hidden" name="f_type" value="<?php echo psr_esc($f_type); ?>">
+                <input type="hidden" name="f_channel" value="<?php echo psr_esc($f_channel); ?>">
+                <input type="hidden" name="f_start" value="<?php echo psr_esc($f_start); ?>">
+                <input type="hidden" name="f_end" value="<?php echo psr_esc($f_end); ?>">
+                <input type="month" name="gw_month" class="form-control form-control-sm" style="width:auto;"
+                       value="<?php echo psr_esc($psr_gw_month !== null ? preg_replace('/^(\d{2})-(\d{4})$/', '$2-$1', $psr_gw_month) : date('Y-m')); ?>"
+                       title="নির্দিষ্ট মাসের গেটওয়ে SMS সংখ্যা দেখুন">
+                <button type="submit" class="btn btn-sm btn-outline-primary fw-bold text-nowrap">মাসের হিসাব</button>
+            </form>
+            <a href="index.php?page=promo_sms_report&amp;refresh_gw=1" class="btn btn-sm btn-primary fw-bold" style="background-color:#1e3a8a;">
+                <i class="fa-solid fa-rotate me-1"></i> লাইভ ব্যালেন্স রিফ্রেশ
+            </a>
+        </div>
+    </div>
+    <div class="row g-2" style="font-size:12.5px;">
+        <div class="col-6 col-md-3">
+            <div class="p-2 rounded border bg-light h-100">
+                <div class="text-muted small">বর্তমান ব্যালেন্স</div>
+                <div class="fw-bold text-primary fs-6"><?php echo number_format((int) ($psr_live['sms_balance'] ?? 0)); ?> SMS <span class="text-dark fw-normal small">(<?php echo number_format((float) ($psr_live['sms_balance_taka'] ?? 0), 2); ?> BDT)</span></div>
+            </div>
+        </div>
+        <div class="col-6 col-md-2">
+            <div class="p-2 rounded border bg-light h-100">
+                <div class="text-muted small">SMS রেট ও মেয়াদ</div>
+                <div class="fw-bold text-dark"><?php echo (!empty($psr_live['sms_rate']) && (float) $psr_live['sms_rate'] > 0) ? (rtrim(rtrim(number_format((float) $psr_live['sms_rate'], 4, '.', ''), '0'), '.') . ' BDT') : '—'; ?></div>
+                <div class="text-danger small fw-semibold"><?php echo !empty($psr_live['sms_expiry']) ? psr_esc($psr_live['sms_expiry']) : '—'; ?></div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4">
+            <div class="p-2 rounded border bg-light h-100">
+                <div class="text-muted small">
+                    <?php echo $psr_gw_month !== null ? (psr_esc($psr_gw_month) . ' মাসে পাঠানো (গেটওয়ে)') : 'চলতি মাসে পাঠানো (গেটওয়ে)'; ?>
+                </div>
+                <?php
+                $mTokCnt = (is_array($psr_month_res) && !empty($psr_month_res['success']))
+                    ? (int) ($psr_month_res['tokenmonthlysms'] ?? 0)
+                    : (int) ($psr_live['sms_token_monthly_sent'] ?? 0);
+                $mAccCnt = (is_array($psr_month_res) && !empty($psr_month_res['success']))
+                    ? (int) ($psr_month_res['monthlysms'] ?? 0)
+                    : (int) ($psr_live['sms_account_monthly_sent'] ?? 0);
+                ?>
+                <div class="fw-bold text-success">টোকেন: <?php echo number_format($mTokCnt); ?> SMS · মূল অ্যাকাউন্ট: <?php echo number_format($mAccCnt); ?> SMS</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="p-2 rounded border bg-light h-100">
+                <div class="text-muted small">সর্বমোট পাঠানো (All-Time)</div>
+                <div class="fw-bold text-dark">টোকেন: <?php echo number_format((int) ($psr_live['sms_token_sent'] ?? 0)); ?> · মোট: <?php echo number_format((int) ($psr_live['sms_account_total_sent'] ?? 0)); ?></div>
+            </div>
+        </div>
+    </div>
+</div>
 
 <div class="card-custom">
     <form method="GET" action="index.php">

@@ -68,9 +68,144 @@ if (!$pbs_gw_ready) {
 $inst_row = $pdo->query("SELECT institute_name FROM institute_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC) ?: [];
 $school_name = trim((string) ($inst_row['institute_name'] ?? ($GLOBALS['tenant']['school_name'] ?? 'School')));
 
-$sms_bal_row = $pdo->query("SELECT sms_balance, sms_balance_taka FROM sms_settings WHERE id = 1")->fetch(PDO::FETCH_ASSOC) ?: [];
-$cached_sms_bal  = (int) ($sms_bal_row['sms_balance'] ?? 0);
-$cached_taka_bal = (float) ($sms_bal_row['sms_balance_taka'] ?? 0.0);
+// -------------------------------------------------------------------------
+// POST Handler: Manual Live Gateway Balance & g_api Stats Refresh
+// -------------------------------------------------------------------------
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['refresh_gateway_stats'])) {
+    if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+        $_SESSION['pbs_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+    } else {
+        $chk = sms_check_balance($pdo);
+        if (!empty($chk['simulated'])) {
+            $_SESSION['pbs_msg'] = 'DEMO মোড: সিমুলেটেড ব্যালেন্স দেখানো হচ্ছে।';
+        } elseif (!empty($chk['success'])) {
+            $_SESSION['pbs_msg'] = 'লাইভ গেটওয়ে স্ট্যাটাস আপডেট হয়েছে — ' . ($chk['response'] ?? '');
+        } else {
+            $_SESSION['pbs_err'] = 'লাইভ ব্যালেন্স রিফ্রেশ করা যায়নি — ' . ($chk['response'] ?? 'অজানা ত্রুটি');
+        }
+    }
+    header('Location: index.php?page=promo_bulk_sms');
+    exit();
+}
+
+// -------------------------------------------------------------------------
+// POST Handler: Dismiss Saved Retry Payload
+// -------------------------------------------------------------------------
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['dismiss_retry_payload'])) {
+    if (csrf_verify($_POST['csrf_token'] ?? null)) {
+        unset($_SESSION['pbs_retry_payload']);
+    }
+    header('Location: index.php?page=promo_bulk_sms');
+    exit();
+}
+
+// -------------------------------------------------------------------------
+// POST Handler: 1-Click Retry Failed Numbers (From Session OR Recent History Row)
+// -------------------------------------------------------------------------
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['retry_failed_session']) || isset($_POST['retry_failed_log_batch']))) {
+    if (!csrf_verify($_POST['csrf_token'] ?? null)) {
+        $_SESSION['pbs_err'] = 'ফর্মের মেয়াদ শেষ হয়ে গেছে, পেজ রিলোড করে আবার চেষ্টা করুন।';
+        header('Location: index.php?page=promo_bulk_sms');
+        exit();
+    }
+    if (!$pbs_can_send) {
+        $_SESSION['pbs_err'] = 'আপনার বাল্ক SMS পাঠানোর অনুমতি নেই।';
+        header('Location: index.php?page=promo_bulk_sms');
+        exit();
+    }
+    if (!$pbs_gw_ready) {
+        $_SESSION['pbs_err'] = 'SMS পাঠানো যায়নি: ' . $pbs_gw_issue;
+        header('Location: index.php?page=promo_bulk_sms');
+        exit();
+    }
+
+    $retryRecipients = [];
+    $retryMessage    = '';
+
+    if (isset($_POST['retry_failed_session'])) {
+        $payload = $_SESSION['pbs_retry_payload'] ?? null;
+        if (is_array($payload) && !empty($payload['phones']) && !empty($payload['message'])) {
+            $retryMessage = trim((string) $payload['message']);
+            foreach ((array) $payload['phones'] as $fp) {
+                $norm = sms_normalize_bd_phone((string) $fp);
+                if ($norm !== '') {
+                    $retryRecipients[] = ['phone' => $norm, 'student_id' => null];
+                }
+            }
+        }
+    } else {
+        $batchTime = trim((string) ($_POST['batch_time'] ?? ''));
+        $batchMsg  = trim((string) ($_POST['batch_message'] ?? ''));
+        if ($batchTime !== '' && $batchMsg !== '') {
+            $retryMessage = $batchMsg;
+            $stRetry = $pdo->prepare(
+                "SELECT l.phone, MAX(l.student_id) AS student_id
+                 FROM sms_logs l
+                 WHERE l.purpose IN ('bulk_sms', 'promo')
+                   AND l.status <> 'Sent'
+                   AND DATE_FORMAT(l.created_at, '%Y-%m-%d %H:%i') = ?
+                   AND l.message = ?
+                   AND NOT EXISTS (
+                       SELECT 1 FROM sms_logs s2
+                       WHERE s2.purpose IN ('bulk_sms', 'promo')
+                         AND s2.status = 'Sent'
+                         AND s2.phone = l.phone
+                         AND s2.message = l.message
+                         AND DATE_FORMAT(s2.created_at, '%Y-%m-%d %H:%i') >= ?
+                   )
+                 GROUP BY l.phone"
+            );
+            $stRetry->execute([$batchTime, $batchMsg, $batchTime]);
+            foreach ($stRetry->fetchAll(PDO::FETCH_ASSOC) as $rRow) {
+                $norm = sms_normalize_bd_phone((string) ($rRow['phone'] ?? ''));
+                if ($norm !== '') {
+                    $retryRecipients[] = [
+                        'phone'      => $norm,
+                        'student_id' => !empty($rRow['student_id']) ? (int) $rRow['student_id'] : null,
+                    ];
+                }
+            }
+        }
+    }
+
+    if (empty($retryRecipients) || $retryMessage === '') {
+        unset($_SESSION['pbs_retry_payload']);
+        $_SESSION['pbs_err'] = 'পুনরায় পাঠানোর মতো কোনো ব্যর্থ নম্বর বাকি নেই (অথবা ইতোমধ্যে সফলভাবে পাঠানো হয়েছে)।';
+        header('Location: index.php?page=promo_bulk_sms');
+        exit();
+    }
+
+    $retryRes = send_sms_bulk($pdo, $retryRecipients, $retryMessage, [
+        'deduplicate' => true,
+        'purpose'     => 'bulk_sms',
+    ]);
+
+    $rSent   = (int) $retryRes['sent'];
+    $rFailed = (int) $retryRes['failed'];
+
+    if ($rSent > 0) {
+        $_SESSION['pbs_msg'] = "সফলভাবে বাকি {$rSent} টি ব্যর্থ নম্বরে বাল্ক SMS পাঠানো সম্পন্ন হয়েছে!";
+    }
+    if ($rFailed > 0) {
+        $rReason = !empty($retryRes['reasons']) ? implode(' | ', array_slice($retryRes['reasons'], 0, 3)) : 'গেটওয়ে সমস্যা';
+        $_SESSION['pbs_err'] = ($rSent === 0 ? '0 টি নম্বরে SMS পাঠানো হয়েছে। ' : '')
+            . "এখনো {$rFailed} টি নম্বরে পাঠানো ব্যর্থ হয়েছে — কারণ: {$rReason}";
+        if (!empty($retryRes['failed_phones'])) {
+            $_SESSION['pbs_retry_payload'] = [
+                'phones'      => $retryRes['failed_phones'],
+                'message'     => $retryMessage,
+                'target_desc' => 'বাকি ব্যর্থ নম্বর',
+                'saved_at'    => date('d M Y, h:i A'),
+            ];
+        }
+    } else {
+        unset($_SESSION['pbs_retry_payload']);
+    }
+
+    sec_log_activity($pdo, 'Promotional', 'Send', "Bulk SMS Retry: {$rSent} টি সফল" . ($rFailed > 0 ? ", {$rFailed} টি ব্যর্থ" : ''));
+    header('Location: index.php?page=promo_bulk_sms');
+    exit();
+}
 
 // -------------------------------------------------------------------------
 // POST Handler: 1-Click Send Bulk SMS (All Classes / Class-wise / Optional Teachers & Extra Numbers)
@@ -242,12 +377,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['send_bulk_sms'])) {
         $reasonStr = !empty($bulkRes['reasons']) ? implode(' | ', array_slice($bulkRes['reasons'], 0, 3)) : 'গেটওয়ে সমস্যা';
         $_SESSION['pbs_err'] = ($sent === 0 ? '0 টি নম্বরে SMS পাঠানো হয়েছে। ' : '')
             . "{$failed} টি নম্বরে বাল্ক SMS পাঠানো ব্যর্থ হয়েছে — কারণ: {$reasonStr}";
+        if (!empty($bulkRes['failed_phones'])) {
+            $_SESSION['pbs_retry_payload'] = [
+                'phones'      => $bulkRes['failed_phones'],
+                'message'     => $sms_body,
+                'target_desc' => $target_desc,
+                'saved_at'    => date('d M Y, h:i A'),
+            ];
+        }
+    } else {
+        unset($_SESSION['pbs_retry_payload']);
     }
 
     sec_log_activity($pdo, 'Promotional', 'Send', "Bulk SMS ({$target_desc}): {$sent} টি সফল" . ($failed > 0 ? ", {$failed} টি ব্যর্থ" : ''));
     header('Location: index.php?page=promo_bulk_sms');
     exit();
 }
+
+// -------------------------------------------------------------------------
+// Auto-Sync Live Gateway Balance & g_api Stats (90s TTL so balance is never stale)
+// -------------------------------------------------------------------------
+$pbs_sync        = sms_sync_live_balance($pdo, false, 90);
+$pbs_live        = $pbs_sync['stats'];
+$cached_sms_bal  = (int) ($pbs_live['sms_balance'] ?? 0);
+$cached_taka_bal = (float) ($pbs_live['sms_balance_taka'] ?? 0.0);
+$pbs_sms_rate    = $pbs_live['sms_rate'] ?? null;
+$pbs_sms_expiry  = trim((string) ($pbs_live['sms_expiry'] ?? ''));
+$pbs_retry_box   = $_SESSION['pbs_retry_payload'] ?? null;
 
 // -------------------------------------------------------------------------
 // GET View Data: Sessions, Classes, Shifts, Sections & Live Student/Phone Matrix
@@ -399,19 +555,61 @@ try {
             </div>
         </div>
         <div class="d-flex align-items-center gap-2 flex-wrap">
-            <span class="badge bg-info-subtle text-dark border border-info-subtle px-3 py-2">
+            <span class="badge <?php echo $cached_sms_bal > 50 ? 'bg-info-subtle text-dark border-info-subtle' : 'bg-danger-subtle text-danger border-danger-subtle'; ?> border px-3 py-2">
                 <i class="fa-solid fa-wallet text-primary me-1"></i>
-                ব্যালেন্স: <b><?php echo number_format($cached_sms_bal); ?> SMS</b>
-                <?php if ($cached_taka_bal > 0): ?> (<?php echo number_format($cached_taka_bal, 2); ?> BDT)<?php endif; ?>
+                লাইভ ব্যালেন্স: <b><?php echo number_format($cached_sms_bal); ?> SMS</b>
+                (<?php echo number_format($cached_taka_bal, 2); ?> BDT)
             </span>
+            <form method="POST" action="index.php?page=promo_bulk_sms" class="d-inline m-0">
+                <?php echo csrf_field(); ?>
+                <button type="submit" name="refresh_gateway_stats" class="btn btn-sm btn-outline-info text-dark fw-bold" title="গেটওয়ে থেকে এখনই লাইভ ব্যালেন্স, রেট ও মেয়াদ রিফ্রেশ করুন">
+                    <i class="fa-solid fa-rotate me-1"></i> ব্যালেন্স রিফ্রেশ
+                </button>
+            </form>
             <a href="index.php?page=promo_send_sms" class="btn btn-sm btn-outline-secondary fw-bold">
                 <i class="fa-solid fa-address-book me-1"></i> কাস্টম গ্রুপ / একক SMS
             </a>
             <a href="index.php?page=promo_sms_report" class="btn btn-sm btn-outline-primary fw-bold">
-                <i class="fa-solid fa-chart-Simple fa-list-check me-1"></i> SMS রিপোর্ট
+                <i class="fa-solid fa-list-check me-1"></i> SMS রিপোর্ট
             </a>
         </div>
     </div>
+
+    <?php if (!empty($pbs_live['can_check_live']) || !empty($pbs_live['balance_checked_at'])): ?>
+    <!-- Live GreenWeb / BDBulkSMS g_api.php Telemetry Strip -->
+    <div class="row g-2 mt-2 pt-2 border-top" style="font-size:12.5px;">
+        <div class="col-6 col-md-2">
+            <div class="pbs-stat-pill py-1 px-2">
+                <div class="text-muted" style="font-size:11px;">বর্তমান ব্যালেন্স</div>
+                <div class="fw-bold text-primary"><?php echo number_format($cached_sms_bal); ?> SMS <span class="text-dark fw-normal">(<?php echo number_format($cached_taka_bal, 2); ?> ৳)</span></div>
+            </div>
+        </div>
+        <div class="col-6 col-md-2">
+            <div class="pbs-stat-pill py-1 px-2">
+                <div class="text-muted" style="font-size:11px;">প্রতি SMS রেট</div>
+                <div class="fw-bold text-dark"><?php echo ($pbs_sms_rate !== null && $pbs_sms_rate > 0) ? (rtrim(rtrim(number_format((float) $pbs_sms_rate, 4, '.', ''), '0'), '.') . ' BDT') : '—'; ?></div>
+            </div>
+        </div>
+        <div class="col-6 col-md-2">
+            <div class="pbs-stat-pill py-1 px-2">
+                <div class="text-muted" style="font-size:11px;">SMS মেয়াদ (Expiry)</div>
+                <div class="fw-bold text-danger"><?php echo $pbs_sms_expiry !== '' ? pbs_e($pbs_sms_expiry) : '—'; ?></div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="pbs-stat-pill py-1 px-2">
+                <div class="text-muted" style="font-size:11px;">চলতি মাসে পাঠানো (Token / মোট অ্যাকাউন্ট)</div>
+                <div class="fw-bold text-success"><?php echo number_format((int) ($pbs_live['sms_token_monthly_sent'] ?? 0)); ?> / <?php echo number_format((int) ($pbs_live['sms_account_monthly_sent'] ?? 0)); ?> SMS</div>
+            </div>
+        </div>
+        <div class="col-12 col-md-3">
+            <div class="pbs-stat-pill py-1 px-2">
+                <div class="text-muted" style="font-size:11px;">সর্বমোট পাঠানো (Token / মোট অ্যাকাউন্ট)</div>
+                <div class="fw-bold text-dark"><?php echo number_format((int) ($pbs_live['sms_token_sent'] ?? 0)); ?> / <?php echo number_format((int) ($pbs_live['sms_account_total_sent'] ?? 0)); ?> SMS</div>
+            </div>
+        </div>
+    </div>
+    <?php endif; ?>
 </div>
 
 <?php if ($pbs_msg): ?>
@@ -419,6 +617,37 @@ try {
 <?php endif; ?>
 <?php if ($pbs_err): ?>
     <div class="alert alert-danger py-2"><i class="fa-solid fa-triangle-exclamation me-1"></i><?php echo pbs_e($pbs_err); ?></div>
+<?php endif; ?>
+
+<?php if ($pbs_can_send && is_array($pbs_retry_box) && !empty($pbs_retry_box['phones']) && !empty($pbs_retry_box['message'])):
+    $retryCnt = count($pbs_retry_box['phones']);
+?>
+<div class="alert alert-warning border-warning shadow-sm py-2 px-3 mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+            <div class="fw-bold text-dark">
+                <i class="fa-solid fa-rotate-right text-danger me-1"></i>
+                বাকি থাকা <?php echo (int) $retryCnt; ?> টি ব্যর্থ নম্বরে ১ ক্লিকে পুনরায় পাঠান (ডুপ্লিকেট যাবে না)
+            </div>
+            <div class="small text-muted">
+                ব্যালেন্স শেষ হওয়ায় যেসব নম্বরে মেসেজ যায়নি সেগুলো সংরক্ষিত আছে। রিচার্জ করার পর ডানপাশের বাটনে ক্লিক করলে <b>আগের সফল নম্বরে দ্বিতীয়বার না পাঠিয়ে</b> শুধুমাত্র বাকি <?php echo (int) $retryCnt; ?> টি নম্বরে যাবে।
+            </div>
+        </div>
+        <div class="d-flex gap-2">
+            <form method="POST" action="index.php?page=promo_bulk_sms" class="m-0"
+                  onsubmit="return confirm('শুধুমাত্র ব্যর্থ হওয়া <?php echo (int) $retryCnt; ?> টি নম্বরে একই মেসেজ পাঠানো হবে। আপনি কি নিশ্চিত?');">
+                <?php echo csrf_field(); ?>
+                <button type="submit" name="retry_failed_session" class="btn btn-sm btn-danger fw-bold">
+                    <i class="fa-solid fa-paper-plane me-1"></i> বাকি <?php echo (int) $retryCnt; ?> টি নম্বরে এখনই পাঠান
+                </button>
+            </form>
+            <form method="POST" action="index.php?page=promo_bulk_sms" class="m-0">
+                <?php echo csrf_field(); ?>
+                <button type="submit" name="dismiss_retry_payload" class="btn btn-sm btn-outline-secondary">বাতিল</button>
+            </form>
+        </div>
+    </div>
+</div>
 <?php endif; ?>
 <?php if (!$pbs_gw_ready): ?>
     <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 py-2 mb-3">
@@ -620,10 +849,16 @@ try {
                     <div class="col-6">
                         <div class="pbs-stat-pill">
                             <div class="text-muted" style="font-size:11px;">আনুমানিক মোট SMS খরচ</div>
-                            <div class="fw-bold text-danger" style="font-size:15px;"><span id="pbsTotalSmsCost">0</span> SMS</div>
+                            <div class="fw-bold text-danger" style="font-size:15px;">
+                                <span id="pbsTotalSmsCost">0</span> SMS
+                                <span class="small text-dark fw-semibold" id="pbsTotalBdtCost" style="font-size:11.5px;"></span>
+                            </div>
                         </div>
                     </div>
                 </div>
+
+                <!-- Live Pre-Send Insufficient Balance Warning -->
+                <div id="pbsBalanceWarnBox" class="alert alert-danger py-2 px-3 small mb-2" style="display:none;"></div>
 
                 <div class="small text-muted mb-3" style="font-size:11.5px;">
                     <i class="fa-solid fa-circle-info me-1"></i>
@@ -679,6 +914,17 @@ try {
                     <td class="text-center">
                         <?php if ((int) $rb['fail_cnt'] > 0): ?>
                             <span class="badge bg-danger"><?php echo (int) $rb['fail_cnt']; ?></span>
+                            <?php if ($pbs_can_send): ?>
+                            <form method="POST" action="index.php?page=promo_bulk_sms" class="mt-1 m-0"
+                                  onsubmit="return confirm('রিচার্জ সম্পন্ন হয়ে থাকলে এই ব্যাচের ব্যর্থ হওয়া <?php echo (int) $rb['fail_cnt']; ?> টি নম্বরে পুনরায় পাঠানো হবে (সফল নম্বরে ডুপ্লিকেট যাবে না)। নিশ্চিত?');">
+                                <?php echo csrf_field(); ?>
+                                <input type="hidden" name="batch_time" value="<?php echo pbs_e((string) $rb['batch_time']); ?>">
+                                <input type="hidden" name="batch_message" value="<?php echo pbs_e((string) $rb['message']); ?>">
+                                <button type="submit" name="retry_failed_log_batch" class="btn btn-outline-danger btn-sm py-0 px-1" style="font-size:11px;">
+                                    <i class="fa-solid fa-rotate-right"></i> ব্যর্থগুলোতে পাঠান
+                                </button>
+                            </form>
+                            <?php endif; ?>
                         <?php else: ?>
                             <span class="text-muted">0</span>
                         <?php endif; ?>
@@ -697,6 +943,10 @@ const pbsStudents      = <?php echo json_encode($js_students); ?>;
 const pbsTeacherPhones = <?php echo json_encode($js_teacher_phones); ?>;
 const pbsStaffPhones   = <?php echo json_encode($js_staff_phones); ?>;
 const pbsSchoolName    = <?php echo json_encode($school_name, JSON_UNESCAPED_UNICODE); ?>;
+const pbsLiveBalance   = <?php echo (int) $cached_sms_bal; ?>;
+const pbsLiveTaka      = <?php echo json_encode(round($cached_taka_bal, 2)); ?>;
+const pbsSmsRate       = <?php echo json_encode($pbs_sms_rate !== null ? (float) $pbs_sms_rate : 0.0); ?>;
+const pbsHasLiveSync   = <?php echo json_encode(!empty($pbs_live['balance_checked_at']) || !empty($pbs_live['can_check_live'])); ?>;
 
 function pbsToggleAllClasses(checked) {
     document.querySelectorAll('.pbs-class-chk').forEach(function (c) {
@@ -814,11 +1064,37 @@ function pbsRecalculate() {
     const multiLimit  = isUnicode ? 67 : 153;
     const parts = trimmedLen === 0 ? 0 : (len <= singleLimit ? 1 : Math.ceil(len / multiLimit));
 
+    const totalCost = finalRecipients * (parts || 1);
     document.getElementById('pbsCharCount').textContent = len;
     document.getElementById('pbsEncodingLbl').textContent = isUnicode ? 'বাংলা / Unicode' : 'English / ASCII';
     document.getElementById('pbsSmsParts').textContent = parts;
     document.getElementById('pbsRecipientCount').textContent = finalRecipients;
-    document.getElementById('pbsTotalSmsCost').textContent = finalRecipients * (parts || 1);
+    document.getElementById('pbsTotalSmsCost').textContent = totalCost;
+
+    const bdtEl = document.getElementById('pbsTotalBdtCost');
+    if (bdtEl) {
+        bdtEl.textContent = (pbsSmsRate > 0 && totalCost > 0)
+            ? ('(≈ ' + (totalCost * pbsSmsRate).toFixed(2) + ' BDT)')
+            : '';
+    }
+
+    const warnBox = document.getElementById('pbsBalanceWarnBox');
+    if (warnBox) {
+        if (pbsHasLiveSync && parts > 0 && finalRecipients > 0 && totalCost > pbsLiveBalance) {
+            const needMoreSms = totalCost - pbsLiveBalance;
+            const bdtNeedTxt  = pbsSmsRate > 0 ? (' (প্রয়োজন ≈ ' + (totalCost * pbsSmsRate).toFixed(2) + ' BDT, ব্যালেন্স আছে ' + Number(pbsLiveTaka).toFixed(2) + ' BDT)') : '';
+            const canDeliver  = parts > 0 ? Math.floor(pbsLiveBalance / parts) : 0;
+            warnBox.style.display = 'block';
+            warnBox.innerHTML = '<i class="fa-solid fa-triangle-exclamation me-1"></i>'
+                + '<b>অপর্যাপ্ত SMS ব্যালেন্স সতর্কতা:</b> এই মেসেজটি <b>' + parts + ' SMS পার্ট</b> হওয়ায় '
+                + finalRecipients + ' টি নম্বরে মোট <b>' + totalCost + ' SMS</b> লাগবে, কিন্তু আপনার বর্তমান ব্যালেন্স আছে <b>'
+                + pbsLiveBalance + ' SMS</b>' + bdtNeedTxt + ' — আরও <b>' + needMoreSms + ' SMS</b> ঘাটতি আছে! '
+                + '(বর্তমান ব্যালেন্সে সর্বোচ্চ <b>' + canDeliver + ' টি নম্বরে</b> যাবে, বাকিগুলো ব্যর্থ হবে। আগে রিচার্জ করুন অথবা মেসেজ ছোট করুন।)';
+        } else {
+            warnBox.style.display = 'none';
+            warnBox.innerHTML = '';
+        }
+    }
 }
 
 (function () {
@@ -900,7 +1176,14 @@ function pbsRecalculate() {
                 return;
             }
             const targetName = modeAll ? 'সকল ক্লাসের' : (selectedCls + ' টি নির্বাচিত ক্লাসের');
-            if (!window.confirm(targetName + ' মোট ' + recips + ' টি মোবাইল নম্বরে বাল্ক SMS পাঠানো হবে (আনুমানিক মোট খরচ: ' + cost + ' SMS)।\n\nআপনি কি নিশ্চিত?')) {
+            let confirmMsg = targetName + ' মোট ' + recips + ' টি মোবাইল নম্বরে বাল্ক SMS পাঠানো হবে (প্রতি জনে ' + Math.max(1, parts) + ' পার্ট = মোট খরচ: ' + cost + ' SMS'
+                + (pbsSmsRate > 0 ? ', আনুমানিক ' + (cost * pbsSmsRate).toFixed(2) + ' BDT' : '') + ')।';
+            if (pbsHasLiveSync && cost > pbsLiveBalance) {
+                const maxGo = Math.floor(pbsLiveBalance / Math.max(1, parts));
+                confirmMsg += '\n\n⚠️ সতর্কতা: আপনার বর্তমান ব্যালেন্স (' + pbsLiveBalance + ' SMS) প্রয়োজনের তুলনায় কম! বর্তমান ব্যালেন্সে আনুমানিক ' + maxGo + ' টি নম্বরে যাবে এবং বাকি নম্বর ব্যর্থ হবে।';
+            }
+            confirmMsg += '\n\nআপনি কি নিশ্চিত?';
+            if (!window.confirm(confirmMsg)) {
                 e.preventDefault();
                 return;
             }

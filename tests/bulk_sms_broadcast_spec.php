@@ -84,10 +84,17 @@ final class BulkSmsSpecPdo extends PDO
                 'api_provider', 'api_method', 'api_url', 'api_token', 'api_user', 'api_sender_id', 'api_enabled',
                 'show_video_home', 'show_gallery_home', 'show_notices_home', 'show_events_home', 'show_edu_links_home',
                 'fcr_show_class_wise', 'show_section_filter', 'breaking_news_position',
-                'balance_api_url', 'sms_balance', 'sms_balance_taka', 'sms_buy', 'balance_checked_at',
+                'balance_api_url', 'sms_balance', 'sms_balance_taka', 'sms_rate', 'sms_expiry',
+                'sms_token_sent', 'sms_account_total_sent', 'sms_account_monthly_sent', 'sms_token_monthly_sent',
+                'sms_buy', 'balance_checked_at',
             ];
             return new BulkSmsSpecStmt(array_map(
-                static fn(string $f): array => ['Field' => $f, 'Type' => in_array($f, ['sms_balance', 'sms_buy'], true) ? 'bigint(20)' : 'varchar(255)'],
+                static fn(string $f): array => [
+                    'Field' => $f,
+                    'Type'  => in_array($f, ['sms_balance', 'sms_buy', 'sms_token_sent', 'sms_account_total_sent', 'sms_account_monthly_sent', 'sms_token_monthly_sent'], true)
+                        ? 'bigint(20)'
+                        : 'varchar(255)',
+                ],
                 $cols
             ));
         }
@@ -178,12 +185,91 @@ $offPdo = new BulkSmsSpecPdo([
 
 $resOff = send_sms_bulk($offPdo, $recipients, 'Important school notice');
 bsb_assert(
-    $resOff['sent'] === 0 && $resOff['failed'] === 3 && !empty($resOff['reasons']) && str_contains($resOff['reasons'][0], 'SMS Gateway'),
-    'Disabled gateway fails fast with explicit Bengali gateway configuration message'
+    $resOff['sent'] === 0
+    && $resOff['failed'] === 3
+    && count($resOff['failed_phones']) === 3
+    && !empty($resOff['reasons'])
+    && str_contains($resOff['reasons'][0], 'SMS Gateway'),
+    'Disabled gateway fails fast with explicit Bengali gateway configuration message and returns failed_phones list'
 );
 
 $resEmptyMsg = send_sms_bulk($offPdo, $recipients, '   ');
 bsb_assert($resEmptyMsg['sent'] === 0 && str_contains($resEmptyMsg['reasons'][0], 'ফাঁকা মেসেজ'), 'Rejects empty/whitespace-only SMS body');
+
+// -------------------------------------------------------------------------
+// 3b. GreenWeb / BDBulkSMS g_api.php All-in-One Stats, IEEE-754 Float Drift & Partial-Balance Sub-Batching
+// -------------------------------------------------------------------------
+bsb_assert(sms_normalize_month_year('01-2027') === '01-2027', 'Preserves MM-YYYY month format (01-2027)');
+bsb_assert(sms_normalize_month_year('2027-01') === '01-2027', 'Converts HTML input[type=month] YYYY-MM (2027-01) to MM-YYYY (01-2027)');
+bsb_assert(sms_normalize_month_year('13-2027') === null, 'Rejects invalid month 13-2027');
+
+$autoGwUrl = sms_build_balance_stats_url([
+    'api_provider'    => 'GreenWeb',
+    'api_url'         => 'https://api.bdbulksms.net/api.php?token={token}&to={phone}&message={message}&json',
+    'api_token'       => 'gw_secret_tok_123',
+    'balance_api_url' => '',
+]);
+bsb_assert(
+    $autoGwUrl === 'https://api.bdbulksms.net/g_api.php?token=gw_secret_tok_123&balance&expiry&rate&tokensms&totalsms&monthlysms&tokenmonthlysms&json',
+    'Auto-builds full all-in-one g_api.php JSON URL even when balance_api_url is blank'
+);
+
+$monthGwUrl = sms_build_balance_stats_url([
+    'api_provider'    => 'GreenWeb',
+    'api_url'         => 'http://api.greenweb.com.bd/api.php?token=hardcoded_tok_999&to={phone}&message={message}',
+    'api_token'       => '',
+    'balance_api_url' => 'http://api.bdbulksms.net/g_api.php?token={token}&balance',
+], '2027-01');
+bsb_assert(
+    $monthGwUrl === 'https://api.bdbulksms.net/g_api.php?token=hardcoded_tok_999&balance&expiry&rate&tokensms&totalsms&monthlysms=01-2027&tokenmonthlysms=01-2027&json',
+    'Upgrades partial g_api.php URL, recovers hardcoded token if needed, and injects monthlysms=01-2027 & tokenmonthlysms=01-2027'
+);
+
+$sampleAllJson = json_encode([
+    ['action' => 'balance',         'response' => '104.40'],
+    ['action' => 'expiry',          'response' => '01-02-2027'],
+    ['action' => 'rate',            'response' => '0.36'],
+    ['action' => 'tokensms',        'response' => '1420'],
+    ['action' => 'totalsms',        'response' => '3890'],
+    ['action' => 'monthlysms',      'response' => '180'],
+    ['action' => 'tokenmonthlysms', 'response' => '180'],
+]);
+$parsedAll = sms_parse_g_api_response((string) $sampleAllJson, 200);
+bsb_assert(
+    $parsedAll['success'] === true
+    && $parsedAll['balance'] === 290
+    && $parsedAll['balance_taka'] === 104.40
+    && $parsedAll['rate'] === 0.36
+    && $parsedAll['expiry'] === '01-02-2027'
+    && $parsedAll['tokensms'] === 1420
+    && $parsedAll['totalsms'] === 3890
+    && $parsedAll['monthlysms'] === 180
+    && $parsedAll['tokenmonthlysms'] === 180,
+    'Parses all 7 GreenWeb g_api.php JSON actions accurately (104.40 BDT / 0.36 = 290 SMS)'
+);
+
+$driftJson = json_encode([
+    ['action' => 'balance', 'response' => '39.599999999999913'],
+    ['action' => 'rate',    'response' => '0.36'],
+]);
+$parsedDrift = sms_parse_g_api_response((string) $driftJson, 200);
+bsb_assert(
+    $parsedDrift['success'] === true && $parsedDrift['balance'] === 110 && $parsedDrift['balance_taka'] === 39.60,
+    'Handles IEEE-754 floating-point drift (39.599999999999913 / 0.36 = exact 110 SMS, not 109)'
+);
+
+$errParsed = sms_parse_g_api_response('Error: Invalid Token', 200);
+bsb_assert($errParsed['success'] === false, 'Rejects Error: Invalid Token in g_api response');
+
+$liveBatchErr = "Error: You Don't Have Enough Balance ! Please Recharge Your Account ! Your Balance: 39.599999999999913 BDT, SMS Cost: 64.8 BDT";
+bsb_assert(
+    sms_calc_affordable_subbatch($liveBatchErr, 30) === 18,
+    'Calculates exact affordable sub-batch size (18 recipients out of 30 when 39.60 BDT remains vs 64.80 BDT batch cost)'
+);
+bsb_assert(
+    sms_calc_affordable_subbatch("Error: You Don't Have Enough Balance ! Your Balance: 0 BDT, SMS Cost: 64.8 BDT", 30) === 0,
+    'Returns 0 affordable recipients when remaining balance is 0 BDT'
+);
 
 // -------------------------------------------------------------------------
 // 4. Wiring, Permissions, Sidebar, Dashboard & UI Contract Verification
@@ -214,8 +300,25 @@ bsb_assert(
     && str_contains($bulkPageSrc, 'class_ids[]')
     && str_contains($bulkPageSrc, 'send_bulk_sms')
     && str_contains($bulkPageSrc, 'pbsPasteBtn')
-    && str_contains($bulkPageSrc, 'send_sms_bulk'),
-    'admin/promo_bulk_sms.php provides All Classes 1-click mode, Class-wise multi-checkbox mode, Paste button, and send_sms_bulk() integration'
+    && str_contains($bulkPageSrc, 'send_sms_bulk')
+    && str_contains($bulkPageSrc, 'refresh_gateway_stats')
+    && str_contains($bulkPageSrc, 'retry_failed_session')
+    && str_contains($bulkPageSrc, 'retry_failed_log_batch')
+    && str_contains($bulkPageSrc, 'pbsBalanceWarnBox'),
+    'admin/promo_bulk_sms.php provides All Classes, Class-wise, live g_api balance sync, pre-send insufficient balance warning, and 1-click retry for failed numbers'
+);
+
+$smsSettingsSrc = (string) file_get_contents($root . '/admin/sms_settings.php');
+bsb_assert(
+    str_contains($smsSettingsSrc, 'check_monthly_sms_usage')
+    && str_contains($smsSettingsSrc, 'tokenmonthlysms')
+    && str_contains($smsSettingsSrc, 'sms_expiry'),
+    'admin/sms_settings.php exposes full g_api.php stats and month-wise (MM-YYYY) usage query'
+);
+
+bsb_assert(
+    str_contains($reportSrc, 'gw_month') && str_contains($reportSrc, 'sms_sync_live_balance'),
+    'admin/promo_sms_report.php integrates live g_api.php balance/expiry/monthly stats bar'
 );
 
 if ($failed > 0) {
