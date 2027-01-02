@@ -10,6 +10,7 @@ declare(strict_types=1);
  */
 
 require_once __DIR__ . '/sms.php';
+require_once __DIR__ . '/student_schema_helpers.php';
 
 if (!function_exists('bds_e')) {
     function bds_e(mixed $val): string
@@ -19,55 +20,107 @@ if (!function_exists('bds_e')) {
 }
 
 if (!function_exists('bds_ensure_schema')) {
-    function bds_ensure_schema(PDO $pdo): void
+    function bds_ensure_schema(PDO $pdo, bool $force = false): void
     {
-        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'bds_schema_v1')) {
-            return;
+        if (!$force && function_exists('erp_once_per_pdo')) {
+            $dbScope = '';
+            try {
+                if (erp_student_schema_driver($pdo) !== 'sqlite') {
+                    $dbScope = (string) ($pdo->query('SELECT DATABASE()')->fetchColumn() ?: '');
+                }
+            } catch (Throwable $e) {
+                $dbScope = '';
+            }
+            if (!erp_once_per_pdo($pdo, 'bds_schema_v1:' . $dbScope)) {
+                return;
+            }
         }
 
+        $driver = erp_student_schema_driver($pdo);
+
         try {
-            $pdo->exec(
-                "CREATE TABLE IF NOT EXISTS student_book_distributions (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    branch_id INT NULL DEFAULT NULL,
-                    session_id INT NOT NULL DEFAULT 0,
-                    class_id INT NOT NULL DEFAULT 0,
-                    student_id INT NOT NULL,
-                    total_books INT NOT NULL DEFAULT 0,
-                    books_received INT NOT NULL DEFAULT 0,
-                    received_books_list TEXT NULL,
-                    pending_books TEXT NULL,
-                    distribution_status VARCHAR(20) NOT NULL DEFAULT 'Not Given',
-                    distribution_date DATE NULL DEFAULT NULL,
-                    receiver_name_sign VARCHAR(150) NULL DEFAULT NULL,
-                    remarks VARCHAR(255) NULL DEFAULT NULL,
-                    updated_by VARCHAR(100) NULL DEFAULT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                    UNIQUE KEY uniq_bds_student_session (student_id, session_id),
-                    INDEX idx_bds_session_class (session_id, class_id),
-                    INDEX idx_bds_status (distribution_status),
-                    INDEX idx_bds_branch (branch_id)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-            );
+            if ($driver === 'sqlite') {
+                $pdo->exec(
+                    "CREATE TABLE IF NOT EXISTS student_book_distributions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        branch_id INTEGER NULL DEFAULT NULL,
+                        session_id INTEGER NOT NULL DEFAULT 0,
+                        class_id INTEGER NOT NULL DEFAULT 0,
+                        student_id INTEGER NOT NULL,
+                        total_books INTEGER NOT NULL DEFAULT 0,
+                        books_received INTEGER NOT NULL DEFAULT 0,
+                        received_books_list TEXT NULL,
+                        pending_books TEXT NULL,
+                        distribution_status VARCHAR(20) NOT NULL DEFAULT 'Not Given',
+                        distribution_date DATE NULL DEFAULT NULL,
+                        receiver_name_sign VARCHAR(150) NULL DEFAULT NULL,
+                        remarks VARCHAR(255) NULL DEFAULT NULL,
+                        updated_by VARCHAR(100) NULL DEFAULT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE (student_id, session_id)
+                    )"
+                );
+            } else {
+                $pdo->exec(
+                    "CREATE TABLE IF NOT EXISTS student_book_distributions (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        branch_id INT NULL DEFAULT NULL,
+                        session_id INT NOT NULL DEFAULT 0,
+                        class_id INT NOT NULL DEFAULT 0,
+                        student_id INT NOT NULL,
+                        total_books INT NOT NULL DEFAULT 0,
+                        books_received INT NOT NULL DEFAULT 0,
+                        received_books_list TEXT NULL,
+                        pending_books TEXT NULL,
+                        distribution_status VARCHAR(20) NOT NULL DEFAULT 'Not Given',
+                        distribution_date DATE NULL DEFAULT NULL,
+                        receiver_name_sign VARCHAR(150) NULL DEFAULT NULL,
+                        remarks VARCHAR(255) NULL DEFAULT NULL,
+                        updated_by VARCHAR(100) NULL DEFAULT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                        UNIQUE KEY uniq_bds_student_session (student_id, session_id),
+                        INDEX idx_bds_session_class (session_id, class_id),
+                        INDEX idx_bds_status (distribution_status),
+                        INDEX idx_bds_branch (branch_id)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+                );
+            }
         } catch (Throwable $e) {
             error_log('[bds_ensure_schema] student_book_distributions CREATE skipped: ' . $e->getMessage());
         }
 
         try {
-            $pdo->exec(
-                "CREATE TABLE IF NOT EXISTS class_book_set_configs (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    branch_id INT NULL DEFAULT NULL,
-                    session_id INT NOT NULL DEFAULT 0,
-                    class_id INT NOT NULL,
-                    total_books INT NOT NULL DEFAULT 0,
-                    book_names_csv TEXT NULL,
-                    updated_by VARCHAR(100) NULL DEFAULT NULL,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                    UNIQUE KEY uniq_cbs_session_class (session_id, class_id)
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-            );
+            if ($driver === 'sqlite') {
+                $pdo->exec(
+                    "CREATE TABLE IF NOT EXISTS class_book_set_configs (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        branch_id INTEGER NULL DEFAULT NULL,
+                        session_id INTEGER NOT NULL DEFAULT 0,
+                        class_id INTEGER NOT NULL,
+                        total_books INTEGER NOT NULL DEFAULT 0,
+                        book_names_csv TEXT NULL,
+                        updated_by VARCHAR(100) NULL DEFAULT NULL,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        UNIQUE (session_id, class_id)
+                    )"
+                );
+            } else {
+                $pdo->exec(
+                    "CREATE TABLE IF NOT EXISTS class_book_set_configs (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        branch_id INT NULL DEFAULT NULL,
+                        session_id INT NOT NULL DEFAULT 0,
+                        class_id INT NOT NULL,
+                        total_books INT NOT NULL DEFAULT 0,
+                        book_names_csv TEXT NULL,
+                        updated_by VARCHAR(100) NULL DEFAULT NULL,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                        UNIQUE KEY uniq_cbs_session_class (session_id, class_id)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+                );
+            }
         } catch (Throwable $e) {
             error_log('[bds_ensure_schema] class_book_set_configs CREATE skipped: ' . $e->getMessage());
         }
@@ -255,16 +308,24 @@ if (!function_exists('bds_save_class_book_config')) {
             $tot = count($names);
         }
         $bid = function_exists('branch_current_id') ? branch_current_id() : null;
-        $st = $pdo->prepare(
+        $ses = max(0, $sessionId);
+        $by  = mb_substr($updatedBy, 0, 100);
+        $chk = $pdo->prepare("SELECT id FROM class_book_set_configs WHERE session_id = ? AND class_id = ? LIMIT 1");
+        $chk->execute([$ses, $classId]);
+        $existingId = $chk->fetchColumn();
+        if ($existingId) {
+            $upd = $pdo->prepare(
+                "UPDATE class_book_set_configs
+                 SET branch_id = ?, total_books = ?, book_names_csv = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?"
+            );
+            return $upd->execute([$bid, $tot, $cleanCsv, $by, (int) $existingId]);
+        }
+        $ins = $pdo->prepare(
             "INSERT INTO class_book_set_configs (branch_id, session_id, class_id, total_books, book_names_csv, updated_by)
-             VALUES (?, ?, ?, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE
-                 branch_id = VALUES(branch_id),
-                 total_books = VALUES(total_books),
-                 book_names_csv = VALUES(book_names_csv),
-                 updated_by = VALUES(updated_by)"
+             VALUES (?, ?, ?, ?, ?, ?)"
         );
-        return $st->execute([$bid, max(0, $sessionId), $classId, $tot, $cleanCsv, mb_substr($updatedBy, 0, 100)]);
+        return $ins->execute([$bid, $ses, $classId, $tot, $cleanCsv, $by]);
     }
 }
 
@@ -291,24 +352,21 @@ if (!function_exists('bds_save_distribution_rows')) {
 
         try {
             $stuMetaSt = $pdo->prepare("SELECT id, session_id, class_id, branch_id FROM students WHERE id = ? LIMIT 1");
-            $upsertSt  = $pdo->prepare(
+            $findSt    = $pdo->prepare("SELECT id FROM student_book_distributions WHERE student_id = ? AND session_id = ? LIMIT 1");
+            $insertSt  = $pdo->prepare(
                 "INSERT INTO student_book_distributions
                     (branch_id, session_id, class_id, student_id, total_books, books_received,
                      received_books_list, pending_books, distribution_status, distribution_date,
                      receiver_name_sign, remarks, updated_by)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                 ON DUPLICATE KEY UPDATE
-                    branch_id = VALUES(branch_id),
-                    class_id = VALUES(class_id),
-                    total_books = VALUES(total_books),
-                    books_received = VALUES(books_received),
-                    received_books_list = VALUES(received_books_list),
-                    pending_books = VALUES(pending_books),
-                    distribution_status = VALUES(distribution_status),
-                    distribution_date = VALUES(distribution_date),
-                    receiver_name_sign = VALUES(receiver_name_sign),
-                    remarks = VALUES(remarks),
-                    updated_by = VALUES(updated_by)"
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            );
+            $updateSt  = $pdo->prepare(
+                "UPDATE student_book_distributions
+                 SET branch_id = ?, class_id = ?, total_books = ?, books_received = ?,
+                     received_books_list = ?, pending_books = ?, distribution_status = ?,
+                     distribution_date = ?, receiver_name_sign = ?, remarks = ?,
+                     updated_by = ?, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?"
             );
 
             foreach ($rows as $keySid => $r) {
@@ -361,21 +419,41 @@ if (!function_exists('bds_save_distribution_rows')) {
                     $pendingRaw = '';
                 }
 
-                $upsertSt->execute([
-                    $rowBranchId,
-                    $rowSessionId,
-                    $rowClassId,
-                    $sid,
-                    $totalBooks,
-                    $booksReceived,
-                    $receivedList !== '' ? $receivedList : null,
-                    $pendingRaw !== '' ? $pendingRaw : null,
-                    $status,
-                    $distDate,
-                    $receiverSign !== '' ? $receiverSign : null,
-                    $remarks !== '' ? $remarks : null,
-                    mb_substr($updatedBy !== '' ? $updatedBy : 'admin', 0, 100),
-                ]);
+                $byUser = mb_substr($updatedBy !== '' ? $updatedBy : 'admin', 0, 100);
+                $findSt->execute([$sid, $rowSessionId]);
+                $existingRowId = $findSt->fetchColumn();
+                if ($existingRowId) {
+                    $updateSt->execute([
+                        $rowBranchId,
+                        $rowClassId,
+                        $totalBooks,
+                        $booksReceived,
+                        $receivedList !== '' ? $receivedList : null,
+                        $pendingRaw !== '' ? $pendingRaw : null,
+                        $status,
+                        $distDate,
+                        $receiverSign !== '' ? $receiverSign : null,
+                        $remarks !== '' ? $remarks : null,
+                        $byUser,
+                        (int) $existingRowId,
+                    ]);
+                } else {
+                    $insertSt->execute([
+                        $rowBranchId,
+                        $rowSessionId,
+                        $rowClassId,
+                        $sid,
+                        $totalBooks,
+                        $booksReceived,
+                        $receivedList !== '' ? $receivedList : null,
+                        $pendingRaw !== '' ? $pendingRaw : null,
+                        $status,
+                        $distDate,
+                        $receiverSign !== '' ? $receiverSign : null,
+                        $remarks !== '' ? $remarks : null,
+                        $byUser,
+                    ]);
+                }
                 $saved++;
             }
 

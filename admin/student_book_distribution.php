@@ -174,8 +174,10 @@ $class_book_configs = bds_get_class_book_configs($pdo, $active_ses_id);
 // -------------------------------------------------------------------------
 // Query Active Current Students + Joined Book Distribution State
 // -------------------------------------------------------------------------
-$stu_cols = $pdo->query("SHOW COLUMNS FROM students")->fetchAll(PDO::FETCH_COLUMN);
-$bds_is_old_sql = fc_old_student_sql_expr($pdo, 'students');
+$stu_cols       = array_keys(erp_student_schema_columns($pdo, 'students'));
+$has_bds_table  = erp_student_schema_table_exists($pdo, 'student_book_distributions');
+$is_sqlite_drv  = erp_student_schema_driver($pdo) === 'sqlite';
+$bds_is_old_sql = fc_student_type_sql_expr('students');
 
 $where  = ["students.is_current = 1", "students.status = 'Active'"];
 $params = [];
@@ -207,9 +209,16 @@ if ($f_stu_type === 'Old') {
 }
 if ($f_search !== '') {
     $like = '%' . $f_search . '%';
-    $where[] = '(students.name_en LIKE ? OR students.name_bn LIKE ? OR students.student_id LIKE ? OR students.roll_no LIKE ? OR students.father_name LIKE ? OR students.mother_name LIKE ? OR students.guardian_phone LIKE ? OR students.mobile LIKE ? OR COALESCE(bds.pending_books, \'\') LIKE ?)';
-    for ($i = 0; $i < 9; $i++) {
-        $params[] = $like;
+    if ($has_bds_table) {
+        $where[] = '(students.name_en LIKE ? OR students.name_bn LIKE ? OR students.student_id LIKE ? OR students.roll_no LIKE ? OR students.father_name LIKE ? OR students.mother_name LIKE ? OR students.guardian_phone LIKE ? OR students.mobile LIKE ? OR COALESCE(bds.pending_books, \'\') LIKE ?)';
+        for ($i = 0; $i < 9; $i++) {
+            $params[] = $like;
+        }
+    } else {
+        $where[] = '(students.name_en LIKE ? OR students.name_bn LIKE ? OR students.student_id LIKE ? OR students.roll_no LIKE ? OR students.father_name LIKE ? OR students.mother_name LIKE ? OR students.guardian_phone LIKE ? OR students.mobile LIKE ?)';
+        for ($i = 0; $i < 8; $i++) {
+            $params[] = $like;
+        }
     }
 }
 branch_apply_filter($where, $params, 'students.branch_id');
@@ -218,17 +227,8 @@ $joinSessionExpr = ($f_session !== 'All' && (int) $f_session > 0)
     ? ((int) $f_session)
     : 'students.session_id';
 
-$sql = "SELECT students.id, students.student_id, students.roll_no, students.name_en, students.name_bn,
-               students.gender, students.dob, students.blood_group,
-               students.father_name, students.mother_name,
-               students.guardian_phone, students.mobile,
-               " . (in_array('father_phone', $stu_cols, true) ? 'students.father_phone,' : "'' AS father_phone,") . "
-               " . (in_array('mother_phone', $stu_cols, true) ? 'students.mother_phone,' : "'' AS mother_phone,") . "
-               " . (in_array('present_address', $stu_cols, true) ? 'students.present_address,' : "'' AS present_address,") . "
-               students.session_id, students.class_id, students.shift_id, students.section_id, students.group_id,
-               ses.session_name, cls.class_name, shf.shift_name, sec.section_name, grp.group_name,
-               {$bds_is_old_sql} AS is_old_student,
-               bds.id AS bds_id,
+$bdsSelectCols = $has_bds_table
+    ? "bds.id AS bds_id,
                bds.total_books AS saved_total_books,
                bds.books_received AS saved_books_received,
                bds.received_books_list,
@@ -236,17 +236,50 @@ $sql = "SELECT students.id, students.student_id, students.roll_no, students.name
                bds.distribution_status AS saved_status,
                bds.distribution_date,
                bds.receiver_name_sign,
-               bds.remarks
+               bds.remarks"
+    : "NULL AS bds_id,
+               0 AS saved_total_books,
+               0 AS saved_books_received,
+               NULL AS received_books_list,
+               NULL AS pending_books,
+               NULL AS saved_status,
+               NULL AS distribution_date,
+               NULL AS receiver_name_sign,
+               NULL AS remarks";
+
+$bdsJoinClause = $has_bds_table
+    ? "LEFT JOIN student_book_distributions bds
+               ON bds.student_id = students.id AND bds.session_id = {$joinSessionExpr}"
+    : '';
+
+$rollSortExpr = $is_sqlite_drv
+    ? 'CAST(students.roll_no AS INTEGER)'
+    : 'CAST(students.roll_no AS UNSIGNED)';
+
+$sql = "SELECT students.id, students.student_id, students.roll_no, students.name_en,
+               " . (in_array('name_bn', $stu_cols, true) ? 'students.name_bn,' : "'' AS name_bn,") . "
+               students.gender, students.dob, students.blood_group,
+               " . (in_array('father_name', $stu_cols, true) ? 'students.father_name,' : "'' AS father_name,") . "
+               " . (in_array('mother_name', $stu_cols, true) ? 'students.mother_name,' : "'' AS mother_name,") . "
+               " . (in_array('guardian_phone', $stu_cols, true) ? 'students.guardian_phone,' : "'' AS guardian_phone,") . "
+               " . (in_array('mobile', $stu_cols, true) ? 'students.mobile,' : "'' AS mobile,") . "
+               " . (in_array('father_phone', $stu_cols, true) ? 'students.father_phone,' : "'' AS father_phone,") . "
+               " . (in_array('mother_phone', $stu_cols, true) ? 'students.mother_phone,' : "'' AS mother_phone,") . "
+               " . (in_array('present_address', $stu_cols, true) ? 'students.present_address,' : "'' AS present_address,") . "
+               students.session_id, students.class_id, students.shift_id, students.section_id,
+               " . (in_array('group_id', $stu_cols, true) ? 'students.group_id,' : 'NULL AS group_id,') . "
+               ses.session_name, cls.class_name, shf.shift_name, sec.section_name, grp.group_name,
+               {$bds_is_old_sql} AS is_old_student,
+               {$bdsSelectCols}
         FROM students
         LEFT JOIN academic_sessions ses ON ses.id = students.session_id
         LEFT JOIN academic_classes cls ON cls.id = students.class_id
         LEFT JOIN academic_shifts shf ON shf.id = students.shift_id
         LEFT JOIN academic_sections sec ON sec.id = students.section_id
         LEFT JOIN academic_groups grp ON grp.id = students.group_id
-        LEFT JOIN student_book_distributions bds
-               ON bds.student_id = students.id AND bds.session_id = {$joinSessionExpr}
+        {$bdsJoinClause}
         WHERE " . implode(' AND ', $where) . "
-        ORDER BY cls.rank ASC, students.class_id ASC, students.section_id ASC, CAST(students.roll_no AS UNSIGNED) ASC, students.id ASC
+        ORDER BY cls.rank ASC, students.class_id ASC, students.section_id ASC, {$rollSortExpr} ASC, students.id ASC
         LIMIT 2500";
 
 $st = $pdo->prepare($sql);
