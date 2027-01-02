@@ -164,8 +164,8 @@ bds_assert(
 
 $acadUpdSrc = (string) file_get_contents($root . '/config/academic_update_schema.php');
 bds_assert(
-    str_contains($acadUpdSrc, 'bds_ensure_schema($pdo)'),
-    'config/academic_update_schema.php runs bds_ensure_schema($pdo) during cron/migrate_production.php'
+    str_contains($acadUpdSrc, 'bds_ensure_schema($pdo, true)'),
+    'config/academic_update_schema.php runs bds_ensure_schema($pdo, true) across multi-DB demo_worker & migrate_production'
 );
 
 $pageSrc = (string) file_get_contents($root . '/admin/student_book_distribution.php');

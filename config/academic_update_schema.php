@@ -14,7 +14,7 @@ function erp_academic_update_schema(PDO $pdo): void
     sr_ensure($pdo);
     acal_ensure_tables($pdo);
     erp_student_admission_schema_ensure($pdo);
-    bds_ensure_schema($pdo);
+    bds_ensure_schema($pdo, true);
     try { tc_records_ensure_schema($pdo); } catch (Throwable $e) { error_log('[academic_update_schema] tc_records skipped: ' . $e->getMessage()); }
     try { la_ensure_schema($pdo); } catch (Throwable $e) { error_log('[academic_update_schema] la_schema skipped: ' . $e->getMessage()); }
     try { sms_ensure_schema($pdo); } catch (Throwable $e) { error_log('[academic_update_schema] sms_schema skipped: ' . $e->getMessage()); }

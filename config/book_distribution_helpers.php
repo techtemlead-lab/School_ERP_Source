@@ -20,10 +20,20 @@ if (!function_exists('bds_e')) {
 }
 
 if (!function_exists('bds_ensure_schema')) {
-    function bds_ensure_schema(PDO $pdo): void
+    function bds_ensure_schema(PDO $pdo, bool $force = false): void
     {
-        if (function_exists('erp_once_per_pdo') && !erp_once_per_pdo($pdo, 'bds_schema_v1')) {
-            return;
+        if (!$force && function_exists('erp_once_per_pdo')) {
+            $dbScope = '';
+            try {
+                if (erp_student_schema_driver($pdo) !== 'sqlite') {
+                    $dbScope = (string) ($pdo->query('SELECT DATABASE()')->fetchColumn() ?: '');
+                }
+            } catch (Throwable $e) {
+                $dbScope = '';
+            }
+            if (!erp_once_per_pdo($pdo, 'bds_schema_v1:' . $dbScope)) {
+                return;
+            }
         }
 
         $driver = erp_student_schema_driver($pdo);
