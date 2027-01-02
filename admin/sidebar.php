@@ -150,6 +150,7 @@ function sb_any_ok(PDO $pdo, array $page_keys): bool
             </a>
             <ul class="collapse submenu" id="studentModuleSubmenu">
                 <?php if (sb_page_ok($pdo, 'current_student_list')): ?><li><a href="index.php?page=current_student_list">Current Student List</a></li><?php endif; ?>
+                <?php if (sb_page_ok($pdo, 'student_book_distribution')): ?><li><a href="index.php?page=student_book_distribution">Book Distribution Sheet</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'archive_student_list')): ?><li><a href="index.php?page=archive_student_list">Archive Student List</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'current_student_search')): ?><li><a href="index.php?page=current_student_search">Current Student Search</a></li><?php endif; ?>
                 <?php if (sb_page_ok($pdo, 'archive_student_search')): ?><li><a href="index.php?page=archive_student_search">Archive Student Search</a></li><?php endif; ?>

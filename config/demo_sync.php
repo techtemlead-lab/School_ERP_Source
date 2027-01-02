@@ -487,6 +487,7 @@ function demo_run_helper_ensures(PDO $pdo): void
         ['config/transfer_certificate_helpers.php', 'tc_records_ensure_schema'],
         ['config/leave_application_helpers.php', 'la_ensure_schema'],
         ['config/sms.php', 'sms_ensure_schema'],
+        ['config/book_distribution_helpers.php', 'bds_ensure_schema'],
     ];
     foreach ($calls as [$rel, $fn]) {
         $path = $root . '/' . $rel;

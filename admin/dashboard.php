@@ -402,9 +402,16 @@ $dash_has_right = $dash_can_sms || $dash_can_stu_absent || $dash_can_collection;
             <div class="side-stat-icon"><i class="fa-solid fa-comment-sms"></i></div>
         </div>
         <?php if (sp_page_enabled('promo_bulk_sms') && (perm_page_allowed($pdo, 'promo_bulk_sms') || perm_page_allowed($pdo, 'promo_send_sms'))): ?>
-        <div class="mb-3">
+        <div class="mb-2">
             <a href="index.php?page=promo_bulk_sms" class="btn btn-primary w-100 fw-bold py-2 shadow-sm" style="background-color:#1e3a8a;">
                 <i class="fa-solid fa-paper-plane me-1"></i> এক ক্লিকে বাল্ক SMS পাঠান (All / Class-wise)
+            </a>
+        </div>
+        <?php endif; ?>
+        <?php if (sp_page_enabled('student_book_distribution') && perm_page_allowed($pdo, 'student_book_distribution')): ?>
+        <div class="mb-3">
+            <a href="index.php?page=student_book_distribution" class="btn btn-outline-primary w-100 fw-bold py-2 shadow-sm">
+                <i class="fa-solid fa-book-open-reader me-1"></i> শিক্ষার্থীদের বই বিতরণ শিট (Book Distribution)
             </a>
         </div>
         <?php endif; ?>

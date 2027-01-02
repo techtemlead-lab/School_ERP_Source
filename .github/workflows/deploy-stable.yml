@@ -89,6 +89,7 @@ jobs:
           docker compose --env-file deployment/.env.local -f deployment/compose.local.yml exec -T main php tests/academic_transfer_certificate_spec.php
           docker compose --env-file deployment/.env.local -f deployment/compose.local.yml exec -T main php tests/official_leave_application_spec.php
           docker compose --env-file deployment/.env.local -f deployment/compose.local.yml exec -T main php tests/bulk_sms_broadcast_spec.php
+          docker compose --env-file deployment/.env.local -f deployment/compose.local.yml exec -T main php tests/student_book_distribution_spec.php
           python3 -u tests/release_archive.py
           python3 -u tests/public_landing.py
           python3 -u tests/website_and_smart_selects.py

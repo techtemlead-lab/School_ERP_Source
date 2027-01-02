@@ -1234,6 +1234,8 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                         echo 'Website Module > Govt Theme Settings > শুদ্ধাচার কৌশল';
                     } elseif ($page == 'student_import') {
                         echo 'Student Module > Import Students';
+                    } elseif ($page == 'student_book_distribution') {
+                        echo 'Student Module > Book Distribution Sheet (বই বিতরণ শিট)';
                     } elseif ($page == 'hr_employee_import') {
                         echo 'HR Module > Import Employees';
                     } elseif ($page == 'homework') {
@@ -1340,6 +1342,7 @@ if (!erp_is_demo() && isset($_POST['change_password'])) {
                 'admission_payment_settings' => 'admission_payment_settings.php',
                 'admission_fee_claims' => 'admission_fee_claims.php',
                 'current_student_list' => 'student_list.php',
+                'student_book_distribution' => 'student_book_distribution.php',
                 'archive_student_list' => 'student_list.php',
                 'student_promote' => 'student_promote.php',
                 'student_admission'          => 'student_admission.php',
