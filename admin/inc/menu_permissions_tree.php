@@ -56,6 +56,7 @@ return [
         'label' => 'Student Module',
         'children' => [
             ['type'=>'leaf','key'=>'current_student_list','label'=>'Current Student List'],
+            ['type'=>'leaf','key'=>'student_book_distribution','label'=>'Book Distribution Sheet (বই বিতরণ শিট)'],
             ['type'=>'leaf','key'=>'archive_student_list','label'=>'Archive Student List'],
             ['type'=>'leaf','key'=>'current_student_search','label'=>'Current Student Search'],
             ['type'=>'leaf','key'=>'archive_student_search','label'=>'Archive Student Search'],

@@ -460,6 +460,18 @@ function stl_type_url(string $type): string {
             <?php endif; ?>
         </div>
         <div class="d-flex align-items-center gap-2 flex-wrap">
+            <?php if (!$is_archive && sp_page_enabled('student_book_distribution') && perm_page_allowed($pdo, 'student_book_distribution')):
+                $bdsLinkQs = ['page' => 'student_book_distribution'];
+                if ($f_session !== 'All') { $bdsLinkQs['f_session'] = $f_session; }
+                if ($f_class !== 'All')   { $bdsLinkQs['f_class']   = $f_class; }
+                if ($f_shift !== 'All')   { $bdsLinkQs['f_shift']   = $f_shift; }
+                if ($f_section !== 'All') { $bdsLinkQs['f_section'] = $f_section; }
+            ?>
+            <a href="index.php?<?php echo slv(http_build_query($bdsLinkQs)); ?>" class="btn btn-sm btn-outline-success fw-bold no-print"
+               title="নির্বাচিত ক্লাসের বই বিতরণ শিট ওপেন করুন">
+                <i class="fa-solid fa-book-open-reader me-1"></i> বই বিতরণ শিট
+            </a>
+            <?php endif; ?>
             <?php if ($stl_copy_phones): ?>
             <button type="button" class="btn btn-sm btn-outline-primary fw-bold no-print" id="stlCopyPhonesBtn"
                     onclick="stlCopyFilteredPhones(this)"

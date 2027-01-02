@@ -299,6 +299,7 @@ function perm_child_page_map(): array
         'admission_selection'              => 'admission_publish',
         'admissions'                       => 'admission_applicants',
         'student_promote'                  => 'student_migration',
+        'student_book_distribution'        => 'current_student_list',
         'transport_stops'                  => 'transport_routes',
         'result_merit_tiebreaker'          => 'result_settings',
         'website_directory'                => 'website_settings',
